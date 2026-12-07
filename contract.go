@@ -1,0 +1,77 @@
+// contract.go states a Landlock ruleset as a plain contract:
+// the paths a restricted process may read, execute and write, and what it reaches beyond them.
+
+package tenter
+
+// What a restricted process reaches that no path rule decides, as the contract states it.
+const (
+	// networkReach is a restricted process's network.
+	// The ruleset handles no Landlock network right, and the seccomp filter adds no connect rule.
+	networkReach = "open: the ruleset handles no network right, so a restricted process reaches every host and port the machine reaches"
+	// scopedReach is what the ruleset's two scopes keep within the restriction.
+	scopedReach = "only to processes of its own domain or one nested below it: " +
+		"a restricted process signals no process outside its domain and connects to no abstract unix socket outside it"
+)
+
+// Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
+type Contract struct {
+	// Inside lists the paths the process may touch.
+	Inside InsideContract `json:"inside"`
+	// Outside lists what the process reaches beyond those paths.
+	Outside OutsideContract `json:"outside"`
+}
+
+// InsideContract lists each path a ruleset grants once, under the widest of read, execute and write it allows.
+// A path no list names, and nothing under it, is neither read nor written.
+type InsideContract struct {
+	// Read lists the paths the process may read, and list when a path is a directory, and nothing more.
+	Read []string `json:"read"`
+	// Execute lists the paths the process may read and execute, and not write.
+	Execute []string `json:"execute"`
+	// Write lists the paths the process may write to.
+	Write []string `json:"write"`
+	// Sockets lists the directories the process may create its own sockets in and remove files from, writing nothing else.
+	Sockets []string `json:"sockets"`
+}
+
+// OutsideContract lists what a restricted process reaches beyond the paths its ruleset grants.
+type OutsideContract struct {
+	// Connect lists the unix sockets, and the directories of unix sockets, the process may connect to.
+	Connect []string `json:"connect"`
+	// Network states the process's reach over the network.
+	Network string `json:"network"`
+	// Signals states which processes the process may signal, or reach through an abstract unix socket.
+	Signals string `json:"signals"`
+}
+
+// ContractOf answers the contract of the Landlock rules rules, which keeps their order.
+// A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
+// A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
+// The network and the signals are the same for every ruleset the restriction applies.
+func ContractOf(rules []Rule) Contract {
+	contract := Contract{
+		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
+		Outside: OutsideContract{
+			Connect: []string{},
+			Network: networkReach,
+			Signals: scopedReach,
+		},
+	}
+	inside := &contract.Inside
+	for _, rule := range rules {
+		switch {
+		case rule.Access&accessWriteFile != 0:
+			inside.Write = append(inside.Write, rule.Path)
+		case rule.Access&accessExecute != 0:
+			inside.Execute = append(inside.Execute, rule.Path)
+		case rule.Access&accessRead != 0:
+			inside.Read = append(inside.Read, rule.Path)
+		case rule.Access&accessMakeSocket != 0:
+			inside.Sockets = append(inside.Sockets, rule.Path)
+		}
+		if rule.Access&AccessResolveUnix != 0 {
+			contract.Outside.Connect = append(contract.Outside.Connect, rule.Path)
+		}
+	}
+	return contract
+}

@@ -1,0 +1,149 @@
+// grants.go is the pure core of a grant list: the path grant, its access names, its check and the expansion of its path.
+
+package tenter
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// GrantKindPath is the kind of a grant that grants its access on its path, the one kind a grant may have.
+const GrantKindPath = "path"
+
+// The access names a path grant takes, each with the Landlock rights it grants.
+// Write grants every right but executing and connecting.
+var grantAccess = map[string]uint64{
+	"read":    accessRead,
+	"write":   HandledAccess &^ AccessResolveUnix &^ accessExecute,
+	"exec":    accessReadExec,
+	"ioctl":   accessIoctlDev,
+	"connect": AccessResolveUnix,
+}
+
+// homePlaceholder is the one placeholder that may open a path grant's path, standing for the user's home directory.
+const homePlaceholder = "~"
+
+// globMeta is the character that, in the last element of a path grant's path, matches files.
+const globMeta = "*"
+
+// Grant is one entry of a grant list.
+type Grant struct {
+	// Kind is GrantKindPath.
+	Kind string `yaml:"kind"`
+	// Path is the path the grant covers.
+	// It is absolute or opens with `~`, and a `*` in its last element matches files.
+	Path string `yaml:"path,omitempty"`
+	// Access lists the access names the grant grants.
+	Access []string `yaml:"access,omitempty"`
+}
+
+// GrantPlaces carries the directories the placeholders of a grant's path stand for.
+type GrantPlaces struct {
+	// Home is the user's home directory.
+	Home string
+}
+
+// PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
+type PathGrant struct {
+	// Name is the name of the grant the path comes from.
+	Name string
+	// Path is the absolute path the grant covers, every symbolic link resolved.
+	Path string
+	// Named is the absolute path as the grant names it, which may pass through a link.
+	Named string
+	// Access is the mask of Landlock ABI 9 filesystem rights the grant gives.
+	Access uint64
+	// Dir reports whether Path is a directory.
+	Dir bool
+}
+
+// Writes reports whether the grant lets a process write files at its path.
+func (grant PathGrant) Writes() bool {
+	return grant.Access&accessWriteFile != 0
+}
+
+// Executes reports whether the grant lets a process execute files at its path.
+func (grant PathGrant) Executes() bool {
+	return grant.Access&accessExecute != 0
+}
+
+// checkGrant refuses a grant of an unknown kind, and one with no access or an unknown access name.
+// It refuses a path that is empty, or that is neither absolute nor opens with `~`.
+// It refuses a path whose last element holds a `*` and is no valid pattern.
+func checkGrant(grant Grant) error {
+	if grant.Kind != GrantKindPath {
+		return fmt.Errorf("has the kind %q; must be %s", grant.Kind, GrantKindPath)
+	}
+	if len(grant.Access) == 0 {
+		return fmt.Errorf("names no access; must hold some of %s", slices.Sorted(maps.Keys(grantAccess)))
+	}
+	for _, access := range grant.Access {
+		if _, known := grantAccess[access]; !known {
+			return fmt.Errorf("names the access %q; must be one of %s", access, slices.Sorted(maps.Keys(grantAccess)))
+		}
+	}
+	path, err := ExpandGrantPath(grant.Path, GrantPlaces{Home: "/h"})
+	if err != nil {
+		return err
+	}
+	if last := filepath.Base(path); strings.Contains(last, globMeta) {
+		if err := checkPattern(last); err != nil {
+			return fmt.Errorf("holds the path %q, whose last element is no valid pattern: %w", grant.Path, err)
+		}
+	}
+	return nil
+}
+
+// checkPattern refuses a pattern that filepath.Match finds malformed in any of its chunks.
+// Match parses a chunk after a star only when the chunks before it match the name,
+// so each chunk after a star is checked on its own.
+// A star inside a character class or after a backslash opens no chunk.
+func checkPattern(pattern string) error {
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		return err
+	}
+	inClass := false
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '*':
+			if inClass {
+				continue
+			}
+			if _, err := filepath.Match(pattern[i+1:], ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ExpandGrantPath answers path with its opening `~` replaced by the home directory places names.
+// It fails for a path that is empty, or that is neither absolute nor opens with `~` as a whole path element.
+func ExpandGrantPath(path string, places GrantPlaces) (string, error) {
+	expanded := path
+	if opening, rest, _ := strings.Cut(path, "/"); opening == homePlaceholder {
+		expanded = filepath.Join(places.Home, rest)
+	}
+	if !filepath.IsAbs(expanded) {
+		return "", fmt.Errorf("holds the path %q, which is neither absolute nor opens with %s", path, homePlaceholder)
+	}
+	return filepath.Clean(expanded), nil
+}
+
+// GrantAccess answers the Landlock rights the access names grant together.
+func GrantAccess(names []string) uint64 {
+	var access uint64
+	for _, name := range names {
+		access |= grantAccess[name]
+	}
+	return access
+}

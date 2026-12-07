@@ -1,0 +1,83 @@
+# tenter's default grant list.
+# A grants file extends it by name: a grant under a new name adds to it,
+# and one under a default's name replaces that grant whole.
+# Each grant gives its access, some of read, write, exec, ioctl and connect, on its path.
+# A path is absolute or opens with ~ for the home directory, and a * in its last element matches files.
+# A path that does not exist gets no rule.
+grants:
+  dev-tty:
+    kind: path
+    path: /dev/tty
+    access: [read, write, ioctl]
+  git-config:
+    kind: path
+    path: ~/.gitconfig
+    access: [read]
+  git-config-dir:
+    kind: path
+    path: ~/.config/git
+    access: [read]
+  ssh-known-hosts:
+    kind: path
+    path: ~/.ssh/known_hosts
+    access: [read]
+  ssh-config:
+    kind: path
+    path: ~/.ssh/config
+    access: [read]
+  ssh-public-keys:
+    kind: path
+    path: ~/.ssh/*.pub
+    access: [read]
+  system-proc:
+    kind: path
+    path: /proc
+    access: [read]
+  system-sys:
+    kind: path
+    path: /sys
+    access: [read]
+  system-dev:
+    kind: path
+    path: /dev
+    access: [read]
+  system-run:
+    kind: path
+    path: /run
+    access: [read]
+  system-usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  system-bin:
+    kind: path
+    path: /bin
+    access: [exec]
+  system-lib:
+    kind: path
+    path: /lib
+    access: [exec]
+  system-lib64:
+    kind: path
+    path: /lib64
+    access: [exec]
+  system-etc:
+    kind: path
+    path: /etc
+    access: [exec]
+  system-opt:
+    kind: path
+    path: /opt
+    access: [exec]
+  dev-null:
+    kind: path
+    path: /dev/null
+    access: [read, write, ioctl]
+  dev-pts:
+    kind: path
+    path: /dev/pts
+    access: [read, write, ioctl]
+  dev-ptmx:
+    kind: path
+    path: /dev/ptmx
+    access: [read, write, ioctl]
