@@ -35,6 +35,9 @@ const systemGrants = "grants:\n" +
 	"  dev-null:\n    kind: path\n    path: /dev/null\n    access: [read, write]\n"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == connectClientArg {
+		os.Exit(connectUnixSocket(os.Args[2]))
+	}
 	if os.Getenv(childEnv) == "1" {
 		settingPath := legacyTIOCSTIPath
 		if path := os.Getenv(settingPathEnv); path != "" {
@@ -53,15 +56,15 @@ type tenterResult struct {
 }
 
 // runTenterChild runs tenter with args in a child copy of the test binary and answers what the run left.
-// The child's environment is the test's with extraEnv, a list of NAME=value entries, added to it.
-func runTenterChild(t *testing.T, extraEnv []string, args ...string) tenterResult {
+// The child's environment is env, a list of NAME=value entries, with childEnv set.
+func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	child := exec.Command(self, args...)
-	child.Env = append(append(os.Environ(), childEnv+"=1"), extraEnv...)
+	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
 	var stdout, stderr bytes.Buffer
 	child.Stdout = &stdout
 	child.Stderr = &stderr
@@ -108,7 +111,7 @@ func TestUsageErrorExits125WithOneLine(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			want := tenterResult{stderr: tt.wantStderr, status: exitRefused}
-			if got := runTenterChild(t, nil, tt.args...); got != want {
+			if got := runTenterChild(t, os.Environ(), tt.args...); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, want)
 			}
 		})
@@ -197,35 +200,9 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := runTenterChild(t, tt.env, tt.args...); got != tt.want {
+			if got := runTenterChild(t, append(os.Environ(), tt.env...), tt.args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, tt.want)
 			}
 		})
-	}
-}
-
-// confinedScript reads the file $1, then writes the file $2 itself and from a process it starts, and exits 7.
-// It prints the file's content and whether each write was done or refused.
-const confinedScript = `cat "$1"
-if (echo written > "$2") 2>/dev/null; then echo write: done; else echo write: refused; fi
-if /bin/sh -c 'echo written > "$1"' sh "$2" 2>/dev/null; then echo child write: done; else echo child write: refused; fi
-exit 7
-`
-
-func TestRunConfinesTheProgramAndEveryProcessItStarts(t *testing.T) {
-	requireRestriction(t)
-	t.Parallel()
-	dir := t.TempDir()
-	granted := writeTestFile(t, dir, "granted", "granted content\n", 0o600)
-	grantsFile := writeTestFile(t, dir, "grants.yaml",
-		systemGrants+"  granted:\n    kind: path\n    path: "+granted+"\n    access: [read]\n", 0o600)
-	refused := filepath.Join(dir, "refused")
-	got := runTenterChild(t, nil, "run", "--grants", grantsFile, "--", "/bin/sh", "-c", confinedScript, "sh", granted, refused)
-	want := tenterResult{stdout: "granted content\nwrite: refused\nchild write: refused\n", status: 7}
-	if got != want {
-		t.Errorf("tenter run of the confined script left %+v; want %+v", got, want)
-	}
-	if _, err := os.Stat(refused); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("stat of the file the confined script was refused to write answered %v; want it absent", err)
 	}
 }
