@@ -296,3 +296,7 @@ tenter confines the program's files, environment and network; these stay the cal
 - What `env.keep` passes on, since a kept token goes to the program with its value.
 - Watching the events file, since tenter sends no alert.
 - No hard link or bind mount that shows the grants file or the events file under another path inside a granted directory.
+
+## License
+
+tenter is licensed under the Apache License 2.0 (`Apache-2.0`); [LICENSE](LICENSE) holds its full text.
