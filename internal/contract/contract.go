@@ -52,12 +52,15 @@ type Contract struct {
 	Outside OutsideContract `json:"outside"`
 }
 
-// InsideContract lists each path a ruleset grants once, under the widest of read, execute and write it allows.
+// InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
+// A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
 // A path no list names, and nothing under it, is neither read nor written.
 type InsideContract struct {
 	// Read lists the paths the process may read, and list when a path is a directory, and nothing more.
+	// A path Sockets also names allows what Sockets states as well.
 	Read []string `json:"read"`
 	// Execute lists the paths the process may read and execute, and not write.
+	// A path Sockets also names allows what Sockets states as well.
 	Execute []string `json:"execute"`
 	// Write lists the paths the process may write to.
 	Write []string `json:"write"`
@@ -77,7 +80,7 @@ type OutsideContract struct {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
-// A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
+// A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
 // Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds for a program `tenter run` starts, which runs in a network namespace of its own.
@@ -101,7 +104,8 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
 			inside.Execute = append(inside.Execute, rule.Path)
 		case rule.Access&landlock.AccessRead != 0:
 			inside.Read = append(inside.Read, rule.Path)
-		case rule.Access&landlock.AccessMakeSocket != 0:
+		}
+		if rule.Access&landlock.AccessWriteFile == 0 && rule.Access&landlock.AccessMakeSocket != 0 {
 			inside.Sockets = append(inside.Sockets, rule.Path)
 		}
 		if rule.Access&landlock.AccessResolveUnix != 0 {

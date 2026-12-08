@@ -1,5 +1,5 @@
 // protected.go is the covered-path check: it lists the files of a policy tenter trusts.
-// It refuses a grant that lets the program write or open one.
+// It refuses a grant that lets the program write or remove one, or open one.
 
 package grants
 
@@ -13,21 +13,21 @@ import (
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
-// ProtectedFile is a file tenter trusts and the program must not write, such as the grants file or the events file.
+// ProtectedFile is a file tenter trusts and the program must not write or remove, such as the events file.
 // Some such files, such as a lock file, the program must not open at all.
 type ProtectedFile struct {
 	// Name names the file in a refusal, such as `the events file`.
 	Name string
 	// Path is the file's path, which must exist, since the check resolves its links.
 	Path string
-	// AnyAccess refuses a grant that covers the file with any access, where a false value refuses write alone.
+	// AnyAccess refuses a grant that covers the file with any access, where a false value refuses write and removal alone.
 	// A process that opens a lock file can hold its flock, which locks whatever mode the file was opened with.
 	AnyAccess bool
 }
 
 // ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
 // The `~` of a path stands for the home directory places names.
-// The program must not write the grants file, the events file or the daily state file.
+// The program must not write or remove the grants file, the events file or the daily state file.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	files := []ProtectedFile{{Name: "the grants file", Path: grantsPath}}
@@ -64,6 +64,8 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 }
 
 // CheckProtectedFiles refuses a resolved grant that covers one of files with write.
+// It refuses a directory's grant that covers one with the right to remove files, as socket does.
+// A removed events or state file loses what it recorded.
 // It refuses a grant that covers a file whose AnyAccess is set with any access.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
@@ -88,6 +90,10 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 			}
 			if grant.Writes() {
 				return fmt.Errorf("tenter: the grant %s covers %s %s with write, so the program could rewrite it",
+					grant.Name, file.Name, file.Path)
+			}
+			if grant.Removes() {
+				return fmt.Errorf("tenter: the grant %s covers %s %s with the right to remove files, so the program could remove it",
 					grant.Name, file.Name, file.Path)
 			}
 		}

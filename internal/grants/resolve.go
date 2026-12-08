@@ -55,12 +55,17 @@ func ResolvePathGrants(grants map[string]Grant, places GrantPlaces) ([]PathGrant
 
 // RulesFromPathGrants answers one Landlock rule per resolved path grant, in their order, labelled with the grant's name.
 // A rule on a single file drops the rights Landlock refuses on a path that is not a directory.
+// A single file left with no right, such as one granted socket alone, gets no rule.
 func RulesFromPathGrants(grants []PathGrant) []landlock.Rule {
 	rules := make([]landlock.Rule, 0, len(grants))
 	for _, grant := range grants {
 		access := grant.Access
 		if !grant.Dir {
 			access &^= landlock.AccessDirectoryOnly
+		}
+		// Landlock refuses a rule that grants no right.
+		if access == 0 {
+			continue
 		}
 		rules = append(rules, landlock.Rule{Path: grant.Path, Access: access, Source: grant.Name, Dir: grant.Dir})
 	}

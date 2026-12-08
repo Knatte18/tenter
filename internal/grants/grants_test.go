@@ -18,10 +18,13 @@ import (
 
 // The Landlock ABI 9 filesystem rights the expected rules are written with, with the kernel header's bit for each.
 const (
-	writeFile uint64 = 1 << 1
-	readFile  uint64 = 1 << 2
-	truncate  uint64 = 1 << 14
-	ioctlDev  uint64 = 1 << 15
+	writeFile   uint64 = 1 << 1
+	readFile    uint64 = 1 << 2
+	removeFile  uint64 = 1 << 5
+	makeSock    uint64 = 1 << 9
+	truncate    uint64 = 1 << 14
+	ioctlDev    uint64 = 1 << 15
+	resolveUnix uint64 = 1 << 16
 )
 
 // pathGrant answers a path grant of path with the access names access.
@@ -418,6 +421,9 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 		{"WriteGrantOnTheDailyStateFileIsRefused", pathGrant(daily, "write"),
 			grants.ProtectedFile{Name: "the daily state file", Path: daily},
 			"tenter: the grant g covers the daily state file " + daily + " with write, so the program could rewrite it"},
+		{"SocketGrantOnTheEventsFilesDirectoryIsRefused", pathGrant(state, "socket"),
+			grants.ProtectedFile{Name: "the events file", Path: events},
+			"tenter: the grant g covers the events file " + events + " with the right to remove files, so the program could remove it"},
 		{"ReadGrantOnTheLockFilesDirectoryIsRefused", pathGrant(state, "read"),
 			grants.ProtectedFile{Name: "the daily lock file", Path: dailyLock, AnyAccess: true},
 			"tenter: the grant g covers the daily lock file " + dailyLock + ", so the program could open it"},
@@ -547,6 +553,22 @@ func TestGrantsOfAnswersTheGrantsOfOneKindInNameOrder(t *testing.T) {
 	}
 }
 
+func TestGrantAccessOfSocketIsMakingASocketAndRemovingAFile(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		names []string
+		want  uint64
+	}{
+		{[]string{"socket"}, makeSock | removeFile},
+		{[]string{"socket", "connect"}, makeSock | removeFile | resolveUnix},
+	}
+	for _, tt := range tests {
+		if got := grants.GrantAccess(tt.names); got != tt.want {
+			t.Errorf("GrantAccess(%q) = %#x; want %#x", tt.names, got, tt.want)
+		}
+	}
+}
+
 func TestExpandGrantPathExpandsTheHomeDirectoryAlone(t *testing.T) {
 	t.Parallel()
 	places := grants.GrantPlaces{Home: "/home/u"}
@@ -592,10 +614,11 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantList := map[string]grants.Grant{
-		"keys":    pathGrant("~/.ssh/*.pub", "read"),
-		"linked":  pathGrant("~/link", "write"),
-		"missing": pathGrant("~/absent", "read"),
-		"config":  pathGrant("~/.ssh/config", "write"),
+		"keys":        pathGrant("~/.ssh/*.pub", "read"),
+		"linked":      pathGrant("~/link", "write"),
+		"missing":     pathGrant("~/absent", "read"),
+		"config":      pathGrant("~/.ssh/config", "write"),
+		"socket-file": pathGrant("~/.ssh/config", "socket"),
 	}
 
 	resolved, err := grants.ResolvePathGrants(grantList, grants.GrantPlaces{Home: home})
@@ -605,6 +628,7 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 	got := grants.RulesFromPathGrants(resolved)
 
 	// write grants every ABI 9 right below resolve-unix but execute; on a single file only the file rights stay.
+	// socket on a single file keeps no right, so it gets no rule.
 	const writeOnDir uint64 = 0xfffe
 	want := []landlock.Rule{
 		{Path: filepath.Join(ssh, "config"), Access: writeFile | readFile | truncate | ioctlDev, Source: "config"},

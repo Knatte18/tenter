@@ -227,7 +227,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			[]string{"run", "--grants", badAccess, "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: the grant scratch in " + badAccess +
-					` names the access "fly"; must be one of [connect exec ioctl read write]` + "\n",
+					` names the access "fly"; must be one of [connect exec ioctl read socket write]` + "\n",
 				status: exitRefused,
 			},
 		},

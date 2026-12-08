@@ -9,7 +9,7 @@
 // KeptEnvironment and ProgramEnvironment build the environment a program gets.
 // ResolvePathGrants resolves the grants on the machine, and RulesFromPathGrants turns them into Landlock rules.
 // ProtectedFiles lists the files a policy protects.
-// CheckProtectedFiles refuses a grant that lets the program write one, or open a lock or credential file at all.
+// CheckProtectedFiles refuses a grant that lets the program write or remove one, or open a lock or credential file.
 // ReadCredential reads a trusted route's credential.
 // Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
 // RestrictWithTCPFence adds Landlock's TCP layer.

@@ -16,13 +16,14 @@ import (
 const GrantKindPath = "path"
 
 // The access names a path grant takes, each with the Landlock rights it grants.
-// Write grants every right but executing and connecting.
+// Write grants every right but executing and connecting; socket grants making a unix socket and removing a file alone.
 var grantAccess = map[string]uint64{
 	"read":    landlock.AccessRead,
 	"write":   landlock.HandledAccess &^ landlock.AccessResolveUnix &^ landlock.AccessExecute,
 	"exec":    landlock.AccessReadExec,
 	"ioctl":   landlock.AccessIoctlDev,
 	"connect": landlock.AccessResolveUnix,
+	"socket":  landlock.AccessMakeSocket | landlock.AccessRemoveFile,
 }
 
 // homePlaceholder is the one placeholder that may open a path grant's path, standing for the user's home directory.
@@ -65,6 +66,11 @@ type PathGrant struct {
 // Writes reports whether the grant lets a process write files at its path.
 func (grant PathGrant) Writes() bool {
 	return grant.Access&landlock.AccessWriteFile != 0
+}
+
+// Removes reports whether the grant lets a process remove files beneath its path, which only a directory's grant can.
+func (grant PathGrant) Removes() bool {
+	return grant.Dir && grant.Access&landlock.AccessRemoveFile != 0
 }
 
 // Executes reports whether the grant lets a process execute files at its path.

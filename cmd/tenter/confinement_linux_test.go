@@ -5,6 +5,7 @@
 // It also covers a signal sent to tenter and the end of every process of the program when tenter ends.
 // It covers the proxy's tunnel out of the namespace through its port alone.
 // It covers the unix listener replacing a stale socket.
+// It covers what a socket grant lets a program make, remove, write and read in its directory.
 
 package main
 
@@ -52,6 +53,10 @@ const (
 	// unixSocketProbe prints the mode of the socket file its argument names and connects to it.
 	// It prints connected or the errno's name.
 	unixSocketProbe = "probe-unix-socket"
+	// socketDirectoryProbe binds a socket and removes a file in the directory its argument names.
+	// It then makes each other kind of file there, and writes and reads a file there.
+	// It prints each operation with done or the errno's name.
+	socketDirectoryProbe = "probe-socket-directory"
 )
 
 // confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
@@ -69,6 +74,7 @@ func init() {
 	probes[initEnvironProbe] = readInitEnvironment
 	probes[tunnelProbe] = tunnelThroughProxy
 	probes[unixSocketProbe] = statAndConnectUnixSocket
+	probes[socketDirectoryProbe] = exerciseSocketDirectory
 }
 
 // probeGrants answers a grants file that runs the test binary self as a probe and lets it read /proc.
@@ -200,6 +206,107 @@ func TestStartReplacesAStaleSocketAtUnixSocketWithOneOfMode0700(t *testing.T) {
 	if want := (tenterResult{stdout: "Srwx------\nconnected\n"}); got != want {
 		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 	}
+}
+
+func TestSocketGrantLetsAProgramBindASocketAndRemoveAFileAlone(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A unix socket's path holds at most 107 bytes, more than a test's own temp directory leaves room for.
+	dir, err := os.MkdirTemp("", "tenter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sockets := filepath.Join(dir, "sockets")
+	if err := os.Mkdir(sockets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, sockets, "existing", "existing\n", 0o600)
+	writeTestFile(t, sockets, "removable", "", 0o600)
+	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+		pathGrant("sockets", sockets, "socket")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
+	args := []string{"run", "--grants", grantsFile, "--", self, socketDirectoryProbe, sockets}
+
+	got := runTenterChild(t, os.Environ(), args...)
+
+	want := tenterResult{stdout: "bind socket: done\nremove file: done\ncreate file: EACCES\nmake directory: EACCES\n" +
+		"make symlink: EACCES\nmake fifo: EACCES\nwrite file: EACCES\nread file: EACCES\n"}
+	if got != want {
+		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+	}
+	entries, err := os.ReadDir(sockets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, entry := range entries {
+		left = append(left, entry.Name()+" "+entry.Type().String())
+	}
+	if diff := cmp.Diff([]string{"existing ----------", "made.sock S---------"}, left); diff != "" {
+		t.Errorf("the socket directory's entries mismatch (-want +got):\n%s", diff)
+	}
+	checkFileContent(t, filepath.Join(sockets, "existing"), "existing\n")
+}
+
+// exerciseSocketDirectory binds the socket made.sock in the directory args[0] and leaves its file there.
+// It then removes the file removable there, and creates a file, a directory, a symlink and a fifo there.
+// It opens the file existing there for writing, and reads it.
+// It prints each operation with done or the name of the errno it got, and answers 1 after any other failure.
+func exerciseSocketDirectory(args []string) int {
+	dir := args[0]
+	operations := []struct {
+		name string
+		run  func() error
+	}{
+		{"bind socket", func() error {
+			listener, err := net.Listen("unix", filepath.Join(dir, "made.sock"))
+			if err != nil {
+				return err
+			}
+			listener.(*net.UnixListener).SetUnlinkOnClose(false)
+			return listener.Close()
+		}},
+		{"remove file", func() error { return os.Remove(filepath.Join(dir, "removable")) }},
+		{"create file", func() error {
+			file, err := os.OpenFile(filepath.Join(dir, "created"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return err
+			}
+			return file.Close()
+		}},
+		{"make directory", func() error { return os.Mkdir(filepath.Join(dir, "directory"), 0o700) }},
+		{"make symlink", func() error { return os.Symlink("existing", filepath.Join(dir, "link")) }},
+		{"make fifo", func() error { return unix.Mkfifo(filepath.Join(dir, "fifo"), 0o600) }},
+		{"write file", func() error {
+			file, err := os.OpenFile(filepath.Join(dir, "existing"), os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			return file.Close()
+		}},
+		{"read file", func() error {
+			_, err := os.ReadFile(filepath.Join(dir, "existing"))
+			return err
+		}},
+	}
+	for _, operation := range operations {
+		err := operation.run()
+		if err == nil {
+			fmt.Println(operation.name + ": done")
+			continue
+		}
+		var errno syscall.Errno
+		if !errors.As(err, &errno) {
+			fmt.Println(operation.name+":", err)
+			return 1
+		}
+		fmt.Println(operation.name+":", unix.ErrnoName(errno))
+	}
+	return 0
 }
 
 // statAndConnectUnixSocket prints the mode of the socket file at args[0], connects to it, and prints connected.

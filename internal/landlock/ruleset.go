@@ -8,6 +8,7 @@ const (
 	AccessWriteFile  uint64 = 1 << 1
 	accessReadFile   uint64 = 1 << 2
 	accessReadDir    uint64 = 1 << 3
+	AccessRemoveFile uint64 = 1 << 5
 	AccessMakeSocket uint64 = 1 << 9
 	AccessIoctlDev   uint64 = 1 << 15
 

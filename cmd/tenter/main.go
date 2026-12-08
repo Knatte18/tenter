@@ -8,7 +8,8 @@
 // It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
-// It resolves the grants and refuses one that lets the program write the grants file, the events file or the state file.
+// It resolves the grants.
+// It refuses one that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It reads each trusted route's credential and looks the program up on PATH.
 // It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
@@ -199,7 +200,7 @@ type preparedStart struct {
 // Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
 // A grant on one of them then resolves.
 // It then resolves the grants, with `~` standing for the user's home directory.
-// It refuses a grant that covers the grants file, the events file or the state file with write.
+// It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that covers a lock file or a credential file with any access.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,

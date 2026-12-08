@@ -66,7 +66,7 @@ type BudgetPolicy = grants.BudgetPolicy
 // DailyPolicy is where an untrusted section's daily_bytes budget is counted across starts: its key and state file.
 type DailyPolicy = grants.DailyPolicy
 
-// ProtectedFile is a file tenter trusts and the program must not write, such as the grants file or the events file.
+// ProtectedFile is a file tenter trusts and the program must not write or remove, such as the events file.
 // One whose AnyAccess is set, such as a lock file, the program must not open at all.
 type ProtectedFile = grants.ProtectedFile
 
@@ -111,7 +111,8 @@ type EventWriter = proxy.EventWriter
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
 type Contract = contract.Contract
 
-// InsideContract lists each path a ruleset grants once, under the widest of read, execute and write it allows.
+// InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
+// A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
 type InsideContract = contract.InsideContract
 
 // OutsideContract lists what a restricted process reaches beyond the paths its ruleset grants.
@@ -258,13 +259,15 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 
 // ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
 // The `~` of a path stands for the home directory places names.
-// The program must not write the grants file, the events file or the daily state file.
+// The program must not write or remove the grants file, the events file or the daily state file.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	return grants.ProtectedFiles(policy, grantsPath, places)
 }
 
 // CheckProtectedFiles refuses a resolved grant that covers one of files with write.
+// It refuses a directory's grant that covers one with the right to remove files, as socket does.
+// A removed events or state file loses what it recorded.
 // It refuses a grant that covers a file whose AnyAccess is set with any access.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
@@ -348,6 +351,7 @@ func ResolvePathGrants(grantList map[string]Grant, places GrantPlaces) ([]PathGr
 
 // RulesFromPathGrants answers one Landlock rule per resolved path grant, in their order, labelled with the grant's name.
 // A rule on a single file drops the rights Landlock refuses on a path that is not a directory.
+// A single file left with no right, such as one granted socket alone, gets no rule.
 func RulesFromPathGrants(resolved []PathGrant) []Rule {
 	return grants.RulesFromPathGrants(resolved)
 }
@@ -365,7 +369,7 @@ func GrantAccess(names []string) uint64 {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
-// A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
+// A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp, and is never open;
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds only for a program `tenter run` starts, which runs in a network namespace of its own;

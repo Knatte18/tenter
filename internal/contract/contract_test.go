@@ -18,6 +18,7 @@ const (
 	writeFile   uint64 = 1 << 1
 	readFile    uint64 = 1 << 2
 	readDir     uint64 = 1 << 3
+	removeFile  uint64 = 1 << 5
 	makeSocket  uint64 = 1 << 9
 	resolveUnix uint64 = 1 << 16
 )
@@ -32,14 +33,15 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		{Path: "/run/agent.sock", Access: resolveUnix},
 		{Path: "/srv/read", Access: readFile | readDir, Dir: true},
 		{Path: "/run/shared", Access: readFile | readDir | resolveUnix, Dir: true},
+		{Path: "/run/served", Access: readFile | readDir | makeSocket | removeFile, Dir: true},
 	}
 	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"})
 
 	wantInside := contract.InsideContract{
-		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared"},
+		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared", "/run/served"},
 		Execute: []string{"/usr"},
 		Write:   []string{"/srv/write"},
-		Sockets: []string{"/run/sockets"},
+		Sockets: []string{"/run/sockets", "/run/served"},
 	}
 	if diff := cmp.Diff(wantInside, got.Inside); diff != "" {
 		t.Errorf("ContractOf().Inside mismatch (-want +got):\n%s", diff)

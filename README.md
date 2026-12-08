@@ -26,8 +26,8 @@ The `tenter` command lives in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
-`ProtectedFiles` lists the files of a policy the program must not write, such as the grants file and the events file,
-or must not open at all, such as a lock file or a credential file;
+`ProtectedFiles` lists the files of a policy the program must not write or remove,
+such as the grants file and the events file, or must not open at all, such as a lock file or a credential file;
 `CheckProtectedFiles` refuses a grant that reaches one.
 `ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
@@ -67,7 +67,7 @@ tenter takes these steps in order:
    With `proxy.unix_socket` set it binds the [unix listener](#trusted-routes) there.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names,
    so a grant on a file or socket step 2 created resolves.
-   It refuses a grant that covers the grants file, the events file or the daily state file with `write`,
+   It refuses a grant that covers the grants file, the events file or the daily state file with `write` or `socket`,
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
    It then reads each trusted route's credential file.
 4. It looks the program up on `PATH`.
@@ -108,7 +108,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write` or `socket`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -157,7 +157,11 @@ a program outside every `exec` grant does not start.
   - `write`: every filesystem right but executing and connecting;
   - `exec`: read and execute;
   - `ioctl`: ioctl on devices;
-  - `connect`: connect to unix sockets.
+  - `connect`: connect to unix sockets;
+  - `socket`: create unix sockets and remove files in a directory, and nothing else there:
+    no regular file, directory, symlink, fifo or device is created, and no file is read or written.
+    Add `connect` to also connect to the sockets.
+    On a single file `socket` grants nothing.
 
 ### `env`
 
@@ -394,9 +398,12 @@ one without `upstream`, `credential.header`, `credential.file` or `allow`, an `u
 a header name that is no HTTP token, a `credential.file` neither absolute nor opening with `~`,
 an `allow` pattern that is not a method, one space and a path opening with `/`, and a malformed selector.
 
-It refuses with 125 a start where a grant covers the grants file, the events file or the daily state file with `write`:
-the grant's path, with every link resolved, is the file or a directory above it.
-The program could otherwise widen its next start's policy, erase its record or its spending.
+It refuses with 125 a start where a grant covers the grants file, the events file or the daily state file
+with `write` or `socket`:
+the grant's path, with every link resolved, is the file or a directory above it for `write`,
+and a directory above it for `socket`.
+The program could otherwise widen its next start's policy, erase its record or its spending;
+`socket` lets it remove the file.
 A grant that only reads such a file is allowed.
 It refuses a grant that covers the daily lock file `<state>.lock`, the unix socket's lock file `<unix_socket>.lock`
 or a trusted route's credential file with any access.
