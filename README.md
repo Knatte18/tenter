@@ -26,6 +26,14 @@ A Go caller can check a policy before it starts tenter:
 the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
 `ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
 
+## Releases
+
+`tenter.Version` names the version a build is.
+On main it holds the next release's version with `-dev`, such as `0.2.0-dev`.
+A release commit sets it to the release's version without the leading `v`, such as `0.2.0`,
+and the tag `v0.2.0` is set on that commit.
+The commit after it sets the next `-dev` version.
+
 ## Requirements
 
 - Linux on amd64 or arm64, with Landlock ABI 9 or later (Linux 7.1 or later).

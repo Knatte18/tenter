@@ -19,5 +19,7 @@
 // Restrict passes no TCP layer.
 package tenter
 
-// Version is tenter's release version in semantic-version form, without a leading v.
-const Version = "0.0.0-dev"
+// Version is tenter's version in semantic-version form, without a leading v.
+// On main it is the next release's version with a -dev suffix;
+// in the commit a release tag points at, it is that release's own version.
+const Version = "0.2.0-dev"
