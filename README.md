@@ -7,6 +7,9 @@ so the program and every process it starts stay inside what the grants allow.
 The caller's grants file is the only source of what a program may reach:
 tenter ships no grant list of its own and allows nothing the file does not list.
 
+[docs/overview.md](docs/overview.md) maps the packages, the steps that start a restricted program,
+what the restriction confines and how tenter is tested.
+
 ## Go package
 
 Go code imports tenter as `github.com/Knatte18/tenter/tenter`, the module's one public package.
