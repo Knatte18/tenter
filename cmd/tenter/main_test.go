@@ -22,7 +22,17 @@ const childEnv = "TENTER_COMMAND_CHILD"
 const settingPathEnv = "TENTER_COMMAND_SETTING"
 
 // usageLine is the line tenter prints after a usage error's text.
-const usageLine = "; usage: tenter run [--grants <file>] -- <program> [<args>]\n"
+const usageLine = "; usage: tenter run --grants <file> -- <program> [<args>]\n"
+
+// systemGrants is the body of a grants file that lets /bin/sh and the programs it starts load and run.
+// It also lets them write to /dev/null.
+const systemGrants = "grants:\n" +
+	"  usr:\n    kind: path\n    path: /usr\n    access: [exec]\n" +
+	"  bin:\n    kind: path\n    path: /bin\n    access: [exec]\n" +
+	"  lib:\n    kind: path\n    path: /lib\n    access: [exec]\n" +
+	"  lib64:\n    kind: path\n    path: /lib64\n    access: [exec]\n" +
+	"  etc:\n    kind: path\n    path: /etc\n    access: [read]\n" +
+	"  dev-null:\n    kind: path\n    path: /dev/null\n    access: [read, write]\n"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) == "1" {
@@ -89,6 +99,7 @@ func TestUsageErrorExits125WithOneLine(t *testing.T) {
 		{"UnknownVerb", []string{"start", "--", "/bin/true"}, `tenter: unknown verb "start"` + usageLine},
 		{"NoProgram", []string{"run"}, "tenter: no program given" + usageLine},
 		{"NoProgramAfterSeparator", []string{"run", "--"}, "tenter: no program given" + usageLine},
+		{"NoGrants", []string{"run", "--", "/bin/true"}, "tenter: no grants file given" + usageLine},
 		{"GrantsWithoutFile", []string{"run", "--grants"}, "tenter: flag needs an argument: -grants" + usageLine},
 		{"GrantsWithEmptyFile", []string{"run", "--grants=", "--", "/bin/true"}, "tenter: --grants names no file" + usageLine},
 		{"UnknownFlag", []string{"run", "--all", "--", "/bin/true"}, "tenter: flag provided but not defined: -all" + usageLine},
@@ -108,6 +119,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
 	dir := t.TempDir()
+	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants, 0o600)
 	badAccess := writeTestFile(t, dir, "bad-access.yaml",
 		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n", 0o600)
 	unknownKey := writeTestFile(t, dir, "unknown-key.yaml",
@@ -123,7 +135,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"TerminalSettingOtherThan0Exits125",
 			[]string{settingPathEnv + "=" + settingAt1},
-			[]string{"run", "--", "/bin/true"},
+			[]string{"run", "--grants", grantsFile, "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
 					"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n",
@@ -153,7 +165,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"BareNameNotOnPathExits127",
 			nil,
-			[]string{"run", "--", "tenter-test-missing-program"},
+			[]string{"run", "--grants", grantsFile, "--", "tenter-test-missing-program"},
 			tenterResult{
 				stderr: `tenter: exec: "tenter-test-missing-program": executable file not found in $PATH` + "\n",
 				status: exitNotFound,
@@ -162,7 +174,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"MissingPathExits127",
 			nil,
-			[]string{"run", "--", filepath.Join(dir, "missing")},
+			[]string{"run", "--grants", grantsFile, "--", filepath.Join(dir, "missing")},
 			tenterResult{
 				stderr: `tenter: exec: "` + filepath.Join(dir, "missing") + `": stat ` + filepath.Join(dir, "missing") +
 					": no such file or directory\n",
@@ -172,13 +184,13 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"DirectoryExits126",
 			nil,
-			[]string{"run", "--", dir},
+			[]string{"run", "--grants", grantsFile, "--", dir},
 			tenterResult{stderr: `tenter: exec: "` + dir + `": is a directory` + "\n", status: exitCannotRun},
 		},
 		{
 			"ProgramOutsideEveryExecGrantExits126",
 			nil,
-			[]string{"run", "--", ungranted},
+			[]string{"run", "--grants", grantsFile, "--", ungranted},
 			tenterResult{stderr: "tenter: exec " + ungranted + ": permission denied\n", status: exitCannotRun},
 		},
 	}
@@ -206,7 +218,7 @@ func TestRunConfinesTheProgramAndEveryProcessItStarts(t *testing.T) {
 	dir := t.TempDir()
 	granted := writeTestFile(t, dir, "granted", "granted content\n", 0o600)
 	grantsFile := writeTestFile(t, dir, "grants.yaml",
-		"grants:\n  granted:\n    kind: path\n    path: "+granted+"\n    access: [read]\n", 0o600)
+		systemGrants+"  granted:\n    kind: path\n    path: "+granted+"\n    access: [read]\n", 0o600)
 	refused := filepath.Join(dir, "refused")
 	got := runTenterChild(t, nil, "run", "--grants", grantsFile, "--", "/bin/sh", "-c", confinedScript, "sh", granted, refused)
 	want := tenterResult{stdout: "granted content\nwrite: refused\nchild write: refused\n", status: 7}

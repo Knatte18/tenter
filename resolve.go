@@ -13,7 +13,7 @@ import (
 
 // ResolvePathGrants resolves grants on this machine in the order of their names, with places for the `~` of a path.
 // A path whose last element holds a `*` stands for every path it matches, in sorted order.
-// A path that does not exist gets no grant, so a default naming a file this machine lacks grants nothing.
+// A path that does not exist gets no grant, so a grant naming a file this machine lacks grants nothing.
 // A grant carries the path with every symbolic link resolved, which is what its rule covers.
 func ResolvePathGrants(grants map[string]Grant, places GrantPlaces) ([]PathGrant, error) {
 	var resolved []PathGrant

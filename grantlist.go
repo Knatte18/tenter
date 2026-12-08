@@ -1,10 +1,9 @@
-// grantlist.go loads a grant list: the embedded default list, with a caller's grants file merged over it by name.
+// grantlist.go loads a grant list from the caller's grants file, the one source of what a restriction allows.
 
 package tenter
 
 import (
 	"bytes"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -15,42 +14,36 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed default_grants.yaml
-var defaultGrantList []byte
-
 // grantList is the shape of a grants file: one top-level key holding a map of grant names to grants.
 type grantList struct {
 	Grants map[string]Grant `yaml:"grants"`
 }
 
-// LoadGrants answers the grant list by name: the default list, with the grants file at path merged over it.
-// A grant under a new name adds to the defaults, and one under a default's name replaces that grant whole.
-// An empty path loads the defaults alone.
+// LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
+// It refuses an empty path, and a file that holds no grant.
 // It refuses a file it cannot read, one that is not valid YAML, and one holding an unknown key at any level.
 // It refuses a file holding more than one YAML document.
 // It refuses a grant the grant check refuses, naming the grant.
 func LoadGrants(path string) (map[string]Grant, error) {
-	grants, err := decodeGrantList(defaultGrantList)
-	if err != nil {
-		panic(fmt.Sprintf("tenter: the default grant list does not decode: %v", err))
-	}
 	if path == "" {
-		return grants, nil
+		return nil, errors.New("tenter: no grants file given; the grants file lists everything a restriction allows")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("tenter: read the grants file %s: %w", path, err)
 	}
-	own, err := decodeGrantList(data)
+	grants, err := decodeGrantList(data)
 	if err != nil {
 		return nil, fmt.Errorf("tenter: the grants file %s is not valid: %w", path, err)
 	}
-	for _, name := range slices.Sorted(maps.Keys(own)) {
-		if err := checkGrant(own[name]); err != nil {
+	if len(grants) == 0 {
+		return nil, fmt.Errorf("tenter: the grants file %s holds no grant", path)
+	}
+	for _, name := range slices.Sorted(maps.Keys(grants)) {
+		if err := checkGrant(grants[name]); err != nil {
 			return nil, fmt.Errorf("tenter: the grant %s in %s %w", name, path, err)
 		}
 	}
-	maps.Copy(grants, own)
 	return grants, nil
 }
 

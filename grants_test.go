@@ -1,10 +1,9 @@
-// grants_test.go covers the grant list: the default list, and a grants file's merge and refusals.
+// grants_test.go covers the grant list: a grants file's load and refusals.
 // It also covers the expansion of a grant's path and the rules a resolved list yields.
 
 package tenter_test
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,31 +19,6 @@ func pathGrant(path string, access ...string) tenter.Grant {
 	return tenter.Grant{Kind: tenter.GrantKindPath, Path: path, Access: access}
 }
 
-// defaultGrants answers the default grant list as tenter ships it.
-func defaultGrants() map[string]tenter.Grant {
-	return map[string]tenter.Grant{
-		"dev-tty":         pathGrant("/dev/tty", "read", "write", "ioctl"),
-		"git-config":      pathGrant("~/.gitconfig", "read"),
-		"git-config-dir":  pathGrant("~/.config/git", "read"),
-		"ssh-known-hosts": pathGrant("~/.ssh/known_hosts", "read"),
-		"ssh-config":      pathGrant("~/.ssh/config", "read"),
-		"ssh-public-keys": pathGrant("~/.ssh/*.pub", "read"),
-		"system-proc":     pathGrant("/proc", "read"),
-		"system-sys":      pathGrant("/sys", "read"),
-		"system-dev":      pathGrant("/dev", "read"),
-		"system-run":      pathGrant("/run", "read"),
-		"system-usr":      pathGrant("/usr", "exec"),
-		"system-bin":      pathGrant("/bin", "exec"),
-		"system-lib":      pathGrant("/lib", "exec"),
-		"system-lib64":    pathGrant("/lib64", "exec"),
-		"system-etc":      pathGrant("/etc", "exec"),
-		"system-opt":      pathGrant("/opt", "exec"),
-		"dev-null":        pathGrant("/dev/null", "read", "write", "ioctl"),
-		"dev-pts":         pathGrant("/dev/pts", "read", "write", "ioctl"),
-		"dev-ptmx":        pathGrant("/dev/ptmx", "read", "write", "ioctl"),
-	}
-}
-
 // writeGrantsFile writes body as a grants file under a new temp directory and answers its path.
 func writeGrantsFile(t *testing.T, body string) string {
 	t.Helper()
@@ -58,18 +32,7 @@ func writeGrantsFile(t *testing.T, body string) string {
 func TestLoadGrants(t *testing.T) {
 	t.Parallel()
 
-	t.Run("NoGrantsFileLoadsTheDefaultsAlone", func(t *testing.T) {
-		t.Parallel()
-		got, err := tenter.LoadGrants("")
-		if err != nil {
-			t.Fatalf("LoadGrants(\"\") error = %v; want nil", err)
-		}
-		if diff := cmp.Diff(defaultGrants(), got); diff != "" {
-			t.Errorf("LoadGrants(\"\") mismatch (-want +got):\n%s", diff)
-		}
-	})
-
-	t.Run("AGrantsFileAddsByANewNameAndReplacesByADefaultsName", func(t *testing.T) {
+	t.Run("AGrantsFileLoadsItsOwnGrantsAlone", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, "grants:\n"+
 			"  extra:\n    kind: path\n    path: /srv/extra\n    access: [read, connect]\n"+
@@ -78,11 +41,10 @@ func TestLoadGrants(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadGrants() error = %v; want nil", err)
 		}
-		want := defaultGrants()
-		maps.Copy(want, map[string]tenter.Grant{
+		want := map[string]tenter.Grant{
 			"extra":      pathGrant("/srv/extra", "read", "connect"),
 			"ssh-config": pathGrant("~/.ssh/config.d", "write"),
-		})
+		}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("LoadGrants() mismatch (-want +got):\n%s", diff)
 		}
@@ -102,7 +64,7 @@ func TestLoadGrants(t *testing.T) {
 
 	t.Run("ABadGrantsFileIsRefused", func(t *testing.T) {
 		t.Parallel()
-		const namesTheGrant, namesTheFile, cannotRead = "grant", "file", "read"
+		const namesTheGrant, namesTheFile, cannotRead, holdsNoGrant, noPath = "grant", "file", "read", "empty", "no path"
 		tests := []struct {
 			name   string
 			body   string
@@ -120,18 +82,27 @@ func TestLoadGrants(t *testing.T) {
 			{"InvalidYAML", "grants: [\n", namesTheFile},
 			{"SecondDocument", "grants:\n  ok:\n    kind: path\n    path: /srv/x\n    access: [read]\n---\ngrant: {}\n", namesTheFile},
 			{"MissingFile", "", cannotRead},
+			{"EmptyFile", "", holdsNoGrant},
+			{"NoGrant", "grants: {}\n", holdsNoGrant},
+			{"NoPath", "", noPath},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				path := filepath.Join(t.TempDir(), "absent.yaml")
-				if tt.refuse != cannotRead {
+				var path string
+				switch tt.refuse {
+				case cannotRead:
+					path = filepath.Join(t.TempDir(), "absent.yaml")
+				case noPath:
+				default:
 					path = writeGrantsFile(t, tt.body)
 				}
 				wantPrefix := map[string]string{
 					namesTheGrant: "tenter: the grant bad in " + path + " ",
 					namesTheFile:  "tenter: the grants file " + path + " is not valid: ",
 					cannotRead:    "tenter: read the grants file " + path + ": ",
+					holdsNoGrant:  "tenter: the grants file " + path + " holds no grant",
+					noPath:        "tenter: no grants file given; ",
 				}[tt.refuse]
 				_, err := tenter.LoadGrants(path)
 				if err == nil || !strings.HasPrefix(err.Error(), wantPrefix) {
@@ -140,6 +111,29 @@ func TestLoadGrants(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestGrantsOfAnswersTheGrantsOfOneKindInNameOrder(t *testing.T) {
+	t.Parallel()
+	other := tenter.Grant{Kind: "other", Path: "/srv/other"}
+	grants := map[string]tenter.Grant{
+		"b": pathGrant("/srv/b", "read"),
+		"c": other,
+		"a": pathGrant("/srv/a", "write"),
+	}
+	tests := []struct {
+		kind string
+		want []tenter.Grant
+	}{
+		{tenter.GrantKindPath, []tenter.Grant{pathGrant("/srv/a", "write"), pathGrant("/srv/b", "read")}},
+		{"other", []tenter.Grant{other}},
+		{"absent", nil},
+	}
+	for _, tt := range tests {
+		if diff := cmp.Diff(tt.want, tenter.GrantsOf(grants, tt.kind)); diff != "" {
+			t.Errorf("GrantsOf(%q) mismatch (-want +got):\n%s", tt.kind, diff)
+		}
+	}
 }
 
 func TestExpandGrantPathExpandsTheHomeDirectoryAlone(t *testing.T) {

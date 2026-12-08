@@ -1,11 +1,11 @@
 # tenter
 
 tenter confines a process tree on Linux with Landlock.
-It applies a ruleset built from a configured list of grants, then starts the program it was given,
+It applies a ruleset built from the caller's list of grants, then starts the program it was given,
 so the program and every process it starts stay inside what the grants allow.
 
-The grant list is configuration, never code:
-tenter ships a default list, and a caller extends it with grants of its own.
+The caller's grants file is the only source of what a program may reach:
+tenter ships no grant list of its own and allows nothing the file does not list.
 
 ## Requirements
 
@@ -15,14 +15,15 @@ tenter ships a default list, and a caller extends it with grants of its own.
 ## Running a program
 
 ```sh
-tenter run [--grants <file>] -- <program> [<args>]
+tenter run --grants <file> -- <program> [<args>]
 ```
 
+`--grants` is required: without it tenter starts nothing.
 tenter takes these steps in order:
 
 1. It checks that the kernel supports Landlock ABI 9 and that `dev.tty.legacy_tiocsti` reads `0`.
    A setting it cannot read counts as not `0`.
-2. It loads the default grant list and merges the grants file over it.
+2. It loads the grants file.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names.
 4. It looks the program up on `PATH`.
 5. It restricts itself to the grants: it closes every descriptor it inherited above standard error,
@@ -38,7 +39,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error, a refused kernel, a refused terminal setting, a bad grants file, no home directory, a grant that does not resolve, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, a grant that does not resolve, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -51,15 +52,22 @@ A grants file is YAML with one top-level key, `grants`, mapping each grant's nam
 
 ```yaml
 grants:
+  system-usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  system-lib:
+    kind: path
+    path: /lib
+    access: [exec]
   project:
     kind: path
     path: ~/src/project
     access: [read, write]
-  claude-state:
-    kind: path
-    path: ~/.claude
-    access: [read, write]
 ```
+
+The file lists everything the program reaches, the program itself and the libraries it loads included:
+a program outside every `exec` grant does not start.
 
 - `kind` is `path`, the one kind a grant has.
 - `path` is absolute or opens with `~` for the home directory.
@@ -72,34 +80,23 @@ grants:
   - `ioctl`: ioctl on devices;
   - `connect`: connect to unix sockets.
 
-A grant under a new name adds to the default list, and one under a default's name replaces that grant whole.
-To drop a default, give its name a path that does not exist.
-tenter refuses a file with an unknown key at any level, more than one YAML document, or a grant it cannot check,
-naming the grant.
-
-## The default grant list
-
-[`default_grants.yaml`](default_grants.yaml) is the floor every confined program needs to start and run in a terminal:
-read and exec on `/usr`, `/bin`, `/lib`, `/lib64`, `/etc` and `/opt`, read on `/proc`, `/sys`, `/dev` and `/run`,
-read, write and ioctl on the terminal devices and `/dev/null`,
-and read on the git and ssh configuration in the home directory.
-It grants no write in the home directory and no working directory;
-a caller's grants file adds the paths a program works in.
+tenter refuses a file that holds no grant, an unknown key at any level, more than one YAML document,
+or a grant it cannot check, naming the grant.
 
 ## What the restriction leaves open
 
 The ruleset handles no network right, so a confined program reaches every host and port the machine reaches.
 
 The restriction also leaves one channel open: the caller's controlling terminal.
-The program holds it on its standard descriptors, or opens it through the default `dev-tty` grant.
-That grant's `ioctl` access reaches every terminal ioctl.
+The program holds it on its standard descriptors, or opens it through a grant on `/dev/tty`.
+Such a grant's `ioctl` access reaches every terminal ioctl.
 Landlock gates no ioctl on a descriptor opened before the restriction, and the seccomp filter allows ioctl.
 
 The terminal check closes one use of that channel: TIOCSTI,
 which pushes input into the caller's shell to run unconfined once tenter exits.
 With `dev.tty.legacy_tiocsti` at `0`, the kernel refuses TIOCSTI to a process without `CAP_SYS_ADMIN`.
 tenter checks the setting whether or not a standard descriptor is a terminal,
-since the `dev-tty` grant reaches the controlling terminal either way.
+since a grant on `/dev/tty` reaches the controlling terminal either way.
 Three uses stay open:
 
 - A caller running tenter with `CAP_SYS_ADMIN`, such as root, keeps TIOCSTI open,

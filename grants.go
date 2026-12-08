@@ -139,6 +139,17 @@ func ExpandGrantPath(path string, places GrantPlaces) (string, error) {
 	return filepath.Clean(expanded), nil
 }
 
+// GrantsOf answers the grants of grants whose kind is kind, in the order of their names.
+func GrantsOf(grants map[string]Grant, kind string) []Grant {
+	var found []Grant
+	for _, name := range slices.Sorted(maps.Keys(grants)) {
+		if grants[name].Kind == kind {
+			found = append(found, grants[name])
+		}
+	}
+	return found
+}
+
 // GrantAccess answers the Landlock rights the access names grant together.
 func GrantAccess(names []string) uint64 {
 	var access uint64

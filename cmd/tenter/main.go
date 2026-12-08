@@ -2,10 +2,10 @@
 //
 // Usage:
 //
-//	tenter run [--grants <file>] -- <program> [<args>]
+//	tenter run --grants <file> -- <program> [<args>]
 //
 // tenter checks the kernel and its terminal input setting.
-// It loads the default grant list with the grants file merged over it and looks the program up on PATH.
+// It loads the grants file, which lists everything the program may reach, and looks the program up on PATH.
 // It then restricts itself to the rules the grants give and becomes the program with the caller's environment,
 // so the program and every process it starts stay inside the grants, and the program's exit status is tenter's.
 // A failure of tenter's own prints one line opening `tenter:` on standard error.
@@ -42,7 +42,7 @@ const (
 const runVerb = "run"
 
 // usage is the command line tenter takes.
-const usage = "usage: tenter run [--grants <file>] -- <program> [<args>]"
+const usage = "usage: tenter run --grants <file> -- <program> [<args>]"
 
 // legacyTIOCSTIPath is the file the kernel shows its `dev.tty.legacy_tiocsti` setting in.
 const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
@@ -78,7 +78,8 @@ func runTenter(args []string, settingPath string) int {
 }
 
 // parseRunArguments answers the grants file and the program's command line that args name.
-// It fails for no verb, a verb other than run, a flag run does not take, a --grants that names no file, and no program.
+// It fails for no verb, a verb other than run, a flag run does not take, and a --grants that names no file.
+// It fails for no program, and for no --grants.
 func parseRunArguments(args []string) (string, []string, error) {
 	if len(args) == 0 {
 		return "", nil, errors.New("no verb given")
@@ -88,7 +89,7 @@ func parseRunArguments(args []string) (string, []string, error) {
 	}
 	flags := flag.NewFlagSet(runVerb, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	grantsPath := flags.String("grants", "", "the grants file merged over the default grant list")
+	grantsPath := flags.String("grants", "", "the grants file listing everything the program may reach")
 	if err := flags.Parse(args[1:]); err != nil {
 		return "", nil, err
 	}
@@ -103,6 +104,9 @@ func parseRunArguments(args []string) (string, []string, error) {
 	}
 	if flags.NArg() == 0 {
 		return "", nil, errors.New("no program given")
+	}
+	if !grantsGiven {
+		return "", nil, errors.New("no grants file given")
 	}
 	return *grantsPath, flags.Args(), nil
 }
@@ -127,8 +131,8 @@ func readLegacyTIOCSTI(path string) string {
 	return strings.TrimSpace(string(content))
 }
 
-// rulesFromGrantsFile answers the Landlock rules of the default grant list with the grants file at path merged over it.
-// An empty path loads the default list alone, and `~` in a grant's path stands for the user's home directory.
+// rulesFromGrantsFile answers the Landlock rules of the grants file at path.
+// `~` in a grant's path stands for the user's home directory.
 func rulesFromGrantsFile(path string) ([]tenter.Rule, error) {
 	grants, err := tenter.LoadGrants(path)
 	if err != nil {
