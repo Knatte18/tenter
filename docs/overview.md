@@ -12,9 +12,9 @@ The [README](../README.md) covers the command line, the grants file format and t
 | --- | --- | --- |
 | `tenter` | The module's one public package and the one import for Go code. Each type is an alias for an internal type, and each function delegates to an internal one unchanged, but `Restrict`, which passes no TCP layer. It also holds `Version`. | `internal/landlock`, `internal/grants`, `internal/contract`, `internal/proxy`, `internal/beneath` |
 | `internal/landlock` | Judges the kernel's Landlock ABI and its `dev.tty.legacy_tiocsti` setting, and applies the restriction to the calling process. Holds the Landlock ABI 9 filesystem rights, the `Rule` type, the `TCPFence` layer with its connect-port rules, and the seccomp filter. | `golang.org/x/sys/unix` |
-| `internal/grants` | Loads and checks the caller's grants file with its `env` and `network` sections, the `proxy` section included, resolves its path grants on the machine and builds the Landlock rules they yield. Refuses a grant that writes the grants file or the events file. Builds the program's environment and names the TCP layer the `network` section asks for. | `internal/landlock`, `gopkg.in/yaml.v3` |
+| `internal/grants` | Loads and checks the caller's grants file with its `env` and `network` sections, the `proxy` section with its budget mode, budgets and daily section included, resolves its path grants on the machine and builds the Landlock rules they yield. Refuses a grant that writes the grants file, the events file or the daily state file, or reaches the daily lock file at all. Builds the program's environment and names the TCP layer the `network` section asks for. | `internal/landlock`, `gopkg.in/yaml.v3` |
 | `internal/contract` | States a list of rules and a network policy as a plain contract: the paths a restricted process may read, execute and write, and what it reaches beyond them. | `internal/landlock`, `internal/grants` |
-| `internal/proxy` | The proxy: serves `CONNECT` tunnels to vetted global unicast addresses on the allowed ports, refuses every other request, and writes each tunnel and refusal as a JSON-line event. Its resolver, dialer and interface list are replaceable for tests. | standard library |
+| `internal/proxy` | The proxy: serves `CONNECT` tunnels to vetted global unicast addresses on the allowed ports, refuses every other request, and writes each tunnel and refusal as a JSON-line event until `session_bytes` is spent under `enforce`. Counts every byte sent to untrusted hosts against the upload budgets under `log` or `enforce`, the daily one shared across starts through a state file under a `flock`. Its resolver, dialer and interface list are replaceable for tests. | `golang.org/x/sys/unix` |
 | `internal/beneath` | Opens a path under a root and follows no symbolic link on the way, through `openat2`. | `golang.org/x/sys/unix` |
 | `internal/landlocktest` | Decides whether a test that needs a working restriction runs, skips or fails. Only tests import it. | `internal/landlock` |
 | `cmd/tenter` | The `tenter run` command: checks the machine, turns the grants file into a policy and rules, and starts the program through a confined child in its own namespaces, staying as the child's supervising parent, which serves the proxy. | `tenter`, `golang.org/x/sys/unix` |
@@ -41,10 +41,12 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    `LoadPolicy` reads and checks the grants file, its `env` and `network` sections included.
    Under `access: proxy` the parent then opens the events file for append, creating it with mode 0600,
    so a grant on it resolves.
+   Under a daily budget it also creates the daily state file and its lock file `<state>.lock` where missing.
    `ResolvePathGrants` expands `~` to the home directory, matches a `*` in a path's last element,
    resolves every symbolic link and drops a path that does not exist.
-   `CheckProtectedFiles` refuses a grant with `write` whose resolved path is the grants file or the events file,
-   or a directory above either, with every link of the file's path resolved.
+   `CheckProtectedFiles` refuses a grant with `write` whose resolved path is the grants file, the events file
+   or the daily state file, or a directory above one, with every link of the file's path resolved.
+   It refuses a grant with any access that covers the daily lock file.
    `RulesFromPathGrants` makes one rule per resolved path,
    dropping from a rule on a single file the rights Landlock allows on directories alone.
 4. **Program lookup.**
@@ -74,7 +76,7 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    A socket keeps the network namespace it was made in, so the parent, outside the namespace,
    accepts the program's connections to that port.
    The parent serves the proxy on it until the child exits, then shuts the proxy down,
-   waits for each connection's last event and writes the `end` event.
+   waits for each connection's last event, gives the unspent daily lease back and writes the `end` event.
    A listener the parent cannot receive kills the child, fails the start with 125 and writes the `end` event with 125.
 7. **Capability drop.**
    The child clears every capability, its ambient set included, on a locked thread and from it runs its own binary again,
@@ -160,8 +162,15 @@ which tunnels a `CONNECT` to an allowed port of a global unicast address that is
 and lies inside none of its interfaces' on-link prefixes.
 The proxy resolves the host itself and dials the one address it vetted,
 carries the tunnel's bytes untouched, and refuses every other request with 403.
-Each tunnel and refusal is an event in the caller's file,
+Each tunnel and refusal is an event in the caller's file, until `session_bytes` is spent under `enforce`,
 and once an event cannot be written the proxy refuses every later connection.
+The proxy counts every byte the program sends, refused requests' heads included,
+against `host_bytes`, `session_bytes`, `new_hosts` and `daily_bytes`.
+Under `log` it writes a `budget` event for each budget passed and forwards;
+under `enforce` it closes a tunnel whose write would pass a budget and refuses what follows.
+An unset budget bounds nothing.
+The daily count is shared across starts through a state file, replaced by rename under a `flock` on `<state>.lock`,
+and each start reserves it in leases of 1 MiB, capped at the day's remainder under `enforce`.
 Under `local_tcp: deny` the Landlock TCP layer also refuses every TCP bind, and every connect but to the proxy's port,
 on `lo` included;
 under `allow` the program may bind and connect TCP ports on its own `lo`, and the namespace is the only fence.
@@ -208,10 +217,11 @@ whose first argument names the probe it runs.
 | `tenter/facade_test.go` | Names every export of the public package, so a dropped export fails the build. | no |
 | `internal/landlock/kernel_test.go` | `CheckKernel` and `CheckLegacyTIOCSTI` judging the kernel's answers. | no |
 | `internal/landlock/restrict_linux_test.go` | A descriptor inherited without close-on-exec is closed by `Restrict`. | yes |
-| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections, the `proxy` section included, and each refusal; the environment `env.keep` keeps and the proxy variables set over kept ones; the refusal of a write grant covering the events or grants file, through a link included, and a read grant on the file alone accepted; `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths and single files. | no |
+| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections, the `proxy` section with its mode, budgets and daily section included, and each refusal, `daily_bytes` without `daily` among them; the environment `env.keep` keeps and the proxy variables set over kept ones; the refusal of a write grant covering the events, grants or daily state file, through a link included, and of a read grant covering the daily lock file, and a read grant on a write-protected file alone accepted; `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths and single files. | no |
 | `internal/contract/contract_test.go` | `ContractOf` listing each rule under the widest access it grants, and stating the network reach of each `access` and `local_tcp` value. | no |
 | `internal/proxy/vet_test.go` | `VetAddress` accepting global unicast addresses and refusing each special-purpose class, mapped, NAT64 and 6to4 forms, the machine's own addresses and their on-link prefixes. | no |
-| `internal/proxy/server_test.go` | The proxy in process, through a fake resolver, dialer and interface list: a tunnel's bytes both ways counted in its `close` event, the request's head included, and each event's line; a refused mapped, NAT64 and 6to4 address, the machine's own address, an on-link address, a port outside the allowed ones and an absolute-form request, none dialled; an oversized head answered 400 while the client still sends; a failed event write closing its connection and refusing the next. | no |
+| `internal/proxy/server_test.go` | The proxy in process, through a fake resolver, dialer and interface list: a tunnel's bytes both ways counted in its `close` event, the request's head included, and each event's line; a refused mapped, NAT64 and 6to4 address, the machine's own address, an on-link address, a port outside the allowed ones and an absolute-form request, none dialled; an oversized head answered 400 while the client still sends; a failed event write closing its connection and refusing the next. The budgets: refused requests counted against `session_bytes` and, past it under `enforce`, one `budget` event and no event per later refusal; a name past `new_hosts` refused before any lookup, refused and case-folded names counting, and one `budget` event for every name past it; under `log` every budget logged as not enforced, the bytes forwarded and the daily count passing `daily_bytes`; under `enforce` a tunnel closed at `host_bytes`, the host refused afterwards and every tunnel refused past `session_bytes`; under `enforce` a tunnel closed at `daily_bytes`, one `budget` event and every later tunnel refused; an unparsable daily state file refusing every untrusted tunnel. | no |
+| `internal/proxy/daily_test.go` | Two daily counters on one state file spending one budget: an empty file counting zero, `enforce` never passing `daily_bytes` and refusing the rest of the day once spent, `log` spending past it, a lease returned on the next day leaving the new day's count, which starts at zero, and a spend on the next day drawing from a lease of the new day. | no |
 | `internal/beneath/openbeneath_linux_test.go` | `OpenBeneath` and `OpenRegularBeneath` refusing links, escapes from the root, a fifo and a directory. | no |
 | `internal/landlocktest/landlocktest_test.go` | `Decide` running, skipping or failing on a check's answer and `TENTER_REQUIRE_LANDLOCK`. | no |
 | `cmd/tenter/main_test.go` | `tenter run`'s usage errors, and its failures before the program starts, a refused restriction of the child and an events file under a write grant included, each with its exit status and one line. | the failures only |

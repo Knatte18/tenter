@@ -30,6 +30,9 @@ const dialTimeout = 30 * time.Second
 // drainTimeout bounds how long the proxy discards a refused client's further bytes before closing its connection.
 const drainTimeout = time.Second
 
+// copyBufferBytes bounds each read the proxy forwards into a tunnel, and so each amount it counts against the budgets.
+const copyBufferBytes = 32 << 10
+
 // tunnelEstablished is the proxy's answer to a CONNECT whose upstream it has reached.
 const tunnelEstablished = "HTTP/1.1 200 Connection established\r\n\r\n"
 
@@ -86,6 +89,9 @@ type Config struct {
 	Network Network
 	// Events takes the proxy's events.
 	Events *EventWriter
+	// Budget counts the bytes the program sends against the start's upload budgets.
+	// A nil Budget counts against no budget.
+	Budget *BudgetCounter
 	// Clock answers the current time, by which a tunnel's duration is measured.
 	Clock func() time.Time
 }
@@ -110,6 +116,9 @@ type Server struct {
 
 // NewServer answers a proxy that serves listener by config once Serve is called.
 func NewServer(listener net.Listener, config Config) *Server {
+	if config.Budget == nil {
+		config.Budget = NewBudgetCounter(Budgets{}, nil, config.Events)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]struct{}{}}
 }
@@ -187,10 +196,11 @@ func (server *Server) serveConnection(client net.Conn) {
 	connection := server.lastConnection.Add(1)
 	reader := bufio.NewReaderSize(client, maxHeadBytes)
 	head, err := readHead(reader)
+	headBytes := int64(len(head))
 	if err != nil {
 		// A client that ends before its first byte sent no request to refuse.
 		if len(head) > 0 {
-			server.refuse(client, connection, "", http.StatusBadRequest, "unreadable request: "+err.Error())
+			server.refuse(client, connection, "", http.StatusBadRequest, "unreadable request: "+err.Error(), headBytes)
 		}
 		return
 	}
@@ -201,14 +211,14 @@ func (server *Server) serveConnection(client net.Conn) {
 	}
 	request, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(head)))
 	if err != nil {
-		server.refuse(client, connection, "", http.StatusBadRequest, "malformed request: "+err.Error())
+		server.refuse(client, connection, "", http.StatusBadRequest, "malformed request: "+err.Error(), headBytes)
 		return
 	}
 	if request.Method != http.MethodConnect {
-		server.refuse(client, connection, request.RequestURI, http.StatusForbidden, refusedRequestReason(request))
+		server.refuse(client, connection, request.RequestURI, http.StatusForbidden, refusedRequestReason(request), headBytes)
 		return
 	}
-	server.tunnel(client, reader, connection, request.RequestURI, int64(len(head)))
+	server.tunnel(client, reader, connection, request.RequestURI, headBytes)
 }
 
 // readHead reads a request's line and headers from reader through the blank line that ends them, and answers their bytes.
@@ -237,9 +247,19 @@ func refusedRequestReason(request *http.Request) string {
 	return "no route serves the path " + request.URL.Path
 }
 
-// refuse writes the refused event, with reason, of the connection numbered connection, whose request named target.
+// refuse counts headBytes, the head of the connection numbered connection, against session_bytes, and refuses it.
+// It refuses as refuseCounted does, or answers status with no event once the budget's counter says so.
+func (server *Server) refuse(client net.Conn, connection uint64, target string, status int, reason string, headBytes int64) {
+	if server.config.Budget.chargeRefusal(connection, headBytes) {
+		answerStatus(client, status)
+		return
+	}
+	server.refuseCounted(client, connection, target, status, reason)
+}
+
+// refuseCounted writes the refused event, with reason, of the connection numbered connection, whose request named target.
 // It then answers status on client, unless the event cannot be written, when client gets no answer.
-func (server *Server) refuse(client net.Conn, connection uint64, target string, status int, reason string) {
+func (server *Server) refuseCounted(client net.Conn, connection uint64, target string, status int, reason string) {
 	if err := server.config.Events.Refused(connection, target, reason); err != nil {
 		return
 	}
@@ -262,27 +282,37 @@ func answerStatus(client net.Conn, status int) {
 
 // tunnel serves the CONNECT to target, the request of the connection numbered connection.
 // The request's head took headBytes, and reader holds the bytes the client sent after it.
-// It refuses a target port outside the config's ports, a host with no address VetAddress accepts, and a failed dial.
-// Otherwise it carries bytes both ways until both directions end, and writes the close event.
+// It refuses a target port outside the config's ports, and a tunnel the budgets refuse.
+// It refuses a host with no address VetAddress accepts, and a failed dial.
+// Otherwise it carries bytes both ways until both directions end or a budget closes the tunnel.
+// It then writes the close event.
 func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection uint64, target string, headBytes int64) {
 	host, port, err := splitTarget(target)
 	if err != nil {
-		server.refuse(client, connection, target, http.StatusBadRequest, err.Error())
+		server.refuse(client, connection, target, http.StatusBadRequest, err.Error(), headBytes)
 		return
 	}
 	if !slices.Contains(server.config.Ports, port) {
 		server.refuse(client, connection, target, http.StatusForbidden,
-			fmt.Sprintf("port %d is not among the untrusted ports %v", port, server.config.Ports))
+			fmt.Sprintf("port %d is not among the untrusted ports %v", port, server.config.Ports), headBytes)
+		return
+	}
+	if err := server.config.Budget.admitTunnel(connection, host, headBytes); err != nil {
+		if errors.Is(err, errSessionSpent) {
+			answerStatus(client, http.StatusForbidden)
+			return
+		}
+		server.refuseCounted(client, connection, target, http.StatusForbidden, err.Error())
 		return
 	}
 	address, status, err := server.vettedAddress(host)
 	if err != nil {
-		server.refuse(client, connection, target, status, err.Error())
+		server.refuseCounted(client, connection, target, status, err.Error())
 		return
 	}
 	upstream, err := server.config.Network.Dial(server.ctx, netip.AddrPortFrom(address, uint16(port)))
 	if err != nil {
-		server.refuse(client, connection, target, http.StatusBadGateway, fmt.Sprintf("dial %s: %v", address, err))
+		server.refuseCounted(client, connection, target, http.StatusBadGateway, fmt.Sprintf("dial %s: %v", address, err))
 		return
 	}
 	if !server.hold(upstream) {
@@ -296,7 +326,9 @@ func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection u
 	// A client that has gone fails the tunnel's first copy at once, and the close event still follows.
 	_, _ = io.WriteString(client, tunnelEstablished)
 	opened := server.config.Clock()
-	bytesOut, bytesIn := carry(client, reader, upstream)
+	bytesOut, bytesIn := carry(client, reader, upstream, func(amount int64) bool {
+		return server.config.Budget.chargeTunnel(connection, host, amount)
+	})
 	// A close event that cannot be written leaves the writer failed, which refuses every later connection.
 	_ = server.config.Events.Close(connection, headBytes+bytesOut, bytesIn, server.config.Clock().Sub(opened))
 }
@@ -335,9 +367,11 @@ func (server *Server) vettedAddress(host string) (netip.Addr, int, error) {
 }
 
 // carry copies fromClient to upstream and upstream to client until both directions end.
+// Each read from fromClient reaches upstream only once admit accepts its size;
+// a size admit refuses closes both connections whole, which ends the tunnel.
 // It answers the bytes it carried out to upstream and in to client.
 // Once a direction ends, the side it wrote to is closed for writing, or closed whole where it cannot be half-closed.
-func carry(client net.Conn, fromClient io.Reader, upstream net.Conn) (int64, int64) {
+func carry(client net.Conn, fromClient io.Reader, upstream net.Conn, admit func(int64) bool) (int64, int64) {
 	var bytesIn int64
 	inDone := make(chan struct{})
 	go func() {
@@ -346,10 +380,40 @@ func carry(client net.Conn, fromClient io.Reader, upstream net.Conn) (int64, int
 		bytesIn, _ = io.Copy(client, upstream)
 		closeWrite(client)
 	}()
-	bytesOut, _ := io.Copy(upstream, fromClient)
-	closeWrite(upstream)
+	bytesOut, refused := copyAdmitted(upstream, fromClient, admit)
+	if refused {
+		// Each connection closes again at its release, and a second close changes nothing.
+		_ = upstream.Close()
+		_ = client.Close()
+	} else {
+		closeWrite(upstream)
+	}
 	<-inDone
 	return bytesOut, bytesIn
+}
+
+// copyAdmitted copies source to destination until source ends, a write fails, or admit refuses the size of a read.
+// It answers the bytes it wrote, and whether admit refused.
+func copyAdmitted(destination io.Writer, source io.Reader, admit func(int64) bool) (int64, bool) {
+	buffer := make([]byte, copyBufferBytes)
+	var written int64
+	for {
+		read, err := source.Read(buffer)
+		if read > 0 {
+			if !admit(int64(read)) {
+				return written, true
+			}
+			wrote, writeErr := destination.Write(buffer[:read])
+			written += int64(wrote)
+			if writeErr != nil {
+				return written, false
+			}
+		}
+		// A failed read ends the direction as its end does.
+		if err != nil {
+			return written, false
+		}
+	}
 }
 
 // closeWrite closes connection for writing, or closes it whole when it cannot be half-closed.

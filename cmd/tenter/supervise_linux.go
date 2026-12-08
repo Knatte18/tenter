@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -100,7 +99,7 @@ func startConfined(start preparedStart, program string, command []string, steps 
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil {
-		proxy = &proxyPlan{policy: *network.Proxy, events: tenter.NewEventWriter(start.events, time.Now)}
+		proxy = newProxyPlan(*network.Proxy, start.events, start.dailyState)
 	}
 	return superviseChild(spec, proxy, steps)
 }
@@ -129,7 +128,7 @@ func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement) (int, e
 	if proxy != nil {
 		child.Args = append(child.Args, strconv.Itoa(proxy.policy.Port))
 		// A start event that cannot be written leaves the writer failed, and the proxy then refuses every connection.
-		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Ports)
+		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Mode, proxy.policy.Untrusted.Ports)
 	}
 
 	signals := make(chan os.Signal, len(forwardedSignals))
@@ -143,7 +142,7 @@ func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement) (int, e
 	if err != nil {
 		channels.closeParentEnds()
 		if proxy != nil {
-			stopProxy(nil, proxy.events, exitRefused)
+			stopProxy(nil, proxy, exitRefused)
 		}
 		return exitRefused, namespaceRefusal("start the confined child in new user, network and PID namespaces", err)
 	}
@@ -162,13 +161,13 @@ func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement) (int, e
 			_ = child.Process.Kill()
 			<-exited
 			channels.status.Close()
-			stopProxy(nil, proxy.events, exitRefused)
+			stopProxy(nil, proxy, exitRefused)
 			return exitRefused, err
 		}
 	}
 	status, err := relayUntilChildExits(child.Process, spec.Foreground, readReports(channels.status), signals, exited)
 	if proxy != nil {
-		stopProxy(server, proxy.events, status)
+		stopProxy(server, proxy, status)
 	}
 	return status, err
 }

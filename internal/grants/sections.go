@@ -35,6 +35,17 @@ const (
 // localTCPValues lists the values network.local_tcp takes, for a refusal to name.
 const localTCPValues = "[" + LocalTCPAllow + " " + LocalTCPDeny + "]"
 
+// The values network.proxy.untrusted.mode takes.
+const (
+	// UntrustedModeLog counts the bytes sent to untrusted hosts, logs each budget they pass and forwards them.
+	UntrustedModeLog = "log"
+	// UntrustedModeEnforce refuses the bytes, tunnels and host names that would pass a budget.
+	UntrustedModeEnforce = "enforce"
+)
+
+// modeValues lists the values network.proxy.untrusted.mode takes, for a refusal to name.
+const modeValues = "[" + UntrustedModeEnforce + " " + UntrustedModeLog + "]"
+
 // maxPort is the highest TCP port; the lowest is 1.
 const maxPort = 65535
 
@@ -67,10 +78,38 @@ type ProxyPolicy struct {
 	Untrusted UntrustedPolicy `yaml:"untrusted"`
 }
 
-// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels to hosts the caller does not trust.
+// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels to hosts the caller does not trust,
+// and the budgets that bound what the program sends them.
 type UntrustedPolicy struct {
 	// Ports lists the ports a CONNECT may name; the proxy refuses every other, so an empty list allows no tunnel.
 	Ports []int `yaml:"ports"`
+	// Mode is UntrustedModeLog or UntrustedModeEnforce.
+	Mode string `yaml:"mode"`
+	// Budgets bounds the bytes and host names the program sends to untrusted hosts.
+	Budgets BudgetPolicy `yaml:"budgets"`
+	// Daily names the count and state file the daily_bytes budget is shared through, set with daily_bytes alone.
+	Daily *DailyPolicy `yaml:"daily"`
+}
+
+// BudgetPolicy is an untrusted section's upload budgets.
+// A budget the section does not set is nil and bounds nothing; a budget of 0 allows nothing.
+type BudgetPolicy struct {
+	// HostBytes bounds the bytes sent to one host name, case-folded, per start.
+	HostBytes *int64 `yaml:"host_bytes"`
+	// SessionBytes bounds the bytes sent per start across untrusted hosts, refused requests included.
+	SessionBytes *int64 `yaml:"session_bytes"`
+	// NewHosts bounds the distinct host names, case-folded, a start names in a CONNECT to an allowed port.
+	NewHosts *int64 `yaml:"new_hosts"`
+	// DailyBytes bounds the bytes sent per UTC day across every start that shares the daily key.
+	DailyBytes *int64 `yaml:"daily_bytes"`
+}
+
+// DailyPolicy is where an untrusted section's daily_bytes budget is counted across starts.
+type DailyPolicy struct {
+	// Key names the count the starts share; starts under one key spend one budget.
+	Key string `yaml:"key"`
+	// State is the path of the file that holds each key's bytes for the current UTC day, absolute or opening with `~`.
+	State string `yaml:"state"`
 }
 
 // TCPFence answers the Landlock TCP layer network asks for:
@@ -107,6 +146,9 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses a proxy section under access none, and access proxy without one.
 // It refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
 // It refuses an events path that is neither absolute nor opens with `~`.
+// It refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
+// It refuses daily_bytes without a daily section, a daily section without daily_bytes,
+// and a daily section without a key or a state path that is absolute or opens with `~`.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
@@ -138,7 +180,7 @@ func CheckNetwork(network NetworkPolicy) error {
 }
 
 // checkProxy refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
-// It refuses an events path that is neither absolute nor opens with `~`.
+// It refuses an events path that is neither absolute nor opens with `~`, and an untrusted section checkUntrusted refuses.
 func checkProxy(proxy ProxyPolicy) error {
 	switch {
 	case proxy.Port == 0:
@@ -155,6 +197,50 @@ func checkProxy(proxy ProxyPolicy) error {
 	if bad := slices.IndexFunc(proxy.Untrusted.Ports, func(port int) bool { return !isTCPPort(port) }); bad >= 0 {
 		return fmt.Errorf("lists %d under network.proxy.untrusted.ports; must be a TCP port from 1 to %d",
 			proxy.Untrusted.Ports[bad], maxPort)
+	}
+	return checkUntrusted(proxy.Untrusted)
+}
+
+// checkUntrusted refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
+// It refuses daily_bytes without a daily section, a daily section without daily_bytes,
+// and a daily section without a key or a state path that is absolute or opens with `~`.
+func checkUntrusted(untrusted UntrustedPolicy) error {
+	switch untrusted.Mode {
+	case UntrustedModeLog, UntrustedModeEnforce:
+	case "":
+		return errors.New("sets no network.proxy.untrusted.mode; must be one of " + modeValues)
+	default:
+		return fmt.Errorf("sets network.proxy.untrusted.mode to %q; must be one of %s", untrusted.Mode, modeValues)
+	}
+	budgets := untrusted.Budgets
+	for _, budget := range []struct {
+		name  string
+		value *int64
+	}{
+		{"host_bytes", budgets.HostBytes}, {"session_bytes", budgets.SessionBytes},
+		{"new_hosts", budgets.NewHosts}, {"daily_bytes", budgets.DailyBytes},
+	} {
+		if budget.value != nil && *budget.value < 0 {
+			return fmt.Errorf("sets network.proxy.untrusted.budgets.%s to %d; a budget must not be negative",
+				budget.name, *budget.value)
+		}
+	}
+	daily := untrusted.Daily
+	switch {
+	case budgets.DailyBytes != nil && daily == nil:
+		return errors.New("sets network.proxy.untrusted.budgets.daily_bytes without a network.proxy.untrusted.daily section")
+	case budgets.DailyBytes == nil && daily != nil:
+		return errors.New("sets a network.proxy.untrusted.daily section without network.proxy.untrusted.budgets.daily_bytes")
+	case daily == nil:
+		return nil
+	case daily.Key == "":
+		return errors.New("sets no network.proxy.untrusted.daily.key")
+	case daily.State == "":
+		return errors.New("sets no network.proxy.untrusted.daily.state")
+	}
+	if _, err := ExpandGrantPath(daily.State, GrantPlaces{Home: "/h"}); err != nil {
+		return fmt.Errorf("sets network.proxy.untrusted.daily.state to %q, which is neither absolute nor opens with %s",
+			daily.State, homePlaceholder)
 	}
 	return nil
 }

@@ -25,6 +25,29 @@ type proxyPlan struct {
 	policy tenter.ProxyPolicy
 	// events writes the start's events to the events file.
 	events *tenter.EventWriter
+	// budget counts the program's bytes to untrusted hosts against the policy's budgets.
+	budget *tenter.BudgetCounter
+}
+
+// newProxyPlan answers the plan of policy's proxy, writing its events to eventsFile.
+// Under a daily budget its counter spends from the state file at dailyState.
+func newProxyPlan(policy tenter.ProxyPolicy, eventsFile *os.File, dailyState string) *proxyPlan {
+	events := tenter.NewEventWriter(eventsFile, time.Now)
+	untrusted := policy.Untrusted
+	enforce := untrusted.Mode == tenter.UntrustedModeEnforce
+	var daily *tenter.DailyCounter
+	if untrusted.Daily != nil {
+		daily = tenter.NewDailyCounter(tenter.DailyBudget{
+			State: dailyState, Key: untrusted.Daily.Key, Limit: *untrusted.Budgets.DailyBytes, Enforce: enforce,
+		}, time.Now)
+	}
+	budgets := tenter.ProxyBudgets{
+		Enforce:      enforce,
+		HostBytes:    untrusted.Budgets.HostBytes,
+		SessionBytes: untrusted.Budgets.SessionBytes,
+		NewHosts:     untrusted.Budgets.NewHosts,
+	}
+	return &proxyPlan{policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events)}
 }
 
 // errNoProxyListener is the failure of a message from the child that carries no single descriptor.
@@ -67,7 +90,7 @@ func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (
 		return nil, err
 	}
 	server := tenter.NewProxyServer(listener, tenter.ProxyConfig{
-		Ports: plan.policy.Untrusted.Ports, Network: network, Events: plan.events, Clock: time.Now,
+		Ports: plan.policy.Untrusted.Ports, Network: network, Events: plan.events, Budget: plan.budget, Clock: time.Now,
 	})
 	go func() {
 		if err := server.Serve(); err != nil {
@@ -115,11 +138,16 @@ func receiveListener(socket *os.File) (net.Listener, error) {
 	return listener, nil
 }
 
-// stopProxy shuts server down when the proxy served, and writes the end event with status, tenter's exit status.
-func stopProxy(server *tenter.ProxyServer, events *tenter.EventWriter, status int) {
+// stopProxy shuts server down when the proxy served, and gives plan's daily lease back.
+// It then writes the end event with status, tenter's exit status.
+// A lease it cannot give back stays counted as spent, and is reported on standard error.
+func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
 	if server != nil {
 		server.Shutdown()
 	}
+	if err := plan.budget.ReturnLease(); err != nil {
+		fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: give the unspent daily lease back: %w", err)))
+	}
 	// tenter exits with the program's status whether or not the event records it.
-	_ = events.End(status)
+	_ = plan.events.End(status)
 }

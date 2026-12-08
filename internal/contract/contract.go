@@ -19,7 +19,8 @@ const namespaceReach = "the process runs in a network namespace of its own that 
 
 // tunnelReach is what the proxy lets a process reach; %v stands for the ports a CONNECT may name.
 const tunnelReach = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
-	"to the ports %v of global unicast addresses that are not the machine's own, and the proxy logs each tunnel and refusal"
+	"to the ports %v of global unicast addresses that are not the machine's own, " +
+	"and the proxy logs each tunnel and refusal until session_bytes is spent under enforce"
 
 // networkReach is the network a process reaches, by network.access and then network.local_tcp.
 // Under the proxy access, %v stands for the ports a CONNECT may name.

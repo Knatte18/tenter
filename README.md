@@ -4,8 +4,8 @@ tenter confines a process tree on Linux with Landlock, in user, network and PID 
 It starts the program it was given under a ruleset built from the caller's list of grants,
 with the environment variables the caller keeps and the network the caller allows,
 so the program and every process it starts stay inside what the grants allow.
-The program reaches the network through a proxy tenter runs outside the restriction, or not at all,
-and the proxy records every connection in a file the caller names.
+The program reaches the network through a proxy tenter runs outside the restriction, or not at all.
+The proxy records every connection in a file the caller names, and holds what the program uploads to budgets.
 
 The caller's grants file is the only source of what a program may reach:
 tenter ships no grant list of its own and allows nothing the file does not list.
@@ -24,7 +24,9 @@ The `tenter` command lives in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
-`CheckProtectedFiles` refuses a grant that lets the program write the grants file or the events file.
+`CheckProtectedFiles` refuses a grant that lets the program write the grants file or the events file,
+or open a lock file at all.
+`NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
 the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
 `ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
@@ -57,8 +59,10 @@ tenter takes these steps in order:
    A setting it cannot read counts as not `0`.
 2. It loads the grants file.
    Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing.
+   Under a daily budget it also creates the state file and its lock file `<state>.lock` with mode 0600 where missing.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names.
-   It refuses a grant that covers the grants file or the events file with `write`.
+   It refuses a grant that covers the grants file, the events file or the daily state file with `write`,
+   and one that covers the daily lock file with any access.
 4. It looks the program up on `PATH`.
 5. It starts itself again as a child in new user, network and PID namespaces, and stays as the child's parent.
 6. The child brings up `lo`, the one interface its network namespace holds.
@@ -97,7 +101,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a grant that does not resolve, a grant that covers the grants file or the events file with `write`, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write` or the daily lock file with any access, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -182,12 +186,19 @@ A kept name carries whatever the caller's environment holds, a token included; k
       events: ~/.local/state/tenter/events.jsonl
       untrusted:
         ports: [443]
+        mode: enforce
+        budgets: {host_bytes: 10000000, session_bytes: 50000000, new_hosts: 20, daily_bytes: 500000000}
+        daily: {key: agent, state: ~/.local/state/tenter/daily.json}
   ```
 
   - `port`, required, is the TCP port the proxy listens on, on the program's `lo`.
     A port below 1024 fails the start, since the program's namespace grants no privileged port.
   - `events`, required, is the file the proxy appends its [events](#events) to, absolute or opening with `~`.
   - `untrusted.ports` lists the ports a `CONNECT` may name; without it the proxy opens no tunnel.
+  - `untrusted.mode`, required, is `log` or `enforce`; see [budgets](#budgets).
+  - `untrusted.budgets` sets any of `host_bytes`, `session_bytes`, `new_hosts` and `daily_bytes`.
+  - `untrusted.daily` is required with `daily_bytes` and refused without it:
+    `key` names the count starts share, and `state`, absolute or opening with `~`, is the file it is kept in.
 
 ### The proxy
 
@@ -213,7 +224,51 @@ It unmaps an IPv4-mapped IPv6 address first, and judges a NAT64 or 6to4 address 
 It also refuses each address of the machine's own interfaces, and each address inside those interfaces' on-link prefixes.
 A failed lookup or dial answers 502.
 
-This tenter holds the traffic to no budget: the `close` events show what the program sent.
+#### Budgets
+
+The proxy counts every byte the program sends to an untrusted host:
+the `CONNECT` request's line and headers, and every byte the program writes into the tunnel.
+A request's line and headers count against `session_bytes` whether or not its tunnel opens,
+and against the host's budgets once its port is among `untrusted.ports`.
+Every request the proxy refuses, a refused port and a non-`CONNECT` request included,
+counts its line and headers against `session_bytes`.
+Bytes received are logged in `close` events and never budgeted.
+
+- `host_bytes` bounds the bytes sent to one host name per start.
+- `session_bytes` bounds the bytes sent per start across untrusted hosts.
+- `new_hosts` bounds the distinct host names a start names in a `CONNECT` to an allowed port,
+  a name the proxy then refuses included.
+  Names are case-folded, and a name counts before the proxy resolves it.
+- `daily_bytes` bounds the bytes sent per UTC day across every start under the same `daily.key`.
+
+A budget left unset is unlimited, so under `enforce` it bounds nothing on its axis.
+A budget of `0` allows nothing.
+
+Under `mode: log` the proxy counts, forwards every byte,
+and writes one `budget` event marked `"enforced": false` the first time an amount passes each budget:
+once per host for `host_bytes`, and once per day for `daily_bytes`.
+Use it to set figures from measured traffic before enforcing them.
+
+Under `mode: enforce` the proxy forwards no write that would pass a budget, and writes one `budget` event as it runs out.
+A write past `host_bytes` closes its tunnel, and later tunnels to that host are refused.
+A write past `session_bytes` or `daily_bytes` closes its tunnel, and every later untrusted tunnel is refused.
+A new host name past `new_hosts` is refused before any lookup,
+so a start's host names hold at most `new_hosts` names of 253 characters, inside `session_bytes`.
+Once `session_bytes` is spent, the proxy refuses each later request without an event of its own,
+which bounds the events file; under `log`, or with `session_bytes` unset, each refused request writes its own event.
+
+The daily count lives in the `daily.state` file: each key's bytes for the current UTC day, as JSON.
+An empty file counts as no spending, and a new UTC day starts the count again.
+Each update replaces the file whole by a rename, holding an exclusive `flock` on `<state>.lock`.
+A start reserves the daily budget in leases of 1 MiB (1048576 bytes), each of one UTC day,
+spends from its lease, and gives the unspent rest back when it exits;
+giving back a lease of a past day changes nothing.
+Under `enforce` a lease is never more than the day's remainder, so the day's spending never passes `daily_bytes`.
+A start may be refused while another holds unspent lease,
+and a start killed before it gives its lease back leaves that lease counted as spent.
+Under `log` a lease is not capped and the count passes `daily_bytes` when traffic does;
+the `daily_bytes` event counts the unspent leases of running starts, so it may come up to a lease early per start.
+A state file that does not parse refuses every untrusted tunnel of the start, with a `refused` event.
 
 #### Events
 
@@ -222,10 +277,11 @@ Each event is one JSON object on one line, written in one write, with `time` (RF
 
 | `event` | Fields |
 | --- | --- |
-| `start` | `access`, `ports` |
+| `start` | `access`, `mode`, `ports` |
 | `connect` | `conn`, `host`, `port`, `address`, `route` (`untrusted`) |
 | `close` | `conn`, `bytes_out`, `bytes_in`, `duration_ms` |
-| `refused` | `conn`, `target`, `reason` |
+| `budget` | `conn`, `budget`, `limit`, `amount` (the count the bytes would reach), `enforced`, and `host` for `host_bytes` and `new_hosts` |
+| `refused` | `conn`, `target`, `reason`; none once `session_bytes` is spent under `enforce` |
 | `end` | `status`, tenter's exit status |
 
 `conn` numbers the connections of one start, tying a tunnel's `connect` to its `close`.
@@ -244,11 +300,17 @@ and one without `network.access` or `network.local_tcp`, naming the key.
 It refuses a name under `env.keep` that is empty or holds `=`, and a value of `access` or `local_tcp` it does not take.
 It refuses `proxy` under `access: none`, `access: proxy` without `proxy`, a `proxy` section without `port` or `events`,
 a port outside 1 to 65535, and an `events` path neither absolute nor opening with `~`.
+It refuses an `untrusted.mode` other than `log` or `enforce`, a missing one, and a negative budget.
+It refuses `daily_bytes` without `daily`, `daily` without `daily_bytes`,
+and a `daily` section without `key` or with a `state` path neither absolute nor opening with `~`.
 
-It refuses with 125 a start where a grant covers the grants file or the events file with `write`:
+It refuses with 125 a start where a grant covers the grants file, the events file or the daily state file with `write`:
 the grant's path, with every link resolved, is the file or a directory above it.
-The program could otherwise widen its next start's policy, or erase its record.
+The program could otherwise widen its next start's policy, erase its record or its spending.
 A grant that only reads such a file is allowed.
+It refuses a grant that covers the daily lock file `<state>.lock` with any access:
+a process that opens the file can hold its `flock` forever, whatever mode it opened it with,
+and stall every start under the key.
 
 ## What the restriction leaves open
 
@@ -295,7 +357,9 @@ tenter confines the program's files, environment and network; these stay the cal
   tenter knows none of the caller's roles; the caller hands each start the file it should get.
 - What `env.keep` passes on, since a kept token goes to the program with its value.
 - Watching the events file, since tenter sends no alert.
-- No hard link or bind mount that shows the grants file or the events file under another path inside a granted directory.
+- No hard link or bind mount that shows the grants file, the events file or the daily state or lock file
+  under another path inside a granted directory.
+- Setting each budget the caller wants bounded, since an unset budget bounds nothing.
 
 ## License
 

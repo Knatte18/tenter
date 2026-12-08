@@ -49,10 +49,13 @@ const (
 	networkSection = "network:\n  access: none\n  local_tcp: deny\n"
 	// proxyAccess opens a network section with access proxy, for a row to add its own proxy section.
 	proxyAccess = "network:\n  access: proxy\n  local_tcp: deny\n"
-	// proxySection is a network section's proxy on port 3128 that tunnels to ports 443 and 8443.
-	proxySection = "  proxy:\n    port: 3128\n    events: ~/tenter/events.jsonl\n    untrusted:\n      ports: [443, 8443]\n"
+	// proxySection is a network section's proxy on port 3128 that tunnels to ports 443 and 8443 under log.
+	proxySection = "  proxy:\n    port: 3128\n    events: ~/tenter/events.jsonl\n    untrusted:\n" +
+		"      ports: [443, 8443]\n      mode: log\n"
 	// proxyNetworkSection serves the network through the proxy proxySection sets up.
 	proxyNetworkSection = proxyAccess + proxySection
+	// untrustedOpening opens an untrusted section that tunnels to port 443, for a row to add its own keys.
+	untrustedOpening = proxyAccess + "  proxy:\n    port: 3128\n    events: /srv/events\n    untrusted:\n      ports: [443]\n"
 )
 
 func TestLoadPolicy(t *testing.T) {
@@ -81,9 +84,11 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("AProxyFileLoadsItsProxySection", func(t *testing.T) {
+	t.Run("AProxyFileLoadsItsProxySectionWithItsBudgets", func(t *testing.T) {
 		t.Parallel()
-		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection)
+		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+
+			"      budgets: {host_bytes: 1000, session_bytes: 5000, new_hosts: 0, daily_bytes: 90000}\n"+
+			"      daily: {key: agent, state: ~/tenter/daily.json}\n")
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
@@ -92,9 +97,17 @@ func TestLoadPolicy(t *testing.T) {
 			Access:   "proxy",
 			LocalTCP: "deny",
 			Proxy: &grants.ProxyPolicy{
-				Port:      3128,
-				Events:    "~/tenter/events.jsonl",
-				Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}},
+				Port:   3128,
+				Events: "~/tenter/events.jsonl",
+				Untrusted: grants.UntrustedPolicy{
+					Ports: []int{443, 8443},
+					Mode:  "log",
+					Budgets: grants.BudgetPolicy{
+						HostBytes: new(int64(1000)), SessionBytes: new(int64(5000)),
+						NewHosts: new(int64(0)), DailyBytes: new(int64(90000)),
+					},
+					Daily: &grants.DailyPolicy{Key: "agent", State: "~/tenter/daily.json"},
+				},
 			},
 		}
 		if diff := cmp.Diff(want, got.Network); diff != "" {
@@ -181,8 +194,34 @@ func TestLoadPolicy(t *testing.T) {
 			{"UntrustedPortOutOfRange", oneGrant + envSection + proxyAccess +
 				"  proxy:\n    port: 3128\n    events: /srv/events\n    untrusted:\n      ports: [443, 0]\n", "",
 				"tenter: the grants file {file} lists 0 under network.proxy.untrusted.ports; must be a TCP port from 1 to 65535"},
-			{"UnknownKeyInProxy", oneGrant + envSection + proxyNetworkSection + "      mode: log\n", "",
+			{"UnknownKeyInProxy", oneGrant + envSection + proxyNetworkSection + "    speed: fast\n", "",
 				"tenter: the grants file {file} is not valid: "},
+			{"MissingMode", oneGrant + envSection + untrustedOpening, "",
+				"tenter: the grants file {file} sets no network.proxy.untrusted.mode; must be one of [enforce log]"},
+			{"UnknownMode", oneGrant + envSection + untrustedOpening + "      mode: block\n", "",
+				`tenter: the grants file {file} sets network.proxy.untrusted.mode to "block"; must be one of [enforce log]`},
+			{"NegativeBudget", oneGrant + envSection + untrustedOpening + "      mode: enforce\n      budgets: {host_bytes: -1}\n", "",
+				"tenter: the grants file {file} sets network.proxy.untrusted.budgets.host_bytes to -1; " +
+					"a budget must not be negative"},
+			{"UnknownBudget", oneGrant + envSection + untrustedOpening + "      mode: log\n      budgets: {month_bytes: 1}\n", "",
+				"tenter: the grants file {file} is not valid: "},
+			{"DailyBytesWithoutDaily", oneGrant + envSection + untrustedOpening + "      mode: log\n      budgets: {daily_bytes: 100}\n",
+				"", "tenter: the grants file {file} sets network.proxy.untrusted.budgets.daily_bytes " +
+					"without a network.proxy.untrusted.daily section"},
+			{"DailyWithoutDailyBytes", oneGrant + envSection + untrustedOpening +
+				"      mode: log\n      daily: {key: agent, state: /srv/daily.json}\n", "",
+				"tenter: the grants file {file} sets a network.proxy.untrusted.daily section " +
+					"without network.proxy.untrusted.budgets.daily_bytes"},
+			{"DailyWithoutKey", oneGrant + envSection + untrustedOpening +
+				"      mode: log\n      budgets: {daily_bytes: 100}\n      daily: {state: /srv/daily.json}\n", "",
+				"tenter: the grants file {file} sets no network.proxy.untrusted.daily.key"},
+			{"DailyWithoutState", oneGrant + envSection + untrustedOpening +
+				"      mode: log\n      budgets: {daily_bytes: 100}\n      daily: {key: agent}\n", "",
+				"tenter: the grants file {file} sets no network.proxy.untrusted.daily.state"},
+			{"DailyStateRelative", oneGrant + envSection + untrustedOpening +
+				"      mode: log\n      budgets: {daily_bytes: 100}\n      daily: {key: agent, state: daily.json}\n", "",
+				`tenter: the grants file {file} sets network.proxy.untrusted.daily.state to "daily.json", ` +
+					"which is neither absolute nor opens with ~"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -259,7 +298,7 @@ func TestProgramEnvironmentSetsTheProxyVariablesOverKeptOnes(t *testing.T) {
 	}
 }
 
-func TestCheckProtectedFilesRefusesAWriteGrantCoveringOne(t *testing.T) {
+func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -272,7 +311,8 @@ func TestCheckProtectedFilesRefusesAWriteGrantCoveringOne(t *testing.T) {
 		}
 	}
 	events, grantsFile := filepath.Join(state, "events.jsonl"), filepath.Join(state, "grants.yaml")
-	for _, file := range []string{events, grantsFile} {
+	daily, dailyLock := filepath.Join(state, "daily.json"), filepath.Join(state, "daily.json.lock")
+	for _, file := range []string{events, grantsFile, daily, dailyLock} {
 		if err := os.WriteFile(file, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -297,6 +337,12 @@ func TestCheckProtectedFilesRefusesAWriteGrantCoveringOne(t *testing.T) {
 			grants.ProtectedFile{Name: "the grants file", Path: filepath.Join(link, "grants.yaml")},
 			"tenter: the grant g covers the grants file " + filepath.Join(link, "grants.yaml") +
 				" with write, so the program could rewrite it"},
+		{"WriteGrantOnTheDailyStateFileIsRefused", pathGrant(daily, "write"),
+			grants.ProtectedFile{Name: "the daily state file", Path: daily},
+			"tenter: the grant g covers the daily state file " + daily + " with write, so the program could rewrite it"},
+		{"ReadGrantOnTheLockFilesDirectoryIsRefused", pathGrant(state, "read"),
+			grants.ProtectedFile{Name: "the daily lock file", Path: dailyLock, AnyAccess: true},
+			"tenter: the grant g covers the daily lock file " + dailyLock + ", so the program could open it"},
 		{"ReadGrantOnTheFileAloneIsAccepted", pathGrant(events, "read"),
 			grants.ProtectedFile{Name: "the events file", Path: events}, ""},
 		{"WriteGrantOnADirectorySharingTheNamesOpeningIsAccepted", pathGrant(sibling, "write"),

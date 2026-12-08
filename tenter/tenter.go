@@ -13,6 +13,8 @@
 // RestrictWithTCPFence adds Landlock's TCP layer.
 // Neither confines the rest of the network: the network namespace a program runs in comes from `tenter run` alone.
 // NewProxyServer and NewEventWriter serve the proxy and record its events, on a listener the caller holds.
+// NewBudgetCounter and NewDailyCounter count the program's uploads against its budgets under log or enforce;
+// the daily budget is shared across starts through a state file, in leases of DailyLeaseBytes.
 // ContractOf states a ruleset and a network policy as what a program `tenter run` starts may do.
 // OpenBeneath and OpenRegularBeneath open a path under a root and follow no symbolic link on the way.
 //

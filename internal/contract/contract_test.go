@@ -55,10 +55,11 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 
 func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 	t.Parallel()
-	proxy := &grants.ProxyPolicy{Port: 3128, Events: "/srv/events", Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}}}
+	proxy := &grants.ProxyPolicy{Port: 3128, Events: "/srv/events",
+		Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}, Mode: grants.UntrustedModeLog}}
 	const tunnels = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
 		"to the ports [443 8443] of global unicast addresses that are not the machine's own, " +
-		"and the proxy logs each tunnel and refusal"
+		"and the proxy logs each tunnel and refusal until session_bytes is spent under enforce"
 	tests := []struct {
 		name    string
 		network grants.NetworkPolicy

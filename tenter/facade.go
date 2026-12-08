@@ -48,16 +48,43 @@ type NetworkPolicy = grants.NetworkPolicy
 type ProxyPolicy = grants.ProxyPolicy
 
 // UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels: the ports a CONNECT may name.
+// It also holds the budget mode, the upload budgets and the daily section the daily_bytes budget is shared through.
 type UntrustedPolicy = grants.UntrustedPolicy
 
+// BudgetPolicy is an untrusted section's upload budgets: host_bytes, session_bytes, new_hosts and daily_bytes.
+// A budget the section does not set is nil and bounds nothing, under enforce too; a budget of 0 allows nothing.
+type BudgetPolicy = grants.BudgetPolicy
+
+// DailyPolicy is where an untrusted section's daily_bytes budget is counted across starts: its key and state file.
+type DailyPolicy = grants.DailyPolicy
+
 // ProtectedFile is a file tenter trusts and the program must not write, such as the grants file or the events file.
+// One whose AnyAccess is set, such as a lock file, the program must not open at all.
 type ProtectedFile = grants.ProtectedFile
 
 // ProxyServer serves one listener as the proxy: CONNECT tunnels to vetted addresses, and 403 for every other request.
 type ProxyServer = proxy.Server
 
-// ProxyConfig is what a proxy serves by: the ports a CONNECT may name, its network, its event writer and its clock.
+// ProxyConfig is what a proxy serves by: its ports, network, event writer, budget counter and clock.
+// A nil budget counter counts against no budget.
 type ProxyConfig = proxy.Config
+
+// ProxyBudgets are the upload budgets a proxy counts per start, and whether it enforces them.
+// A nil budget is unlimited, so it bounds nothing even under enforce.
+type ProxyBudgets = proxy.Budgets
+
+// BudgetCounter counts one start's bytes to untrusted hosts against its budgets and its daily budget.
+// It writes a budget event for each budget passed, and the proxy refuses what would pass one under enforce.
+// Its ReturnLease method gives the daily lease's unspent rest back once the proxy has stopped.
+type BudgetCounter = proxy.BudgetCounter
+
+// DailyBudget is a daily_bytes budget: the state file it is counted in, its key, its limit and whether it is enforced.
+type DailyBudget = proxy.DailyBudget
+
+// DailyCounter spends one start's bytes from a daily_bytes budget shared through a locked state file, in leases.
+// Its Spend method spends from its lease, its Return method gives the lease's rest back,
+// and its Day method answers the UTC day of its last spend.
+type DailyCounter = proxy.DailyCounter
 
 // ProxyNetwork is how a proxy reaches the machine's network: its resolver, dialer and interface list, each replaceable.
 type ProxyNetwork = proxy.Network
@@ -94,7 +121,17 @@ const (
 	LocalTCPDeny = grants.LocalTCPDeny
 	// LocalTCPAllow is the network.local_tcp that lets the program bind and connect TCP ports on its own loopback.
 	LocalTCPAllow = grants.LocalTCPAllow
+	// UntrustedModeLog is the untrusted mode that counts, logs each budget passed and forwards.
+	UntrustedModeLog = grants.UntrustedModeLog
+	// UntrustedModeEnforce is the untrusted mode that refuses the bytes, tunnels and host names that would pass a budget.
+	UntrustedModeEnforce = grants.UntrustedModeEnforce
+	// DailyLeaseBytes is the size of the lease a start reserves from the day's daily_bytes budget at a time.
+	// Under enforce a lease is never more than the day's remainder.
+	DailyLeaseBytes = proxy.DailyLeaseBytes
 )
+
+// ErrDailyBudgetSpent is the failure of a daily spend under enforce that the day's daily_bytes budget cannot cover.
+var ErrDailyBudgetSpent = proxy.ErrDailyBudgetSpent
 
 // CheckKernel judges the answer of LandlockABI, refusing a kernel without Landlock or with an ABI below 9.
 // Each refusal names the way forward: boot a kernel of Linux 7.1 or later.
@@ -165,6 +202,9 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses a proxy section under access none, and access proxy without one.
 // It refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
 // It refuses an events path that is neither absolute nor opens with `~`.
+// It refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
+// It refuses daily_bytes without a daily section, a daily section without daily_bytes,
+// and a daily section without a key or a state path that is absolute or opens with `~`.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
@@ -186,7 +226,8 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 	return grants.ProgramEnvironment(environ, env, network)
 }
 
-// CheckProtectedFiles refuses a resolved grant that grants write and covers one of files.
+// CheckProtectedFiles refuses a resolved grant that covers one of files with write.
+// It refuses a grant that covers a file whose AnyAccess is set with any access.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
 // It fails for a file whose path does not resolve.
@@ -198,6 +239,8 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 // The proxy tunnels a CONNECT to a port among config's ports, dialling one resolved address it has vetted:
 // global unicast, not the machine's own, and inside none of its interfaces' on-link prefixes.
 // It refuses every other request with 403, and records each tunnel and refusal through config's event writer.
+// Once session_bytes is spent under enforce, it refuses every request without recording it.
+// It counts every byte the program sends, refused requests' heads included, through config's budget counter.
 // Its Shutdown method closes the listener and every connection, and returns once each has written its last event.
 func NewProxyServer(listener net.Listener, config ProxyConfig) *ProxyServer {
 	return proxy.NewServer(listener, config)
@@ -213,6 +256,22 @@ func SystemProxyNetwork() ProxyNetwork {
 // Once a write fails, every later write fails without writing.
 func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
 	return proxy.NewEventWriter(out, clock)
+}
+
+// NewBudgetCounter answers a counter of budgets, spending from daily when it is not nil, that writes through events.
+func NewBudgetCounter(budgets ProxyBudgets, daily *DailyCounter, events *EventWriter) *BudgetCounter {
+	return proxy.NewBudgetCounter(budgets, daily, events)
+}
+
+// NewDailyCounter answers a counter that spends from budget, on the UTC days clock's time falls on.
+func NewDailyCounter(budget DailyBudget, clock func() time.Time) *DailyCounter {
+	return proxy.NewDailyCounter(budget, clock)
+}
+
+// DailyLockPath answers the path of the lock file beside the state file at state.
+// Every update of the state file holds an exclusive flock on it.
+func DailyLockPath(state string) string {
+	return proxy.DailyLockPath(state)
 }
 
 // GrantsOf answers the grants of grantList whose kind is kind, in the order of their names.

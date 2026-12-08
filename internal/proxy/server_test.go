@@ -12,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -45,15 +47,19 @@ const fakeNowInUTC = "2026-12-08T09:00:00Z"
 
 // fakeUpstream is the fake network's far side: each dial reaches an upstream that reads ping and answers pong!.
 type fakeUpstream struct {
-	mu     sync.Mutex
-	dialed []netip.AddrPort
+	mu       sync.Mutex
+	resolved []string
+	dialed   []netip.AddrPort
 }
 
-// network answers the fake network that resolves fakeHosts, lists fakeLocalPrefixes and dials upstream.
+// network answers the fake network that resolves fakeHosts, case-folded, lists fakeLocalPrefixes and dials upstream.
 func (upstream *fakeUpstream) network() proxy.Network {
 	return proxy.Network{
 		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
-			addresses, known := fakeHosts[host]
+			upstream.mu.Lock()
+			upstream.resolved = append(upstream.resolved, host)
+			upstream.mu.Unlock()
+			addresses, known := fakeHosts[strings.ToLower(host)]
 			if !known {
 				return nil, fmt.Errorf("no such host %s", host)
 			}
@@ -78,6 +84,18 @@ func (upstream *fakeUpstream) dials() []netip.AddrPort {
 	return append([]netip.AddrPort(nil), upstream.dialed...)
 }
 
+// lookups answers the host names the proxy has resolved, in order.
+func (upstream *fakeUpstream) lookups() []string {
+	upstream.mu.Lock()
+	defer upstream.mu.Unlock()
+	return append([]string(nil), upstream.resolved...)
+}
+
+// fakeClock answers fakeNow.
+func fakeClock() time.Time {
+	return fakeNow
+}
+
 // answerPing reads ping from connection, answers pong! and closes it.
 func answerPing(connection net.Conn) {
 	defer connection.Close()
@@ -94,15 +112,18 @@ type failingWriter struct{}
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 // serveProxy serves a proxy for the ports [443] on a new loopback listener, writing events through events.
+// It counts the program's bytes with budget, or against no budget when budget is nil.
 // It answers the listener's address and the proxy.
-func serveProxy(t *testing.T, events *proxy.EventWriter, upstream *fakeUpstream) (string, *proxy.Server) {
+func serveProxy(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCounter, upstream *fakeUpstream) (
+	string, *proxy.Server,
+) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := proxy.NewServer(listener, proxy.Config{
-		Ports: []int{443}, Network: upstream.network(), Events: events, Clock: func() time.Time { return fakeNow },
+		Ports: []int{443}, Network: upstream.network(), Events: events, Budget: budget, Clock: fakeClock,
 	})
 	served := make(chan error, 1)
 	go func() { served <- server.Serve() }()
@@ -165,10 +186,10 @@ func readEvents(t *testing.T, text string) []map[string]any {
 func TestProxyCarriesATunnelAndCountsItsBytesInItsCloseEvent(t *testing.T) {
 	t.Parallel()
 	var written bytes.Buffer
-	events := proxy.NewEventWriter(&written, func() time.Time { return fakeNow })
+	events := proxy.NewEventWriter(&written, fakeClock)
 	upstream := &fakeUpstream{}
-	address, server := serveProxy(t, events, upstream)
-	if err := events.Start("proxy", []int{443}); err != nil {
+	address, server := serveProxy(t, events, nil, upstream)
+	if err := events.Start("proxy", "log", []int{443}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,7 +209,7 @@ func TestProxyCarriesATunnelAndCountsItsBytesInItsCloseEvent(t *testing.T) {
 	}
 	// bytes_out is the head's 61 bytes and ping's 4; bytes_in is pong!'s 5.
 	want := []map[string]any{
-		{"time": fakeNowInUTC, "start": "<start>", "event": "start", "access": "proxy", "ports": []any{443.0}},
+		{"time": fakeNowInUTC, "start": "<start>", "event": "start", "access": "proxy", "mode": "log", "ports": []any{443.0}},
 		{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
 			"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted"},
 		{"time": fakeNowInUTC, "start": "<start>", "event": "close", "conn": 1.0,
@@ -202,7 +223,6 @@ func TestProxyCarriesATunnelAndCountsItsBytesInItsCloseEvent(t *testing.T) {
 
 func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 	t.Parallel()
-	const forbidden = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 	const noAddress = " has no address the proxy may dial: "
 	tests := []struct {
 		name       string
@@ -229,7 +249,7 @@ func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := &fakeUpstream{}
-			address, server := serveProxy(t, proxy.NewEventWriter(&written, func() time.Time { return fakeNow }), upstream)
+			address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
 			request := tt.request
 			if request == "" {
 				request = "CONNECT " + tt.target + " HTTP/1.1\r\nHost: " + tt.target + "\r\n\r\n"
@@ -256,7 +276,7 @@ func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 func TestProxyAnswersAnOversizedHeadWhileTheClientStillSends(t *testing.T) {
 	t.Parallel()
 	var written bytes.Buffer
-	address, server := serveProxy(t, proxy.NewEventWriter(&written, func() time.Time { return fakeNow }), &fakeUpstream{})
+	address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock), nil, &fakeUpstream{})
 	// The head passes the proxy's 64 KiB bound many times over, so the proxy refuses it with most of it unread.
 	request := "GET / HTTP/1.1\r\nX-Padding: " + strings.Repeat("a", 4<<20) + "\r\n\r\n"
 
@@ -275,9 +295,9 @@ func TestProxyAnswersAnOversizedHeadWhileTheClientStillSends(t *testing.T) {
 
 func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 	t.Parallel()
-	events := proxy.NewEventWriter(failingWriter{}, func() time.Time { return fakeNow })
+	events := proxy.NewEventWriter(failingWriter{}, fakeClock)
 	upstream := &fakeUpstream{}
-	address, _ := serveProxy(t, events, upstream)
+	address, _ := serveProxy(t, events, nil, upstream)
 	const request = "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n"
 
 	first := exchange(t, address, request)
@@ -286,8 +306,8 @@ func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 	if first != "" {
 		t.Errorf("the connection whose connect event was lost read %q; want it closed with no answer", first)
 	}
-	if want := "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; next != want {
-		t.Errorf("the connection after a lost event read %q; want %q", next, want)
+	if next != forbidden {
+		t.Errorf("the connection after a lost event read %q; want %q", next, forbidden)
 	}
 	if !events.Failed() {
 		t.Errorf("EventWriter.Failed() = false after a failed write; want true")
@@ -295,5 +315,220 @@ func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 	if diff := cmp.Diff([]netip.AddrPort{netip.MustParseAddrPort("93.184.217.1:443")}, upstream.dials(),
 		cmpopts.EquateComparable(netip.AddrPort{})); diff != "" {
 		t.Errorf("the proxy's dials mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// forbidden is the proxy's answer to a request it refuses with 403.
+const forbidden = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+// connectRequest answers the head of a CONNECT to target.
+func connectRequest(target string) string {
+	return "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n"
+}
+
+// exchangeAll sends each of requests on a new connection to the proxy at address, one after another.
+// It answers what the proxy sent back on each.
+func exchangeAll(t *testing.T, address string, requests ...string) []string {
+	t.Helper()
+	replies := make([]string, 0, len(requests))
+	for _, request := range requests {
+		replies = append(replies, exchange(t, address, request))
+	}
+	return replies
+}
+
+func TestProxyHoldsUntrustedHostsToTheirBudgets(t *testing.T) {
+	t.Parallel()
+	const noAddress = " has no address the proxy may dial: "
+	const established = "HTTP/1.1 200 Connection established\r\n\r\n"
+	portRefused := connectRequest("allowed.test:80")
+	tests := []struct {
+		name    string
+		budgets proxy.Budgets
+		// daily, when set, is the daily budget, counted in a state file of the test's own that holds dailyInitial.
+		// An empty dailyInitial leaves the state file missing.
+		daily        *proxy.DailyBudget
+		dailyInitial string
+		requests     []string
+		wantReplies  []string
+		// wantEvents writes the state file's path as <state>.
+		wantEvents []map[string]any
+		// wantLookups, wantDials and wantState, the daily state once the lease is given back, are checked when set.
+		wantLookups []string
+		wantDials   []netip.AddrPort
+		wantState   map[string]any
+	}{
+		{
+			// The first two heads take 59 and 39 bytes, the whole budget; the third passes it.
+			name:        "RefusedRequestsCountAgainstTheSessionBudgetAndGoSilentPastIt",
+			budgets:     proxy.Budgets{Enforce: true, SessionBytes: new(int64(98))},
+			requests:    []string{portRefused, "GET /x HTTP/1.1\r\nHost: allowed.test\r\n\r\n", portRefused, portRefused},
+			wantReplies: []string{forbidden, forbidden, forbidden, forbidden},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0,
+					"target": "allowed.test:80", "reason": "port 80 is not among the untrusted ports [443]"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 2.0,
+					"target": "/x", "reason": "no route serves the path /x"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 3.0,
+					"budget": "session_bytes", "limit": 98.0, "amount": 157.0, "enforced": true},
+			},
+		},
+		{
+			// The two names the proxy refuses count; MAPPED.TEST folds to a name already counted.
+			// own.test is the third name and writes the budget event; sixtofour.test, the fourth, writes none.
+			name:    "ANewHostNamePastTheNewHostsBudgetIsRefusedBeforeItsLookup",
+			budgets: proxy.Budgets{Enforce: true, NewHosts: new(int64(2))},
+			requests: []string{connectRequest("mapped.test:443"), connectRequest("nat64.test:443"),
+				connectRequest("MAPPED.TEST:443"), connectRequest("own.test:443"), connectRequest("sixtofour.test:443")},
+			wantReplies: []string{forbidden, forbidden, forbidden, forbidden, forbidden},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0, "target": "mapped.test:443",
+					"reason": "mapped.test" + noAddress + "10.0.0.1 is not a global unicast address"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 2.0, "target": "nat64.test:443",
+					"reason": "nat64.test" + noAddress + "64:ff9b::a00:1 embeds 10.0.0.1, which is not a global unicast address"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 3.0, "target": "MAPPED.TEST:443",
+					"reason": "MAPPED.TEST" + noAddress + "10.0.0.1 is not a global unicast address"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 4.0, "host": "own.test",
+					"budget": "new_hosts", "limit": 2.0, "amount": 3.0, "enforced": true},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 4.0, "target": "own.test:443",
+					"reason": "own.test is a new host name past the new_hosts budget of 2"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 5.0, "target": "sixtofour.test:443",
+					"reason": "sixtofour.test is a new host name past the new_hosts budget of 2"},
+			},
+			wantLookups: []string{"mapped.test", "nat64.test", "MAPPED.TEST"},
+		},
+		{
+			// Each budget is passed by the head's 61 bytes, or by the one new name, and logged once.
+			name:        "LogLogsEveryPassedBudgetAndForwardsTheBytes",
+			budgets:     proxy.Budgets{HostBytes: new(int64(10)), SessionBytes: new(int64(10)), NewHosts: new(int64(0))},
+			daily:       &proxy.DailyBudget{Key: "agent", Limit: 10},
+			requests:    []string{connectRequest("allowed.test:443") + "ping"},
+			wantReplies: []string{established + "pong!"},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0,
+					"budget": "session_bytes", "limit": 10.0, "amount": 61.0, "enforced": false},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0, "host": "allowed.test",
+					"budget": "new_hosts", "limit": 0.0, "amount": 1.0, "enforced": false},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0, "host": "allowed.test",
+					"budget": "host_bytes", "limit": 10.0, "amount": 61.0, "enforced": false},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0,
+					"budget": "daily_bytes", "limit": 10.0, "amount": 61.0, "enforced": false},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
+					"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "close", "conn": 1.0,
+					"bytes_out": 65.0, "bytes_in": 5.0, "duration_ms": 0.0},
+			},
+			wantState: map[string]any{"day": "2026-12-08", "bytes": map[string]any{"agent": 65.0}},
+		},
+		{
+			// The first head's 61 bytes fit the host's budget and ping's 4 do not.
+			// Two heads of 61 bytes fit the session's budget, and a third of 59 does not.
+			name:    "EnforceClosesATunnelAtItsHostBudgetAndRefusesPastTheSessionBudget",
+			budgets: proxy.Budgets{Enforce: true, HostBytes: new(int64(63)), SessionBytes: new(int64(150))},
+			requests: []string{connectRequest("allowed.test:443") + "ping", connectRequest("allowed.test:443"),
+				connectRequest("onlink.test:443"), connectRequest("allowed.test:80")},
+			wantReplies: []string{established, forbidden, forbidden, forbidden},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
+					"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0, "host": "allowed.test",
+					"budget": "host_bytes", "limit": 63.0, "amount": 65.0, "enforced": true},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "close", "conn": 1.0,
+					"bytes_out": 61.0, "bytes_in": 0.0, "duration_ms": 0.0},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 2.0, "target": "allowed.test:443",
+					"reason": "allowed.test has spent its host_bytes budget of 63"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 3.0,
+					"budget": "session_bytes", "limit": 150.0, "amount": 181.0, "enforced": true},
+			},
+			wantDials: []netip.AddrPort{netip.MustParseAddrPort("93.184.217.1:443")},
+		},
+		{
+			// The first head's 61 bytes fit the day's 63 and ping's 4 do not, so the day's budget refuses own.test.
+			// The day's count keeps the head's 61 bytes once the lease's unspent 2 are given back.
+			name:        "EnforceClosesATunnelAtTheDailyBudgetAndRefusesEveryLaterTunnel",
+			budgets:     proxy.Budgets{Enforce: true},
+			daily:       &proxy.DailyBudget{Key: "agent", Limit: 63, Enforce: true},
+			requests:    []string{connectRequest("allowed.test:443") + "ping", connectRequest("own.test:443")},
+			wantReplies: []string{established, forbidden},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
+					"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0,
+					"budget": "daily_bytes", "limit": 63.0, "amount": 65.0, "enforced": true},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "close", "conn": 1.0,
+					"bytes_out": 61.0, "bytes_in": 0.0, "duration_ms": 0.0},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 2.0, "target": "own.test:443",
+					"reason": "the daily_bytes budget of 63 is spent for 2026-12-08"},
+			},
+			wantLookups: []string{"allowed.test"},
+			wantDials:   []netip.AddrPort{netip.MustParseAddrPort("93.184.217.1:443")},
+			wantState:   map[string]any{"day": "2026-12-08", "bytes": map[string]any{"agent": 61.0}},
+		},
+		{
+			name:         "AnUnparsableDailyStateFileRefusesEveryUntrustedTunnel",
+			daily:        &proxy.DailyBudget{Key: "agent", Limit: 1000},
+			dailyInitial: "{",
+			requests:     []string{connectRequest("allowed.test:443"), connectRequest("own.test:443")},
+			wantReplies:  []string{forbidden, forbidden},
+			wantEvents: []map[string]any{
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0, "target": "allowed.test:443",
+					"reason": "the daily state file <state> does not parse: unexpected end of JSON input"},
+				{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 2.0, "target": "own.test:443",
+					"reason": "the daily state file <state> does not parse: unexpected end of JSON input"},
+			},
+			wantDials: []netip.AddrPort{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var written bytes.Buffer
+			events := proxy.NewEventWriter(&written, fakeClock)
+			state := filepath.Join(t.TempDir(), "daily.json")
+			var daily *proxy.DailyCounter
+			if tt.daily != nil {
+				if tt.dailyInitial != "" {
+					if err := os.WriteFile(state, []byte(tt.dailyInitial), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				dailyBudget := *tt.daily
+				dailyBudget.State = state
+				daily = proxy.NewDailyCounter(dailyBudget, fakeClock)
+			}
+			budget := proxy.NewBudgetCounter(tt.budgets, daily, events)
+			upstream := &fakeUpstream{}
+			address, server := serveProxy(t, events, budget, upstream)
+
+			replies := exchangeAll(t, address, tt.requests...)
+			server.Shutdown()
+			if err := budget.ReturnLease(); err != nil {
+				t.Fatalf("ReturnLease() = %v; want nil", err)
+			}
+
+			if diff := cmp.Diff(tt.wantReplies, replies); diff != "" {
+				t.Errorf("the proxy's replies mismatch (-want +got):\n%s", diff)
+			}
+			gotEvents := readEvents(t, strings.ReplaceAll(written.String(), state, "<state>"))
+			if diff := cmp.Diff(tt.wantEvents, gotEvents); diff != "" {
+				t.Errorf("the events mismatch (-want +got):\n%s", diff)
+			}
+			if tt.wantLookups != nil {
+				if diff := cmp.Diff(tt.wantLookups, upstream.lookups()); diff != "" {
+					t.Errorf("the proxy's lookups mismatch (-want +got):\n%s", diff)
+				}
+			}
+			if tt.wantDials != nil {
+				if diff := cmp.Diff(tt.wantDials, upstream.dials(),
+					cmpopts.EquateComparable(netip.AddrPort{}), cmpopts.EquateEmpty()); diff != "" {
+					t.Errorf("the proxy's dials mismatch (-want +got):\n%s", diff)
+				}
+			}
+			if tt.wantState != nil {
+				if diff := cmp.Diff(tt.wantState, readDailyState(t, state)); diff != "" {
+					t.Errorf("the daily state mismatch (-want +got):\n%s", diff)
+				}
+			}
+		})
 	}
 }

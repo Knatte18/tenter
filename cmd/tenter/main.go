@@ -6,8 +6,9 @@
 //
 // tenter checks the kernel and its terminal input setting.
 // It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
-// Under network.access proxy it opens the proxy's events file.
-// It resolves the grants and refuses one that lets the program write the grants file or the events file.
+// Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
+// It resolves the grants and refuses one that lets the program write the grants file, the events file or the state file.
+// It refuses one that lets the program open the lock file at all.
 // It looks the program up on PATH.
 // It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
@@ -182,14 +183,18 @@ type preparedStart struct {
 	rules  []tenter.Rule
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
+	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
+	dailyState string
 }
 
 // prepareStart prepares the start the grants file at grantsPath allows.
 // Under network.access proxy it opens the events file for append, creating it with mode 0600,
 // so a grant on the file resolves.
+// Under a daily budget it creates the state file and its lock file with mode 0600 where they are missing.
 // It then resolves the grants, with `~` standing for the user's home directory.
-// It refuses a grant that covers the grants file or the events file with write.
-// The events file stays open until tenter exits, and stays on disk when a later step refuses the start.
+// It refuses a grant that covers the grants file, the events file or the state file with write.
+// It refuses one that covers the lock file with any access.
+// The events file stays open until tenter exits, and the files stay on disk when a later step refuses the start.
 func prepareStart(grantsPath string) (preparedStart, error) {
 	policy, err := tenter.LoadPolicy(grantsPath)
 	if err != nil {
@@ -202,6 +207,7 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	places := tenter.GrantPlaces{Home: home}
 	protected := []tenter.ProtectedFile{{Name: "the grants file", Path: grantsPath}}
 	var events *os.File
+	var dailyState string
 	if proxy := policy.Network.Proxy; proxy != nil {
 		eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
 		if err != nil {
@@ -211,6 +217,21 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 			return preparedStart{}, fmt.Errorf("tenter: open the events file: %w", err)
 		}
 		protected = append(protected, tenter.ProtectedFile{Name: "the events file", Path: eventsPath})
+		if daily := proxy.Untrusted.Daily; daily != nil {
+			if dailyState, err = tenter.ExpandGrantPath(daily.State, places); err != nil {
+				return preparedStart{}, fmt.Errorf("tenter: network.proxy.untrusted.daily.state %w", err)
+			}
+			dailyFiles := []tenter.ProtectedFile{
+				{Name: "the daily state file", Path: dailyState},
+				{Name: "the daily lock file", Path: tenter.DailyLockPath(dailyState), AnyAccess: true},
+			}
+			for _, file := range dailyFiles {
+				if err := createFileIfMissing(file.Path); err != nil {
+					return preparedStart{}, fmt.Errorf("tenter: create %s: %w", file.Name, err)
+				}
+			}
+			protected = append(protected, dailyFiles...)
+		}
 	}
 	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
 	if err != nil {
@@ -219,7 +240,18 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	if err := tenter.CheckProtectedFiles(resolved, protected); err != nil {
 		return preparedStart{}, err
 	}
-	return preparedStart{policy: policy, rules: tenter.RulesFromPathGrants(resolved), events: events}, nil
+	return preparedStart{
+		policy: policy, rules: tenter.RulesFromPathGrants(resolved), events: events, dailyState: dailyState,
+	}, nil
+}
+
+// createFileIfMissing creates the file at path with mode 0600 when it is missing, and leaves an existing one as it is.
+func createFileIfMissing(path string) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 // programFailureStatus answers the exit status of err, a failure to look up or exec the program:

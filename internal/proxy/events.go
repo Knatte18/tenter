@@ -41,9 +41,20 @@ func (writer *EventWriter) Failed() bool {
 	return writer.failed
 }
 
-// Start writes the `start` event, with the policy's network access and the ports a CONNECT may name.
-func (writer *EventWriter) Start(access string, ports []int) error {
-	return writer.write("start", map[string]any{"access": access, "ports": append([]int{}, ports...)})
+// Start writes the `start` event, with the policy's network access, its budget mode and the ports a CONNECT may name.
+func (writer *EventWriter) Start(access, mode string, ports []int) error {
+	return writer.write("start", map[string]any{"access": access, "mode": mode, "ports": append([]int{}, ports...)})
+}
+
+// Budget writes the `budget` event of the connection numbered connection, whose amount passes the budget named budget.
+// The event carries the budget's limit, the amount it would reach and whether the proxy enforced it.
+// It carries host for a budget per host, and an empty host leaves the field out.
+func (writer *EventWriter) Budget(connection uint64, host, budget string, limit, amount int64, enforced bool) error {
+	fields := map[string]any{"conn": connection, "budget": budget, "limit": limit, "amount": amount, "enforced": enforced}
+	if host != "" {
+		fields["host"] = host
+	}
+	return writer.write("budget", fields)
 }
 
 // Connect writes the `connect` event of the connection numbered connection, a tunnel to host and port.

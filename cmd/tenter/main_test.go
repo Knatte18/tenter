@@ -64,13 +64,13 @@ func policySections(localTCP string, keep ...string) string {
 }
 
 // proxyPolicySections answers the env and network sections of a grants file that keep the names keep.
-// The sections serve the network through a proxy on proxyPort that tunnels to port 443.
+// The sections serve the network through a proxy on proxyPort that tunnels to port 443 and logs no budget.
 // The proxy writes its events to the file events, and the sections set network.local_tcp to localTCP.
 func proxyPolicySections(localTCP, events string, keep ...string) string {
 	return "env:\n  keep: [" + strings.Join(keep, ", ") + "]\n" +
 		"network:\n  access: proxy\n  local_tcp: " + localTCP + "\n" +
 		"  proxy:\n    port: " + strconv.Itoa(proxyPort) + "\n    events: " + events + "\n" +
-		"    untrusted:\n      ports: [443]\n"
+		"    untrusted:\n      ports: [443]\n      mode: log\n"
 }
 
 func TestMain(m *testing.M) {

@@ -21,6 +21,10 @@ var (
 	_ = tenter.NetworkAccessProxy
 	_ = tenter.LocalTCPDeny
 	_ = tenter.LocalTCPAllow
+	_ = tenter.UntrustedModeLog
+	_ = tenter.UntrustedModeEnforce
+	_ = tenter.DailyLeaseBytes
+	_ = tenter.ErrDailyBudgetSpent
 	_ = tenter.LoadPolicy
 	_ = tenter.LoadGrants
 	_ = tenter.CheckEnv
@@ -31,6 +35,9 @@ var (
 	_ = tenter.NewProxyServer
 	_ = tenter.SystemProxyNetwork
 	_ = tenter.NewEventWriter
+	_ = tenter.NewBudgetCounter
+	_ = tenter.NewDailyCounter
+	_ = tenter.DailyLockPath
 	_ = tenter.GrantsOf
 	_ = tenter.ResolvePathGrants
 	_ = tenter.RulesFromPathGrants
@@ -49,6 +56,11 @@ var (
 	_ = (*tenter.EventWriter).Close
 	_ = (*tenter.EventWriter).Refused
 	_ = (*tenter.EventWriter).End
+	_ = (*tenter.EventWriter).Budget
+	_ = (*tenter.BudgetCounter).ReturnLease
+	_ = (*tenter.DailyCounter).Spend
+	_ = (*tenter.DailyCounter).Return
+	_ = (*tenter.DailyCounter).Day
 
 	_ tenter.Rule
 	_ tenter.TCPFence
@@ -60,9 +72,15 @@ var (
 	_ tenter.NetworkPolicy
 	_ tenter.ProxyPolicy
 	_ tenter.UntrustedPolicy
+	_ tenter.BudgetPolicy
+	_ tenter.DailyPolicy
 	_ tenter.ProtectedFile
 	_ tenter.ProxyServer
 	_ tenter.ProxyConfig
+	_ tenter.ProxyBudgets
+	_ tenter.BudgetCounter
+	_ tenter.DailyBudget
+	_ tenter.DailyCounter
 	_ tenter.ProxyNetwork
 	_ tenter.EventWriter
 	_ tenter.Contract
