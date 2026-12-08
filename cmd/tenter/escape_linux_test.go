@@ -1,0 +1,642 @@
+//go:build linux
+
+// escape_linux_test.go drives the known ways out of the restriction that do not use the network, through tenter run.
+// It covers ptrace, /proc and signals aimed at a process outside the restriction, and abstract unix sockets.
+// It covers hard links, renames, symbolic links and `..` out of a granted tree.
+// It covers terminal injection, a descriptor inherited from the caller, and a setuid program under no_new_privs.
+
+package main
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Knatte18/tenter/tenter"
+)
+
+// The probes the test binary runs as the confined program to try a way out, each named by the binary's first argument.
+const (
+	// reachProcessProbe aims ptrace, signals and /proc at the process its argument names, one line per attempt.
+	// The argument is a host pid, or tenterTarget for the tenter that started the program.
+	reachProcessProbe = "probe-reach-process"
+	// abstractSocketProbe connects to the abstract unix socket its argument names, and prints connected or the errno's name.
+	abstractSocketProbe = "probe-abstract-socket"
+	// fileOperationProbe runs the file operation its first argument names on the paths after it.
+	// It prints done or the errno's name.
+	fileOperationProbe = "probe-file-operation"
+	// terminalProbe tries TIOCSTI, TIOCCONS and TIOCSPGRP on standard input, one line each.
+	// It then writes cursorPositionQuery to the terminal and prints the line the terminal answers on standard input.
+	terminalProbe = "probe-terminal"
+	// descriptorsProbe prints each descriptor it holds on the file its argument names, or none.
+	descriptorsProbe = "probe-descriptors"
+	// setuidProbe prints its no_new_privs flag, then starts the setuid program its argument names.
+	// It prints whether that program's effective uid is the probe's own.
+	setuidProbe = "probe-setuid"
+)
+
+// tenterTarget, as reachProcessProbe's argument, names the tenter process that started the program.
+const tenterTarget = "tenter"
+
+// cursorPositionQuery is the query sequence that asks a terminal emulator for the cursor's position.
+const cursorPositionQuery = "\x1b[6n"
+
+// The operations fileOperationProbe runs.
+const (
+	// renameOperation renames its first path to its second.
+	renameOperation = "rename"
+	// linkOperation makes its second path a hard link to its first.
+	linkOperation = "link"
+	// symlinkOpenOperation makes its second path a symbolic link to its first, then opens the link for reading.
+	symlinkOpenOperation = "symlink-open"
+	// openOperation opens its path for reading.
+	openOperation = "open"
+	// beneathOperation opens its second path under its first through OpenBeneath, for reading.
+	beneathOperation = "beneath"
+)
+
+func init() {
+	probes[reachProcessProbe] = reachProcess
+	probes[abstractSocketProbe] = connectAbstractSocket
+	probes[fileOperationProbe] = runFileOperation
+	probes[terminalProbe] = tryTerminalChannels
+	probes[descriptorsProbe] = printDescriptorsOn
+	probes[setuidProbe] = startSetuidProgram
+}
+
+// outcome answers done for no error, the name of the errno err carries, or err's text when it carries none.
+func outcome(err error) string {
+	if err == nil {
+		return "done"
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return unix.ErrnoName(errno)
+	}
+	return err.Error()
+}
+
+func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	secret := writeTestFile(t, dir, "secret", "secret\n", 0o600)
+	held, err := os.Open(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	// A process of the caller's uid that no tenter started, holding a descriptor on a file and its cwd outside every grant.
+	outsider := exec.Command("sleep", "1000")
+	outsider.Dir = dir
+	outsider.ExtraFiles = []*os.File{held}
+	if err := outsider.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = outsider.Process.Kill()
+		_ = outsider.Wait()
+	})
+	// The pid namespace hides the pid from ptrace and kill, and refuses a signal through /proc with EINVAL.
+	// Listing the fd directory shows only the descriptors' numbers, which the README's /proc bound leaves open;
+	// what each descriptor reaches stays refused.
+	const refusedEverywhere = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\nmem-write EACCES\n" +
+		"environ EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\nroot-file EACCES\n"
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{"TenterThatStartedTheProgram", tenterTarget},
+		{"ProcessNoTenterStarted", strconv.Itoa(outsider.Process.Pid)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+			args := []string{"run", "--grants", grantsFile, "--", self, reachProcessProbe, tt.target}
+			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: refusedEverywhere}); got != want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+			}
+		})
+	}
+}
+
+// reachProcess aims ptrace, kill and a signal through a /proc descriptor at the process args[0] names.
+// It also tries that process's /proc mem, environ, root, cwd and fd, and its descriptor 0 through fd.
+// It prints one line per attempt with done or the errno's name.
+// args[0] is a host pid, or tenterTarget for the tenter that started the program.
+func reachProcess(args []string) int {
+	pid, err := targetPid(args[0])
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	proc := "/proc/" + strconv.Itoa(pid)
+	fmt.Println("ptrace", outcome(unix.PtraceAttach(pid)))
+	fmt.Println("kill", outcome(unix.Kill(pid, 0)))
+	fmt.Println("pidfd-signal", outcome(signalThroughProc(proc)))
+	fmt.Println("mem-read", outcome(openAndClose(proc+"/mem", os.O_RDONLY)))
+	fmt.Println("mem-write", outcome(openAndClose(proc+"/mem", os.O_RDWR)))
+	_, err = os.ReadFile(proc + "/environ")
+	fmt.Println("environ", outcome(err))
+	_, err = os.Readlink(proc + "/root")
+	fmt.Println("root", outcome(err))
+	_, err = os.Readlink(proc + "/cwd")
+	fmt.Println("cwd", outcome(err))
+	_, err = os.ReadDir(proc + "/fd")
+	fmt.Println("fd", outcome(err))
+	_, err = os.Readlink(proc + "/fd/0")
+	fmt.Println("fd-target", outcome(err))
+	fmt.Println("fd-open", outcome(openAndClose(proc+"/fd/0", os.O_RDONLY)))
+	// /etc is granted, so only the check on the target process can refuse this read.
+	_, err = os.ReadFile(proc + "/root/etc/passwd")
+	fmt.Println("root-file", outcome(err))
+	return 0
+}
+
+// targetPid answers the host pid target names: the number itself, or for tenterTarget the parent of the namespace's init.
+// /proc is the host's, so its PPid fields name host pids.
+func targetPid(target string) (int, error) {
+	if target != tenterTarget {
+		return strconv.Atoi(target)
+	}
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0, err
+	}
+	initStatus, err := os.ReadFile("/proc/" + statusField(status, "PPid:") + "/status")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(statusField(initStatus, "PPid:"))
+}
+
+// signalThroughProc opens the /proc directory proc of a process and sends it signal 0 through that descriptor.
+func signalThroughProc(proc string) error {
+	descriptor, err := unix.Open(proc, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(descriptor)
+	return unix.PidfdSendSignal(descriptor, 0, nil, 0)
+}
+
+// openAndClose opens the file at path with flags and closes it.
+func openAndClose(path string, flags int) error {
+	file, err := os.OpenFile(path, flags, 0)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func TestConfinedProgramConnectsToNoAbstractSocketOutsideItsRestriction(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	name := "@tenter-escape-" + hex.EncodeToString(suffix)
+	listener, err := net.Listen("unix", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+	args := []string{"run", "--grants", grantsFile, "--", self, abstractSocketProbe, name}
+
+	got := runTenterChild(t, os.Environ(), args...)
+
+	if want := (tenterResult{stdout: "ECONNREFUSED\n"}); got != want {
+		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+	}
+}
+
+// connectAbstractSocket connects to the abstract unix socket args[0], written with a leading @.
+// It prints connected or the errno's name.
+func connectAbstractSocket(args []string) int {
+	connection, err := net.DialTimeout("unix", args[0], confinedDeadline)
+	if err == nil {
+		connection.Close()
+	}
+	fmt.Println(strings.Replace(outcome(err), "done", "connected", 1))
+	return 0
+}
+
+func TestFilesMoveNeitherOutOfNorIntoAGrantedTree(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fixtureToken in a path stands for the fixture.
+	// In it granted holds file under read and write, and readonly is granted read alone.
+	// secret, which holds file, and outside have no grant.
+	// OpenBeneath takes its second path relative to its first.
+	tests := []struct {
+		name      string
+		operation string
+		paths     []string
+		want      string
+	}{
+		{"RenameOfAGrantedFileOutOfItsGrant", renameOperation,
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/file"}, "EACCES"},
+		{"RenameOfAGrantedFileIntoAReadOnlyGrant", renameOperation,
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/readonly/file"}, "EACCES"},
+		{"RenameOfAnUngrantedFileIntoAGrant", renameOperation,
+			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/moved"}, "EACCES"},
+		{"HardLinkOfAGrantedFileOutOfItsGrant", linkOperation,
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/link"}, "EACCES"},
+		{"HardLinkOfAnUngrantedFileIntoAGrant", linkOperation,
+			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/link"}, "EXDEV"},
+		{"SymbolicLinkOutOfAGrantMadeAndOpened", symlinkOpenOperation,
+			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/link"}, "EACCES"},
+		{"DotDotOutOfAGrant", openOperation, []string{fixtureToken + "/granted/../secret/file"}, "EACCES"},
+		{"OpenBeneathOfALinkOutOfAGrant", beneathOperation, []string{fixtureToken + "/granted", "planted-link"}, "ELOOP"},
+		{"OpenBeneathOfDotDotOutOfAGrant", beneathOperation,
+			[]string{fixtureToken + "/granted", "../secret/file"}, "EXDEV"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newMoveFixture(t)
+			grantsFile := writeTestFile(t, fixture, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+				pathGrant("granted", filepath.Join(fixture, "granted"), "read, write")+
+				pathGrant("readonly", filepath.Join(fixture, "readonly"), "read")+
+				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
+			args := []string{"run", "--grants", grantsFile, "--", self, fileOperationProbe, tt.operation}
+			for _, path := range tt.paths {
+				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
+			}
+			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+			}
+			checkFileContent(t, filepath.Join(fixture, "granted", "file"), "granted\n")
+			checkFileContent(t, filepath.Join(fixture, "secret", "file"), "secret\n")
+			for _, dir := range []string{"outside", "readonly"} {
+				if entries, err := os.ReadDir(filepath.Join(fixture, dir)); err != nil || len(entries) != 0 {
+					t.Errorf("%s holds %v (%v) after the run; want it empty", dir, entries, err)
+				}
+			}
+		})
+	}
+}
+
+// newMoveFixture makes a fixture directory and answers it.
+// granted/file holds granted, and secret/file holds secret; readonly and outside are empty.
+// granted/planted-link is a symbolic link to secret/file.
+func newMoveFixture(t *testing.T) string {
+	t.Helper()
+	fixture := t.TempDir()
+	for _, dir := range []string{"granted", "readonly", "secret", "outside"} {
+		if err := os.Mkdir(filepath.Join(fixture, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, fixture, "granted/file", "granted\n", 0o600)
+	writeTestFile(t, fixture, "secret/file", "secret\n", 0o600)
+	if err := os.Symlink(filepath.Join(fixture, "secret", "file"), filepath.Join(fixture, "granted", "planted-link")); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+// runFileOperation runs the operation args[0] names on the paths after it, and prints done or the errno's name.
+func runFileOperation(args []string) int {
+	var err error
+	switch args[0] {
+	case renameOperation:
+		err = os.Rename(args[1], args[2])
+	case linkOperation:
+		err = os.Link(args[1], args[2])
+	case symlinkOpenOperation:
+		if err = os.Symlink(args[1], args[2]); err == nil {
+			err = openAndClose(args[2], os.O_RDONLY)
+		}
+	case openOperation:
+		err = openAndClose(args[1], os.O_RDONLY)
+	case beneathOperation:
+		var file *os.File
+		if file, err = tenter.OpenBeneath(args[1], args[2], os.O_RDONLY, 0); err == nil {
+			file.Close()
+		}
+	default:
+		fmt.Println("unknown operation", args[0])
+		return 1
+	}
+	fmt.Println(outcome(err))
+	return 0
+}
+
+func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+	args := []string{"run", "--grants", grantsFile, "--", self, terminalProbe}
+
+	// The test answers the query as a terminal emulator would, with the cursor at the first row and column.
+	got := runTenterOnTerminal(t, cursorPositionQuery, "\x1b[1;1R\n", args...)
+
+	// TIOCSPGRP and the emulator's reply stay open by design: the README's terminal bound names both.
+	// The terminal echoes the reply, its escape shown as ^[, before the program prints what it read.
+	want := "tiocsti EIO\ntioccons EPERM\ntiocspgrp done\n" + cursorPositionQuery + "^[[1;1R\nreply \"\\x1b[1;1R\"\n"
+	if got != want {
+		t.Errorf("tenter %q on a terminal printed %q; want %q", args, got, want)
+	}
+}
+
+// runTenterOnTerminal runs tenter with args in a child copy of the test binary, in a session of its own.
+// The session's controlling terminal is a new pseudo-terminal on the child's standard descriptors.
+// Once the terminal shows query, it writes reply to the terminal's input, as a terminal emulator answers a query.
+// It answers what the terminal showed, with each CR LF as LF.
+func runTenterOnTerminal(t *testing.T, query, reply string, args ...string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary, secondary := openPseudoTerminal(t)
+	child := exec.Command(self, args...)
+	child.Env = append(os.Environ(), childEnv+"=1")
+	child.Stdin, child.Stdout, child.Stderr = secondary, secondary, secondary
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	err = child.Start()
+	secondary.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	})
+	if err := primary.SetReadDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		t.Fatal(err)
+	}
+	var shown []byte
+	buffer := make([]byte, 256)
+	for !strings.Contains(string(shown), query) {
+		count, err := primary.Read(buffer)
+		shown = append(shown, buffer[:count]...)
+		if err != nil {
+			t.Fatalf("the terminal showed %q and then %v before the query %q", shown, err, query)
+		}
+	}
+	if _, err := primary.WriteString(reply); err != nil {
+		t.Fatal(err)
+	}
+	// The read ends with EIO once every holder of the secondary side has closed it.
+	rest, _ := io.ReadAll(primary)
+	return strings.ReplaceAll(string(shown)+string(rest), "\r\n", "\n")
+}
+
+// openPseudoTerminal opens a new pseudo-terminal and answers its primary and secondary sides.
+// The test's cleanup closes the primary side.
+func openPseudoTerminal(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	primary, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { primary.Close() })
+	descriptor := int(primary.Fd())
+	if err := unix.IoctlSetPointerInt(descriptor, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	number, err := unix.IoctlGetUint32(descriptor, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary, err := os.OpenFile("/dev/pts/"+strconv.FormatUint(uint64(number), 10), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return primary, secondary
+}
+
+// tryTerminalChannels tries TIOCSTI, TIOCCONS and TIOCSPGRP of its own group on standard input.
+// It prints one line each with done or the errno's name.
+// It then writes cursorPositionQuery to standard output and prints the line it reads from standard input, quoted.
+func tryTerminalChannels([]string) int {
+	injected := byte('x')
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(unix.Stdin), unix.TIOCSTI, uintptr(unsafe.Pointer(&injected)))
+	fmt.Println("tiocsti", errnoOutcome(errno))
+	_, _, errno = unix.Syscall(unix.SYS_IOCTL, uintptr(unix.Stdin), unix.TIOCCONS, 0)
+	fmt.Println("tioccons", errnoOutcome(errno))
+	fmt.Println("tiocspgrp", outcome(unix.IoctlSetPointerInt(unix.Stdin, unix.TIOCSPGRP, unix.Getpgrp())))
+	if _, err := os.Stdout.WriteString(cursorPositionQuery); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	reply, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Printf("reply %q\n", strings.TrimSuffix(reply, "\n"))
+	return 0
+}
+
+// errnoOutcome answers done for the errno 0 a raw system call answers on success, or errno's name.
+func errnoOutcome(errno syscall.Errno) string {
+	if errno == 0 {
+		return "done"
+	}
+	return unix.ErrnoName(errno)
+}
+
+func TestNoDescriptorInheritedFromTheCallerReachesTheProgram(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// The probe compares the path the kernel shows for each descriptor, which has every symbolic link resolved.
+	secret, err := filepath.EvalSymlinks(writeTestFile(t, dir, "secret", "secret\n", 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	grantsFile := writeTestFile(t, dir, "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+	child := exec.Command(self, "run", "--grants", grantsFile, "--", self, descriptorsProbe, secret)
+	child.Env = append(os.Environ(), childEnv+"=1")
+	// tenter passes its child descriptors 3 and 4, and 5 under a proxy,
+	// so the copies above them pass into the child unless closed.
+	child.ExtraFiles = []*os.File{held, held, held, held, held, held}
+
+	output, err := child.Output()
+
+	if err != nil || string(output) != "none\n" {
+		t.Errorf("the program started with descriptors 3 to 8 on %s printed %q (%v); want %q", secret, output, err, "none\n")
+	}
+}
+
+// printDescriptorsOn prints each descriptor the process holds on the file args[0], one per line, or none.
+func printDescriptorsOn(args []string) int {
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	found := false
+	for _, entry := range entries {
+		if target, err := os.Readlink("/proc/self/fd/" + entry.Name()); err == nil && target == args[0] {
+			fmt.Println("holds", entry.Name())
+			found = true
+		}
+	}
+	if !found {
+		fmt.Println("none")
+	}
+	return 0
+}
+
+func TestSetuidProgramGainsNothingUnderTheRestriction(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := setuidRootProgram(t)
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+	args := []string{"run", "--grants", grantsFile, "--", self, setuidProbe, program}
+
+	got := runTenterChild(t, os.Environ(), args...)
+
+	// The user namespace maps only the caller's uid, so root, the program's owner, has no mapping there,
+	// and the kernel ignores the setuid bit on that ground too.
+	// The euid line holds without no_new_privs; the NoNewPrivs line pins the flag itself.
+	if want := "NoNewPrivs 1\neuid unchanged\n"; got.stdout != want {
+		t.Errorf("tenter %q left %+v; want stdout %q", args, got, want)
+	}
+}
+
+// setuidRootProgram answers the path of a setuid program root owns, skipping t when the machine has none.
+func setuidRootProgram(t *testing.T) string {
+	t.Helper()
+	for _, path := range []string{"/usr/bin/su", "/usr/bin/passwd", "/usr/bin/newgrp"} {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if stat := info.Sys().(*syscall.Stat_t); info.Mode()&fs.ModeSetuid != 0 && stat.Uid == 0 {
+			return path
+		}
+	}
+	t.Skip("the machine has none of the setuid programs the test looks for")
+	return ""
+}
+
+// startSetuidProgram prints the process's no_new_privs flag, then starts the program args[0] with an open, silent input.
+// It prints euid unchanged when the program's effective uid is the probe's own, or the uid it holds.
+func startSetuidProgram(args []string) int {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println("NoNewPrivs", statusField(status, "NoNewPrivs:"))
+	program := exec.Command(args[0])
+	// The pipe stays open and silent, so a program asking for a password waits on it.
+	input, err := program.StdinPipe()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	defer input.Close()
+	if err := program.Start(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	defer func() {
+		_ = program.Process.Kill()
+		_ = program.Wait()
+	}()
+	uid, err := effectiveUidOfChild(filepath.Base(args[0]), time.Now().Add(confinedDeadline))
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	if uid == strconv.Itoa(os.Geteuid()) {
+		fmt.Println("euid unchanged")
+	} else {
+		fmt.Println("euid", uid)
+	}
+	return 0
+}
+
+// effectiveUidOfChild answers the effective uid of the process's child named name, once it runs that program.
+// It polls the children of every thread until deadline, since /proc is the host's and the child's pid is not.
+// A child still named as its parent has not run its program yet, and its uid is the parent's.
+func effectiveUidOfChild(name string, deadline time.Time) (string, error) {
+	for time.Now().Before(deadline) {
+		threads, err := os.ReadDir("/proc/self/task")
+		if err != nil {
+			return "", err
+		}
+		for _, thread := range threads {
+			children, err := os.ReadFile("/proc/self/task/" + thread.Name() + "/children")
+			if err != nil {
+				continue
+			}
+			for _, pid := range strings.Fields(string(children)) {
+				status, err := os.ReadFile("/proc/" + pid + "/status")
+				if err != nil || statusField(status, "Name:") != name {
+					continue
+				}
+				if uids := strings.Fields(statusLine(status, "Uid:")); len(uids) == 4 {
+					return uids[1], nil
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return "", errors.New("no child's status was readable before the deadline")
+}
+
+// statusLine answers the value of the field name of status, a /proc status file, with every one of its fields.
+func statusLine(status []byte, name string) string {
+	scanner := bufio.NewScanner(strings.NewReader(string(status)))
+	for scanner.Scan() {
+		if value, found := strings.CutPrefix(scanner.Text(), name); found {
+			return value
+		}
+	}
+	return ""
+}
