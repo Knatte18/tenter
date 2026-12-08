@@ -5,6 +5,7 @@ in user, network and PID namespaces of its own.
 This document maps its packages, the steps that start a restricted program, what the restriction confines,
 and how the code is tested.
 The [README](../README.md) covers the command line, the grants file format and the exit statuses.
+[research/tenter-prior-art.md](research/tenter-prior-art.md) compares tenter with existing sandboxing tools.
 
 ## Layout
 
