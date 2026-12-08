@@ -2,12 +2,14 @@
 
 // confinement_linux_test.go starts programs through tenter run's namespace start and checks what confines them.
 // It covers the namespace's interfaces, the TCP fence, the capabilities, the environment and the exit status of a signal.
-// It also covers a signal sent to tenter, and the end of every process of the program when tenter ends.
+// It also covers a signal sent to tenter, the end of every process of the program when tenter ends,
+// and the proxy's tunnel out of the namespace through its port alone.
 
 package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,12 +17,15 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/tenter"
@@ -40,6 +45,9 @@ const (
 	escapeProbe = "probe-escape"
 	// initEnvironProbe reads the environment of its parent, the namespace's init, and prints read or the errno's name.
 	initEnvironProbe = "probe-init-environ"
+	// tunnelProbe asks the proxy at its first argument for a CONNECT to its second and sends ping through the tunnel.
+	// It prints the proxy's status line and the upstream's reply, or the errno's name.
+	tunnelProbe = "probe-tunnel"
 )
 
 // confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
@@ -55,6 +63,7 @@ func init() {
 	probes[capabilitiesProbe] = printCapabilities
 	probes[escapeProbe] = startEscapedSleeper
 	probes[initEnvironProbe] = readInitEnvironment
+	probes[tunnelProbe] = tunnelThroughProxy
 }
 
 // probeGrants answers a grants file that runs the test binary self as a probe and lets it read /proc.
@@ -107,6 +116,93 @@ func TestConfinedProgramRunsAloneOnLoopbackBehindItsTCPFence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProxyCarriesTheProgramsTunnelThroughItsPortAlone(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := serveFakeUpstream(t)
+	tests := []struct {
+		name       string
+		command    []string
+		want       tenterResult
+		wantEvents []string
+	}{
+		{"TunnelThroughTheProxysPortReachesTheUpstream",
+			[]string{self, tunnelProbe, "127.0.0.1:" + strconv.Itoa(proxyPort), "example.test:443"},
+			tenterResult{stdout: "HTTP/1.1 200 Connection established\npong\n"},
+			[]string{"start", "connect", "close", "end"}},
+		{"ConnectToAnotherLoopbackPortIsRefusedUnderDeny",
+			[]string{self, connectTCPProbe, "127.0.0.1:" + strconv.Itoa(proxyPort+1)},
+			tenterResult{stdout: "EACCES\n"},
+			[]string{"start", "end"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			events := filepath.Join(dir, "events.jsonl")
+			grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+				proxyPolicySections(tenter.LocalTCPDeny, events, "PATH", "GOCOVERDIR"), 0o600)
+			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
+			if got := runTenterChild(t, append(os.Environ(), upstreamEnv+"="+upstream), args...); got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
+			}
+			if diff := cmp.Diff(tt.wantEvents, eventNames(t, events)); diff != "" {
+				t.Errorf("the events file's events mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// serveFakeUpstream serves an upstream that answers the line ping with pong, and answers its address.
+// It listens on a loopback port of the test's own network, and the test's cleanup closes its listener.
+func serveFakeUpstream(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer connection.Close()
+				if line, err := bufio.NewReader(connection).ReadString('\n'); err == nil && line == "ping\n" {
+					_, _ = io.WriteString(connection, "pong\n")
+				}
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+// eventNames answers the name of each event in the events file at path, in order.
+func eventNames(t *testing.T, path string) []string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(content), "\n"), "\n") {
+		var event struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("the events file holds the line %q, which is no event: %v", line, err)
+		}
+		names = append(names, event.Event)
+	}
+	return names
 }
 
 func TestSignalSentToTenterReachesTheProgram(t *testing.T) {
@@ -236,6 +332,46 @@ func bindAndConnectLoopback([]string) int {
 	}
 	connection.Close()
 	fmt.Println("bound and connected")
+	return 0
+}
+
+// tunnelThroughProxy asks the proxy at args[0] for a CONNECT to args[1] and sends ping through the tunnel.
+// It prints the proxy's status line and the upstream's reply.
+// It prints the name of the errno its connect to the proxy got instead, when it got one.
+func tunnelThroughProxy(args []string) int {
+	connection, err := net.DialTimeout("tcp", args[0], confinedDeadline)
+	if err != nil {
+		return printErrno(err)
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	if _, err := fmt.Fprintf(connection, "CONNECT %[1]s HTTP/1.1\r\nHost: %[1]s\r\n\r\n", args[1]); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	reader := bufio.NewReader(connection)
+	status, err := reader.ReadString('\n')
+	for line := status; err == nil && line != "\r\n"; {
+		line, err = reader.ReadString('\n')
+	}
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println(strings.TrimSuffix(status, "\r\n"))
+	if _, err := io.WriteString(connection, "ping\n"); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	reply, err := reader.ReadString('\n')
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Print(reply)
 	return 0
 }
 

@@ -4,6 +4,8 @@ tenter confines a process tree on Linux with Landlock, in user, network and PID 
 It starts the program it was given under a ruleset built from the caller's list of grants,
 with the environment variables the caller keeps and the network the caller allows,
 so the program and every process it starts stay inside what the grants allow.
+The program reaches the network through a proxy tenter runs outside the restriction, or not at all,
+and the proxy records every connection in a file the caller names.
 
 The caller's grants file is the only source of what a program may reach:
 tenter ships no grant list of its own and allows nothing the file does not list.
@@ -16,12 +18,13 @@ what the restriction confines and how tenter is tested.
 Go code imports tenter as `github.com/Knatte18/tenter/tenter`, the module's one public package.
 Its types are aliases for the implementation's under `internal/`, split by area:
 `landlock` checks the kernel and applies the restriction, `grants` loads and resolves a grants file,
-`contract` states a ruleset and a network policy as a plain contract,
+`contract` states a ruleset and a network policy as a plain contract, `proxy` serves the proxy and writes its events,
 and `beneath` opens paths without following links.
 The `tenter` command lives in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
+`CheckProtectedFiles` refuses a grant that lets the program write the grants file or the events file.
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
 the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
 `ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
@@ -53,11 +56,15 @@ tenter takes these steps in order:
 1. It checks that the kernel supports Landlock ABI 9 and that `dev.tty.legacy_tiocsti` reads `0`.
    A setting it cannot read counts as not `0`.
 2. It loads the grants file.
+   Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names.
+   It refuses a grant that covers the grants file or the events file with `write`.
 4. It looks the program up on `PATH`.
 5. It starts itself again as a child in new user, network and PID namespaces, and stays as the child's parent.
 6. The child brings up `lo`, the one interface its network namespace holds.
    It refuses the start when it finds another.
+   Under `access: proxy` it listens on the proxy's port on `lo` and hands the listening socket to tenter,
+   which serves the [proxy](#the-proxy) on it from outside the namespace until the child exits.
 7. The child drops every capability, on every thread, by running its own binary again,
    and restricts itself to the grants:
    it closes every descriptor it inherited above standard error,
@@ -90,7 +97,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, a grant that does not resolve, a refused namespace or `lo` that does not come up, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a grant that does not resolve, a grant that covers the grants file or the events file with `write`, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -154,13 +161,79 @@ A kept name carries whatever the caller's environment holds, a token included; k
 
 ### `network`
 
-- `access` is `none`: the program runs in a network namespace of its own that holds `lo` alone,
-  so it reaches no host, the machine's own services on loopback included.
-  This tenter refuses `proxy` as not yet supported.
+- `access` is `none` or `proxy`.
+  Either way the program runs in a network namespace of its own that holds `lo` alone,
+  so it reaches no host directly, the machine's own services on loopback included.
+  - `none` gives it nothing more.
+  - `proxy` gives it the proxy the `proxy` section sets up, its one way out of the namespace.
 - `local_tcp` is `deny` or `allow`.
-  - `deny` adds Landlock's TCP layer: the program binds and connects no TCP port, on `lo` included.
+  - `deny` adds Landlock's TCP layer: the program binds no TCP port and connects to none, on `lo` included,
+    but the proxy's port under `access: proxy`.
   - `allow` lets the program bind and connect TCP ports on its own `lo`, as a test server needs.
     The trade: such a start loses the Landlock TCP layer, and the namespace is its only network fence.
+- `proxy` is required under `access: proxy` and refused under `access: none`:
+
+  ```yaml
+  network:
+    access: proxy
+    local_tcp: deny
+    proxy:
+      port: 3128
+      events: ~/.local/state/tenter/events.jsonl
+      untrusted:
+        ports: [443]
+  ```
+
+  - `port`, required, is the TCP port the proxy listens on, on the program's `lo`.
+    A port below 1024 fails the start, since the program's namespace grants no privileged port.
+  - `events`, required, is the file the proxy appends its [events](#events) to, absolute or opening with `~`.
+  - `untrusted.ports` lists the ports a `CONNECT` may name; without it the proxy opens no tunnel.
+
+### The proxy
+
+Under `access: proxy`, the program's environment gets `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy` and `https_proxy`
+set to `http://127.0.0.1:<port>`, and `NO_PROXY` and `no_proxy` set to `127.0.0.1,localhost,::1`,
+over any value `env.keep` keeps.
+tenter holds the only copy of the proxy's listening socket, so the listener closes when tenter exits for any reason.
+
+The proxy serves `CONNECT host:port` alone,
+and refuses every other request with 403, an absolute-form plain-HTTP request included.
+For a `CONNECT` it:
+
+1. refuses with 403 a port outside `untrusted.ports`;
+2. resolves the host itself, so no DNS query leaves the program's namespace;
+3. dials the first resolved address it accepts, so a second lookup cannot swap the address,
+   and refuses with 403 a host none of whose addresses it accepts;
+4. answers 200 and carries the bytes both ways untouched, decrypting nothing.
+
+It accepts a global unicast address alone.
+It refuses loopback, private, shared, link-local and cloud metadata, unique local, multicast, reserved and unspecified
+addresses, and the other IANA special-purpose ranges.
+It unmaps an IPv4-mapped IPv6 address first, and judges a NAT64 or 6to4 address by the IPv4 address it embeds.
+It also refuses each address of the machine's own interfaces, and each address inside those interfaces' on-link prefixes.
+A failed lookup or dial answers 502.
+
+This tenter holds the traffic to no budget: the `close` events show what the program sent.
+
+#### Events
+
+Each event is one JSON object on one line, written in one write, with `time` (RFC 3339, UTC),
+`start`, a random id every event of one start shares, `event`, and the event's own fields:
+
+| `event` | Fields |
+| --- | --- |
+| `start` | `access`, `ports` |
+| `connect` | `conn`, `host`, `port`, `address`, `route` (`untrusted`) |
+| `close` | `conn`, `bytes_out`, `bytes_in`, `duration_ms` |
+| `refused` | `conn`, `target`, `reason` |
+| `end` | `status`, tenter's exit status |
+
+`conn` numbers the connections of one start, tying a tunnel's `connect` to its `close`.
+`bytes_out` counts every byte the program sent: the `CONNECT` request's line and headers and every byte it wrote into the tunnel.
+`bytes_in` counts the bytes the upstream sent back.
+When an event cannot be written, the proxy closes the connection it concerns and refuses every later one,
+so no traffic goes unrecorded.
+tenter sends no alert: tail the file.
 
 ### Refusals
 
@@ -169,6 +242,13 @@ or a grant it cannot check, naming the grant.
 It refuses a file without its `env` or `network` section, naming the section,
 and one without `network.access` or `network.local_tcp`, naming the key.
 It refuses a name under `env.keep` that is empty or holds `=`, and a value of `access` or `local_tcp` it does not take.
+It refuses `proxy` under `access: none`, `access: proxy` without `proxy`, a `proxy` section without `port` or `events`,
+a port outside 1 to 65535, and an `events` path neither absolute nor opening with `~`.
+
+It refuses with 125 a start where a grant covers the grants file or the events file with `write`:
+the grant's path, with every link resolved, is the file or a directory above it.
+The program could otherwise widen its next start's policy, or erase its record.
+A grant that only reads such a file is allowed.
 
 ## What the restriction leaves open
 
@@ -214,4 +294,5 @@ tenter confines the program's files, environment and network; these stay the cal
 - Which start gets which policy.
   tenter knows none of the caller's roles; the caller hands each start the file it should get.
 - What `env.keep` passes on, since a kept token goes to the program with its value.
-- No hard link or bind mount that shows the grants file under another path inside a granted directory.
+- Watching the events file, since tenter sends no alert.
+- No hard link or bind mount that shows the grants file or the events file under another path inside a granted directory.

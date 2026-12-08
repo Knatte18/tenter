@@ -14,7 +14,7 @@ import (
 func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	t.Parallel()
 	refused := confinement{startChild: func(*exec.Cmd) error { return syscall.EPERM }}
-	status, err := superviseChild(childSpec{Program: "/bin/true", Args: []string{"true"}}, refused)
+	status, err := superviseChild(childSpec{Program: "/bin/true", Args: []string{"true"}}, nil, refused)
 	const want = "tenter: start the confined child in new user, network and PID namespaces: operation not permitted; " +
 		"the kernel or a security module refuses the program's namespaces; " +
 		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, " +

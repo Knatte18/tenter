@@ -1,0 +1,95 @@
+// events.go writes the proxy's events: one JSON object per line, each in one write, under one random id per start.
+
+package proxy
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+)
+
+// errEventsLost is the failure of every write after one that failed.
+var errEventsLost = errors.New("tenter: an earlier event could not be written, so no later one is")
+
+// EventWriter writes one start's events.
+// Each event is one JSON object on one line, written in one write.
+// It holds `time` in RFC 3339 and UTC, `start`, the start's random id, `event`, the event's name, and its own fields.
+// Once a write fails, every later write fails without writing, and Failed reports it.
+// It is safe for concurrent use.
+type EventWriter struct {
+	out   io.Writer
+	start string
+	clock func() time.Time
+	// mu guards failed and keeps the events in the order of their times.
+	mu     sync.Mutex
+	failed bool
+}
+
+// NewEventWriter answers a writer of events to out, stamped with clock's time and a new random id for the start.
+func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
+	return &EventWriter{out: out, start: rand.Text(), clock: clock}
+}
+
+// Failed reports whether a write has failed, after which the writer writes nothing.
+func (writer *EventWriter) Failed() bool {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.failed
+}
+
+// Start writes the `start` event, with the policy's network access and the ports a CONNECT may name.
+func (writer *EventWriter) Start(access string, ports []int) error {
+	return writer.write("start", map[string]any{"access": access, "ports": append([]int{}, ports...)})
+}
+
+// Connect writes the `connect` event of the connection numbered connection, a tunnel to host and port.
+// The tunnel reaches the vetted address, on the untrusted route.
+func (writer *EventWriter) Connect(connection uint64, host string, port int, address string) error {
+	return writer.write("connect", map[string]any{
+		"conn": connection, "host": host, "port": port, "address": address, "route": "untrusted",
+	})
+}
+
+// Close writes the `close` event of the connection numbered connection.
+// The event carries the bytes the program sent and received, and the tunnel's duration.
+func (writer *EventWriter) Close(connection uint64, bytesOut, bytesIn int64, duration time.Duration) error {
+	return writer.write("close", map[string]any{
+		"conn": connection, "bytes_out": bytesOut, "bytes_in": bytesIn, "duration_ms": duration.Milliseconds(),
+	})
+}
+
+// Refused writes the `refused` event of the connection numbered connection, whose request named target.
+// The event carries the reason the proxy refused the request.
+func (writer *EventWriter) Refused(connection uint64, target, reason string) error {
+	return writer.write("refused", map[string]any{"conn": connection, "target": target, "reason": reason})
+}
+
+// End writes the `end` event, with the exit status tenter exits with.
+func (writer *EventWriter) End(status int) error {
+	return writer.write("end", map[string]any{"status": status})
+}
+
+// write writes the event named event with fields as one line.
+func (writer *EventWriter) write(event string, fields map[string]any) error {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.failed {
+		return errEventsLost
+	}
+	fields["time"] = writer.clock().UTC().Format(time.RFC3339Nano)
+	fields["start"] = writer.start
+	fields["event"] = event
+	line, err := json.Marshal(fields)
+	if err != nil {
+		panic(fmt.Sprintf("tenter: encode the %s event, whose fields are all plain values: %v", event, err))
+	}
+	if _, err := writer.out.Write(append(line, '\n')); err != nil {
+		writer.failed = true
+		return fmt.Errorf("tenter: write the %s event: %w", event, err)
+	}
+	return nil
+}

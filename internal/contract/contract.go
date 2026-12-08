@@ -14,12 +14,27 @@ import (
 const scopedReach = "only to processes of its own domain or one nested below it: " +
 	"a restricted process signals no process outside its domain and connects to no abstract unix socket outside it"
 
-// networkReach is the network a process reaches under network.access none, by the value of network.local_tcp.
-var networkReach = map[string]string{
-	grants.LocalTCPDeny: "closed: the process runs in a network namespace of its own that holds the loopback interface alone, " +
-		"and binds and connects no TCP port, on loopback included",
-	grants.LocalTCPAllow: "loopback only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
-		"and may bind and connect TCP ports on that interface, so it reaches nothing outside the namespace",
+// namespaceReach is what the network namespace of every start leaves the process.
+const namespaceReach = "the process runs in a network namespace of its own that holds the loopback interface alone"
+
+// tunnelReach is what the proxy lets a process reach; %v stands for the ports a CONNECT may name.
+const tunnelReach = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
+	"to the ports %v of global unicast addresses that are not the machine's own, and the proxy logs each tunnel and refusal"
+
+// networkReach is the network a process reaches, by network.access and then network.local_tcp.
+// Under the proxy access, %v stands for the ports a CONNECT may name.
+var networkReach = map[string]map[string]string{
+	grants.NetworkAccessNone: {
+		grants.LocalTCPDeny: "closed: " + namespaceReach + ", and binds and connects no TCP port, on loopback included",
+		grants.LocalTCPAllow: "loopback only: " + namespaceReach + ", and may bind and connect TCP ports on that interface, " +
+			"so it reaches nothing outside the namespace",
+	},
+	grants.NetworkAccessProxy: {
+		grants.LocalTCPDeny: "proxy only: " + namespaceReach +
+			", and binds no TCP port and connects to none but the proxy's on loopback; " + tunnelReach,
+		grants.LocalTCPAllow: "loopback and proxy: " + namespaceReach +
+			", and may bind and connect TCP ports on that interface, the proxy's included; " + tunnelReach,
+	},
 }
 
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
@@ -56,10 +71,10 @@ type OutsideContract struct {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
-// The network reach follows network's access and local_tcp;
+// The network reach follows network's access and local_tcp, and under access proxy names the ports a tunnel may reach;
 // it holds for a program `tenter run` starts, which runs in a network namespace of its own.
 // The signals are the same for every ruleset the restriction applies.
-// It panics on a network policy whose access is not none or whose local_tcp is neither deny nor allow.
+// It panics on a network policy the network check refuses.
 func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
 	contract := Contract{
 		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
@@ -89,11 +104,14 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
 }
 
 // networkReachOf answers the network reach the contract states for network.
-// It panics on a network policy whose access is not none or whose local_tcp is neither deny nor allow.
+// It panics on a network policy the network check refuses.
 func networkReachOf(network grants.NetworkPolicy) string {
-	reach, known := networkReach[network.LocalTCP]
-	if network.Access != grants.NetworkAccessNone || !known {
-		panic(fmt.Sprintf("tenter: no contract states the network policy %+v, which the network check refuses", network))
+	if err := grants.CheckNetwork(network); err != nil {
+		panic(fmt.Sprintf("tenter: no contract states the network policy %+v, which the network check refuses: %v", network, err))
 	}
-	return reach
+	reach := networkReach[network.Access][network.LocalTCP]
+	if network.Proxy == nil {
+		return reach
+	}
+	return fmt.Sprintf(reach, network.Proxy.Untrusted.Ports)
 }

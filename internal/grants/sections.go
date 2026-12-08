@@ -1,11 +1,13 @@
 // sections.go holds a grants file's env and network sections: their shapes and checks.
-// It also builds the environment an env section keeps and names the Landlock TCP layer a network section asks for.
+// It also builds the environment a program gets, and names the Landlock TCP layer a network section asks for.
 
 package grants
 
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -15,13 +17,16 @@ import (
 const (
 	// NetworkAccessNone gives the program no network beyond the loopback interface of a network namespace of its own.
 	NetworkAccessNone = "none"
-	// networkAccessProxy is the access that serves the program's network through a proxy, which this tenter refuses.
-	networkAccessProxy = "proxy"
+	// NetworkAccessProxy gives the program, beyond that loopback interface, the proxy its network.proxy section sets up.
+	NetworkAccessProxy = "proxy"
 )
+
+// accessValues lists the values network.access takes, for a refusal to name.
+const accessValues = "[" + NetworkAccessNone + " " + NetworkAccessProxy + "]"
 
 // The values network.local_tcp takes.
 const (
-	// LocalTCPDeny lets the program bind and connect no TCP port, on loopback included.
+	// LocalTCPDeny lets the program bind no TCP port and connect to none, on loopback included, but the proxy's.
 	LocalTCPDeny = "deny"
 	// LocalTCPAllow lets the program bind and connect TCP ports on the loopback interface of its namespace.
 	LocalTCPAllow = "allow"
@@ -29,6 +34,12 @@ const (
 
 // localTCPValues lists the values network.local_tcp takes, for a refusal to name.
 const localTCPValues = "[" + LocalTCPAllow + " " + LocalTCPDeny + "]"
+
+// maxPort is the highest TCP port; the lowest is 1.
+const maxPort = 65535
+
+// loopbackNames is what NO_PROXY holds under a proxy, so a client reaches its own loopback without the proxy.
+const loopbackNames = "127.0.0.1,localhost,::1"
 
 // EnvPolicy is a grants file's env section: the environment variables the program keeps from its caller.
 type EnvPolicy struct {
@@ -38,10 +49,28 @@ type EnvPolicy struct {
 
 // NetworkPolicy is a grants file's network section: what the program reaches over the network.
 type NetworkPolicy struct {
-	// Access is NetworkAccessNone.
+	// Access is NetworkAccessNone or NetworkAccessProxy.
 	Access string `yaml:"access"`
 	// LocalTCP is LocalTCPDeny or LocalTCPAllow.
 	LocalTCP string `yaml:"local_tcp"`
+	// Proxy is the proxy the program reaches the network through, set under NetworkAccessProxy alone.
+	Proxy *ProxyPolicy `yaml:"proxy"`
+}
+
+// ProxyPolicy is a network section's proxy: its loopback port, its events file and what it lets the program reach.
+type ProxyPolicy struct {
+	// Port is the TCP port the proxy listens on, on the loopback interface of the program's network namespace.
+	Port int `yaml:"port"`
+	// Events is the path of the file the proxy appends its events to, absolute or opening with `~`.
+	Events string `yaml:"events"`
+	// Untrusted is what the proxy lets the program reach through CONNECT tunnels.
+	Untrusted UntrustedPolicy `yaml:"untrusted"`
+}
+
+// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels to hosts the caller does not trust.
+type UntrustedPolicy struct {
+	// Ports lists the ports a CONNECT may name; the proxy refuses every other, so an empty list allows no tunnel.
+	Ports []int `yaml:"ports"`
 }
 
 // TCPFence answers the Landlock TCP layer network asks for:
@@ -51,6 +80,15 @@ func (network NetworkPolicy) TCPFence() landlock.TCPFence {
 		return landlock.TCPUnfenced
 	}
 	return landlock.TCPFenced
+}
+
+// TCPConnectPorts answers the TCP ports a program behind network's TCP layer may still connect to:
+// the proxy's port under NetworkAccessProxy, and none under NetworkAccessNone.
+func (network NetworkPolicy) TCPConnectPorts() []uint16 {
+	if network.Proxy == nil {
+		return nil
+	}
+	return []uint16{uint16(network.Proxy.Port)}
 }
 
 // CheckEnv refuses an env section that keeps a name which is empty or holds `=`, since neither names a variable.
@@ -64,19 +102,30 @@ func CheckEnv(env EnvPolicy) error {
 	return nil
 }
 
-// CheckNetwork refuses a network section whose access is not none, proxy included, which this tenter does not serve.
+// CheckNetwork refuses a network section whose access is neither none nor proxy.
 // It refuses one whose local_tcp is neither deny nor allow.
+// It refuses a proxy section under access none, and access proxy without one.
+// It refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
+// It refuses an events path that is neither absolute nor opens with `~`.
 // An empty value counts as a key the section does not set.
-// The refusal reads as a predicate on the section's file, such as `sets no network.access; must be none`.
+// The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
 	switch network.Access {
 	case NetworkAccessNone:
+		if network.Proxy != nil {
+			return errors.New("sets network.proxy under network.access none; a proxy serves network.access proxy alone")
+		}
+	case NetworkAccessProxy:
+		if network.Proxy == nil {
+			return errors.New("sets network.access to proxy without a network.proxy section")
+		}
+		if err := checkProxy(*network.Proxy); err != nil {
+			return err
+		}
 	case "":
-		return errors.New("sets no network.access; must be " + NetworkAccessNone)
-	case networkAccessProxy:
-		return errors.New("sets network.access to proxy, which this tenter does not support yet; must be " + NetworkAccessNone)
+		return errors.New("sets no network.access; must be one of " + accessValues)
 	default:
-		return fmt.Errorf("sets network.access to %q; must be %s", network.Access, NetworkAccessNone)
+		return fmt.Errorf("sets network.access to %q; must be one of %s", network.Access, accessValues)
 	}
 	switch network.LocalTCP {
 	case LocalTCPDeny, LocalTCPAllow:
@@ -86,6 +135,33 @@ func CheckNetwork(network NetworkPolicy) error {
 	default:
 		return fmt.Errorf("sets network.local_tcp to %q; must be one of %s", network.LocalTCP, localTCPValues)
 	}
+}
+
+// checkProxy refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
+// It refuses an events path that is neither absolute nor opens with `~`.
+func checkProxy(proxy ProxyPolicy) error {
+	switch {
+	case proxy.Port == 0:
+		return errors.New("sets no network.proxy.port")
+	case !isTCPPort(proxy.Port):
+		return fmt.Errorf("sets network.proxy.port to %d; must be a TCP port from 1 to %d", proxy.Port, maxPort)
+	case proxy.Events == "":
+		return errors.New("sets no network.proxy.events")
+	}
+	if _, err := ExpandGrantPath(proxy.Events, GrantPlaces{Home: "/h"}); err != nil {
+		return fmt.Errorf("sets network.proxy.events to %q, which is neither absolute nor opens with %s",
+			proxy.Events, homePlaceholder)
+	}
+	if bad := slices.IndexFunc(proxy.Untrusted.Ports, func(port int) bool { return !isTCPPort(port) }); bad >= 0 {
+		return fmt.Errorf("lists %d under network.proxy.untrusted.ports; must be a TCP port from 1 to %d",
+			proxy.Untrusted.Ports[bad], maxPort)
+	}
+	return nil
+}
+
+// isTCPPort reports whether port is a TCP port from 1 to 65535.
+func isTCPPort(port int) bool {
+	return port >= 1 && port <= maxPort
 }
 
 // KeptEnvironment answers the NAME=value entries of environ, a process's environment, whose names keep lists.
@@ -110,4 +186,28 @@ func KeptEnvironment(environ, keep []string) []string {
 		kept = append(kept, name+"="+value)
 	}
 	return kept
+}
+
+// ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
+// It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
+// Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
+// There it also sets NO_PROXY and no_proxy to the loopback names; each of the six replaces a kept value of its name.
+func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) []string {
+	kept := KeptEnvironment(environ, env.Keep)
+	if network.Proxy == nil {
+		return kept
+	}
+	proxyURL := "http://127.0.0.1:" + strconv.Itoa(network.Proxy.Port)
+	proxyVariables := [][2]string{
+		{"HTTP_PROXY", proxyURL}, {"HTTPS_PROXY", proxyURL}, {"http_proxy", proxyURL}, {"https_proxy", proxyURL},
+		{"NO_PROXY", loopbackNames}, {"no_proxy", loopbackNames},
+	}
+	environment := slices.DeleteFunc(kept, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.ContainsFunc(proxyVariables, func(variable [2]string) bool { return variable[0] == name })
+	})
+	for _, variable := range proxyVariables {
+		environment = append(environment, variable[0]+"="+variable[1])
+	}
+	return environment
 }

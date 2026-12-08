@@ -4,11 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,6 +28,16 @@ const settingPathEnv = "TENTER_COMMAND_SETTING"
 
 // restrictionFailureEnv names the variable that, when set, holds the error the confined child's restriction fails with.
 const restrictionFailureEnv = "TENTER_COMMAND_RESTRICTION_FAILURE"
+
+// upstreamEnv names the variable that, when set, holds the TCP address the proxy dials for every tunnel.
+// The proxy's resolver then answers one global address for every name, and its interface list is empty.
+const upstreamEnv = "TENTER_COMMAND_UPSTREAM"
+
+// fakeUpstreamAddress is the address the fake resolver answers for every name.
+var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
+
+// proxyPort is the port the proxy of a test's grants file listens on, inside the program's network namespace.
+const proxyPort = 3128
 
 // probes maps a probe's name, as the test binary's first argument, to the body the binary runs in place of its tests.
 // The body takes the arguments after the name; a file only one platform compiles adds its own probes.
@@ -49,6 +63,16 @@ func policySections(localTCP string, keep ...string) string {
 		"network:\n  access: none\n  local_tcp: " + localTCP + "\n"
 }
 
+// proxyPolicySections answers the env and network sections of a grants file that keep the names keep.
+// The sections serve the network through a proxy on proxyPort that tunnels to port 443.
+// The proxy writes its events to the file events, and the sections set network.local_tcp to localTCP.
+func proxyPolicySections(localTCP, events string, keep ...string) string {
+	return "env:\n  keep: [" + strings.Join(keep, ", ") + "]\n" +
+		"network:\n  access: proxy\n  local_tcp: " + localTCP + "\n" +
+		"  proxy:\n    port: " + strconv.Itoa(proxyPort) + "\n    events: " + events + "\n" +
+		"    untrusted:\n      ports: [443]\n"
+}
+
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		if probe := probes[os.Args[1]]; probe != nil {
@@ -67,12 +91,29 @@ func TestMain(m *testing.M) {
 
 // confinementUnderTest answers the confinement of the command.
 // When restrictionFailureEnv is set, its restriction fails with that variable's text instead.
+// When upstreamEnv is set, its proxy reaches the fake network fakeUpstreamNetwork answers for that variable's address.
 func confinementUnderTest() confinement {
 	steps := realConfinement
 	if text := os.Getenv(restrictionFailureEnv); text != "" {
-		steps.restrict = func([]tenter.Rule, tenter.TCPFence) error { return errors.New(text) }
+		steps.restrict = func([]tenter.Rule, tenter.TCPFence, ...uint16) error { return errors.New(text) }
+	}
+	if upstream := os.Getenv(upstreamEnv); upstream != "" {
+		steps.proxyNetwork = fakeUpstreamNetwork(upstream)
 	}
 	return steps
+}
+
+// fakeUpstreamNetwork answers a proxy network that resolves every name to fakeUpstreamAddress and lists no interface.
+// It dials the TCP address upstream in place of every address.
+func fakeUpstreamNetwork(upstream string) tenter.ProxyNetwork {
+	var dialer net.Dialer
+	return tenter.ProxyNetwork{
+		Resolve: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{fakeUpstreamAddress}, nil },
+		Dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", upstream)
+		},
+		InterfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
+	}
 }
 
 // tenterResult is what a run of tenter left: its standard output and error, and its exit status.
@@ -157,6 +198,13 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n"+sections, 0o600)
 	ungranted := writeTestFile(t, dir, "ungranted", "#!/bin/sh\nexit 0\n", 0o700)
 	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
+	eventsDir := filepath.Join(dir, "events")
+	if err := os.Mkdir(eventsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	events := filepath.Join(eventsDir, "events.jsonl")
+	eventsUnderWrite := writeTestFile(t, dir, "events-under-write.yaml", systemGrants+
+		pathGrant("events", eventsDir, "write")+proxyPolicySections(tenter.LocalTCPDeny, events, "PATH"), 0o600)
 	tests := []struct {
 		name string
 		env  []string
@@ -190,6 +238,16 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			tenterResult{
 				stderr: "tenter: the grants file " + unknownKey +
 					" is not valid: yaml: unmarshal errors: line 5: field acces not found in type grants.Grant\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"EventsFileUnderAWriteGrantExits125NamingTheGrant",
+			nil,
+			[]string{"run", "--grants", eventsUnderWrite, "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant events covers the events file " + events +
+					" with write, so the program could rewrite it\n",
 				status: exitRefused,
 			},
 		},

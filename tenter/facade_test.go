@@ -18,6 +18,7 @@ var (
 	_ = tenter.TCPUnfenced
 	_ = tenter.TCPFenced
 	_ = tenter.NetworkAccessNone
+	_ = tenter.NetworkAccessProxy
 	_ = tenter.LocalTCPDeny
 	_ = tenter.LocalTCPAllow
 	_ = tenter.LoadPolicy
@@ -25,6 +26,11 @@ var (
 	_ = tenter.CheckEnv
 	_ = tenter.CheckNetwork
 	_ = tenter.KeptEnvironment
+	_ = tenter.ProgramEnvironment
+	_ = tenter.CheckProtectedFiles
+	_ = tenter.NewProxyServer
+	_ = tenter.SystemProxyNetwork
+	_ = tenter.NewEventWriter
 	_ = tenter.GrantsOf
 	_ = tenter.ResolvePathGrants
 	_ = tenter.RulesFromPathGrants
@@ -34,6 +40,15 @@ var (
 	_ = tenter.OpenBeneath
 	_ = tenter.OpenRegularBeneath
 	_ = tenter.NetworkPolicy.TCPFence
+	_ = tenter.NetworkPolicy.TCPConnectPorts
+	_ = (*tenter.ProxyServer).Serve
+	_ = (*tenter.ProxyServer).Shutdown
+	_ = (*tenter.EventWriter).Failed
+	_ = (*tenter.EventWriter).Start
+	_ = (*tenter.EventWriter).Connect
+	_ = (*tenter.EventWriter).Close
+	_ = (*tenter.EventWriter).Refused
+	_ = (*tenter.EventWriter).End
 
 	_ tenter.Rule
 	_ tenter.TCPFence
@@ -43,6 +58,13 @@ var (
 	_ tenter.Policy
 	_ tenter.EnvPolicy
 	_ tenter.NetworkPolicy
+	_ tenter.ProxyPolicy
+	_ tenter.UntrustedPolicy
+	_ tenter.ProtectedFile
+	_ tenter.ProxyServer
+	_ tenter.ProxyConfig
+	_ tenter.ProxyNetwork
+	_ tenter.EventWriter
 	_ tenter.Contract
 	_ tenter.InsideContract
 	_ tenter.OutsideContract

@@ -44,7 +44,7 @@ type TCPFence int
 const (
 	// TCPUnfenced handles no network right, so the ruleset leaves every TCP bind and connect open.
 	TCPUnfenced TCPFence = iota
-	// TCPFenced handles binding and connecting TCP sockets and grants neither,
-	// so a restricted process binds and connects no TCP port, on loopback included.
+	// TCPFenced handles binding and connecting TCP sockets and grants neither but the connects a port rule allows,
+	// so a restricted process binds no TCP port and connects to none but those, on loopback included.
 	TCPFenced
 )

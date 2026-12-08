@@ -10,13 +10,14 @@ The [README](../README.md) covers the command line, the grants file format and t
 
 | Package | What it does | Uses |
 | --- | --- | --- |
-| `tenter` | The module's one public package and the one import for Go code. Each type is an alias for an internal type, and each function delegates to an internal one unchanged, but `Restrict`, which passes no TCP layer. It also holds `Version`. | `internal/landlock`, `internal/grants`, `internal/contract`, `internal/beneath` |
-| `internal/landlock` | Judges the kernel's Landlock ABI and its `dev.tty.legacy_tiocsti` setting, and applies the restriction to the calling process. Holds the Landlock ABI 9 filesystem rights, the `Rule` type, the `TCPFence` layer and the seccomp filter. | `golang.org/x/sys/unix` |
-| `internal/grants` | Loads and checks the caller's grants file with its `env` and `network` sections, resolves its path grants on the machine and builds the Landlock rules they yield. Builds the environment `env.keep` keeps and names the TCP layer the `network` section asks for. | `internal/landlock`, `gopkg.in/yaml.v3` |
+| `tenter` | The module's one public package and the one import for Go code. Each type is an alias for an internal type, and each function delegates to an internal one unchanged, but `Restrict`, which passes no TCP layer. It also holds `Version`. | `internal/landlock`, `internal/grants`, `internal/contract`, `internal/proxy`, `internal/beneath` |
+| `internal/landlock` | Judges the kernel's Landlock ABI and its `dev.tty.legacy_tiocsti` setting, and applies the restriction to the calling process. Holds the Landlock ABI 9 filesystem rights, the `Rule` type, the `TCPFence` layer with its connect-port rules, and the seccomp filter. | `golang.org/x/sys/unix` |
+| `internal/grants` | Loads and checks the caller's grants file with its `env` and `network` sections, the `proxy` section included, resolves its path grants on the machine and builds the Landlock rules they yield. Refuses a grant that writes the grants file or the events file. Builds the program's environment and names the TCP layer the `network` section asks for. | `internal/landlock`, `gopkg.in/yaml.v3` |
 | `internal/contract` | States a list of rules and a network policy as a plain contract: the paths a restricted process may read, execute and write, and what it reaches beyond them. | `internal/landlock`, `internal/grants` |
+| `internal/proxy` | The proxy: serves `CONNECT` tunnels to vetted global unicast addresses on the allowed ports, refuses every other request, and writes each tunnel and refusal as a JSON-line event. Its resolver, dialer and interface list are replaceable for tests. | standard library |
 | `internal/beneath` | Opens a path under a root and follows no symbolic link on the way, through `openat2`. | `golang.org/x/sys/unix` |
 | `internal/landlocktest` | Decides whether a test that needs a working restriction runs, skips or fails. Only tests import it. | `internal/landlock` |
-| `cmd/tenter` | The `tenter run` command: checks the machine, turns the grants file into a policy and rules, and starts the program through a confined child in its own namespaces, staying as the child's supervising parent. | `tenter`, `golang.org/x/sys/unix` |
+| `cmd/tenter` | The `tenter run` command: checks the machine, turns the grants file into a policy and rules, and starts the program through a confined child in its own namespaces, staying as the child's supervising parent, which serves the proxy. | `tenter`, `golang.org/x/sys/unix` |
 
 Of the module's packages `cmd/tenter` imports the public package alone,
 so the command uses no more than an outside importer can.
@@ -38,8 +39,12 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    which runs that input unconfined once tenter exits.
 3. **Grants file to a policy and rules.**
    `LoadPolicy` reads and checks the grants file, its `env` and `network` sections included.
+   Under `access: proxy` the parent then opens the events file for append, creating it with mode 0600,
+   so a grant on it resolves.
    `ResolvePathGrants` expands `~` to the home directory, matches a `*` in a path's last element,
    resolves every symbolic link and drops a path that does not exist.
+   `CheckProtectedFiles` refuses a grant with `write` whose resolved path is the grants file or the events file,
+   or a directory above either, with every link of the file's path resolved.
    `RulesFromPathGrants` makes one rule per resolved path,
    dropping from a rule on a single file the rights Landlock allows on directories alone.
 4. **Program lookup.**
@@ -52,13 +57,25 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    runs in a process group of its own and gets `Pdeathsig` `SIGKILL`.
    The parent starts it from a goroutine locked to its OS thread until the child exits,
    since the kernel sends the death signal when the starting thread exits.
-   The parent writes the rules, the TCP layer, the program's environment and command line,
-   and whether it holds the terminal's foreground, to the child over an inherited pipe.
-   A refused clone fails the start with 125, naming the settings that refuse an unprivileged user namespace.
+   The parent writes the rules, the TCP layer and the ports it lets the program connect to,
+   the program's environment and command line, and whether it holds the terminal's foreground,
+   to the child over an inherited pipe.
+   Under `access: proxy` it writes the `start` event first, and the child also inherits one end of a unix socket pair
+   and takes the proxy's port as an argument.
+   A refused clone fails the start with 125, naming the settings that refuse an unprivileged user namespace;
+   under `access: proxy` the parent then writes the `end` event with 125.
 6. **`lo`.**
    The child brings `lo` up,
    and lists its namespace's interfaces through netlink, refusing the start unless `lo` is the only one.
    A refused bring-up fails with 125 and the same settings.
+   Under `access: proxy` the child then binds and listens on `127.0.0.1:<port>`,
+   passes the listening socket to the parent over the socket pair with `SCM_RIGHTS`,
+   and closes its own copies of the socket and of its end of the pair.
+   A socket keeps the network namespace it was made in, so the parent, outside the namespace,
+   accepts the program's connections to that port.
+   The parent serves the proxy on it until the child exits, then shuts the proxy down,
+   waits for each connection's last event and writes the `end` event.
+   A listener the parent cannot receive kills the child, fails the start with 125 and writes the `end` event with 125.
 7. **Capability drop.**
    The child clears every capability, its ambient set included, on a locked thread and from it runs its own binary again,
    under a second hidden role, keeping its pid, so it stays the namespace's init.
@@ -74,7 +91,8 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    2. It sets `no_new_privs`, which `landlock_restrict_self` requires.
    3. It creates a Landlock ruleset that handles every ABI 9 filesystem right,
       with the abstract unix socket and signal scopes, and adds each rule.
-      Under `local_tcp: deny` the ruleset also handles binding and connecting TCP sockets and grants neither;
+      Under `local_tcp: deny` the ruleset also handles binding and connecting TCP sockets,
+      and grants neither but a connect to the proxy's port under `access: proxy`;
       under `allow` it handles no network right.
    4. It applies the ruleset with `LANDLOCK_RESTRICT_SELF_TSYNC`, so the kernel restricts every thread of the process.
       The kernel synchronises the threads because Go's `syscall.AllThreadsSyscall` refuses in a binary built with cgo.
@@ -84,6 +102,7 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
       It allows every other call.
 9. **Program start.**
    The child starts the program in a process group of its own with the environment `env.keep` keeps,
+   and under `access: proxy` the proxy variables,
    and stays as the PID namespace's init.
    The init holds the caller's whole environment and is undumpable,
    so the program cannot read the init's `/proc` environ or mem files or trace it,
@@ -106,7 +125,8 @@ When tenter started in the background, the program never takes the foreground:
 a program that reads the terminal stops alone and stays stopped until tenter is killed with SIGKILL.
 
 When the child exits, the kernel kills every process left in its PID namespace.
-When the parent dies, `Pdeathsig` kills the child, and so the namespace's processes.
+When the parent dies, `Pdeathsig` kills the child, and so the namespace's processes;
+the parent holds the only copy of the proxy's listener, so no network outlives it.
 
 ## What the restriction confines
 
@@ -132,9 +152,18 @@ After the descriptor close in step 8, the ones left to the program are standard 
 **Abstract unix sockets and signals** are scoped to the restriction's domain:
 a restricted process connects to no abstract socket and signals no process outside its domain or a domain nested below it.
 
-**The network is closed under `access: none`.**
-The program's network namespace holds `lo` alone, so it reaches no host, the machine's loopback services included.
-Under `local_tcp: deny` the Landlock TCP layer also refuses every TCP bind and connect, on `lo` included;
+**The network is confined by the namespace, the Landlock TCP layer and the proxy.**
+The program's network namespace holds `lo` alone, so it reaches no host directly, the machine's loopback services included.
+Under `access: none` that is all it reaches.
+Under `access: proxy` it also reaches the proxy on its port on `lo`,
+which tunnels a `CONNECT` to an allowed port of a global unicast address that is not the machine's own
+and lies inside none of its interfaces' on-link prefixes.
+The proxy resolves the host itself and dials the one address it vetted,
+carries the tunnel's bytes untouched, and refuses every other request with 403.
+Each tunnel and refusal is an event in the caller's file,
+and once an event cannot be written the proxy refuses every later connection.
+Under `local_tcp: deny` the Landlock TCP layer also refuses every TCP bind, and every connect but to the proxy's port,
+on `lo` included;
 under `allow` the program may bind and connect TCP ports on its own `lo`, and the namespace is the only fence.
 
 **The environment** holds the variables `env.keep` names, with the values tenter's caller gave them, and nothing else.
@@ -179,13 +208,15 @@ whose first argument names the probe it runs.
 | `tenter/facade_test.go` | Names every export of the public package, so a dropped export fails the build. | no |
 | `internal/landlock/kernel_test.go` | `CheckKernel` and `CheckLegacyTIOCSTI` judging the kernel's answers. | no |
 | `internal/landlock/restrict_linux_test.go` | A descriptor inherited without close-on-exec is closed by `Restrict`. | yes |
-| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections and each refusal, the environment `env.keep` keeps, `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths and single files. | no |
-| `internal/contract/contract_test.go` | `ContractOf` listing each rule under the widest access it grants, and stating the network reach of each `local_tcp` value. | no |
+| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections, the `proxy` section included, and each refusal; the environment `env.keep` keeps and the proxy variables set over kept ones; the refusal of a write grant covering the events or grants file, through a link included, and a read grant on the file alone accepted; `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths and single files. | no |
+| `internal/contract/contract_test.go` | `ContractOf` listing each rule under the widest access it grants, and stating the network reach of each `access` and `local_tcp` value. | no |
+| `internal/proxy/vet_test.go` | `VetAddress` accepting global unicast addresses and refusing each special-purpose class, mapped, NAT64 and 6to4 forms, the machine's own addresses and their on-link prefixes. | no |
+| `internal/proxy/server_test.go` | The proxy in process, through a fake resolver, dialer and interface list: a tunnel's bytes both ways counted in its `close` event, the request's head included, and each event's line; a refused mapped, NAT64 and 6to4 address, the machine's own address, an on-link address, a port outside the allowed ones and an absolute-form request, none dialled; an oversized head answered 400 while the client still sends; a failed event write closing its connection and refusing the next. | no |
 | `internal/beneath/openbeneath_linux_test.go` | `OpenBeneath` and `OpenRegularBeneath` refusing links, escapes from the root, a fifo and a directory. | no |
 | `internal/landlocktest/landlocktest_test.go` | `Decide` running, skipping or failing on a check's answer and `TENTER_REQUIRE_LANDLOCK`. | no |
-| `cmd/tenter/main_test.go` | `tenter run`'s usage errors, and its failures before the program starts, a refused restriction of the child included, each with its exit status and one line. | the failures only |
+| `cmd/tenter/main_test.go` | `tenter run`'s usage errors, and its failures before the program starts, a refused restriction of the child and an events file under a write grant included, each with its exit status and one line. | the failures only |
 | `cmd/tenter/supervise_linux_test.go` | A namespace start the kernel refuses exiting 125 with one line naming the settings, through an injected failure, and the refusal of a namespace holding more than `lo`. | no |
-| `cmd/tenter/confinement_linux_test.go` | A program's namespace holding `lo` alone and up, outside and loopback TCP under `deny` and `allow`, its empty capabilities and those of every thread of the namespace's init, a caller's variable the grants do not keep gone, the exit status of a signal, a signal sent to tenter reaching the program, and no process of the program outliving a killed tenter. | yes |
+| `cmd/tenter/confinement_linux_test.go` | A program's namespace holding `lo` alone and up, outside and loopback TCP under `deny` and `allow`, its empty capabilities and those of every thread of the namespace's init, a caller's variable the grants do not keep gone, the exit status of a signal, a signal sent to tenter reaching the program, and no process of the program outliving a killed tenter. Under `access: proxy` and `local_tcp: deny`, a `CONNECT` through the proxy's port reaching a fake upstream through the test's dialer, with its events, while another loopback port is refused. | yes |
 | `cmd/tenter/programs_test.go` | `sh`, `cat`, `ls`, `git` and `go` under fixture grants with a closed network, each reaching what its grants allow and refused beyond, from child processes too; connecting to a granted unix socket and not to an ungranted one. | yes |
 
 `programs_test.go` skips a program that is not on `PATH`.

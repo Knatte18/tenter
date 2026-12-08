@@ -26,6 +26,14 @@ const landlockRestrictSelfTsync = 0x8
 // The struct holds a 64-bit mask and a 32-bit descriptor.
 const pathBeneathAttrSize = 12
 
+// The kernel header's values for a TCP port rule, which golang.org/x/sys v0.45.0 lacks.
+const (
+	// landlockRuleNetPort is LANDLOCK_RULE_NET_PORT, the rule type of a `landlock_net_port_attr`.
+	landlockRuleNetPort = 2
+	// netPortAttrSize is the size of the kernel's packed `landlock_net_port_attr`: a 64-bit mask and a 64-bit port.
+	netPortAttrSize = 16
+)
+
 // procRoot is the proc filesystem the restriction lists the process's open descriptors through.
 const procRoot = "/proc"
 
@@ -47,22 +55,23 @@ func LandlockABI() (int, error) {
 // A descriptor keeps the rights it was opened with after the restriction.
 // It sets no_new_privs and applies a Landlock ruleset granting rules, with the signal and abstract-socket scopes.
 // The ruleset carries the TCP layer tcp.
+// Under TCPFenced the process may still connect to each of connectPorts; under TCPUnfenced they change nothing.
 // It then installs the static seccomp filter, which refuses clone3 and every system call of a foreign ABI.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
 // It fails naming the path of a rule whose path cannot be opened.
-func Restrict(rules []Rule, tcp TCPFence) error {
+func Restrict(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := restrictLandlock(rules, tcp); err != nil {
+	if err := restrictLandlock(rules, tcp, connectPorts); err != nil {
 		return err
 	}
 	return installFilter()
 }
 
 // restrictLandlock closes the inherited descriptors, sets no_new_privs and applies a Landlock ruleset granting rules.
-// The ruleset carries the TCP layer tcp.
+// The ruleset carries the TCP layer tcp, which under TCPFenced lets a process connect to each of connectPorts.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
-func restrictLandlock(rules []Rule, tcp TCPFence) error {
+func restrictLandlock(rules []Rule, tcp TCPFence, connectPorts []uint16) error {
 	if err := closeInheritedDescriptors(); err != nil {
 		return err
 	}
@@ -77,6 +86,13 @@ func restrictLandlock(rules []Rule, tcp TCPFence) error {
 	for _, rule := range rules {
 		if err := addRule(rulesetFD, rule); err != nil {
 			return err
+		}
+	}
+	if tcp == TCPFenced {
+		for _, port := range connectPorts {
+			if err := addConnectPortRule(rulesetFD, port); err != nil {
+				return err
+			}
 		}
 	}
 	// syscall.AllThreadsSyscall refuses in a caller built with cgo, so the kernel synchronises the threads.
@@ -153,6 +169,18 @@ func addRule(rulesetFD int, rule Rule) error {
 	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(rulesetFD), unix.LANDLOCK_RULE_PATH_BENEATH,
 		uintptr(unsafe.Pointer(&attr[0])), 0, 0, 0); errno != 0 {
 		return fmt.Errorf("tenter: add the Landlock rule for %s: %w", rule.Path, errno)
+	}
+	return nil
+}
+
+// addConnectPortRule adds a rule to the ruleset, whose TCP layer is fenced, that lets a process connect to TCP port.
+func addConnectPortRule(rulesetFD int, port uint16) error {
+	var attr [netPortAttrSize]byte
+	binary.NativeEndian.PutUint64(attr[0:8], unix.LANDLOCK_ACCESS_NET_CONNECT_TCP)
+	binary.NativeEndian.PutUint64(attr[8:16], uint64(port))
+	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(rulesetFD), landlockRuleNetPort,
+		uintptr(unsafe.Pointer(&attr[0])), 0, 0, 0); errno != 0 {
+		return fmt.Errorf("tenter: add the Landlock rule for TCP port %d: %w", port, errno)
 	}
 	return nil
 }

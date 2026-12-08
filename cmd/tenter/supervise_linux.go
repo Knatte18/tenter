@@ -3,6 +3,7 @@
 // supervise_linux.go is the parent's side of a start.
 // It starts the confined child in new user, network and PID namespaces and hands it the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
+// Under network.access proxy it serves the proxy meanwhile.
 
 package main
 
@@ -18,18 +19,22 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/tenter"
 )
 
-// The descriptors the child inherits from its parent, the first two above standard error.
+// The descriptors the child inherits from its parent, the first above standard error.
 const (
 	// specDescriptor is the read end of the pipe the parent writes the child's spec to.
 	specDescriptor = 3
 	// statusDescriptor is the write end of the pipe the child reports on.
 	statusDescriptor = 4
+	// listenerDescriptor is the child's end of the socket pair it passes the proxy's listener on.
+	// The child inherits it under network.access proxy alone.
+	listenerDescriptor = 5
 )
 
 // The reports the child writes on the status pipe, one line each.
@@ -61,6 +66,8 @@ type childSpec struct {
 	Rules []tenter.Rule
 	// TCPFence is the Landlock TCP layer the network section asks for.
 	TCPFence tenter.TCPFence
+	// TCPConnectPorts are the ports the TCP layer still lets the program connect to: the proxy's, under a proxy.
+	TCPConnectPorts []uint16
 	// Environment is the program's whole environment, as NAME=value entries.
 	Environment []string
 	// Program is the path of the program the lookup on PATH found.
@@ -78,43 +85,52 @@ type childExit struct {
 	err   error
 }
 
-// startConfined starts program, with the command line command, under policy and the rules of its grants.
+// startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
-func startConfined(policy tenter.Policy, rules []tenter.Rule, program string, command []string, steps confinement) (int, error) {
-	return superviseChild(childSpec{
-		Rules:       rules,
-		TCPFence:    policy.Network.TCPFence(),
-		Environment: tenter.KeptEnvironment(os.Environ(), policy.Env.Keep),
-		Program:     program,
-		Args:        command,
-		Foreground:  holdsTerminalForeground(),
-	}, steps)
+func startConfined(start preparedStart, program string, command []string, steps confinement) (int, error) {
+	network := start.policy.Network
+	spec := childSpec{
+		Rules:           start.rules,
+		TCPFence:        network.TCPFence(),
+		TCPConnectPorts: network.TCPConnectPorts(),
+		Environment:     tenter.ProgramEnvironment(os.Environ(), start.policy.Env, network),
+		Program:         program,
+		Args:            command,
+		Foreground:      holdsTerminalForeground(),
+	}
+	var proxy *proxyPlan
+	if network.Proxy != nil {
+		proxy = &proxyPlan{policy: *network.Proxy, events: tenter.NewEventWriter(start.events, time.Now)}
+	}
+	return superviseChild(spec, proxy, steps)
 }
 
 // superviseChild starts tenter's own binary again as the confined child, through steps' start, and hands it spec.
+// With proxy, it writes the start event and receives the proxy's listener from the child.
+// It serves the listener through steps' proxy network until the child exits.
+// It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
 // A start the kernel or a security module refuses answers exitRefused, naming the settings that cause it.
 // A failure the child reports answers the status the child chose, with the child's line.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
-func superviseChild(spec childSpec, steps confinement) (int, error) {
+func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement) (int, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return exitRefused, fmt.Errorf("tenter: find tenter's own binary: %w", err)
 	}
-	specReader, specWriter, err := os.Pipe()
+	channels, err := openChildChannels(proxy != nil)
 	if err != nil {
-		return exitRefused, fmt.Errorf("tenter: make the pipe to the confined child: %w", err)
-	}
-	statusReader, statusWriter, err := os.Pipe()
-	if err != nil {
-		specReader.Close()
-		specWriter.Close()
-		return exitRefused, fmt.Errorf("tenter: make the pipe from the confined child: %w", err)
+		return exitRefused, err
 	}
 	child := exec.Command(self, childRole)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	child.ExtraFiles = []*os.File{specReader, statusWriter}
+	child.ExtraFiles = channels.childEnds
 	child.SysProcAttr = namespaceAttributes()
+	if proxy != nil {
+		child.Args = append(child.Args, strconv.Itoa(proxy.policy.Port))
+		// A start event that cannot be written leaves the writer failed, and the proxy then refuses every connection.
+		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Ports)
+	}
 
 	signals := make(chan os.Signal, len(forwardedSignals))
 	signal.Notify(signals, forwardedSignals...)
@@ -123,11 +139,12 @@ func superviseChild(spec childSpec, steps confinement) (int, error) {
 	exited := make(chan childExit, 1)
 	go startAndWait(child, steps.startChild, started, exited)
 	err = <-started
-	specReader.Close()
-	statusWriter.Close()
+	channels.closeChildEnds()
 	if err != nil {
-		specWriter.Close()
-		statusReader.Close()
+		channels.closeParentEnds()
+		if proxy != nil {
+			stopProxy(nil, proxy.events, exitRefused)
+		}
 		return exitRefused, namespaceRefusal("start the confined child in new user, network and PID namespaces", err)
 	}
 	if spec.Foreground {
@@ -136,9 +153,80 @@ func superviseChild(spec childSpec, steps confinement) (int, error) {
 		signal.Ignore(syscall.SIGTTOU)
 	}
 	// A child that ends before it reads the spec reports its own end, so a failed write needs no report of its own.
-	_ = json.NewEncoder(specWriter).Encode(spec)
-	specWriter.Close()
-	return relayUntilChildExits(child.Process, spec.Foreground, readReports(statusReader), signals, exited)
+	_ = json.NewEncoder(channels.spec).Encode(spec)
+	channels.spec.Close()
+	var server *tenter.ProxyServer
+	if proxy != nil {
+		if server, err = serveProxy(channels.listener, proxy, steps.proxyNetwork); err != nil {
+			// The child holds no proxy to serve its program, so it never starts the program.
+			_ = child.Process.Kill()
+			<-exited
+			channels.status.Close()
+			stopProxy(nil, proxy.events, exitRefused)
+			return exitRefused, err
+		}
+	}
+	status, err := relayUntilChildExits(child.Process, spec.Foreground, readReports(channels.status), signals, exited)
+	if proxy != nil {
+		stopProxy(server, proxy.events, status)
+	}
+	return status, err
+}
+
+// childChannels are the pipes, and under network.access proxy the socket pair, that the parent shares with the child.
+type childChannels struct {
+	// spec is the write end of the pipe the parent writes the child's spec to.
+	spec *os.File
+	// status is the read end of the pipe the child reports on.
+	status *os.File
+	// listener is the parent's end of the socket pair the child passes the proxy's listener on, or nil without a proxy.
+	listener *os.File
+	// childEnds are the child's ends, which it inherits from specDescriptor on, in that order.
+	childEnds []*os.File
+}
+
+// openChildChannels opens the pipes the parent shares with the child, and the socket pair as well when withProxy holds.
+func openChildChannels(withProxy bool) (childChannels, error) {
+	specReader, specWriter, err := os.Pipe()
+	if err != nil {
+		return childChannels{}, fmt.Errorf("tenter: make the pipe to the confined child: %w", err)
+	}
+	statusReader, statusWriter, err := os.Pipe()
+	if err != nil {
+		specReader.Close()
+		specWriter.Close()
+		return childChannels{}, fmt.Errorf("tenter: make the pipe from the confined child: %w", err)
+	}
+	channels := childChannels{spec: specWriter, status: statusReader, childEnds: []*os.File{specReader, statusWriter}}
+	if !withProxy {
+		return channels, nil
+	}
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		channels.closeChildEnds()
+		channels.closeParentEnds()
+		return childChannels{}, fmt.Errorf("tenter: make the socket pair to the confined child: %w", err)
+	}
+	channels.listener = os.NewFile(uintptr(pair[0]), "proxy listener socket")
+	channels.childEnds = append(channels.childEnds, os.NewFile(uintptr(pair[1]), "child's proxy listener socket"))
+	return channels, nil
+}
+
+// closeChildEnds closes the parent's copies of the child's ends,
+// so each of the parent's ends sees the child's end close once the child has closed its own.
+func (channels childChannels) closeChildEnds() {
+	for _, end := range channels.childEnds {
+		end.Close()
+	}
+}
+
+// closeParentEnds closes the parent's ends.
+func (channels childChannels) closeParentEnds() {
+	channels.spec.Close()
+	channels.status.Close()
+	if channels.listener != nil {
+		channels.listener.Close()
+	}
 }
 
 // startAndWait starts child with start and sends the start's error on started.

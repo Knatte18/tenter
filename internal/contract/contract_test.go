@@ -55,22 +55,32 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 
 func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 	t.Parallel()
+	proxy := &grants.ProxyPolicy{Port: 3128, Events: "/srv/events", Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}}}
+	const tunnels = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
+		"to the ports [443 8443] of global unicast addresses that are not the machine's own, " +
+		"and the proxy logs each tunnel and refusal"
 	tests := []struct {
-		name     string
-		localTCP string
-		want     string
+		name    string
+		network grants.NetworkPolicy
+		want    string
 	}{
-		{"LocalTCPDenyIsClosed", "deny",
+		{"AccessNoneUnderLocalTCPDenyIsClosed", grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
 			"closed: the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and binds and connects no TCP port, on loopback included"},
-		{"LocalTCPAllowIsLoopbackOnly", "allow",
+		{"AccessNoneUnderLocalTCPAllowIsLoopbackOnly", grants.NetworkPolicy{Access: "none", LocalTCP: "allow"},
 			"loopback only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and may bind and connect TCP ports on that interface, so it reaches nothing outside the namespace"},
+		{"AccessProxyUnderLocalTCPDenyIsProxyOnly", grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: proxy},
+			"proxy only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+				"and binds no TCP port and connects to none but the proxy's on loopback; " + tunnels},
+		{"AccessProxyUnderLocalTCPAllowIsLoopbackAndProxy", grants.NetworkPolicy{Access: "proxy", LocalTCP: "allow", Proxy: proxy},
+			"loopback and proxy: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+				"and may bind and connect TCP ports on that interface, the proxy's included; " + tunnels},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := contract.ContractOf(nil, grants.NetworkPolicy{Access: "none", LocalTCP: tt.localTCP})
+			got := contract.ContractOf(nil, tt.network)
 			if got.Outside.Network != tt.want {
 				t.Errorf("ContractOf().Outside.Network = %q; want %q", got.Outside.Network, tt.want)
 			}

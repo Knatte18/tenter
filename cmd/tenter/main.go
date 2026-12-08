@@ -6,9 +6,13 @@
 //
 // tenter checks the kernel and its terminal input setting.
 // It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
+// Under network.access proxy it opens the proxy's events file.
+// It resolves the grants and refuses one that lets the program write the grants file or the events file.
 // It looks the program up on PATH.
 // It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
-// The child restricts itself to the rules the grants give and starts the program with the environment the file keeps.
+// Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
+// tenter serves the proxy from outside the namespace until the child exits.
+// The child restricts itself to the rules the grants give and starts the program with the environment the file gives.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // A failure of tenter's own prints one line opening `tenter:` on standard error.
@@ -62,16 +66,23 @@ const usage = "usage: tenter run --grants <file> -- <program> [<args>]"
 // legacyTIOCSTIPath is the file the kernel shows its `dev.tty.legacy_tiocsti` setting in.
 const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
 
-// confinement holds the steps of a start that a test replaces to inject a failure.
+// confinement holds the steps of a start that a test replaces to inject a failure or a fake network.
 type confinement struct {
 	// startChild starts the confined child.
 	startChild func(*exec.Cmd) error
-	// restrict restricts the confined child with the rules and the TCP layer before it starts the program.
-	restrict func([]tenter.Rule, tenter.TCPFence) error
+	// restrict restricts the confined child before it starts the program.
+	// It takes the rules, the TCP layer and the ports that layer lets the child connect to.
+	restrict func([]tenter.Rule, tenter.TCPFence, ...uint16) error
+	// proxyNetwork is how the proxy reaches the machine's network.
+	proxyNetwork tenter.ProxyNetwork
 }
 
 // realConfinement is the confinement every start of the command takes.
-var realConfinement = confinement{startChild: (*exec.Cmd).Start, restrict: tenter.RestrictWithTCPFence}
+var realConfinement = confinement{
+	startChild:   (*exec.Cmd).Start,
+	restrict:     tenter.RestrictWithTCPFence,
+	proxyNetwork: tenter.SystemProxyNetwork(),
+}
 
 func main() {
 	os.Exit(runTenter(os.Args[1:], legacyTIOCSTIPath, realConfinement))
@@ -83,7 +94,7 @@ func main() {
 // With a child role as its first argument, it runs as the confined child in that role instead.
 func runTenter(args []string, settingPath string, steps confinement) int {
 	if len(args) > 0 && args[0] == childRole {
-		return runChild()
+		return runChild(args[1:])
 	}
 	if len(args) > 0 && args[0] == childRestrictRole {
 		return runRestrictedChild(steps)
@@ -95,7 +106,7 @@ func runTenter(args []string, settingPath string, steps confinement) int {
 	if err := checkHost(settingPath); err != nil {
 		return fail(exitRefused, err)
 	}
-	policy, rules, err := policyFromGrantsFile(grantsPath)
+	start, err := prepareStart(grantsPath)
 	if err != nil {
 		return fail(exitRefused, err)
 	}
@@ -103,7 +114,7 @@ func runTenter(args []string, settingPath string, steps confinement) int {
 	if err != nil {
 		return fail(programFailureStatus(err), fmt.Errorf("tenter: %w", err))
 	}
-	status, err := startConfined(policy, rules, program, command, steps)
+	status, err := startConfined(start, program, command, steps)
 	if err != nil {
 		return fail(status, err)
 	}
@@ -164,22 +175,51 @@ func readLegacyTIOCSTI(path string) string {
 	return strings.TrimSpace(string(content))
 }
 
-// policyFromGrantsFile answers the checked policy of the grants file at path and the Landlock rules of its grants.
-// `~` in a grant's path stands for the user's home directory.
-func policyFromGrantsFile(path string) (tenter.Policy, []tenter.Rule, error) {
-	policy, err := tenter.LoadPolicy(path)
+// preparedStart is a start the parent has checked and prepared:
+// the policy, the Landlock rules of its grants, and under network.access proxy the events file, open for append.
+type preparedStart struct {
+	policy tenter.Policy
+	rules  []tenter.Rule
+	// events is the proxy's events file, or nil under network.access none.
+	events *os.File
+}
+
+// prepareStart prepares the start the grants file at grantsPath allows.
+// Under network.access proxy it opens the events file for append, creating it with mode 0600,
+// so a grant on the file resolves.
+// It then resolves the grants, with `~` standing for the user's home directory.
+// It refuses a grant that covers the grants file or the events file with write.
+// The events file stays open until tenter exits, and stays on disk when a later step refuses the start.
+func prepareStart(grantsPath string) (preparedStart, error) {
+	policy, err := tenter.LoadPolicy(grantsPath)
 	if err != nil {
-		return tenter.Policy{}, nil, err
+		return preparedStart{}, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return tenter.Policy{}, nil, fmt.Errorf("tenter: find the home directory: %w", err)
+		return preparedStart{}, fmt.Errorf("tenter: find the home directory: %w", err)
 	}
-	resolved, err := tenter.ResolvePathGrants(policy.Grants, tenter.GrantPlaces{Home: home})
+	places := tenter.GrantPlaces{Home: home}
+	protected := []tenter.ProtectedFile{{Name: "the grants file", Path: grantsPath}}
+	var events *os.File
+	if proxy := policy.Network.Proxy; proxy != nil {
+		eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
+		if err != nil {
+			return preparedStart{}, fmt.Errorf("tenter: network.proxy.events %w", err)
+		}
+		if events, err = os.OpenFile(eventsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+			return preparedStart{}, fmt.Errorf("tenter: open the events file: %w", err)
+		}
+		protected = append(protected, tenter.ProtectedFile{Name: "the events file", Path: eventsPath})
+	}
+	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
 	if err != nil {
-		return tenter.Policy{}, nil, err
+		return preparedStart{}, err
 	}
-	return policy, tenter.RulesFromPathGrants(resolved), nil
+	if err := tenter.CheckProtectedFiles(resolved, protected); err != nil {
+		return preparedStart{}, err
+	}
+	return preparedStart{policy: policy, rules: tenter.RulesFromPathGrants(resolved), events: events}, nil
 }
 
 // programFailureStatus answers the exit status of err, a failure to look up or exec the program:

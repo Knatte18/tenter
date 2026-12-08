@@ -4,22 +4,18 @@
 
 package main
 
-import (
-	"errors"
-
-	"github.com/Knatte18/tenter/tenter"
-)
+import "errors"
 
 // errNoNamespaces is the refusal of a start on a platform other than Linux.
 var errNoNamespaces = errors.New("tenter: starting a confined program needs the namespaces of Linux")
 
 // startConfined refuses with exitRefused, since tenter starts a confined program on Linux alone.
-func startConfined(tenter.Policy, []tenter.Rule, string, []string, confinement) (int, error) {
+func startConfined(preparedStart, string, []string, confinement) (int, error) {
 	return exitRefused, errNoNamespaces
 }
 
 // runChild refuses with exitRefused, since tenter starts a confined program on Linux alone.
-func runChild() int {
+func runChild([]string) int {
 	return fail(exitRefused, errNoNamespaces)
 }
 

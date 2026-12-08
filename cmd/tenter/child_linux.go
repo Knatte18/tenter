@@ -2,6 +2,7 @@
 
 // child_linux.go is the confined child: tenter started again by its parent in new user, network and PID namespaces.
 // In its first role it brings lo up, clears its capabilities and runs its own binary again.
+// Under network.access proxy it first passes the proxy's listener to its parent.
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
 // It then stays as the PID namespace's init until the program ends.
 
@@ -21,10 +22,11 @@ import (
 )
 
 // runChild runs the confined child's first role: it sets up the namespace and runs tenter's own binary again.
+// With args naming the proxy's port, it listens on that port on lo and passes the listener to its parent.
 // The new image takes the restricting role and keeps the pid, so the child stays the namespace's init.
 // It inherits the spec and status pipes and starts with no capability on any thread.
 // A failure goes on the status pipe for the parent to print, and runChild answers its status.
-func runChild() int {
+func runChild(args []string) int {
 	// The exec runs from this thread, the one whose capabilities decide those of the new image.
 	runtime.LockOSThread()
 	status := os.NewFile(statusDescriptor, "status pipe")
@@ -37,6 +39,11 @@ func runChild() int {
 	}
 	if err := checkOnlyLoopback(names); err != nil {
 		return reportFailure(status, exitRefused, err)
+	}
+	if len(args) > 0 {
+		if err := passProxyListener(args[0]); err != nil {
+			return reportFailure(status, exitRefused, err)
+		}
 	}
 	if err := clearCapabilitiesForExec(); err != nil {
 		return reportFailure(status, exitRefused, err)
@@ -64,7 +71,7 @@ func runRestrictedChild(steps confinement) int {
 	if err != nil {
 		return reportFailure(status, exitRefused, err)
 	}
-	if err := steps.restrict(spec.Rules, spec.TCPFence); err != nil {
+	if err := steps.restrict(spec.Rules, spec.TCPFence, spec.TCPConnectPorts...); err != nil {
 		return reportFailure(status, exitRefused, err)
 	}
 	return runProgramAsInit(spec, status)

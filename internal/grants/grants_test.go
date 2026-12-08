@@ -1,5 +1,6 @@
-// grants_test.go covers the grants file: its load and refusals, and the environment its env section keeps.
+// grants_test.go covers the grants file: its load and refusals, and the environment its env and network sections give.
 // It also covers the expansion of a grant's path and the rules a resolved list yields.
+// It covers the refusal of a grant that writes a file tenter trusts.
 
 package grants_test
 
@@ -46,6 +47,12 @@ const (
 	envSection = "env:\n  keep: [PATH, HOME]\n"
 	// networkSection gives no network and fences TCP.
 	networkSection = "network:\n  access: none\n  local_tcp: deny\n"
+	// proxyAccess opens a network section with access proxy, for a row to add its own proxy section.
+	proxyAccess = "network:\n  access: proxy\n  local_tcp: deny\n"
+	// proxySection is a network section's proxy on port 3128 that tunnels to ports 443 and 8443.
+	proxySection = "  proxy:\n    port: 3128\n    events: ~/tenter/events.jsonl\n    untrusted:\n      ports: [443, 8443]\n"
+	// proxyNetworkSection serves the network through the proxy proxySection sets up.
+	proxyNetworkSection = proxyAccess + proxySection
 )
 
 func TestLoadPolicy(t *testing.T) {
@@ -71,6 +78,27 @@ func TestLoadPolicy(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("LoadPolicy() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("AProxyFileLoadsItsProxySection", func(t *testing.T) {
+		t.Parallel()
+		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection)
+		got, err := grants.LoadPolicy(path)
+		if err != nil {
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
+		}
+		want := grants.NetworkPolicy{
+			Access:   "proxy",
+			LocalTCP: "deny",
+			Proxy: &grants.ProxyPolicy{
+				Port:      3128,
+				Events:    "~/tenter/events.jsonl",
+				Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}},
+			},
+		}
+		if diff := cmp.Diff(want, got.Network); diff != "" {
+			t.Errorf("LoadPolicy().Network mismatch (-want +got):\n%s", diff)
 		}
 	})
 
@@ -130,16 +158,30 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grants file {file} is not valid: "},
 			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
 			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
-				"tenter: the grants file {file} sets no network.access; must be none"},
-			{"ProxyAccessIsNotYetSupported", oneGrant + envSection + "network:\n  access: proxy\n  local_tcp: deny\n", "",
-				"tenter: the grants file {file} sets network.access to proxy, which this tenter does not support yet; must be none"},
-			{"UnknownAccess", oneGrant + envSection + "network:\n  access: open\n  local_tcp: deny\n", "",
-				`tenter: the grants file {file} sets network.access to "open"; must be none`},
+				"tenter: the grants file {file} sets no network.access; must be one of [none proxy]"},
+			{"UnknownNetworkAccess", oneGrant + envSection + "network:\n  access: open\n  local_tcp: deny\n", "",
+				`tenter: the grants file {file} sets network.access to "open"; must be one of [none proxy]`},
 			{"MissingLocalTCP", oneGrant + envSection + "network:\n  access: none\n", "",
 				"tenter: the grants file {file} sets no network.local_tcp; must be one of [allow deny]"},
 			{"UnknownLocalTCP", oneGrant + envSection + "network:\n  access: none\n  local_tcp: some\n", "",
 				`tenter: the grants file {file} sets network.local_tcp to "some"; must be one of [allow deny]`},
-			{"ProxyKeyInNetwork", oneGrant + envSection + networkSection + "  proxy:\n    port: 3128\n", "",
+			{"ProxyUnderAccessNone", oneGrant + envSection + networkSection + proxySection, "",
+				"tenter: the grants file {file} sets network.proxy under network.access none; " +
+					"a proxy serves network.access proxy alone"},
+			{"ProxyAccessWithoutProxy", oneGrant + envSection + proxyAccess, "",
+				"tenter: the grants file {file} sets network.access to proxy without a network.proxy section"},
+			{"ProxyWithoutPort", oneGrant + envSection + proxyAccess + "  proxy:\n    events: /srv/events\n", "",
+				"tenter: the grants file {file} sets no network.proxy.port"},
+			{"ProxyPortOutOfRange", oneGrant + envSection + proxyAccess + "  proxy:\n    port: 65536\n    events: /srv/events\n", "",
+				"tenter: the grants file {file} sets network.proxy.port to 65536; must be a TCP port from 1 to 65535"},
+			{"ProxyWithoutEvents", oneGrant + envSection + proxyAccess + "  proxy:\n    port: 3128\n", "",
+				"tenter: the grants file {file} sets no network.proxy.events"},
+			{"ProxyEventsRelative", oneGrant + envSection + proxyAccess + "  proxy:\n    port: 3128\n    events: events\n", "",
+				`tenter: the grants file {file} sets network.proxy.events to "events", which is neither absolute nor opens with ~`},
+			{"UntrustedPortOutOfRange", oneGrant + envSection + proxyAccess +
+				"  proxy:\n    port: 3128\n    events: /srv/events\n    untrusted:\n      ports: [443, 0]\n", "",
+				"tenter: the grants file {file} lists 0 under network.proxy.untrusted.ports; must be a TCP port from 1 to 65535"},
+			{"UnknownKeyInProxy", oneGrant + envSection + proxyNetworkSection + "      mode: log\n", "",
 				"tenter: the grants file {file} is not valid: "},
 		}
 		for _, tt := range tests {
@@ -185,6 +227,102 @@ func TestKeptEnvironmentKeepsTheListedNamesAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProgramEnvironmentSetsTheProxyVariablesOverKeptOnes(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/usr/bin", "HTTPS_PROXY=http://elsewhere:8080", "TOKEN=secret", "no_proxy=example.com"}
+	env := grants.EnvPolicy{Keep: []string{"no_proxy", "PATH", "HTTPS_PROXY"}}
+	tests := []struct {
+		name    string
+		network grants.NetworkPolicy
+		want    []string
+	}{
+		{"AccessNoneKeepsTheKeptNamesAlone", grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
+			[]string{"no_proxy=example.com", "PATH=/usr/bin", "HTTPS_PROXY=http://elsewhere:8080"}},
+		{"AccessProxySetsTheProxyVariablesOverKeptOnes",
+			grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: &grants.ProxyPolicy{Port: 3128, Events: "/srv/events"}},
+			[]string{
+				"PATH=/usr/bin",
+				"HTTP_PROXY=http://127.0.0.1:3128", "HTTPS_PROXY=http://127.0.0.1:3128",
+				"http_proxy=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128",
+				"NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1",
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(tt.want, grants.ProgramEnvironment(environ, env, tt.network)); diff != "" {
+				t.Errorf("ProgramEnvironment() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestCheckProtectedFilesRefusesAWriteGrantCoveringOne(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, sibling := filepath.Join(dir, "state"), filepath.Join(dir, "state-old")
+	for _, made := range []string{state, sibling} {
+		if err := os.Mkdir(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, grantsFile := filepath.Join(state, "events.jsonl"), filepath.Join(state, "grants.yaml")
+	for _, file := range []string{events, grantsFile} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		grant   grants.Grant
+		file    grants.ProtectedFile
+		wantErr string
+	}{
+		{"WriteGrantOnTheEventsFilesDirectoryIsRefused", pathGrant(state, "write"),
+			grants.ProtectedFile{Name: "the events file", Path: events},
+			"tenter: the grant g covers the events file " + events + " with write, so the program could rewrite it"},
+		{"WriteGrantThroughALinkIsRefused", pathGrant(link, "read", "write"),
+			grants.ProtectedFile{Name: "the grants file", Path: grantsFile},
+			"tenter: the grant g covers the grants file " + grantsFile + " with write, so the program could rewrite it"},
+		{"FileNamedThroughALinkIsRefused", pathGrant(state, "write"),
+			grants.ProtectedFile{Name: "the grants file", Path: filepath.Join(link, "grants.yaml")},
+			"tenter: the grant g covers the grants file " + filepath.Join(link, "grants.yaml") +
+				" with write, so the program could rewrite it"},
+		{"ReadGrantOnTheFileAloneIsAccepted", pathGrant(events, "read"),
+			grants.ProtectedFile{Name: "the events file", Path: events}, ""},
+		{"WriteGrantOnADirectorySharingTheNamesOpeningIsAccepted", pathGrant(sibling, "write"),
+			grants.ProtectedFile{Name: "the events file", Path: events}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant}, grants.GrantPlaces{Home: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = grants.CheckProtectedFiles(resolved, []grants.ProtectedFile{tt.file})
+			if got := errorText(err); got != tt.wantErr {
+				t.Errorf("CheckProtectedFiles() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+// errorText answers the text of err, or empty for no error.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func TestGrantsOfAnswersTheGrantsOfOneKindInNameOrder(t *testing.T) {

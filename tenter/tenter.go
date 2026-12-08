@@ -4,13 +4,15 @@
 // LoadPolicy reads the caller's grants file, the only source of what a restriction allows;
 // tenter grants nothing of its own.
 // The file's grants list the paths a program reaches, its env section the environment variables the program keeps,
-// and its network section the network it reaches.
+// and its network section the network it reaches, with the proxy that serves it under network.access proxy.
 // CheckEnv and CheckNetwork check those two sections for a caller that builds them itself.
-// KeptEnvironment builds the environment an env section keeps.
+// KeptEnvironment and ProgramEnvironment build the environment a program gets.
 // ResolvePathGrants resolves the grants on the machine, and RulesFromPathGrants turns them into Landlock rules.
+// CheckProtectedFiles refuses a grant that lets the program write a file tenter trusts.
 // Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
 // RestrictWithTCPFence adds Landlock's TCP layer.
 // Neither confines the rest of the network: the network namespace a program runs in comes from `tenter run` alone.
+// NewProxyServer and NewEventWriter serve the proxy and record its events, on a listener the caller holds.
 // ContractOf states a ruleset and a network policy as what a program `tenter run` starts may do.
 // OpenBeneath and OpenRegularBeneath open a path under a root and follow no symbolic link on the way.
 //

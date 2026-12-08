@@ -5,18 +5,23 @@
 package tenter
 
 import (
+	"io"
+	"net"
 	"os"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/beneath"
 	"github.com/Knatte18/tenter/internal/contract"
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
+	"github.com/Knatte18/tenter/internal/proxy"
 )
 
 // Rule is one Landlock path rule of a ruleset: a path, the rights granted on it and a label naming its source.
 type Rule = landlock.Rule
 
-// TCPFence is the Landlock TCP layer of a restriction: unfenced, or fenced against every TCP bind and connect.
+// TCPFence is the Landlock TCP layer of a restriction:
+// unfenced, or fenced against every TCP bind and every connect but those a port rule allows.
 type TCPFence = landlock.TCPFence
 
 // Grant is one entry of a grants file: a kind, a path and the access names granted on it.
@@ -35,8 +40,30 @@ type Policy = grants.Policy
 type EnvPolicy = grants.EnvPolicy
 
 // NetworkPolicy is a grants file's network section: what the program reaches over the network.
-// Its TCPFence method answers the Landlock TCP layer the section asks for.
+// Its TCPFence method answers the Landlock TCP layer the section asks for,
+// and its TCPConnectPorts method the ports that layer still lets the program connect to.
 type NetworkPolicy = grants.NetworkPolicy
+
+// ProxyPolicy is a network section's proxy: its loopback port, its events file and what it lets the program reach.
+type ProxyPolicy = grants.ProxyPolicy
+
+// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels: the ports a CONNECT may name.
+type UntrustedPolicy = grants.UntrustedPolicy
+
+// ProtectedFile is a file tenter trusts and the program must not write, such as the grants file or the events file.
+type ProtectedFile = grants.ProtectedFile
+
+// ProxyServer serves one listener as the proxy: CONNECT tunnels to vetted addresses, and 403 for every other request.
+type ProxyServer = proxy.Server
+
+// ProxyConfig is what a proxy serves by: the ports a CONNECT may name, its network, its event writer and its clock.
+type ProxyConfig = proxy.Config
+
+// ProxyNetwork is how a proxy reaches the machine's network: its resolver, dialer and interface list, each replaceable.
+type ProxyNetwork = proxy.Network
+
+// EventWriter writes one start's proxy events, each a JSON object on one line, written in one write.
+type EventWriter = proxy.EventWriter
 
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
 type Contract = contract.Contract
@@ -56,12 +83,14 @@ const (
 	GrantKindPath = grants.GrantKindPath
 	// TCPUnfenced handles no network right, so the ruleset leaves every TCP bind and connect open.
 	TCPUnfenced = landlock.TCPUnfenced
-	// TCPFenced handles binding and connecting TCP sockets and grants neither,
-	// so a restricted process binds and connects no TCP port, on loopback included.
+	// TCPFenced handles binding and connecting TCP sockets and grants neither but the connects a port rule allows,
+	// so a restricted process binds no TCP port and connects to none but those, on loopback included.
 	TCPFenced = landlock.TCPFenced
 	// NetworkAccessNone is the network.access that keeps the program on a loopback interface of its own.
 	NetworkAccessNone = grants.NetworkAccessNone
-	// LocalTCPDeny is the network.local_tcp that lets the program bind and connect no TCP port, on loopback included.
+	// NetworkAccessProxy is the network.access that adds, to the program's own loopback, the proxy network.proxy sets up.
+	NetworkAccessProxy = grants.NetworkAccessProxy
+	// LocalTCPDeny is the network.local_tcp that lets the program bind no TCP port and connect to none but the proxy's.
 	LocalTCPDeny = grants.LocalTCPDeny
 	// LocalTCPAllow is the network.local_tcp that lets the program bind and connect TCP ports on its own loopback.
 	LocalTCPAllow = grants.LocalTCPAllow
@@ -100,12 +129,13 @@ func Restrict(rules []Rule) error {
 }
 
 // RestrictWithTCPFence restricts the calling process and all its threads as Restrict does, with the TCP layer tcp.
-// Under TCPFenced the process and every process it starts bind and connect no TCP port.
+// Under TCPFenced the process and every process it starts bind no TCP port and connect to none but connectPorts;
+// under TCPUnfenced connectPorts change nothing.
 // The layer confines TCP alone.
 // The network namespace that keeps the program off the machine's network is the caller's to set up.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
-func RestrictWithTCPFence(rules []Rule, tcp TCPFence) error {
-	return landlock.Restrict(rules, tcp)
+func RestrictWithTCPFence(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
+	return landlock.Restrict(rules, tcp, connectPorts...)
 }
 
 // LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
@@ -130,10 +160,13 @@ func CheckEnv(env EnvPolicy) error {
 	return grants.CheckEnv(env)
 }
 
-// CheckNetwork refuses a network section whose access is not none, proxy included, which this tenter does not serve.
+// CheckNetwork refuses a network section whose access is neither none nor proxy.
 // It refuses one whose local_tcp is neither deny nor allow.
+// It refuses a proxy section under access none, and access proxy without one.
+// It refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
+// It refuses an events path that is neither absolute nor opens with `~`.
 // An empty value counts as a key the section does not set.
-// The refusal reads as a predicate on the section's file, such as `sets no network.access; must be none`.
+// The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
 	return grants.CheckNetwork(network)
 }
@@ -143,6 +176,43 @@ func CheckNetwork(network NetworkPolicy) error {
 // A name environ does not set is skipped, and one environ sets twice keeps its first value, as getenv answers it.
 func KeptEnvironment(environ, keep []string) []string {
 	return grants.KeptEnvironment(environ, keep)
+}
+
+// ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
+// It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
+// Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
+// There it also sets NO_PROXY and no_proxy to the loopback names; each of the six replaces a kept value of its name.
+func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) []string {
+	return grants.ProgramEnvironment(environ, env, network)
+}
+
+// CheckProtectedFiles refuses a resolved grant that grants write and covers one of files.
+// A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
+// A file the grant reaches through a hard link or a bind mount under another path is not seen.
+// It fails for a file whose path does not resolve.
+func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
+	return grants.CheckProtectedFiles(resolved, files)
+}
+
+// NewProxyServer answers a proxy that serves listener by config once its Serve method is called.
+// The proxy tunnels a CONNECT to a port among config's ports, dialling one resolved address it has vetted:
+// global unicast, not the machine's own, and inside none of its interfaces' on-link prefixes.
+// It refuses every other request with 403, and records each tunnel and refusal through config's event writer.
+// Its Shutdown method closes the listener and every connection, and returns once each has written its last event.
+func NewProxyServer(listener net.Listener, config ProxyConfig) *ProxyServer {
+	return proxy.NewServer(listener, config)
+}
+
+// SystemProxyNetwork answers the machine's own network for a proxy:
+// the system resolver, a TCP dialer and the addresses of the machine's interfaces.
+func SystemProxyNetwork() ProxyNetwork {
+	return proxy.SystemNetwork()
+}
+
+// NewEventWriter answers a writer of a start's proxy events to out, stamped with clock's time and a new random start id.
+// Once a write fails, every later write fails without writing.
+func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
+	return proxy.NewEventWriter(out, clock)
 }
 
 // GrantsOf answers the grants of grantList whose kind is kind, in the order of their names.
@@ -178,7 +248,8 @@ func GrantAccess(names []string) uint64 {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
-// The network reach follows network's access and local_tcp, and is never open.
+// The network reach follows network's access and local_tcp, and is never open;
+// under access proxy it names the ports a tunnel may reach.
 // It holds only for a program `tenter run` starts, which runs in a network namespace of its own;
 // a process that Restrict or RestrictWithTCPFence restricts gets no such namespace.
 // The signals are the same for every ruleset the restriction applies.
