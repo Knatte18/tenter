@@ -1,6 +1,6 @@
 // regularbeneath.go opens a regular file under a root for reading, following no symbolic link.
 
-package tenter
+package beneath
 
 import (
 	"fmt"

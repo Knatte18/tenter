@@ -24,7 +24,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Knatte18/tenter"
+	"github.com/Knatte18/tenter/tenter"
 )
 
 // The exit statuses of a failure of tenter's own, as coreutils env uses them.

@@ -1,13 +1,13 @@
 // kernel_test.go covers the kernel checks' judgements of the Landlock ABI answer and of the terminal input setting.
 
-package tenter_test
+package landlock_test
 
 import (
 	"strings"
 	"syscall"
 	"testing"
 
-	"github.com/Knatte18/tenter"
+	"github.com/Knatte18/tenter/internal/landlock"
 )
 
 func TestCheckKernelRefusesBelowLandlockABI9(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCheckKernelRefusesBelowLandlockABI9(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := tenter.CheckKernel(tt.abi, tt.err)
+			err := landlock.CheckKernel(tt.abi, tt.err)
 			if tt.wantAll == nil {
 				if err != nil {
 					t.Errorf("CheckKernel(%d, %v) = %v; want nil", tt.abi, tt.err, err)
@@ -60,7 +60,7 @@ func TestCheckLegacyTIOCSTIRefusesAnythingButZero(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := tenter.CheckLegacyTIOCSTI(tt.value)
+			err := landlock.CheckLegacyTIOCSTI(tt.value)
 			if (err == nil) != (tt.wantAll == nil) {
 				t.Fatalf("CheckLegacyTIOCSTI(%q) = %v; want a refusal %v", tt.value, err, tt.wantAll != nil)
 			}

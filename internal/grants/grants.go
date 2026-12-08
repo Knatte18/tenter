@@ -1,6 +1,6 @@
 // grants.go is the pure core of a grant list: the path grant, its access names, its check and the expansion of its path.
 
-package tenter
+package grants
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Knatte18/tenter/internal/landlock"
 )
 
 // GrantKindPath is the kind of a grant that grants its access on its path, the one kind a grant may have.
@@ -16,11 +18,11 @@ const GrantKindPath = "path"
 // The access names a path grant takes, each with the Landlock rights it grants.
 // Write grants every right but executing and connecting.
 var grantAccess = map[string]uint64{
-	"read":    accessRead,
-	"write":   HandledAccess &^ AccessResolveUnix &^ accessExecute,
-	"exec":    accessReadExec,
-	"ioctl":   accessIoctlDev,
-	"connect": AccessResolveUnix,
+	"read":    landlock.AccessRead,
+	"write":   landlock.HandledAccess &^ landlock.AccessResolveUnix &^ landlock.AccessExecute,
+	"exec":    landlock.AccessReadExec,
+	"ioctl":   landlock.AccessIoctlDev,
+	"connect": landlock.AccessResolveUnix,
 }
 
 // homePlaceholder is the one placeholder that may open a path grant's path, standing for the user's home directory.
@@ -62,12 +64,12 @@ type PathGrant struct {
 
 // Writes reports whether the grant lets a process write files at its path.
 func (grant PathGrant) Writes() bool {
-	return grant.Access&accessWriteFile != 0
+	return grant.Access&landlock.AccessWriteFile != 0
 }
 
 // Executes reports whether the grant lets a process execute files at its path.
 func (grant PathGrant) Executes() bool {
-	return grant.Access&accessExecute != 0
+	return grant.Access&landlock.AccessExecute != 0
 }
 
 // checkGrant refuses a grant of an unknown kind, and one with no access or an unknown access name.

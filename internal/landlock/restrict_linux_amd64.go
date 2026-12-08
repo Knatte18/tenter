@@ -1,6 +1,6 @@
 // restrict_linux_amd64.go names the native system call ABI of x86-64 for the restriction's seccomp filter.
 
-package tenter
+package landlock
 
 import "golang.org/x/sys/unix"
 

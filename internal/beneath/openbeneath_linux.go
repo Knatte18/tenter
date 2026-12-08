@@ -2,7 +2,7 @@
 
 // openbeneath_linux.go opens paths under a root without ever following a symbolic link.
 
-package tenter
+package beneath
 
 import (
 	"fmt"

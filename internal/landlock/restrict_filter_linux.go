@@ -3,7 +3,7 @@
 // restrict_filter_linux.go builds the static seccomp filter every restricted process carries.
 // It holds the small label-resolving assembler for classic BPF that the filter is written with.
 
-package tenter
+package landlock
 
 import (
 	"fmt"

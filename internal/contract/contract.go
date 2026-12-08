@@ -1,7 +1,9 @@
 // contract.go states a Landlock ruleset as a plain contract:
 // the paths a restricted process may read, execute and write, and what it reaches beyond them.
 
-package tenter
+package contract
+
+import "github.com/Knatte18/tenter/internal/landlock"
 
 // What a restricted process reaches that no path rule decides, as the contract states it.
 const (
@@ -48,7 +50,7 @@ type OutsideContract struct {
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
 // The network and the signals are the same for every ruleset the restriction applies.
-func ContractOf(rules []Rule) Contract {
+func ContractOf(rules []landlock.Rule) Contract {
 	contract := Contract{
 		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
 		Outside: OutsideContract{
@@ -60,16 +62,16 @@ func ContractOf(rules []Rule) Contract {
 	inside := &contract.Inside
 	for _, rule := range rules {
 		switch {
-		case rule.Access&accessWriteFile != 0:
+		case rule.Access&landlock.AccessWriteFile != 0:
 			inside.Write = append(inside.Write, rule.Path)
-		case rule.Access&accessExecute != 0:
+		case rule.Access&landlock.AccessExecute != 0:
 			inside.Execute = append(inside.Execute, rule.Path)
-		case rule.Access&accessRead != 0:
+		case rule.Access&landlock.AccessRead != 0:
 			inside.Read = append(inside.Read, rule.Path)
-		case rule.Access&accessMakeSocket != 0:
+		case rule.Access&landlock.AccessMakeSocket != 0:
 			inside.Sockets = append(inside.Sockets, rule.Path)
 		}
-		if rule.Access&AccessResolveUnix != 0 {
+		if rule.Access&landlock.AccessResolveUnix != 0 {
 			contract.Outside.Connect = append(contract.Outside.Connect, rule.Path)
 		}
 	}

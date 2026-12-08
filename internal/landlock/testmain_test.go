@@ -1,7 +1,7 @@
 // testmain_test.go runs the package's tests.
 // A copy of the test binary run with the child variable set runs the child body it names instead.
 
-package tenter_test
+package landlock_test
 
 import (
 	"os"

@@ -2,7 +2,7 @@
 
 // restrict_other.go refuses the restriction on a platform tenter cannot restrict a process on.
 
-package tenter
+package landlock
 
 import "errors"
 

@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Knatte18/tenter"
+	"github.com/Knatte18/tenter/internal/landlock"
 )
 
 // requireEnv names the variable that turns a refused kernel from a skip into a failure when it holds requiredValue.
@@ -48,7 +48,7 @@ func Decide(refusal error, required string) Decision {
 // A test whose restriction needs another check as well passes that check's answer in refusals.
 func Require(t testing.TB, refusals ...error) {
 	t.Helper()
-	refusal := errors.Join(append([]error{tenter.CheckKernel(tenter.LandlockABI())}, refusals...)...)
+	refusal := errors.Join(append([]error{landlock.CheckKernel(landlock.LandlockABI())}, refusals...)...)
 	switch Decide(refusal, os.Getenv(requireEnv)) {
 	case Skip:
 		t.Skipf("the restriction cannot run here: %v", refusal)

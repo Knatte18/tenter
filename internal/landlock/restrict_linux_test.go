@@ -2,7 +2,7 @@
 
 // restrict_linux_test.go covers the restriction in a child process, which it leaves restricted.
 
-package tenter_test
+package landlock_test
 
 import (
 	"errors"
@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/Knatte18/tenter"
+	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/internal/landlocktest"
 )
 
@@ -33,7 +33,7 @@ func init() {
 // writeThroughInheritedDescriptor restricts the process with no rule granted and writes through inheritedFD.
 // It prints `ok` or the name of the errno the write got.
 func writeThroughInheritedDescriptor() int {
-	if err := tenter.Restrict(nil); err != nil {
+	if err := landlock.Restrict(nil); err != nil {
 		fmt.Println(err)
 		return 1
 	}

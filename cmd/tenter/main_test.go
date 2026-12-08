@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Knatte18/tenter"
 	"github.com/Knatte18/tenter/internal/landlocktest"
+	"github.com/Knatte18/tenter/tenter"
 )
 
 // childEnv names the variable that, set to 1, turns the test binary into tenter run with the binary's arguments.
@@ -161,7 +161,7 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			[]string{"run", "--grants", unknownKey, "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: the grants file " + unknownKey +
-					" is not valid: yaml: unmarshal errors: line 5: field acces not found in type tenter.Grant\n",
+					" is not valid: yaml: unmarshal errors: line 5: field acces not found in type grants.Grant\n",
 				status: exitRefused,
 			},
 		},

@@ -1,6 +1,6 @@
 // kernel.go judges the kernel's answers on its Landlock support and on its terminal input setting.
 
-package tenter
+package landlock
 
 import (
 	"errors"

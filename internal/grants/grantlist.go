@@ -1,6 +1,6 @@
 // grantlist.go loads a grant list from the caller's grants file, the one source of what a restriction allows.
 
-package tenter
+package grants
 
 import (
 	"bytes"

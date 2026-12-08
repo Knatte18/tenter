@@ -2,7 +2,7 @@
 
 // openbeneath_other.go refuses the symlink-free open on a platform without openat2.
 
-package tenter
+package beneath
 
 import (
 	"errors"

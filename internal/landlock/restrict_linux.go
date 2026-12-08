@@ -3,7 +3,7 @@
 // restrict_linux.go asks the kernel for its Landlock ABI and applies the restriction to the calling process.
 // It is built for amd64 and arm64 alone, the architectures whose native ABI the seccomp filter names.
 
-package tenter
+package landlock
 
 import (
 	"encoding/binary"
@@ -139,7 +139,7 @@ func addRule(rulesetFD int, rule Rule) error {
 	defer unix.Close(parentFD)
 	access := rule.Access
 	if !rule.Dir {
-		access &^= accessDirectoryOnly
+		access &^= AccessDirectoryOnly
 	}
 	var attr [pathBeneathAttrSize]byte
 	binary.NativeEndian.PutUint64(attr[0:8], access)
