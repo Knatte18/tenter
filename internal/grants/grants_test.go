@@ -1,6 +1,6 @@
 // grants_test.go covers the grants file: its load and refusals, and the environment its env and network sections give.
 // It also covers the expansion of a grant's path and the rules a resolved list yields.
-// It covers the refusal of a grant that writes a file tenter trusts.
+// It covers the files a policy protects, the refusal of a grant that reaches one, and the read of a credential.
 
 package grants_test
 
@@ -56,7 +56,22 @@ const (
 	proxyNetworkSection = proxyAccess + proxySection
 	// untrustedOpening opens an untrusted section that tunnels to port 443, for a row to add its own keys.
 	untrustedOpening = proxyAccess + "  proxy:\n    port: 3128\n    events: /srv/events\n    untrusted:\n      ports: [443]\n"
+	// trustedOpening opens the trusted section of a proxy section under log, for a row to add its own routes.
+	trustedOpening = untrustedOpening + "      mode: log\n    trusted:\n"
+	// trustedSection follows a proxy section with a trusted route gh to github.com.
+	trustedSection = "    trusted:\n      gh:\n        upstream: github.com\n" +
+		"        credential: {header: Authorization, file: ~/tenter/gh-token}\n" +
+		"        headers: [Git-Protocol]\n" +
+		"        allow: ['GET /Knatte18/**', 'POST /Knatte18/*/git-upload-pack']\n" +
+		"        deny_body: ['tools[].type=web_fetch*']\n"
 )
+
+// routeLines answers the lines of a trusted route named name to upstream that allows GET on every path.
+// The route's credential file is /srv/token, and extra adds lines of its own to the route.
+func routeLines(name, upstream, extra string) string {
+	return "      " + name + ":\n        upstream: " + upstream + "\n" +
+		"        credential: {header: Authorization, file: /srv/token}\n        allow: ['GET /**']\n" + extra
+}
 
 func TestLoadPolicy(t *testing.T) {
 	t.Parallel()
@@ -112,6 +127,32 @@ func TestLoadPolicy(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, got.Network); diff != "" {
 			t.Errorf("LoadPolicy().Network mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("AProxyFileLoadsItsTrustedRoutesAndUnixSocket", func(t *testing.T) {
+		t.Parallel()
+		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+
+			"    unix_socket: ~/tenter/proxy.sock\n"+trustedSection)
+		got, err := grants.LoadPolicy(path)
+		if err != nil {
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
+		}
+		want := &grants.ProxyPolicy{
+			Port:       3128,
+			UnixSocket: "~/tenter/proxy.sock",
+			Events:     "~/tenter/events.jsonl",
+			Untrusted:  grants.UntrustedPolicy{Ports: []int{443, 8443}, Mode: "log"},
+			Trusted: map[string]grants.TrustedRoute{"gh": {
+				Upstream:   "github.com",
+				Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/tenter/gh-token"},
+				Headers:    []string{"Git-Protocol"},
+				Allow:      []string{"GET /Knatte18/**", "POST /Knatte18/*/git-upload-pack"},
+				DenyBody:   []string{"tools[].type=web_fetch*"},
+			}},
+		}
+		if diff := cmp.Diff(want, got.Network.Proxy); diff != "" {
+			t.Errorf("LoadPolicy().Network.Proxy mismatch (-want +got):\n%s", diff)
 		}
 	})
 
@@ -222,6 +263,43 @@ func TestLoadPolicy(t *testing.T) {
 				"      mode: log\n      budgets: {daily_bytes: 100}\n      daily: {key: agent, state: daily.json}\n", "",
 				`tenter: the grants file {file} sets network.proxy.untrusted.daily.state to "daily.json", ` +
 					"which is neither absolute nor opens with ~"},
+			{"UnixSocketRelative", oneGrant + envSection + untrustedOpening + "      mode: log\n    unix_socket: proxy.sock\n", "",
+				`tenter: the grants file {file} sets network.proxy.unix_socket to "proxy.sock", ` +
+					"which is neither absolute nor opens with ~"},
+			{"TwoRoutesNamingOneUpstreamUnderUnixSocket", oneGrant + envSection + trustedOpening +
+				routeLines("gh", "github.com", "") + routeLines("mirror", "GitHub.com", "") + "    unix_socket: /srv/proxy.sock\n", "",
+				"tenter: the grants file {file} sets network.proxy.unix_socket with the trusted routes gh and mirror " +
+					"both naming the upstream GitHub.com; the unix listener routes a request by its Host header to one route alone"},
+			{"RouteNameHoldingASlash", oneGrant + envSection + trustedOpening + routeLines("'g/h'", "github.com", ""), "",
+				`tenter: the grants file {file} names the trusted route "g/h" under network.proxy.trusted; `},
+			{"RouteWithoutUpstream", oneGrant + envSection + trustedOpening +
+				"      gh:\n        credential: {header: Authorization, file: /srv/token}\n        allow: ['GET /**']\n", "",
+				"tenter: the grants file {file} sets no network.proxy.trusted.gh.upstream"},
+			{"UpstreamWithAScheme", oneGrant + envSection + trustedOpening + routeLines("gh", "'https://github.com'", ""), "",
+				`tenter: the grants file {file} sets network.proxy.trusted.gh.upstream to "https://github.com", which is no host name`},
+			{"RouteWithoutCredentialFile", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n        credential: {header: Authorization}\n        allow: ['GET /**']\n", "",
+				"tenter: the grants file {file} sets no network.proxy.trusted.gh.credential.file"},
+			{"CredentialFileRelative", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n        credential: {header: Authorization, file: token}\n" +
+				"        allow: ['GET /**']\n", "",
+				`tenter: the grants file {file} sets network.proxy.trusted.gh.credential.file to "token", ` +
+					"which is neither absolute nor opens with ~"},
+			{"HeaderThatIsNoName", oneGrant + envSection + trustedOpening +
+				routeLines("gh", "github.com", "        headers: ['Git Protocol']\n"), "",
+				`tenter: the grants file {file} lists "Git Protocol" under network.proxy.trusted.gh.headers, which is no header name`},
+			{"RouteWithoutAllow", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n        credential: {header: Authorization, file: /srv/token}\n", "",
+				"tenter: the grants file {file} sets no network.proxy.trusted.gh.allow; a route without a pattern forwards nothing"},
+			{"AllowPatternWithoutAMethod", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n        credential: {header: Authorization, file: /srv/token}\n" +
+				"        allow: ['/Knatte18/**']\n", "",
+				`tenter: the grants file {file} lists "/Knatte18/**" under network.proxy.trusted.gh.allow: a pattern is a method, `},
+			{"MalformedBodySelector", oneGrant + envSection + trustedOpening +
+				routeLines("gh", "github.com", "        deny_body: ['tools[.type']\n"), "",
+				`tenter: the grants file {file} lists "tools[.type" under network.proxy.trusted.gh.deny_body: a selector is `},
+			{"UnknownKeyInARoute", oneGrant + envSection + trustedOpening + routeLines("gh", "github.com", "        budget: 1\n"), "",
+				"tenter: the grants file {file} is not valid: "},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -358,6 +436,81 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 			err = grants.CheckProtectedFiles(resolved, []grants.ProtectedFile{tt.file})
 			if got := errorText(err); got != tt.wantErr {
 				t.Errorf("CheckProtectedFiles() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
+	t.Parallel()
+	policy := grants.Policy{Network: grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: &grants.ProxyPolicy{
+		Port: 3128, Events: "~/state/events.jsonl", UnixSocket: "/run/tenter/proxy.sock",
+		Untrusted: grants.UntrustedPolicy{
+			Mode: "log", Budgets: grants.BudgetPolicy{DailyBytes: new(int64(100))},
+			Daily: &grants.DailyPolicy{Key: "agent", State: "~/state/daily.json"},
+		},
+		Trusted: map[string]grants.TrustedRoute{
+			"gh":     {Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/keys/gh"}},
+			"claude": {Credential: grants.CredentialPolicy{Header: "x-api-key", File: "/srv/keys/claude"}},
+		},
+	}}}
+	tests := []struct {
+		name   string
+		policy grants.Policy
+		want   []grants.ProtectedFile
+	}{
+		{"WithoutAProxyTheGrantsFileAlone", grants.Policy{Network: grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}},
+			[]grants.ProtectedFile{{Name: "the grants file", Path: "/srv/grants.yaml"}}},
+		{"AProxyAddsItsFilesWithTheLockAndCredentialFilesUnderAnyAccess", policy, []grants.ProtectedFile{
+			{Name: "the grants file", Path: "/srv/grants.yaml"},
+			{Name: "the events file", Path: "/home/u/state/events.jsonl"},
+			{Name: "the daily state file", Path: "/home/u/state/daily.json"},
+			{Name: "the daily lock file", Path: "/home/u/state/daily.json.lock", AnyAccess: true},
+			{Name: "the unix socket's lock file", Path: "/run/tenter/proxy.sock.lock", AnyAccess: true},
+			{Name: "the credential file of the trusted route claude", Path: "/srv/keys/claude", AnyAccess: true},
+			{Name: "the credential file of the trusted route gh", Path: "/home/u/keys/gh", AnyAccess: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := grants.ProtectedFiles(tt.policy, "/srv/grants.yaml", grants.GrantPlaces{Home: "/home/u"})
+			if err != nil {
+				t.Fatalf("ProtectedFiles() error = %v; want nil", err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("ProtectedFiles() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestReadCredentialAnswersTheFileTrimmedOfItsFinalNewline(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		content string
+		want    string
+		// wantErr is the refusal, with {file} standing for the file's path; empty for a credential read.
+		wantErr string
+	}{
+		{"FinalNewlineIsTrimmed", "Bearer token\n", "Bearer token", ""},
+		{"NoFinalNewlineIsKept", "Bearer token", "Bearer token", ""},
+		{"EmptyFileIsRefused", "", "", "tenter: the credential file {file} holds no credential"},
+		{"NewlineAloneIsRefused", "\n", "", "tenter: the credential file {file} holds no credential"},
+		{"SecondLineIsRefused", "token\nmore\n", "", "tenter: the credential file {file} holds a line break inside its credential"},
+		{"CarriageReturnIsRefused", "token\r\n", "", "tenter: the credential file {file} holds a line break inside its credential"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := grants.ReadCredential(path)
+			if wantErr := strings.ReplaceAll(tt.wantErr, "{file}", path); got != tt.want || errorText(err) != wantErr {
+				t.Errorf("ReadCredential() = %q, %q; want %q, %q", got, errorText(err), tt.want, wantErr)
 			}
 		})
 	}

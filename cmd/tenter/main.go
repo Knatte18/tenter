@@ -7,12 +7,13 @@
 // tenter checks the kernel and its terminal input setting.
 // It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
+// With network.proxy.unix_socket set it binds the proxy's unix listener there.
 // It resolves the grants and refuses one that lets the program write the grants file, the events file or the state file.
-// It refuses one that lets the program open the lock file at all.
-// It looks the program up on PATH.
+// It refuses one that lets the program open a lock file or a trusted route's credential file at all.
+// It reads each trusted route's credential and looks the program up on PATH.
 // It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
-// tenter serves the proxy from outside the namespace until the child exits.
+// tenter serves the proxy on it, and on the unix listener, from outside the namespace until the child exits.
 // The child restricts itself to the rules the grants give and starts the program with the environment the file gives.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
@@ -28,8 +29,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/Knatte18/tenter/tenter"
@@ -176,8 +180,8 @@ func readLegacyTIOCSTI(path string) string {
 	return strings.TrimSpace(string(content))
 }
 
-// preparedStart is a start the parent has checked and prepared:
-// the policy, the Landlock rules of its grants, and under network.access proxy the events file, open for append.
+// preparedStart is a start the parent has checked and prepared: the policy and the Landlock rules of its grants.
+// Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
 type preparedStart struct {
 	policy tenter.Policy
 	rules  []tenter.Rule
@@ -185,16 +189,21 @@ type preparedStart struct {
 	events *os.File
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
 	dailyState string
+	// unixListener is the proxy's listener at network.proxy.unix_socket, or nil without one.
+	unixListener net.Listener
+	// routes are the proxy's trusted routes in the order of their names, each with its credential.
+	routes []tenter.ProxyRoute
 }
 
 // prepareStart prepares the start the grants file at grantsPath allows.
-// Under network.access proxy it opens the events file for append, creating it with mode 0600,
-// so a grant on the file resolves.
-// Under a daily budget it creates the state file and its lock file with mode 0600 where they are missing.
+// Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
+// A grant on one of them then resolves.
 // It then resolves the grants, with `~` standing for the user's home directory.
 // It refuses a grant that covers the grants file, the events file or the state file with write.
-// It refuses one that covers the lock file with any access.
-// The events file stays open until tenter exits, and the files stay on disk when a later step refuses the start.
+// It refuses one that covers a lock file or a credential file with any access.
+// It then reads each trusted route's credential.
+// The events file stays open until tenter exits,
+// and the files and the socket file stay on disk when a later step refuses the start.
 func prepareStart(grantsPath string) (preparedStart, error) {
 	policy, err := tenter.LoadPolicy(grantsPath)
 	if err != nil {
@@ -205,33 +214,16 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 		return preparedStart{}, fmt.Errorf("tenter: find the home directory: %w", err)
 	}
 	places := tenter.GrantPlaces{Home: home}
-	protected := []tenter.ProtectedFile{{Name: "the grants file", Path: grantsPath}}
-	var events *os.File
-	var dailyState string
-	if proxy := policy.Network.Proxy; proxy != nil {
-		eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
-		if err != nil {
-			return preparedStart{}, fmt.Errorf("tenter: network.proxy.events %w", err)
+	start := preparedStart{policy: policy}
+	proxy := policy.Network.Proxy
+	if proxy != nil {
+		if err := start.openProxyFiles(*proxy, places); err != nil {
+			return preparedStart{}, err
 		}
-		if events, err = os.OpenFile(eventsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
-			return preparedStart{}, fmt.Errorf("tenter: open the events file: %w", err)
-		}
-		protected = append(protected, tenter.ProtectedFile{Name: "the events file", Path: eventsPath})
-		if daily := proxy.Untrusted.Daily; daily != nil {
-			if dailyState, err = tenter.ExpandGrantPath(daily.State, places); err != nil {
-				return preparedStart{}, fmt.Errorf("tenter: network.proxy.untrusted.daily.state %w", err)
-			}
-			dailyFiles := []tenter.ProtectedFile{
-				{Name: "the daily state file", Path: dailyState},
-				{Name: "the daily lock file", Path: tenter.DailyLockPath(dailyState), AnyAccess: true},
-			}
-			for _, file := range dailyFiles {
-				if err := createFileIfMissing(file.Path); err != nil {
-					return preparedStart{}, fmt.Errorf("tenter: create %s: %w", file.Name, err)
-				}
-			}
-			protected = append(protected, dailyFiles...)
-		}
+	}
+	protected, err := tenter.ProtectedFiles(policy, grantsPath, places)
+	if err != nil {
+		return preparedStart{}, err
 	}
 	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
 	if err != nil {
@@ -240,9 +232,73 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	if err := tenter.CheckProtectedFiles(resolved, protected); err != nil {
 		return preparedStart{}, err
 	}
-	return preparedStart{
-		policy: policy, rules: tenter.RulesFromPathGrants(resolved), events: events, dailyState: dailyState,
-	}, nil
+	start.rules = tenter.RulesFromPathGrants(resolved)
+	if proxy != nil {
+		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
+			return preparedStart{}, err
+		}
+	}
+	return start, nil
+}
+
+// openProxyFiles opens and creates the files proxy uses, with `~` standing for the home directory places names.
+// It opens the events file for append, creating it with mode 0600.
+// Under a daily budget it creates the state file and its lock file with mode 0600 where they are missing.
+// With a unix socket it binds the unix listener there.
+func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) error {
+	eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
+	if err != nil {
+		return fmt.Errorf("tenter: network.proxy.events %w", err)
+	}
+	if start.events, err = os.OpenFile(eventsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+		return fmt.Errorf("tenter: open the events file: %w", err)
+	}
+	if daily := proxy.Untrusted.Daily; daily != nil {
+		if start.dailyState, err = tenter.ExpandGrantPath(daily.State, places); err != nil {
+			return fmt.Errorf("tenter: network.proxy.untrusted.daily.state %w", err)
+		}
+		dailyFiles := []struct{ name, path string }{
+			{"the daily state file", start.dailyState}, {"the daily lock file", tenter.DailyLockPath(start.dailyState)},
+		}
+		for _, file := range dailyFiles {
+			if err := createFileIfMissing(file.path); err != nil {
+				return fmt.Errorf("tenter: create %s: %w", file.name, err)
+			}
+		}
+	}
+	if proxy.UnixSocket == "" {
+		return nil
+	}
+	socket, err := tenter.ExpandGrantPath(proxy.UnixSocket, places)
+	if err != nil {
+		return fmt.Errorf("tenter: network.proxy.unix_socket %w", err)
+	}
+	if start.unixListener, err = tenter.ListenProxyUnix(socket); err != nil {
+		return fmt.Errorf("tenter: listen on network.proxy.unix_socket %s: %w", socket, err)
+	}
+	return nil
+}
+
+// trustedRoutes answers proxy's trusted routes in the order of their names, each with the credential its file holds.
+// The `~` of a credential file's path stands for the home directory places names.
+func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tenter.ProxyRoute, error) {
+	routes := make([]tenter.ProxyRoute, 0, len(proxy.Trusted))
+	for _, name := range slices.Sorted(maps.Keys(proxy.Trusted)) {
+		route := proxy.Trusted[name]
+		file, err := tenter.ExpandGrantPath(route.Credential.File, places)
+		if err != nil {
+			return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file %w", name, err)
+		}
+		credential, err := tenter.ReadCredential(file)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, tenter.ProxyRoute{
+			Name: name, Upstream: route.Upstream, CredentialHeader: route.Credential.Header, Credential: credential,
+			Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody,
+		})
+	}
+	return routes, nil
 }
 
 // createFileIfMissing creates the file at path with mode 0600 when it is missing, and leaves an existing one as it is.

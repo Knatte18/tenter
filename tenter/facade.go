@@ -44,8 +44,16 @@ type EnvPolicy = grants.EnvPolicy
 // and its TCPConnectPorts method the ports that layer still lets the program connect to.
 type NetworkPolicy = grants.NetworkPolicy
 
-// ProxyPolicy is a network section's proxy: its loopback port, its events file and what it lets the program reach.
+// ProxyPolicy is a network section's proxy: its loopback port, its events file and its optional unix listener.
+// It also holds what the proxy lets the program reach through CONNECT tunnels and trusted routes.
 type ProxyPolicy = grants.ProxyPolicy
+
+// TrustedRoute is a proxy section's trusted route: an upstream host the proxy forwards plain HTTP to over TLS.
+// It holds the route's credential, the headers it forwards, its allow patterns and its body selectors.
+type TrustedRoute = grants.TrustedRoute
+
+// CredentialPolicy is a trusted route's credential: the header the route sets and the file holding its value.
+type CredentialPolicy = grants.CredentialPolicy
 
 // UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels: the ports a CONNECT may name.
 // It also holds the budget mode, the upload budgets and the daily section the daily_bytes budget is shared through.
@@ -62,12 +70,19 @@ type DailyPolicy = grants.DailyPolicy
 // One whose AnyAccess is set, such as a lock file, the program must not open at all.
 type ProtectedFile = grants.ProtectedFile
 
-// ProxyServer serves one listener as the proxy: CONNECT tunnels to vetted addresses, and 403 for every other request.
+// ProxyServer serves the proxy: CONNECT tunnels to vetted addresses and the trusted routes' requests over TLS.
+// It answers 403 to every other request.
+// Its Serve method serves the TCP listener, where a request reaches a route by its path's first segment.
+// Its ServeByHost method serves a second listener, such as the unix listener, where a request reaches one by its Host.
 type ProxyServer = proxy.Server
 
-// ProxyConfig is what a proxy serves by: its ports, network, event writer, budget counter and clock.
+// ProxyConfig is what a proxy serves by: its ports, trusted routes, network, event writer, budget counter and clock.
 // A nil budget counter counts against no budget.
 type ProxyConfig = proxy.Config
+
+// ProxyRoute is a trusted route as a proxy serves it: its name, its upstream and its credential header and value.
+// It also holds the headers it forwards, its allow patterns and its body selectors.
+type ProxyRoute = proxy.Route
 
 // ProxyBudgets are the upload budgets a proxy counts per start, and whether it enforces them.
 // A nil budget is unlimited, so it bounds nothing even under enforce.
@@ -86,7 +101,8 @@ type DailyBudget = proxy.DailyBudget
 // and its Day method answers the UTC day of its last spend.
 type DailyCounter = proxy.DailyCounter
 
-// ProxyNetwork is how a proxy reaches the machine's network: its resolver, dialer and interface list, each replaceable.
+// ProxyNetwork is how a proxy reaches the machine's network: its resolver, dialer, interface list and TLS roots.
+// A test replaces each.
 type ProxyNetwork = proxy.Network
 
 // EventWriter writes one start's proxy events, each a JSON object on one line, written in one write.
@@ -128,6 +144,8 @@ const (
 	// DailyLeaseBytes is the size of the lease a start reserves from the day's daily_bytes budget at a time.
 	// Under enforce a lease is never more than the day's remainder.
 	DailyLeaseBytes = proxy.DailyLeaseBytes
+	// MaxGuardedBodyBytes bounds the body of a request on a trusted route with body selectors, which the proxy reads whole.
+	MaxGuardedBodyBytes = proxy.MaxGuardedBodyBytes
 )
 
 // ErrDailyBudgetSpent is the failure of a daily spend under enforce that the day's daily_bytes budget cannot cover.
@@ -205,10 +223,22 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
 // It refuses daily_bytes without a daily section, a daily section without daily_bytes,
 // and a daily section without a key or a state path that is absolute or opens with `~`.
+// It refuses a unix_socket path that is neither absolute nor opens with `~`.
+// It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
+// It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
+// It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
+// It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
 	return grants.CheckNetwork(network)
+}
+
+// ReadCredential answers the credential the file at path holds: the file's content, trimmed of its final newline.
+// It fails for a file it cannot read, a file holding no credential, and a credential holding a line break.
+// No failure shows the credential.
+func ReadCredential(path string) (string, error) {
+	return grants.ReadCredential(path)
 }
 
 // KeptEnvironment answers the NAME=value entries of environ, a process's environment, whose names keep lists.
@@ -226,6 +256,14 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 	return grants.ProgramEnvironment(environ, env, network)
 }
 
+// ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
+// The `~` of a path stands for the home directory places names.
+// The program must not write the grants file, the events file or the daily state file.
+// It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
+func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
+	return grants.ProtectedFiles(policy, grantsPath, places)
+}
+
 // CheckProtectedFiles refuses a resolved grant that covers one of files with write.
 // It refuses a grant that covers a file whose AnyAccess is set with any access.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
@@ -238,12 +276,33 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 // NewProxyServer answers a proxy that serves listener by config once its Serve method is called.
 // The proxy tunnels a CONNECT to a port among config's ports, dialling one resolved address it has vetted:
 // global unicast, not the machine's own, and inside none of its interfaces' on-link prefixes.
-// It refuses every other request with 403, and records each tunnel and refusal through config's event writer.
+// It forwards an origin-form request on a trusted route to the route's upstream over TLS, with the route's credential.
+// The request must first match an allow pattern by its method and path, and its JSON body pass the route's selectors.
+// The proxy streams the upstream's answer back.
+// It refuses every other request with 403, and records each tunnel, request and refusal through config's event writer.
 // Once session_bytes is spent under enforce, it refuses every request without recording it.
-// It counts every byte the program sends, refused requests' heads included, through config's budget counter.
-// Its Shutdown method closes the listener and every connection, and returns once each has written its last event.
+// It counts every byte the program sends to untrusted hosts through config's budget counter, refused heads included.
+// Its Shutdown method closes the listeners and every connection, and returns once each has written its last event.
+// It panics on a route holding a malformed allow pattern or body selector.
 func NewProxyServer(listener net.Listener, config ProxyConfig) *ProxyServer {
 	return proxy.NewServer(listener, config)
+}
+
+// ListenProxyUnix listens on a pathname unix socket at path whose file has mode 0700, for the caller's uid alone.
+// From its probe of path to its listen it holds an exclusive flock on the lock file beside path.
+// It creates the lock file with mode 0600.
+// It removes a socket file at path whose connect is refused, as one a killed start left.
+// It refuses a socket at path that accepts a connect, and a file at path that is no socket.
+// Closing the listener removes the socket file.
+// It refuses with errors.ErrUnsupported everywhere but Linux.
+func ListenProxyUnix(path string) (net.Listener, error) {
+	return proxy.ListenUnix(path)
+}
+
+// ProxyUnixLockPath answers the path of the lock file beside the unix socket at socket.
+// The bind of the socket holds an exclusive flock on it, so two starts cannot both remove a stale socket file and bind.
+func ProxyUnixLockPath(socket string) string {
+	return proxy.UnixLockPath(socket)
 }
 
 // SystemProxyNetwork answers the machine's own network for a proxy:
@@ -308,7 +367,7 @@ func GrantAccess(names []string) uint64 {
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
 // The network reach follows network's access and local_tcp, and is never open;
-// under access proxy it names the ports a tunnel may reach.
+// under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds only for a program `tenter run` starts, which runs in a network namespace of its own;
 // a process that Restrict or RestrictWithTCPFence restricts gets no such namespace.
 // The signals are the same for every ruleset the restriction applies.

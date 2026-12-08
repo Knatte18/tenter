@@ -5,6 +5,8 @@ package contract
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -21,6 +23,10 @@ const namespaceReach = "the process runs in a network namespace of its own that 
 const tunnelReach = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
 	"to the ports %v of global unicast addresses that are not the machine's own, " +
 	"and the proxy logs each tunnel and refusal until session_bytes is spent under enforce"
+
+// trustedReach is what the proxy's trusted routes let a process reach; %v stands for their upstream hosts.
+const trustedReach = "; through the proxy's trusted routes it also reaches the hosts %v over TLS, " +
+	"under the caller's credential and with only the methods, paths, headers and bodies each route lets through"
 
 // networkReach is the network a process reaches, by network.access and then network.local_tcp.
 // Under the proxy access, %v stands for the ports a CONNECT may name.
@@ -72,8 +78,9 @@ type OutsideContract struct {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
-// The network reach follows network's access and local_tcp, and under access proxy names the ports a tunnel may reach;
-// it holds for a program `tenter run` starts, which runs in a network namespace of its own.
+// The network reach follows network's access and local_tcp.
+// Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
+// It holds for a program `tenter run` starts, which runs in a network namespace of its own.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy the network check refuses.
 func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
@@ -114,5 +121,14 @@ func networkReachOf(network grants.NetworkPolicy) string {
 	if network.Proxy == nil {
 		return reach
 	}
-	return fmt.Sprintf(reach, network.Proxy.Untrusted.Ports)
+	reach = fmt.Sprintf(reach, network.Proxy.Untrusted.Ports)
+	if len(network.Proxy.Trusted) == 0 {
+		return reach
+	}
+	var hosts []string
+	for route := range maps.Values(network.Proxy.Trusted) {
+		hosts = append(hosts, route.Upstream)
+	}
+	slices.Sort(hosts)
+	return reach + fmt.Sprintf(trustedReach, slices.Compact(hosts))
 }

@@ -2,13 +2,18 @@
 // It serves CONNECT tunnels to the ports the caller allows and carries their bytes untouched, decrypting nothing.
 // It resolves the tunnel's host itself and dials one address it has vetted:
 // a global unicast address that is not the machine's own and lies inside none of its interfaces' on-link prefixes.
+// It forwards a plain-HTTP request on a trusted route over TLS to the route's upstream, with the caller's credential.
+// The request must first match an allow pattern by its method and path, and its JSON body pass the route's selectors.
+// A request reaches a route by its path's first segment on the TCP listener and by its Host on the unix listener.
+// The package binds the unix listener under a flock, replacing a stale socket file.
 // It refuses every other request with 403.
-// Each tunnel and refusal is an event, one JSON object per line, and a tunnel's close event counts its bytes both ways.
+// Each tunnel, forwarded request and refusal is an event, one JSON object per line, with its bytes both ways.
 // Once session_bytes is spent under enforce, the proxy refuses every request without an event.
 // Once an event cannot be written, the proxy closes the connection it concerns and refuses every later one.
-// It counts every byte the program sends, refused requests' heads included, against the start's upload budgets:
-// per host, per start, on new host names, and per daily key across starts through a locked state file.
+// It counts every byte the program sends to untrusted hosts against the start's upload budgets.
+// Refused requests' heads count too.
+// The budgets bound bytes per host and per start, new host names, and bytes per daily key through a locked state file.
 // Under log it writes a budget event for each budget passed and forwards; under enforce it refuses what would pass one.
-// A budget left unset bounds nothing, under enforce too.
-// Its resolver, dialer and interface list are replaceable, so a test reaches no outside host.
+// A budget left unset bounds nothing, under enforce too, and no trusted route has a budget.
+// Its resolver, dialer, interface list and TLS roots are replaceable, so a test reaches no outside host.
 package proxy

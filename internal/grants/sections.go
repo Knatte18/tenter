@@ -68,14 +68,20 @@ type NetworkPolicy struct {
 	Proxy *ProxyPolicy `yaml:"proxy"`
 }
 
-// ProxyPolicy is a network section's proxy: its loopback port, its events file and what it lets the program reach.
+// ProxyPolicy is a network section's proxy: its loopback port, its events file and its optional unix listener.
+// It also holds what the proxy lets the program reach.
 type ProxyPolicy struct {
 	// Port is the TCP port the proxy listens on, on the loopback interface of the program's network namespace.
 	Port int `yaml:"port"`
+	// UnixSocket is the path of the unix socket the proxy also listens on for the trusted routes, or empty for none.
+	// The path is absolute or opens with `~`.
+	UnixSocket string `yaml:"unix_socket"`
 	// Events is the path of the file the proxy appends its events to, absolute or opening with `~`.
 	Events string `yaml:"events"`
 	// Untrusted is what the proxy lets the program reach through CONNECT tunnels.
 	Untrusted UntrustedPolicy `yaml:"untrusted"`
+	// Trusted maps each trusted route's name to the route.
+	Trusted map[string]TrustedRoute `yaml:"trusted"`
 }
 
 // UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels to hosts the caller does not trust,
@@ -149,6 +155,11 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
 // It refuses daily_bytes without a daily section, a daily section without daily_bytes,
 // and a daily section without a key or a state path that is absolute or opens with `~`.
+// It refuses a unix_socket path that is neither absolute nor opens with `~`.
+// It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
+// It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
+// It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
+// It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
 func CheckNetwork(network NetworkPolicy) error {
@@ -180,7 +191,8 @@ func CheckNetwork(network NetworkPolicy) error {
 }
 
 // checkProxy refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
-// It refuses an events path that is neither absolute nor opens with `~`, and an untrusted section checkUntrusted refuses.
+// It refuses an events path neither absolute nor opening with `~`, and an untrusted section checkUntrusted refuses.
+// It refuses trusted routes or a unix_socket path checkTrusted refuses.
 func checkProxy(proxy ProxyPolicy) error {
 	switch {
 	case proxy.Port == 0:
@@ -198,7 +210,10 @@ func checkProxy(proxy ProxyPolicy) error {
 		return fmt.Errorf("lists %d under network.proxy.untrusted.ports; must be a TCP port from 1 to %d",
 			proxy.Untrusted.Ports[bad], maxPort)
 	}
-	return checkUntrusted(proxy.Untrusted)
+	if err := checkUntrusted(proxy.Untrusted); err != nil {
+		return err
+	}
+	return checkTrusted(proxy)
 }
 
 // checkUntrusted refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.

@@ -1,0 +1,137 @@
+// trusted.go holds a proxy section's trusted routes and unix listener: their shapes and checks,
+// and the read of a route's credential.
+
+package grants
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Knatte18/tenter/internal/proxy"
+)
+
+// routeNamePattern is what a trusted route's name must match, since it opens the path of the route's requests.
+var routeNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// hostNamePattern is what a trusted route's upstream must match: a DNS host name, with no scheme, port or path.
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+
+// headerNamePattern is what a header name must match: an HTTP token.
+var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// TrustedRoute is a proxy section's trusted route: a host the proxy forwards plain HTTP to over TLS.
+// The proxy adds the caller's credential and lets through only the requests the route allows.
+type TrustedRoute struct {
+	// Upstream is the host name the route forwards to, on port 443.
+	Upstream string `yaml:"upstream"`
+	// Credential is the header the route sets and the file holding its value.
+	Credential CredentialPolicy `yaml:"credential"`
+	// Headers lists the request headers the route forwards beside the standard ones.
+	Headers []string `yaml:"headers"`
+	// Allow lists the method and path patterns, such as `GET /org/**`, of which a request must match one.
+	Allow []string `yaml:"allow"`
+	// DenyBody lists the body selectors, such as `tools[].type=web_fetch*`, that refuse a JSON body one matches.
+	DenyBody []string `yaml:"deny_body"`
+}
+
+// CredentialPolicy is a trusted route's credential: the header the route sets and the file holding its value.
+type CredentialPolicy struct {
+	// Header is the request header the route sets to the credential.
+	Header string `yaml:"header"`
+	// File is the path of the file holding the credential, absolute or opening with `~`.
+	File string `yaml:"file"`
+}
+
+// checkTrusted refuses a unix_socket path neither absolute nor opening with `~`, and a route checkTrustedRoute refuses.
+// It refuses two routes naming one upstream, case-folded, in a proxy section that sets unix_socket.
+func checkTrusted(proxyPolicy ProxyPolicy) error {
+	if proxyPolicy.UnixSocket != "" {
+		if _, err := ExpandGrantPath(proxyPolicy.UnixSocket, GrantPlaces{Home: "/h"}); err != nil {
+			return fmt.Errorf("sets network.proxy.unix_socket to %q, which is neither absolute nor opens with %s",
+				proxyPolicy.UnixSocket, homePlaceholder)
+		}
+	}
+	routeOfUpstream := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(proxyPolicy.Trusted)) {
+		route := proxyPolicy.Trusted[name]
+		if err := checkTrustedRoute(name, route); err != nil {
+			return err
+		}
+		upstream := strings.ToLower(route.Upstream)
+		if other, taken := routeOfUpstream[upstream]; taken && proxyPolicy.UnixSocket != "" {
+			return fmt.Errorf("sets network.proxy.unix_socket with the trusted routes %s and %s both naming the upstream %s; "+
+				"the unix listener routes a request by its Host header to one route alone", other, name, route.Upstream)
+		}
+		routeOfUpstream[upstream] = name
+	}
+	return nil
+}
+
+// checkTrustedRoute refuses the route named name unless its name is letters, digits, `.`, `_` and `-`.
+// The name must open with a letter or digit.
+// It refuses a route without an upstream, a credential header, a credential file or an allow pattern.
+// It refuses an upstream that is no host name, a header name that is no HTTP token,
+// and a credential file that is neither absolute nor opens with `~`.
+// It refuses a malformed allow pattern or body selector.
+func checkTrustedRoute(name string, route TrustedRoute) error {
+	key := "network.proxy.trusted." + name
+	switch {
+	case !routeNamePattern.MatchString(name):
+		return fmt.Errorf("names the trusted route %q under network.proxy.trusted; "+
+			"a route's name is letters, digits, `.`, `_` and `-`, opening with a letter or digit", name)
+	case route.Upstream == "":
+		return fmt.Errorf("sets no %s.upstream", key)
+	case !hostNamePattern.MatchString(route.Upstream):
+		return fmt.Errorf("sets %s.upstream to %q, which is no host name", key, route.Upstream)
+	case route.Credential.Header == "":
+		return fmt.Errorf("sets no %s.credential.header", key)
+	case !headerNamePattern.MatchString(route.Credential.Header):
+		return fmt.Errorf("sets %s.credential.header to %q, which is no header name", key, route.Credential.Header)
+	case route.Credential.File == "":
+		return fmt.Errorf("sets no %s.credential.file", key)
+	case len(route.Allow) == 0:
+		return fmt.Errorf("sets no %s.allow; a route without a pattern forwards nothing", key)
+	}
+	if _, err := ExpandGrantPath(route.Credential.File, GrantPlaces{Home: "/h"}); err != nil {
+		return fmt.Errorf("sets %s.credential.file to %q, which is neither absolute nor opens with %s",
+			key, route.Credential.File, homePlaceholder)
+	}
+	for _, header := range route.Headers {
+		if !headerNamePattern.MatchString(header) {
+			return fmt.Errorf("lists %q under %s.headers, which is no header name", header, key)
+		}
+	}
+	for _, pattern := range route.Allow {
+		if err := proxy.CheckAllowPattern(pattern); err != nil {
+			return fmt.Errorf("lists %q under %s.allow: %w", pattern, key, err)
+		}
+	}
+	for _, selector := range route.DenyBody {
+		if err := proxy.CheckBodySelector(selector); err != nil {
+			return fmt.Errorf("lists %q under %s.deny_body: %w", selector, key, err)
+		}
+	}
+	return nil
+}
+
+// ReadCredential answers the credential the file at path holds: the file's content, trimmed of its final newline.
+// It fails for a file it cannot read, a file holding no credential, and a credential holding a line break.
+// No failure shows the credential.
+func ReadCredential(path string) (string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("tenter: read the credential file %s: %w", path, err)
+	}
+	credential := strings.TrimSuffix(string(content), "\n")
+	switch {
+	case credential == "":
+		return "", fmt.Errorf("tenter: the credential file %s holds no credential", path)
+	case strings.ContainsAny(credential, "\r\n"):
+		return "", fmt.Errorf("tenter: the credential file %s holds a line break inside its credential", path)
+	}
+	return credential, nil
+}

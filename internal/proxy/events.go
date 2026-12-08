@@ -73,6 +73,18 @@ func (writer *EventWriter) Close(connection uint64, bytesOut, bytesIn int64, dur
 	})
 }
 
+// Request writes the `request` event of the connection numbered connection, a request forwarded on the route route.
+// The event carries the request's method, the path it was forwarded to and the upstream's status.
+// It also carries the bytes the program sent and received, and the request's duration.
+func (writer *EventWriter) Request(connection uint64, route, method, path string, status int, bytesOut, bytesIn int64,
+	duration time.Duration,
+) error {
+	return writer.write("request", map[string]any{
+		"conn": connection, "route": route, "method": method, "path": path, "status": status,
+		"bytes_out": bytesOut, "bytes_in": bytesIn, "duration_ms": duration.Milliseconds(),
+	})
+}
+
 // Refused writes the `refused` event of the connection numbered connection, whose request named target.
 // The event carries the reason the proxy refused the request.
 func (writer *EventWriter) Refused(connection uint64, target, reason string) error {

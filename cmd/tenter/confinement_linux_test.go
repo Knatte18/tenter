@@ -2,8 +2,9 @@
 
 // confinement_linux_test.go starts programs through tenter run's namespace start and checks what confines them.
 // It covers the namespace's interfaces, the TCP fence, the capabilities, the environment and the exit status of a signal.
-// It also covers a signal sent to tenter, the end of every process of the program when tenter ends,
-// and the proxy's tunnel out of the namespace through its port alone.
+// It also covers a signal sent to tenter and the end of every process of the program when tenter ends.
+// It covers the proxy's tunnel out of the namespace through its port alone.
+// It covers the unix listener replacing a stale socket.
 
 package main
 
@@ -48,6 +49,9 @@ const (
 	// tunnelProbe asks the proxy at its first argument for a CONNECT to its second and sends ping through the tunnel.
 	// It prints the proxy's status line and the upstream's reply, or the errno's name.
 	tunnelProbe = "probe-tunnel"
+	// unixSocketProbe prints the mode of the socket file its argument names and connects to it.
+	// It prints connected or the errno's name.
+	unixSocketProbe = "probe-unix-socket"
 )
 
 // confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
@@ -64,6 +68,7 @@ func init() {
 	probes[escapeProbe] = startEscapedSleeper
 	probes[initEnvironProbe] = readInitEnvironment
 	probes[tunnelProbe] = tunnelThroughProxy
+	probes[unixSocketProbe] = statAndConnectUnixSocket
 }
 
 // probeGrants answers a grants file that runs the test binary self as a probe and lets it read /proc.
@@ -157,6 +162,62 @@ func TestProxyCarriesTheProgramsTunnelThroughItsPortAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartReplacesAStaleSocketAtUnixSocketWithOneOfMode0700(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A unix socket's path holds at most 107 bytes, more than a test's own temp directory leaves room for.
+	dir, err := os.MkdirTemp("", "tenter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "proxy.sock")
+	stale, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The socket file outlives its listener, as the one a killed start leaves does.
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	stale.Close()
+	if err := os.Chmod(socket, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The grant on the socket resolves, since tenter binds the socket before it resolves the grants.
+	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+		pathGrant("socket", socket, "connect")+
+		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(dir, "events.jsonl"), "PATH", "GOCOVERDIR")+
+		"    unix_socket: "+socket+"\n", 0o600)
+	args := []string{"run", "--grants", grantsFile, "--", self, unixSocketProbe, socket}
+
+	got := runTenterChild(t, os.Environ(), args...)
+
+	if want := (tenterResult{stdout: "Srwx------\nconnected\n"}); got != want {
+		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+	}
+}
+
+// statAndConnectUnixSocket prints the mode of the socket file at args[0], connects to it, and prints connected.
+// It prints the name of the errno its connect got instead, when it got one.
+func statAndConnectUnixSocket(args []string) int {
+	info, err := os.Lstat(args[0])
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println(info.Mode())
+	connection, err := net.DialTimeout("unix", args[0], confinedDeadline)
+	if err != nil {
+		return printErrno(err)
+	}
+	connection.Close()
+	fmt.Println("connected")
+	return 0
 }
 
 // serveFakeUpstream serves an upstream that answers the line ping with pong, and answers its address.

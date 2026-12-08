@@ -2,7 +2,7 @@
 
 // proxy_linux.go serves the proxy of a start under network.access proxy.
 // The child listens on the proxy's port on lo inside its network namespace and passes the socket to the parent.
-// The parent serves it from outside the namespace until the child exits.
+// The parent serves it, and the unix listener it bound itself, from outside the namespace until the child exits.
 
 package main
 
@@ -27,18 +27,22 @@ type proxyPlan struct {
 	events *tenter.EventWriter
 	// budget counts the program's bytes to untrusted hosts against the policy's budgets.
 	budget *tenter.BudgetCounter
+	// routes are the trusted routes, each with its credential.
+	routes []tenter.ProxyRoute
+	// unixListener is the listener at network.proxy.unix_socket, or nil without one.
+	unixListener net.Listener
 }
 
-// newProxyPlan answers the plan of policy's proxy, writing its events to eventsFile.
-// Under a daily budget its counter spends from the state file at dailyState.
-func newProxyPlan(policy tenter.ProxyPolicy, eventsFile *os.File, dailyState string) *proxyPlan {
-	events := tenter.NewEventWriter(eventsFile, time.Now)
+// newProxyPlan answers the plan of policy's proxy as start prepared it, writing its events to start's events file.
+// Under a daily budget its counter spends from start's state file.
+func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart) *proxyPlan {
+	events := tenter.NewEventWriter(start.events, time.Now)
 	untrusted := policy.Untrusted
 	enforce := untrusted.Mode == tenter.UntrustedModeEnforce
 	var daily *tenter.DailyCounter
 	if untrusted.Daily != nil {
 		daily = tenter.NewDailyCounter(tenter.DailyBudget{
-			State: dailyState, Key: untrusted.Daily.Key, Limit: *untrusted.Budgets.DailyBytes, Enforce: enforce,
+			State: start.dailyState, Key: untrusted.Daily.Key, Limit: *untrusted.Budgets.DailyBytes, Enforce: enforce,
 		}, time.Now)
 	}
 	budgets := tenter.ProxyBudgets{
@@ -47,7 +51,10 @@ func newProxyPlan(policy tenter.ProxyPolicy, eventsFile *os.File, dailyState str
 		SessionBytes: untrusted.Budgets.SessionBytes,
 		NewHosts:     untrusted.Budgets.NewHosts,
 	}
-	return &proxyPlan{policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events)}
+	return &proxyPlan{
+		policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events),
+		routes: start.routes, unixListener: start.unixListener,
+	}
 }
 
 // errNoProxyListener is the failure of a message from the child that carries no single descriptor.
@@ -81,6 +88,7 @@ func passProxyListener(portText string) error {
 
 // serveProxy receives the proxy's listener from the child on socket and closes socket.
 // It serves the listener as plan's proxy, through network, in a goroutine of its own.
+// It serves plan's unix listener, routed by Host, in another.
 // It answers no server and no error when the child ended before it passed the listener; the child's report says why.
 // A listener that stops accepting before the child exits is reported on standard error.
 func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (*tenter.ProxyServer, error) {
@@ -90,13 +98,20 @@ func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (
 		return nil, err
 	}
 	server := tenter.NewProxyServer(listener, tenter.ProxyConfig{
-		Ports: plan.policy.Untrusted.Ports, Network: network, Events: plan.events, Budget: plan.budget, Clock: time.Now,
+		Ports: plan.policy.Untrusted.Ports, Routes: plan.routes, Network: network, Events: plan.events,
+		Budget: plan.budget, Clock: time.Now,
 	})
-	go func() {
-		if err := server.Serve(); err != nil {
-			fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: %w", err)))
-		}
-	}()
+	serves := []func() error{server.Serve}
+	if plan.unixListener != nil {
+		serves = append(serves, func() error { return server.ServeByHost(plan.unixListener) })
+	}
+	for _, serve := range serves {
+		go func() {
+			if err := serve(); err != nil {
+				fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: %w", err)))
+			}
+		}()
+	}
 	return server, nil
 }
 
@@ -138,12 +153,17 @@ func receiveListener(socket *os.File) (net.Listener, error) {
 	return listener, nil
 }
 
-// stopProxy shuts server down when the proxy served, and gives plan's daily lease back.
-// It then writes the end event with status, tenter's exit status.
+// stopProxy shuts server down when the proxy served, and closes plan's unix listener in every case.
+// It gives plan's daily lease back and then writes the end event with status, tenter's exit status.
 // A lease it cannot give back stays counted as spent, and is reported on standard error.
 func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
 	if server != nil {
 		server.Shutdown()
+	}
+	if plan.unixListener != nil {
+		// The server may not have taken the listener yet, and a second close changes nothing.
+		// Closing the listener removes its socket file, and a failed close leaves a stale one the next start replaces.
+		_ = plan.unixListener.Close()
 	}
 	if err := plan.budget.ReturnLease(); err != nil {
 		fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: give the unspent daily lease back: %w", err)))

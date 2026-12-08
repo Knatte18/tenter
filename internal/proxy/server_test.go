@@ -242,7 +242,7 @@ func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 			"onlink.test" + noAddress + "93.184.216.77 lies inside 93.184.216.10/24, a prefix of the machine's own interfaces"},
 		{"APortOutsideThePorts", "allowed.test:80", "", "port 80 is not among the untrusted ports [443]"},
 		{"AnAbsoluteFormRequest", "http://allowed.test/", "GET http://allowed.test/ HTTP/1.1\r\nHost: allowed.test\r\n\r\n",
-			"an absolute-form request; the proxy reaches an outside host through CONNECT alone"},
+			"an absolute-form request; the proxy serves CONNECT and the trusted routes' origin-form requests alone"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

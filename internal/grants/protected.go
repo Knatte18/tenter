@@ -1,11 +1,16 @@
-// protected.go is the covered-path check: it refuses a grant that lets the program write or open a file tenter trusts.
+// protected.go is the covered-path check: it lists the files of a policy tenter trusts.
+// It refuses a grant that lets the program write or open one.
 
 package grants
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/Knatte18/tenter/internal/proxy"
 )
 
 // ProtectedFile is a file tenter trusts and the program must not write, such as the grants file or the events file.
@@ -18,6 +23,44 @@ type ProtectedFile struct {
 	// AnyAccess refuses a grant that covers the file with any access, where a false value refuses write alone.
 	// A process that opens a lock file can hold its flock, which locks whatever mode the file was opened with.
 	AnyAccess bool
+}
+
+// ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
+// The `~` of a path stands for the home directory places names.
+// The program must not write the grants file, the events file or the daily state file.
+// It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
+func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
+	files := []ProtectedFile{{Name: "the grants file", Path: grantsPath}}
+	proxyPolicy := policy.Network.Proxy
+	if proxyPolicy == nil {
+		return files, nil
+	}
+	listed := []ProtectedFile{{Name: "the events file", Path: proxyPolicy.Events}}
+	if daily := proxyPolicy.Untrusted.Daily; daily != nil {
+		listed = append(listed,
+			ProtectedFile{Name: "the daily state file", Path: daily.State},
+			ProtectedFile{Name: "the daily lock file", Path: proxy.DailyLockPath(daily.State), AnyAccess: true})
+	}
+	if proxyPolicy.UnixSocket != "" {
+		listed = append(listed, ProtectedFile{
+			Name: "the unix socket's lock file", Path: proxy.UnixLockPath(proxyPolicy.UnixSocket), AnyAccess: true,
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(proxyPolicy.Trusted)) {
+		listed = append(listed, ProtectedFile{
+			Name: "the credential file of the trusted route " + name, Path: proxyPolicy.Trusted[name].Credential.File,
+			AnyAccess: true,
+		})
+	}
+	for _, file := range listed {
+		expanded, err := ExpandGrantPath(file.Path, places)
+		if err != nil {
+			return nil, fmt.Errorf("tenter: %s %w", file.Name, err)
+		}
+		file.Path = expanded
+		files = append(files, file)
+	}
+	return files, nil
 }
 
 // CheckProtectedFiles refuses a resolved grant that covers one of files with write.

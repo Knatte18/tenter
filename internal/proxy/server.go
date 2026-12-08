@@ -1,5 +1,5 @@
-// server.go serves the proxy's listener: it reads each request's head and tunnels a CONNECT to a vetted address.
-// It refuses every other request.
+// server.go serves the proxy's listeners: it reads each request's head and tunnels a CONNECT to a vetted address.
+// It hands an origin-form request to the trusted route it reaches, and refuses every other request.
 
 package proxy
 
@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -48,9 +49,12 @@ type Network struct {
 	Dial func(ctx context.Context, address netip.AddrPort) (net.Conn, error)
 	// InterfacePrefixes answers each address of the machine's interfaces with the length of its on-link prefix.
 	InterfacePrefixes func() ([]netip.Prefix, error)
+	// RootCAs verifies a trusted route's upstream certificate; nil verifies it against the system roots.
+	RootCAs *x509.CertPool
 }
 
-// SystemNetwork answers the machine's own network: the system resolver, a TCP dialer and the interfaces' addresses.
+// SystemNetwork answers the machine's own network: the system resolver, a TCP dialer, the interfaces' addresses,
+// and the system roots.
 func SystemNetwork() Network {
 	dialer := &net.Dialer{Timeout: dialTimeout}
 	return Network{
@@ -85,6 +89,8 @@ func interfacePrefixes() ([]netip.Prefix, error) {
 type Config struct {
 	// Ports lists the ports a CONNECT may name.
 	Ports []int
+	// Routes lists the trusted routes, each with a name of its own.
+	Routes []Route
 	// Network is how the proxy reaches the machine's network.
 	Network Network
 	// Events takes the proxy's events.
@@ -96,18 +102,25 @@ type Config struct {
 	Clock func() time.Time
 }
 
-// Server serves one listener as the proxy.
+// Server serves the proxy's TCP listener, and a listener routed by Host beside it.
 type Server struct {
 	listener net.Listener
 	config   Config
-	// ctx ends the lookups and dials in flight once Shutdown is called.
+	// routesByName and routesByHost find a trusted route by its name and by its upstream, case-folded.
+	routesByName map[string]*compiledRoute
+	routesByHost map[string]*compiledRoute
+	// transport forwards the trusted routes' requests to their upstreams.
+	transport *http.Transport
+	// ctx ends the lookups, dials and forwarded requests in flight once Shutdown is called.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// lastConnection numbers the connections the listener accepts, for their events to name.
+	// lastConnection numbers the connections the listeners accept, for their events to name.
 	lastConnection atomic.Uint64
-	// mu guards closed and open.
+	// mu guards closed, hostListener and open.
 	mu     sync.Mutex
 	closed bool
+	// hostListener is the listener ServeByHost serves, for Shutdown to close.
+	hostListener net.Listener
 	// open holds every client and upstream connection a handler holds, for Shutdown to close.
 	open map[net.Conn]struct{}
 	// handlers counts the connections being served, for Shutdown to wait for.
@@ -115,19 +128,55 @@ type Server struct {
 }
 
 // NewServer answers a proxy that serves listener by config once Serve is called.
+// It panics on a route holding a malformed allow pattern or body selector.
 func NewServer(listener net.Listener, config Config) *Server {
 	if config.Budget == nil {
 		config.Budget = NewBudgetCounter(Budgets{}, nil, config.Events)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]struct{}{}}
+	server := &Server{
+		listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]struct{}{},
+		routesByName: map[string]*compiledRoute{}, routesByHost: map[string]*compiledRoute{},
+	}
+	for _, route := range config.Routes {
+		compiled := compileRoute(route)
+		server.routesByName[route.Name] = compiled
+		server.routesByHost[strings.ToLower(route.Upstream)] = compiled
+	}
+	server.transport = server.newUpstreamTransport()
+	return server
 }
 
 // Serve accepts connections on the server's listener and serves each in a goroutine of its own until Shutdown.
+// A CONNECT there reaches an untrusted host, and an origin-form request the route its path's first segment names.
 // It answers nil once Shutdown has closed the listener, and the accept's error when the listener fails otherwise.
 func (server *Server) Serve() error {
+	return server.acceptOn(server.listener, false)
+}
+
+// ServeByHost accepts connections on listener, such as the unix listener, and serves each until Shutdown.
+// An origin-form request there reaches the trusted route whose upstream its Host header names, and a CONNECT is refused.
+// It answers nil once Shutdown has closed listener, and the accept's error when listener fails otherwise.
+func (server *Server) ServeByHost(listener net.Listener) error {
+	server.mu.Lock()
+	closed := server.closed
+	if !closed {
+		server.hostListener = listener
+	}
+	server.mu.Unlock()
+	if closed {
+		// A listener closes once; a second close changes nothing.
+		_ = listener.Close()
+		return nil
+	}
+	return server.acceptOn(listener, true)
+}
+
+// acceptOn accepts connections on listener and serves each in a goroutine of its own, routed by Host when byHost holds.
+// It answers nil once Shutdown has closed listener, and the accept's error when listener fails otherwise.
+func (server *Server) acceptOn(listener net.Listener, byHost bool) error {
 	for {
-		client, err := server.listener.Accept()
+		client, err := listener.Accept()
 		if err != nil {
 			if server.ctx.Err() != nil {
 				return nil
@@ -138,23 +187,28 @@ func (server *Server) Serve() error {
 			client.Close()
 			return nil
 		}
-		go server.serveConnection(client)
+		go server.serveConnection(client, byHost)
 	}
 }
 
-// Shutdown stops the server: it closes the listener and every connection the server holds.
-// It ends the lookups and dials in flight, and returns once each connection being served has written its last event.
+// Shutdown stops the server: it closes the listeners and every connection the server holds.
+// It ends the lookups, dials and forwarded requests in flight.
+// It returns once each connection being served has written its last event.
 func (server *Server) Shutdown() {
 	server.cancel()
 	server.mu.Lock()
 	server.closed = true
-	// The listener and the connections close once, here; a later close of each changes nothing.
+	// The listeners and the connections close once, here; a later close of each changes nothing.
 	_ = server.listener.Close()
+	if server.hostListener != nil {
+		_ = server.hostListener.Close()
+	}
 	for connection := range server.open {
 		_ = connection.Close()
 	}
 	server.mu.Unlock()
 	server.handlers.Wait()
+	server.transport.CloseIdleConnections()
 }
 
 // admit holds client for Shutdown to close and counts it as served, and answers false once Shutdown has begun.
@@ -188,9 +242,11 @@ func (server *Server) release(connection net.Conn) {
 	_ = connection.Close()
 }
 
-// serveConnection serves client: it reads the request's head, tunnels a CONNECT and refuses every other request.
+// serveConnection serves client, accepted on the TCP listener or, when byHost holds, on a listener routed by Host.
+// It reads the request's head and tunnels a CONNECT on the TCP listener.
+// It forwards a request a trusted route serves and refuses every other request.
 // Once an event cannot be written, it refuses client with 403 and no event.
-func (server *Server) serveConnection(client net.Conn) {
+func (server *Server) serveConnection(client net.Conn, byHost bool) {
 	defer server.handlers.Done()
 	defer server.release(client)
 	connection := server.lastConnection.Add(1)
@@ -214,11 +270,16 @@ func (server *Server) serveConnection(client net.Conn) {
 		server.refuse(client, connection, "", http.StatusBadRequest, "malformed request: "+err.Error(), headBytes)
 		return
 	}
-	if request.Method != http.MethodConnect {
-		server.refuse(client, connection, request.RequestURI, http.StatusForbidden, refusedRequestReason(request), headBytes)
+	if request.Method == http.MethodConnect && !byHost {
+		server.tunnel(client, reader, connection, request.RequestURI, headBytes)
 		return
 	}
-	server.tunnel(client, reader, connection, request.RequestURI, headBytes)
+	route, path, reason := server.routeOf(request, byHost)
+	if route == nil {
+		server.refuse(client, connection, request.RequestURI, http.StatusForbidden, reason, headBytes)
+		return
+	}
+	server.forward(client, reader, connection, head, route, path)
 }
 
 // readHead reads a request's line and headers from reader through the blank line that ends them, and answers their bytes.
@@ -237,14 +298,6 @@ func readHead(reader *bufio.Reader) ([]byte, error) {
 			return head, nil
 		}
 	}
-}
-
-// refusedRequestReason answers why the proxy refuses request, which is no CONNECT.
-func refusedRequestReason(request *http.Request) string {
-	if request.URL.IsAbs() {
-		return "an absolute-form request; the proxy reaches an outside host through CONNECT alone"
-	}
-	return "no route serves the path " + request.URL.Path
 }
 
 // refuse counts headBytes, the head of the connection numbered connection, against session_bytes, and refuses it.
@@ -266,13 +319,17 @@ func (server *Server) refuseCounted(client net.Conn, connection uint64, target s
 	answerStatus(client, status)
 }
 
-// answerStatus answers status, with no body, on client.
-// It then closes client for writing and discards what client still sends for at most drainTimeout.
-// Closing a connection with unread bytes resets it, and the reset can discard an answer the client has not read.
+// answerStatus answers status, with no body, on client, and then finishes the answer as finishAnswer does.
 func answerStatus(client net.Conn, status int) {
 	// A client that has gone takes no answer, and its connection closes either way.
 	_, _ = fmt.Fprintf(client, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
 		status, http.StatusText(status))
+	finishAnswer(client)
+}
+
+// finishAnswer closes client for writing and discards what client still sends for at most drainTimeout.
+// Closing a connection with unread bytes resets it, and the reset can discard an answer the client has not read.
+func finishAnswer(client net.Conn) {
 	closeWrite(client)
 	// A connection whose deadline cannot be set has gone, and the read below ends at once.
 	_ = client.SetReadDeadline(time.Now().Add(drainTimeout))

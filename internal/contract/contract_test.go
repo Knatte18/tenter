@@ -57,6 +57,13 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 	t.Parallel()
 	proxy := &grants.ProxyPolicy{Port: 3128, Events: "/srv/events",
 		Untrusted: grants.UntrustedPolicy{Ports: []int{443, 8443}, Mode: grants.UntrustedModeLog}}
+	trustedRoute := func(upstream string) grants.TrustedRoute {
+		return grants.TrustedRoute{
+			Upstream:   upstream,
+			Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/token"},
+			Allow:      []string{"GET /**"},
+		}
+	}
 	const tunnels = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
 		"to the ports [443 8443] of global unicast addresses that are not the machine's own, " +
 		"and the proxy logs each tunnel and refusal until session_bytes is spent under enforce"
@@ -77,6 +84,18 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 		{"AccessProxyUnderLocalTCPAllowIsLoopbackAndProxy", grants.NetworkPolicy{Access: "proxy", LocalTCP: "allow", Proxy: proxy},
 			"loopback and proxy: the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and may bind and connect TCP ports on that interface, the proxy's included; " + tunnels},
+		{"TrustedRoutesNameTheirHostsOnce", grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: &grants.ProxyPolicy{
+			Port: 3128, Events: "/srv/events", Untrusted: proxy.Untrusted,
+			Trusted: map[string]grants.TrustedRoute{
+				"gh":      trustedRoute("github.com"),
+				"gh-push": trustedRoute("github.com"),
+				"claude":  trustedRoute("api.anthropic.com"),
+			},
+		}},
+			"proxy only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+				"and binds no TCP port and connects to none but the proxy's on loopback; " + tunnels +
+				"; through the proxy's trusted routes it also reaches the hosts [api.anthropic.com github.com] over TLS, " +
+				"under the caller's credential and with only the methods, paths, headers and bodies each route lets through"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

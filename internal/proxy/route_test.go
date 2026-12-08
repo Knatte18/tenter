@@ -1,0 +1,422 @@
+// route_test.go drives the proxy's trusted routes in process, against a fake TLS upstream reached through a fake network.
+// It checks what reaches the upstream, what the client gets back and the event the proxy writes.
+
+package proxy_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/Knatte18/tenter/internal/proxy"
+)
+
+// trustedHost is the upstream of the tests' route, a name the test server's certificate holds.
+const trustedHost = "example.com"
+
+// testRoute is the route the tests serve: the credential and route header it forwards, its patterns and its selectors.
+var testRoute = proxy.Route{
+	Name: "api", Upstream: trustedHost, CredentialHeader: "Authorization", Credential: "Bearer injected",
+	Headers:  []string{"Git-Protocol"},
+	Allow:    []string{"GET /repos/**", "POST /v1/messages", "GET /redirect", "GET /stream"},
+	DenyBody: []string{"mcp_servers", "tools[].type=web_fetch*"},
+}
+
+// rawRoute is a route to the same upstream with no body selectors, whose bodies the proxy streams unread.
+var rawRoute = proxy.Route{
+	Name: "raw", Upstream: trustedHost, CredentialHeader: "Authorization", Credential: "Bearer injected",
+	Allow: []string{"POST /upload"},
+}
+
+// privateHost is the upstream of privateRoute, a name the fake network resolves to a private address alone.
+const privateHost = "private.example.com"
+
+// privateRoute is a route whose upstream the proxy must never dial.
+var privateRoute = proxy.Route{
+	Name: "private", Upstream: privateHost, CredentialHeader: "Authorization", Credential: "Bearer injected",
+	Allow: []string{"GET /**"},
+}
+
+// echoedHeaders are the request headers the fake upstream echoes back, each value it received on a line of its own.
+var echoedHeaders = []string{"Accept", "Authorization", "Content-Type", "Cookie", "Git-Protocol", "User-Agent", "X-Leak"}
+
+// echoUpstream is a fake TLS upstream.
+// A request to /redirect gets a redirect elsewhere.
+// One to /stream gets its first line at once and its second once the test releases it.
+// Every other request gets its method, request URI, the values of echoedHeaders and its body echoed back.
+type echoUpstream struct {
+	server      *httptest.Server
+	release     chan struct{}
+	releaseOnce sync.Once
+	requests    atomic.Int64
+}
+
+// newEchoUpstream starts a fake upstream for the rest of t.
+func newEchoUpstream(t *testing.T) *echoUpstream {
+	t.Helper()
+	upstream := &echoUpstream{release: make(chan struct{})}
+	upstream.server = httptest.NewUnstartedServer(http.HandlerFunc(upstream.serve))
+	upstream.server.StartTLS()
+	t.Cleanup(upstream.server.Close)
+	// The release comes first, so the server's close does not wait for a held stream.
+	t.Cleanup(upstream.releaseStream)
+	return upstream
+}
+
+// releaseStream lets the held answer to /stream end.
+func (upstream *echoUpstream) releaseStream() {
+	upstream.releaseOnce.Do(func() { close(upstream.release) })
+}
+
+// serve answers request as the type's doc says.
+func (upstream *echoUpstream) serve(writer http.ResponseWriter, request *http.Request) {
+	upstream.requests.Add(1)
+	// Without a Date header the answer's bytes are the same on every run.
+	writer.Header()["Date"] = nil
+	switch request.URL.Path {
+	case "/redirect":
+		writer.Header().Set("Location", "https://elsewhere.example.com/")
+		writer.WriteHeader(http.StatusFound)
+	case "/stream":
+		_, _ = io.WriteString(writer, "first\n")
+		writer.(http.Flusher).Flush()
+		<-upstream.release
+		_, _ = io.WriteString(writer, "second\n")
+	default:
+		body, _ := io.ReadAll(request.Body)
+		fmt.Fprintf(writer, "%s %s\n", request.Method, request.RequestURI)
+		for _, name := range echoedHeaders {
+			for _, value := range request.Header.Values(name) {
+				fmt.Fprintf(writer, "%s: %s\n", name, value)
+			}
+		}
+		_, _ = writer.Write(body)
+	}
+}
+
+// network answers a fake network that resolves trustedHost to a global address and privateHost to a private one.
+// It resolves no other name, and dials the upstream for every address.
+// Its TLS roots hold the upstream's certificate alone.
+func (upstream *echoUpstream) network() proxy.Network {
+	roots := x509.NewCertPool()
+	roots.AddCert(upstream.server.Certificate())
+	return proxy.Network{
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case trustedHost:
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+			case privateHost:
+				return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+			}
+			return nil, fmt.Errorf("no such host %s", host)
+		},
+		Dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "tcp", upstream.server.Listener.Addr().String())
+		},
+		InterfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
+		RootCAs:           roots,
+	}
+}
+
+// serveRoutes serves a proxy with rawRoute, privateRoute and testRoute on a new loopback listener.
+// On a second listener it routes by Host, where testRoute serves trustedHost.
+// It writes events through events and reaches upstream.
+// It answers the two listeners' addresses and the proxy.
+func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream) (string, string, *proxy.Server) {
+	t.Helper()
+	listeners := make([]net.Listener, 2)
+	for i := range listeners {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners[i] = listener
+	}
+	server := proxy.NewServer(listeners[0], proxy.Config{
+		Ports: []int{443}, Network: upstream.network(), Events: events, Clock: fakeClock,
+		// Of two routes to one upstream, the later serves it on the listener routed by Host.
+		Routes: []proxy.Route{rawRoute, privateRoute, testRoute},
+	})
+	served := make(chan error, 2)
+	go func() { served <- server.Serve() }()
+	go func() { served <- server.ServeByHost(listeners[1]) }()
+	t.Cleanup(func() {
+		server.Shutdown()
+		for range 2 {
+			if err := <-served; err != nil {
+				t.Errorf("serving a listener = %v; want nil after Shutdown", err)
+			}
+		}
+	})
+	return listeners[0].Addr().String(), listeners[1].Addr().String(), server
+}
+
+// postMessages answers the head and body of a POST of body, as JSON, to the route's /v1/messages.
+func postMessages(body string) string {
+	return "POST /api/v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+}
+
+func TestTrustedRouteForwardsOnlyWhatItsGuardsAllow(t *testing.T) {
+	t.Parallel()
+	const forwardedBody = `{"model":"m","tools":[{"type":"bash"}]}`
+	tests := []struct {
+		name string
+		// byHost sends the request to the listener routed by Host, where it otherwise goes to the TCP listener.
+		byHost     bool
+		request    string
+		wantStatus int
+		// wantBody is the body the client gets back: for a forwarded request, what the upstream echoes.
+		wantBody     string
+		wantLocation string
+		// wantEvent is the request's one event, without bytes_out and bytes_in.
+		// A request event carries them as well: the bytes of the request and of the reply.
+		wantEvent map[string]any
+	}{
+		{
+			name: "AllowedRequestCarriesTheInjectedCredentialAndTheListedHeadersAlone",
+			request: "GET /api/repos/Knatte18/tenter?per_page=1 HTTP/1.1\r\nHost: 127.0.0.1:3128\r\n" +
+				"Authorization: Bearer stolen\r\nCookie: session=1\r\nX-Leak: data\r\nAccept: application/json\r\n" +
+				"Git-Protocol: version=2\r\nUser-Agent: git/2.53\r\n\r\n",
+			wantStatus: http.StatusOK,
+			wantBody: "GET /repos/Knatte18/tenter?per_page=1\nAccept: application/json\nAuthorization: Bearer injected\n" +
+				"Git-Protocol: version=2\nUser-Agent: git/2.53\n",
+			wantEvent: requestEvent("GET", "/repos/Knatte18/tenter", http.StatusOK),
+		},
+		{
+			name:       "DoubledSlashesAreCollapsed",
+			request:    "GET /api//repos///Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusOK,
+			wantBody:   "GET /repos/Knatte18\nAuthorization: Bearer injected\n",
+			wantEvent:  requestEvent("GET", "/repos/Knatte18", http.StatusOK),
+		},
+		{
+			name:       "MethodNoPatternAllowsIsRefused",
+			request:    "DELETE /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/repos/Knatte18",
+				"DELETE /repos/Knatte18 matches no allow pattern of the route api"),
+		},
+		{
+			name:       "PathNoPatternAllowsIsRefused",
+			request:    "GET /api/orgs/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/api/orgs/Knatte18", "GET /orgs/Knatte18 matches no allow pattern of the route api"),
+		},
+		{
+			name:       "DotSegmentIsRefused",
+			request:    "GET /api/repos/../orgs HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/api/repos/../orgs", "the path /api/repos/../orgs holds a dot segment"),
+		},
+		{
+			name:       "EncodedDotIsRefused",
+			request:    "GET /api/repos/%2E%2E/orgs HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/api/repos/%2E%2E/orgs", "the path /api/repos/%2E%2E/orgs holds an encoded dot"),
+		},
+		{
+			name:       "EncodedSlashIsRefused",
+			request:    "GET /api/repos/a%2fb HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/api/repos/a%2fb", "the path /api/repos/a%2fb holds an encoded slash"),
+		},
+		{
+			name:       "BodyNoSelectorMatchesIsForwarded",
+			request:    postMessages(forwardedBody),
+			wantStatus: http.StatusOK,
+			wantBody:   "POST /v1/messages\nAuthorization: Bearer injected\nContent-Type: application/json\n" + forwardedBody,
+			wantEvent:  requestEvent("POST", "/v1/messages", http.StatusOK),
+		},
+		{
+			name:       "BodyAValueSelectorMatchesIsRefused",
+			request:    postMessages(`{"model":"m","tools":[{"type":"bash"},{"type":"web_fetch_20250910"}]}`),
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/v1/messages",
+				"the request's body matches the deny_body selector tools[].type=web_fetch*"),
+		},
+		{
+			name:       "BodyHoldingADeniedMemberIsRefused",
+			request:    postMessages(`{"model":"m","mcp_servers":[]}`),
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/api/v1/messages", "the request's body matches the deny_body selector mcp_servers"),
+		},
+		{
+			name:       "BodyThatIsNotJSONIsRefused",
+			request:    postMessages("model=m"),
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/v1/messages",
+				"the request's body is not JSON the proxy can check: invalid character 'm' looking for beginning of value"),
+		},
+		{
+			name:       "BodyNamingAMemberTwiceIsRefused",
+			request:    postMessages(`{"tools":[{"type":"web_fetch"}],"tools":[]}`),
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/v1/messages",
+				`the request's body is not JSON the proxy can check: an object names the member "tools" twice`),
+		},
+		{
+			name:       "BodyNestedTooDeepIsRefused",
+			request:    postMessages(strings.Repeat("[", 10001)),
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/v1/messages",
+				"the request's body is not JSON the proxy can check: the body nests deeper than 10000 levels"),
+		},
+		{
+			name:       "BodyOnARouteWithoutSelectorsIsStreamedWhole",
+			request:    "POST /raw/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nhello",
+			wantStatus: http.StatusOK,
+			wantBody:   "POST /upload\nAuthorization: Bearer injected\nhello",
+			wantEvent: func() map[string]any {
+				event := requestEvent("POST", "/upload", http.StatusOK)
+				event["route"] = "raw"
+				return event
+			}(),
+		},
+		{
+			name:       "UpstreamResolvingToAPrivateAddressIsNeverDialled",
+			request:    "GET /private/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusBadGateway,
+			wantEvent: refusedEvent("/private/x", "forward to private.example.com: "+
+				"private.example.com has no address the proxy may dial: 10.0.0.1 is not a global unicast address"),
+		},
+		{
+			name:         "RedirectIsReturnedNotFollowed",
+			request:      "GET /api/redirect HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus:   http.StatusFound,
+			wantLocation: "https://elsewhere.example.com/",
+			wantEvent:    requestEvent("GET", "/redirect", http.StatusFound),
+		},
+		{
+			name:       "PathNamingNoRouteIsRefused",
+			request:    "GET /other/repos HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/other/repos", "no route serves the path /other/repos"),
+		},
+		{
+			name:       "HostListenerRoutesByTheHostHeaderAndKeepsThePath",
+			byHost:     true,
+			request:    "GET /repos/Knatte18 HTTP/1.1\r\nHost: example.com\r\n\r\n",
+			wantStatus: http.StatusOK,
+			wantBody:   "GET /repos/Knatte18\nAuthorization: Bearer injected\n",
+			wantEvent:  requestEvent("GET", "/repos/Knatte18", http.StatusOK),
+		},
+		{
+			name:       "HostListenerRefusesAHostNoRouteServes",
+			byHost:     true,
+			request:    "GET /repos/Knatte18 HTTP/1.1\r\nHost: github.com\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("/repos/Knatte18", "no route serves the host github.com"),
+		},
+		{
+			name:       "HostListenerRefusesACONNECT",
+			byHost:     true,
+			request:    connectRequest("example.com:443"),
+			wantStatus: http.StatusForbidden,
+			wantEvent:  refusedEvent("example.com:443", "a CONNECT on the unix listener, which serves the trusted routes alone"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var written bytes.Buffer
+			upstream := newEchoUpstream(t)
+			address, hostAddress, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream)
+			if tt.byHost {
+				address = hostAddress
+			}
+
+			reply := exchange(t, address, tt.request)
+			server.Shutdown()
+
+			response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
+			if err != nil {
+				t.Fatalf("the proxy's reply %q is no HTTP response: %v", reply, err)
+			}
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != tt.wantStatus || string(body) != tt.wantBody {
+				t.Errorf("the proxy answered %d with %q; want %d with %q", response.StatusCode, body, tt.wantStatus, tt.wantBody)
+			}
+			if location := response.Header.Get("Location"); location != tt.wantLocation {
+				t.Errorf("the proxy's answer carries the Location %q; want %q", location, tt.wantLocation)
+			}
+			wantRequests := int64(0)
+			wantEvent := tt.wantEvent
+			if wantEvent["event"] == "request" {
+				wantRequests = 1
+				wantEvent["bytes_out"], wantEvent["bytes_in"] = float64(len(tt.request)), float64(len(reply))
+			}
+			if got := upstream.requests.Load(); got != wantRequests {
+				t.Errorf("the upstream got %d requests; want %d", got, wantRequests)
+			}
+			if diff := cmp.Diff([]map[string]any{wantEvent}, readEvents(t, written.String())); diff != "" {
+				t.Errorf("the events mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// requestEvent answers the request event, without its bytes, of the first connection: a request on testRoute to path.
+func requestEvent(method, path string, status int) map[string]any {
+	return map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "request", "conn": 1.0, "route": "api",
+		"method": method, "path": path, "status": float64(status), "duration_ms": 0.0}
+}
+
+// refusedEvent answers the refused event of the first connection, whose request named target.
+func refusedEvent(target, reason string) map[string]any {
+	return map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0,
+		"target": target, "reason": reason}
+}
+
+func TestTrustedRouteStreamsTheResponseAsItArrives(t *testing.T) {
+	t.Parallel()
+	upstream := newEchoUpstream(t)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), upstream)
+	connection, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(connection, "GET /api/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(connection), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := bufio.NewReader(response.Body)
+
+	// The upstream holds its second line until the first has reached the client.
+	first, err := body.ReadString('\n')
+	upstream.releaseStream()
+	rest, restErr := io.ReadAll(body)
+
+	if err != nil || first != "first\n" {
+		t.Errorf("the first line read %q (%v) while the upstream held its answer open; want %q", first, err, "first\n")
+	}
+	if restErr != nil || string(rest) != "second\n" {
+		t.Errorf("the rest read %q (%v); want %q", rest, restErr, "second\n")
+	}
+}

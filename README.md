@@ -6,6 +6,8 @@ with the environment variables the caller keeps and the network the caller allow
 so the program and every process it starts stay inside what the grants allow.
 The program reaches the network through a proxy tenter runs outside the restriction, or not at all.
 The proxy records every connection in a file the caller names, and holds what the program uploads to budgets.
+It reaches the caller's trusted hosts only through routes that add TLS and the caller's credential
+and let through only the methods, paths, headers and bodies the caller allows.
 
 The caller's grants file is the only source of what a program may reach:
 tenter ships no grant list of its own and allows nothing the file does not list.
@@ -24,8 +26,10 @@ The `tenter` command lives in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
-`CheckProtectedFiles` refuses a grant that lets the program write the grants file or the events file,
-or open a lock file at all.
+`ProtectedFiles` lists the files of a policy the program must not write, such as the grants file and the events file,
+or must not open at all, such as a lock file or a credential file;
+`CheckProtectedFiles` refuses a grant that reaches one.
+`ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
 the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
@@ -60,15 +64,18 @@ tenter takes these steps in order:
 2. It loads the grants file.
    Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing.
    Under a daily budget it also creates the state file and its lock file `<state>.lock` with mode 0600 where missing.
-3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names.
+   With `proxy.unix_socket` set it binds the [unix listener](#trusted-routes) there.
+3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names,
+   so a grant on a file or socket step 2 created resolves.
    It refuses a grant that covers the grants file, the events file or the daily state file with `write`,
-   and one that covers the daily lock file with any access.
+   and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
+   It then reads each trusted route's credential file.
 4. It looks the program up on `PATH`.
 5. It starts itself again as a child in new user, network and PID namespaces, and stays as the child's parent.
 6. The child brings up `lo`, the one interface its network namespace holds.
    It refuses the start when it finds another.
    Under `access: proxy` it listens on the proxy's port on `lo` and hands the listening socket to tenter,
-   which serves the [proxy](#the-proxy) on it from outside the namespace until the child exits.
+   which serves the [proxy](#the-proxy) on it, and on the unix listener, from outside the namespace until the child exits.
 7. The child drops every capability, on every thread, by running its own binary again,
    and restricts itself to the grants:
    it closes every descriptor it inherited above standard error,
@@ -101,7 +108,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write` or the daily lock file with any access, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -183,22 +190,39 @@ A kept name carries whatever the caller's environment holds, a token included; k
     local_tcp: deny
     proxy:
       port: 3128
+      unix_socket: ~/.local/state/tenter/proxy.sock
       events: ~/.local/state/tenter/events.jsonl
       untrusted:
         ports: [443]
         mode: enforce
         budgets: {host_bytes: 10000000, session_bytes: 50000000, new_hosts: 20, daily_bytes: 500000000}
         daily: {key: agent, state: ~/.local/state/tenter/daily.json}
+      trusted:
+        gh:
+          upstream: github.com
+          credential: {header: Authorization, file: ~/.config/tenter/github-token}
+          headers: [Git-Protocol]
+          allow: ["GET /Knatte18/**", "POST /Knatte18/*/git-upload-pack"]
+        anthropic:
+          upstream: api.anthropic.com
+          credential: {header: x-api-key, file: ~/.config/tenter/anthropic-key}
+          headers: [anthropic-version, anthropic-beta]
+          allow: ["POST /v1/messages"]
+          deny_body: ["mcp_servers", "tools[].type=web_fetch*"]
   ```
 
   - `port`, required, is the TCP port the proxy listens on, on the program's `lo`.
     A port below 1024 fails the start, since the program's namespace grants no privileged port.
+  - `unix_socket`, optional, is the path of the [unix listener](#trusted-routes) for the trusted routes,
+    absolute or opening with `~`.
   - `events`, required, is the file the proxy appends its [events](#events) to, absolute or opening with `~`.
   - `untrusted.ports` lists the ports a `CONNECT` may name; without it the proxy opens no tunnel.
   - `untrusted.mode`, required, is `log` or `enforce`; see [budgets](#budgets).
   - `untrusted.budgets` sets any of `host_bytes`, `session_bytes`, `new_hosts` and `daily_bytes`.
   - `untrusted.daily` is required with `daily_bytes` and refused without it:
     `key` names the count starts share, and `state`, absolute or opening with `~`, is the file it is kept in.
+  - `trusted` maps each [trusted route](#trusted-routes)'s name to the route.
+    A name is letters, digits, `.`, `_` and `-`, opening with a letter or digit.
 
 ### The proxy
 
@@ -207,7 +231,7 @@ set to `http://127.0.0.1:<port>`, and `NO_PROXY` and `no_proxy` set to `127.0.0.
 over any value `env.keep` keeps.
 tenter holds the only copy of the proxy's listening socket, so the listener closes when tenter exits for any reason.
 
-The proxy serves `CONNECT host:port` alone,
+On its port the proxy serves `CONNECT host:port` and the plain-HTTP requests of the [trusted routes](#trusted-routes),
 and refuses every other request with 403, an absolute-form plain-HTTP request included.
 For a `CONNECT` it:
 
@@ -224,6 +248,64 @@ It unmaps an IPv4-mapped IPv6 address first, and judges a NAT64 or 6to4 address 
 It also refuses each address of the machine's own interfaces, and each address inside those interfaces' on-link prefixes.
 A failed lookup or dial answers 502.
 
+#### Trusted routes
+
+A trusted route forwards plain HTTP from the program to `https://<upstream><path>`,
+so the program reaches the host under the caller's credential without ever holding it:
+
+| Key | Meaning |
+| --- | --- |
+| `upstream`, required | the host name the route forwards to, on port 443 |
+| `credential.header`, required | the request header the proxy sets to the credential |
+| `credential.file`, required | the file holding the credential, absolute or opening with `~`, read once at start and trimmed of its final newline |
+| `headers` | request headers the route forwards beside the standard ones |
+| `allow`, required | `METHOD /path` patterns, of which a request must match one; `*` matches within one path segment and `**` across segments |
+| `deny_body` | selectors that refuse a JSON body one of them matches |
+
+A request reaches a route two ways:
+
+- On the proxy's port, as `http://127.0.0.1:<port>/<route>/<path>`.
+  The path's first segment names the route, and the proxy forwards the rest of the path.
+  git reaches it through `url.<base>.insteadOf`, and a client with a base URL setting through that setting.
+- On the unix listener at `unix_socket`, as a request whose `Host` header names the route's `upstream`,
+  such as gh sends over its `http_unix_socket`.
+  A file that sets `unix_socket` may not hold two routes naming one `upstream`.
+
+The proxy refuses every other request with 403 and a `refused` event, a `CONNECT` on the unix listener included.
+Before it forwards a request it:
+
+1. collapses each run of slashes in the path to one,
+   and refuses an encoded slash or dot, a `.` or `..` segment and a malformed escape;
+2. refuses a method and path no `allow` pattern matches;
+3. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
+   and refuses a body over that size, one that is not JSON, one nesting objects and arrays deeper than 10000 levels,
+   one naming a member of an object twice, and one a selector matches;
+4. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
+   and the body with its length and transfer encoding, and drops every other header the program sent;
+5. sets the credential header to the credential, over any value the program sent.
+
+The query string is forwarded unchanged and is not matched.
+The proxy verifies the upstream's certificate against the system roots
+and dials one address it has vetted as for a `CONNECT`.
+It never follows a redirect: a 3xx answer reaches the program unchanged.
+It streams the answer back as it arrives and closes the connection after it.
+A failed lookup, dial or TLS handshake answers 502.
+Each request is a `request` event with its bytes both ways; no trusted route has a budget.
+
+A selector is member names joined by `.`, each followed by `[]` to descend into every element of an array,
+then optionally `=` and a value pattern in which `*` matches any characters.
+`mcp_servers` refuses a body whose top-level object holds that member, whatever its value;
+`tools[].type=web_fetch*` refuses one in which an element of `tools` has a `type` opening with `web_fetch`.
+A value pattern matches a string by its content and a number, boolean or `null` by its JSON text.
+
+The unix listener is a socket file of mode 0700, so only the caller's uid may connect to it;
+grant the program `connect` on it.
+tenter binds it holding an exclusive `flock` on `<unix_socket>.lock`.
+It removes a socket file at the path whose connect is refused, as one a killed start leaves,
+and refuses the start when a socket there accepts a connect or the path holds a file that is no socket.
+tenter removes the socket file when its proxy stops;
+a start refused before its namespace starts leaves the file for the next start to replace.
+
 #### Budgets
 
 The proxy counts every byte the program sends to an untrusted host:
@@ -232,7 +314,7 @@ A request's line and headers count against `session_bytes` whether or not its tu
 and against the host's budgets once its port is among `untrusted.ports`.
 Every request the proxy refuses, a refused port and a non-`CONNECT` request included,
 counts its line and headers against `session_bytes`.
-Bytes received are logged in `close` events and never budgeted.
+Bytes received are logged in `close` and `request` events and never budgeted.
 
 - `host_bytes` bounds the bytes sent to one host name per start.
 - `session_bytes` bounds the bytes sent per start across untrusted hosts.
@@ -280,13 +362,15 @@ Each event is one JSON object on one line, written in one write, with `time` (RF
 | `start` | `access`, `mode`, `ports` |
 | `connect` | `conn`, `host`, `port`, `address`, `route` (`untrusted`) |
 | `close` | `conn`, `bytes_out`, `bytes_in`, `duration_ms` |
+| `request` | `conn`, `route` (the trusted route's name), `method`, `path` (as forwarded), `status`, `bytes_out`, `bytes_in`, `duration_ms` |
 | `budget` | `conn`, `budget`, `limit`, `amount` (the count the bytes would reach), `enforced`, and `host` for `host_bytes` and `new_hosts` |
 | `refused` | `conn`, `target`, `reason`; none once `session_bytes` is spent under `enforce` |
 | `end` | `status`, tenter's exit status |
 
 `conn` numbers the connections of one start, tying a tunnel's `connect` to its `close`.
-`bytes_out` counts every byte the program sent: the `CONNECT` request's line and headers and every byte it wrote into the tunnel.
-`bytes_in` counts the bytes the upstream sent back.
+`bytes_out` counts every byte the program sent: the `CONNECT` request's line and headers and every byte it wrote into the tunnel,
+or a trusted request's line, headers and body.
+`bytes_in` counts the bytes the upstream sent back, and for a trusted request every byte of the answer the proxy wrote.
 When an event cannot be written, the proxy closes the connection it concerns and refuses every later one,
 so no traffic goes unrecorded.
 tenter sends no alert: tail the file.
@@ -303,14 +387,22 @@ a port outside 1 to 65535, and an `events` path neither absolute nor opening wit
 It refuses an `untrusted.mode` other than `log` or `enforce`, a missing one, and a negative budget.
 It refuses `daily_bytes` without `daily`, `daily` without `daily_bytes`,
 and a `daily` section without `key` or with a `state` path neither absolute nor opening with `~`.
+It refuses a `unix_socket` path neither absolute nor opening with `~`,
+and two trusted routes naming one `upstream`, case-folded, in a file that sets `unix_socket`.
+It refuses a trusted route whose name holds another character than letters, digits, `.`, `_` and `-`,
+one without `upstream`, `credential.header`, `credential.file` or `allow`, an `upstream` that is no host name,
+a header name that is no HTTP token, a `credential.file` neither absolute nor opening with `~`,
+an `allow` pattern that is not a method, one space and a path opening with `/`, and a malformed selector.
 
 It refuses with 125 a start where a grant covers the grants file, the events file or the daily state file with `write`:
 the grant's path, with every link resolved, is the file or a directory above it.
 The program could otherwise widen its next start's policy, erase its record or its spending.
 A grant that only reads such a file is allowed.
-It refuses a grant that covers the daily lock file `<state>.lock` with any access:
-a process that opens the file can hold its `flock` forever, whatever mode it opened it with,
-and stall every start under the key.
+It refuses a grant that covers the daily lock file `<state>.lock`, the unix socket's lock file `<unix_socket>.lock`
+or a trusted route's credential file with any access.
+A process that opens a lock file can hold its `flock` forever, whatever mode it opened it with,
+and stall every start under the key or on the socket's path;
+a process that reads a credential file holds the credential.
 
 ## What the restriction leaves open
 
@@ -357,9 +449,20 @@ tenter confines the program's files, environment and network; these stay the cal
   tenter knows none of the caller's roles; the caller hands each start the file it should get.
 - What `env.keep` passes on, since a kept token goes to the program with its value.
 - Watching the events file, since tenter sends no alert.
-- No hard link or bind mount that shows the grants file, the events file or the daily state or lock file
-  under another path inside a granted directory.
+- No hard link or bind mount that shows the grants file, the events file, the daily state or lock file,
+  the unix socket's lock file or a credential file under another path inside a granted directory.
 - Setting each budget the caller wants bounded, since an unset budget bounds nothing.
+- Who reaches the unix listener.
+  Any process of the caller's uid that reaches the socket file reaches the trusted routes under the caller's credential,
+  another start granted `connect` on it included.
+  Grant `connect` on it only to the start it belongs to, and keep it in a directory no other user can enter.
+- What a trusted upstream does with what it accepts.
+  A feature of the upstream that sends data elsewhere, such as a server-side fetch or a write to a public repository,
+  stays open unless the route's patterns and selectors keep it out.
+  A credential the upstream takes in the query string is not fit for a route.
+- Checking each client against its route.
+  The routes are tested with a Go client: check Claude Code with an `http://` `ANTHROPIC_BASE_URL`,
+  and gh over its `http_unix_socket`, before relying on them.
 
 ## License
 

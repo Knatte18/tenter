@@ -24,15 +24,20 @@ var (
 	_ = tenter.UntrustedModeLog
 	_ = tenter.UntrustedModeEnforce
 	_ = tenter.DailyLeaseBytes
+	_ = tenter.MaxGuardedBodyBytes
 	_ = tenter.ErrDailyBudgetSpent
 	_ = tenter.LoadPolicy
 	_ = tenter.LoadGrants
 	_ = tenter.CheckEnv
 	_ = tenter.CheckNetwork
+	_ = tenter.ReadCredential
 	_ = tenter.KeptEnvironment
 	_ = tenter.ProgramEnvironment
+	_ = tenter.ProtectedFiles
 	_ = tenter.CheckProtectedFiles
 	_ = tenter.NewProxyServer
+	_ = tenter.ListenProxyUnix
+	_ = tenter.ProxyUnixLockPath
 	_ = tenter.SystemProxyNetwork
 	_ = tenter.NewEventWriter
 	_ = tenter.NewBudgetCounter
@@ -49,10 +54,12 @@ var (
 	_ = tenter.NetworkPolicy.TCPFence
 	_ = tenter.NetworkPolicy.TCPConnectPorts
 	_ = (*tenter.ProxyServer).Serve
+	_ = (*tenter.ProxyServer).ServeByHost
 	_ = (*tenter.ProxyServer).Shutdown
 	_ = (*tenter.EventWriter).Failed
 	_ = (*tenter.EventWriter).Start
 	_ = (*tenter.EventWriter).Connect
+	_ = (*tenter.EventWriter).Request
 	_ = (*tenter.EventWriter).Close
 	_ = (*tenter.EventWriter).Refused
 	_ = (*tenter.EventWriter).End
@@ -71,12 +78,15 @@ var (
 	_ tenter.EnvPolicy
 	_ tenter.NetworkPolicy
 	_ tenter.ProxyPolicy
+	_ tenter.TrustedRoute
+	_ tenter.CredentialPolicy
 	_ tenter.UntrustedPolicy
 	_ tenter.BudgetPolicy
 	_ tenter.DailyPolicy
 	_ tenter.ProtectedFile
 	_ tenter.ProxyServer
 	_ tenter.ProxyConfig
+	_ tenter.ProxyRoute
 	_ tenter.ProxyBudgets
 	_ tenter.BudgetCounter
 	_ tenter.DailyBudget

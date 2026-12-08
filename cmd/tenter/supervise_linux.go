@@ -99,7 +99,7 @@ func startConfined(start preparedStart, program string, command []string, steps 
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil {
-		proxy = newProxyPlan(*network.Proxy, start.events, start.dailyState)
+		proxy = newProxyPlan(*network.Proxy, start)
 	}
 	return superviseChild(spec, proxy, steps)
 }
