@@ -1,0 +1,344 @@
+//go:build linux
+
+// confinement_linux_test.go starts programs through tenter run's namespace start and checks what confines them.
+// It covers the namespace's interfaces, the TCP fence, the capabilities, the environment and the exit status of a signal.
+// It also covers a signal sent to tenter, and the end of every process of the program when tenter ends.
+
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Knatte18/tenter/tenter"
+)
+
+// The probes the test binary runs as the confined program, each named by the binary's first argument.
+const (
+	// interfacesProbe prints each interface of the program's network namespace, with up or down.
+	interfacesProbe = "probe-interfaces"
+	// connectTCPProbe connects to the TCP address its argument names, and prints connected or the errno's name.
+	connectTCPProbe = "probe-connect-tcp"
+	// loopbackProbe listens on a loopback port and connects to it, and prints bound and connected or the errno's name.
+	loopbackProbe = "probe-loopback"
+	// capabilitiesProbe prints the program's capability sets, and each set a thread of the namespace's init holds.
+	capabilitiesProbe = "probe-capabilities"
+	// escapeProbe starts sleep in a session of its own that shares standard output, prints ready and waits for it.
+	escapeProbe = "probe-escape"
+	// initEnvironProbe reads the environment of its parent, the namespace's init, and prints read or the errno's name.
+	initEnvironProbe = "probe-init-environ"
+)
+
+// confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
+const confinedDeadline = 30 * time.Second
+
+// noCapability is an empty capability set as /proc shows it.
+const noCapability = "0000000000000000"
+
+func init() {
+	probes[interfacesProbe] = printInterfaces
+	probes[connectTCPProbe] = connectTCP
+	probes[loopbackProbe] = bindAndConnectLoopback
+	probes[capabilitiesProbe] = printCapabilities
+	probes[escapeProbe] = startEscapedSleeper
+	probes[initEnvironProbe] = readInitEnvironment
+}
+
+// probeGrants answers a grants file that runs the test binary self as a probe and lets it read /proc.
+// It keeps PATH and GOCOVERDIR and sets network.local_tcp to localTCP.
+func probeGrants(self, localTCP string) string {
+	return systemGrants + pathGrant("probe", self, "exec") + pathGrant("proc", "/proc", "read") +
+		policySections(localTCP, "PATH", "GOCOVERDIR")
+}
+
+func TestConfinedProgramRunsAloneOnLoopbackBehindItsTCPFence(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		localTCP string
+		command  []string
+		want     tenterResult
+	}{
+		{"NamespaceHoldsLoAloneAndUp", tenter.LocalTCPDeny, []string{self, interfacesProbe},
+			tenterResult{stdout: "lo up\n"}},
+		{"OutsideConnectIsRefusedUnderDeny", tenter.LocalTCPDeny, []string{self, connectTCPProbe, "192.0.2.1:80"},
+			tenterResult{stdout: "EACCES\n"}},
+		{"OutsideConnectFindsNoRouteUnderAllow", tenter.LocalTCPAllow, []string{self, connectTCPProbe, "192.0.2.1:80"},
+			tenterResult{stdout: "ENETUNREACH\n"}},
+		{"LoopbackConnectIsRefusedUnderDeny", tenter.LocalTCPDeny, []string{self, connectTCPProbe, "127.0.0.1:1"},
+			tenterResult{stdout: "EACCES\n"}},
+		{"LoopbackBindAndConnectSucceedUnderAllow", tenter.LocalTCPAllow, []string{self, loopbackProbe},
+			tenterResult{stdout: "bound and connected\n"}},
+		{"ProgramAndEveryThreadOfItsInitHoldNoCapability", tenter.LocalTCPDeny, []string{self, capabilitiesProbe},
+			tenterResult{stdout: "CapInh: " + noCapability + "\nCapPrm: " + noCapability + "\nCapEff: " + noCapability +
+				"\nCapAmb: " + noCapability + "\n"}},
+		{"ProgramEndedBySignalExits128PlusItsNumber", tenter.LocalTCPDeny, []string{"sh", "-c", "kill -TERM $$"},
+			tenterResult{status: 143}},
+		{"UnkeptCallerVariableIsGone", tenter.LocalTCPDeny, []string{"sh", "-c", `echo "${TENTER_COMMAND_CHILD-unset}"`},
+			tenterResult{stdout: "unset\n"}},
+		{"InitEnvironmentIsUnreadable", tenter.LocalTCPDeny, []string{self, initEnvironProbe},
+			tenterResult{stdout: "EACCES\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tt.localTCP), 0o600)
+			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
+			if got := runTenterChild(t, os.Environ(), args...); got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSignalSentToTenterReachesTheProgram(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml",
+		systemGrants+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
+	const script = `trap 'echo got TERM; exit 3' TERM; echo ready; while :; do sleep 1; done`
+	running, output := startTenterChild(t, "run", "--grants", grantsFile, "--", "sh", "-c", script)
+	readReady(t, output)
+	if err := running.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := io.ReadAll(output)
+	if err != nil {
+		t.Fatalf("read the program's output after the signal: %v", err)
+	}
+	var exitErr *exec.ExitError
+	if err := running.Wait(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatal(err)
+	}
+	if status := running.ProcessState.ExitCode(); string(rest) != "got TERM\n" || status != 3 {
+		t.Errorf("after SIGTERM to tenter the program printed %q and tenter exited %d; want %q and 3", rest, status, "got TERM\n")
+	}
+}
+
+func TestNoProcessOfTheProgramOutlivesTenter(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
+	running, output := startTenterChild(t, "run", "--grants", grantsFile, "--", self, escapeProbe)
+	readReady(t, output)
+	if err := running.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	// Every process that holds the output pipe ends with tenter, so the read reaches the output's end.
+	if rest, err := io.ReadAll(output); err != nil {
+		t.Errorf("after tenter was killed the output read %q and failed: %v; want its end, every process of the program gone",
+			rest, err)
+	}
+}
+
+// startTenterChild starts tenter with args in a child copy of the test binary, with the test's environment.
+// It answers the running child and a reader of its standard output, whose reads fail once confinedDeadline has passed.
+// The test's cleanup kills the child if it still runs and waits for it.
+func startTenterChild(t *testing.T, args ...string) (*exec.Cmd, *bufio.Reader) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	child := exec.Command(self, args...)
+	child.Env = append(os.Environ(), childEnv+"=1")
+	child.Stdout = writer
+	err = child.Start()
+	writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// The test may have killed or waited for the child already.
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	})
+	if err := reader.SetReadDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		t.Fatal(err)
+	}
+	return child, bufio.NewReader(reader)
+}
+
+// readReady fails t unless the next line on output is ready.
+func readReady(t *testing.T, output *bufio.Reader) {
+	t.Helper()
+	if line, err := output.ReadString('\n'); line != "ready\n" {
+		t.Fatalf("the confined program printed %q (%v); want ready", line, err)
+	}
+}
+
+// printInterfaces prints each network interface the process sees, with up or down, one per line.
+func printInterfaces([]string) int {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	for _, found := range interfaces {
+		state := "down"
+		if found.Flags&net.FlagUp != 0 {
+			state = "up"
+		}
+		fmt.Println(found.Name, state)
+	}
+	return 0
+}
+
+// connectTCP connects to the TCP address args[0], and prints connected or the name of the errno the connect got.
+func connectTCP(args []string) int {
+	connection, err := net.DialTimeout("tcp", args[0], confinedDeadline)
+	if err != nil {
+		return printErrno(err)
+	}
+	connection.Close()
+	fmt.Println("connected")
+	return 0
+}
+
+// bindAndConnectLoopback listens on a loopback port and connects to it.
+// It prints bound and connected, or the name of the errno the listen or connect got.
+func bindAndConnectLoopback([]string) int {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return printErrno(err)
+	}
+	defer listener.Close()
+	connection, err := net.DialTimeout("tcp", listener.Addr().String(), confinedDeadline)
+	if err != nil {
+		return printErrno(err)
+	}
+	connection.Close()
+	fmt.Println("bound and connected")
+	return 0
+}
+
+// readInitEnvironment reads the environment of its parent, the namespace's init, through /proc.
+// It prints read, or the name of the errno the read got.
+func readInitEnvironment([]string) int {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	// /proc is the host's, so its PPid names the init by its host pid.
+	if _, err := os.ReadFile("/proc/" + statusField(status, "PPid:") + "/environ"); err != nil {
+		return printErrno(err)
+	}
+	fmt.Println("read")
+	return 0
+}
+
+// printErrno prints the name of the errno err carries and answers 0, or prints err and answers 1 when it carries none.
+func printErrno(err error) int {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println(unix.ErrnoName(errno))
+	return 0
+}
+
+// printCapabilities prints the inheritable, permitted, effective and ambient capability sets in /proc/self/status.
+// It then prints each of those sets that is not empty on a thread of its parent, the namespace's init.
+func printCapabilities([]string) int {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	for _, set := range capabilitySets(status) {
+		fmt.Println(set[0], set[1])
+	}
+	// /proc is the host's, so its PPid names the init by its host pid.
+	parentTasks := "/proc/" + statusField(status, "PPid:") + "/task"
+	threads, err := os.ReadDir(parentTasks)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	for _, thread := range threads {
+		threadStatus, err := os.ReadFile(parentTasks + "/" + thread.Name() + "/status")
+		// A thread that has ended holds nothing.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		for _, set := range capabilitySets(threadStatus) {
+			if set[1] != noCapability {
+				fmt.Println("init thread", thread.Name(), set[0], set[1])
+			}
+		}
+	}
+	return 0
+}
+
+// capabilitySets answers the inheritable, permitted, effective and ambient sets of status, a /proc status file.
+// Each set is its field name and its value.
+func capabilitySets(status []byte) [][2]string {
+	names := []string{"CapInh:", "CapPrm:", "CapEff:", "CapAmb:"}
+	var sets [][2]string
+	for _, line := range strings.Split(string(status), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && slices.Contains(names, fields[0]) {
+			sets = append(sets, [2]string{fields[0], fields[1]})
+		}
+	}
+	return sets
+}
+
+// statusField answers the value of the field name of status, a /proc status file, or empty when it holds none.
+func statusField(status []byte, name string) string {
+	for _, line := range strings.Split(string(status), "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[0] == name {
+			return fields[1]
+		}
+	}
+	return ""
+}
+
+// startEscapedSleeper starts sleep in a session of its own that shares standard output, prints ready and waits for it.
+func startEscapedSleeper([]string) int {
+	sleeper := exec.Command("sleep", "1000")
+	sleeper.Stdout = os.Stdout
+	sleeper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := sleeper.Start(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println("ready")
+	if err := sleeper.Wait(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	return 0
+}

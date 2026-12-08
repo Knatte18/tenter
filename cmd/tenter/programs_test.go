@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Knatte18/tenter/tenter"
 )
 
 // fixtureToken in a program case's argument stands for the case's fixture directory.
@@ -60,8 +62,7 @@ exit 7
 // readVerdictScript opens the file $1 for reading and prints whether the read was done or refused.
 const readVerdictScript = `if (: < "$1"); then echo read: done; else echo read: refused; fi`
 
-// connectClientArg, as the test binary's first argument, turns the binary into a unix socket client.
-// The second argument names the socket.
+// connectClientArg names the probe that connects to a unix socket, the one its argument names.
 const connectClientArg = "connect-unix-socket"
 
 // programCase is one run of a program under tenter in a fresh fixture, and what the run must leave.
@@ -274,6 +275,7 @@ func newProgramFixture(t *testing.T, program string) string {
 	if program == "go" {
 		grants += pathGrant("go-installation", goRoot(t, fixture), "exec")
 	}
+	grants += policySections(tenter.LocalTCPDeny, programKeep(fixture)...)
 	writeTestFile(t, fixture, "grants.yaml", grants, 0o600)
 	return fixture
 }
@@ -283,10 +285,10 @@ func pathGrant(name, path, access string) string {
 	return fmt.Sprintf("  %s:\n    kind: path\n    path: %s\n    access: [%s]\n", name, path, access)
 }
 
-// programEnv answers the environment a program runs in against fixture.
+// programEnv answers the environment tenter runs a program from against fixture.
 // It is the test's environment without any variable whose name starts GIT_ or GO, so no caller's setting reaches it.
+// The variables of fixtureEnv are added to it.
 // GOCOVERDIR stays: a coverage build of the test binary, which runs tenter, warns on standard error without it.
-// Entries added to it keep the program's configuration, caches and locale inside fixture.
 func programEnv(fixture string) []string {
 	var environment []string
 	for _, entry := range os.Environ() {
@@ -295,24 +297,39 @@ func programEnv(fixture string) []string {
 			environment = append(environment, entry)
 		}
 	}
-	return append(environment,
+	return append(environment, fixtureEnv(fixture)...)
+}
+
+// programKeep answers the names a program's grants file keeps: PATH and every name fixtureEnv sets.
+func programKeep(fixture string) []string {
+	keep := []string{"PATH"}
+	for _, entry := range fixtureEnv(fixture) {
+		name, _, _ := strings.Cut(entry, "=")
+		keep = append(keep, name)
+	}
+	return keep
+}
+
+// fixtureEnv answers the variables that keep a program's configuration, caches and locale inside fixture.
+func fixtureEnv(fixture string) []string {
+	return []string{
 		"LC_ALL=C",
-		"HOME="+filepath.Join(fixture, "home"),
-		"XDG_CONFIG_HOME="+filepath.Join(fixture, "home", ".config"),
+		"HOME=" + filepath.Join(fixture, "home"),
+		"XDG_CONFIG_HOME=" + filepath.Join(fixture, "home", ".config"),
 		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CEILING_DIRECTORIES="+fixture,
+		"GIT_CEILING_DIRECTORIES=" + fixture,
 		"GIT_AUTHOR_NAME=tenter",
 		"GIT_AUTHOR_EMAIL=tenter@example.com",
 		"GIT_COMMITTER_NAME=tenter",
 		"GIT_COMMITTER_EMAIL=tenter@example.com",
-		"GOCACHE="+filepath.Join(fixture, "work", "cache"),
-		"GOPATH="+filepath.Join(fixture, "work", "path"),
-		"GOTMPDIR="+filepath.Join(fixture, "work", "tmp"),
+		"GOCACHE=" + filepath.Join(fixture, "work", "cache"),
+		"GOPATH=" + filepath.Join(fixture, "work", "path"),
+		"GOTMPDIR=" + filepath.Join(fixture, "work", "tmp"),
 		"GOTOOLCHAIN=local",
 		"GOPROXY=off",
 		"GOENV=off",
 		"CGO_ENABLED=0",
-	)
+	}
 }
 
 // goRoot answers the root of the Go installation the go on PATH runs in the environment of fixture.
@@ -361,7 +378,8 @@ func TestRunConnectsOnlyToGrantedUnixSockets(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantsFile := writeTestFile(t, dir, "grants.yaml",
-		systemGrants+pathGrant("client", self, "exec")+pathGrant("socket", granted, "connect"), 0o600)
+		systemGrants+pathGrant("client", self, "exec")+pathGrant("socket", granted, "connect")+
+			policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
 	tests := []struct {
 		name   string
 		socket string
@@ -392,10 +410,10 @@ func listenUnixSocket(t *testing.T, path string) string {
 	return path
 }
 
-// connectUnixSocket connects to the unix socket at path and prints connected, or refused when the connect is refused.
+// connectUnixSocket connects to the unix socket at args[0] and prints connected, or refused when the connect is refused.
 // It answers 0 for either, and 1 after printing any other failure.
-func connectUnixSocket(path string) int {
-	connection, err := net.Dial("unix", path)
+func connectUnixSocket(args []string) int {
+	connection, err := net.Dial("unix", args[0])
 	switch {
 	case err == nil:
 		connection.Close()

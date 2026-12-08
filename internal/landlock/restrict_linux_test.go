@@ -33,7 +33,7 @@ func init() {
 // writeThroughInheritedDescriptor restricts the process with no rule granted and writes through inheritedFD.
 // It prints `ok` or the name of the errno the write got.
 func writeThroughInheritedDescriptor() int {
-	if err := landlock.Restrict(nil); err != nil {
+	if err := landlock.Restrict(nil, landlock.TCPUnfenced); err != nil {
 		fmt.Println(err)
 		return 1
 	}

@@ -46,28 +46,30 @@ func LandlockABI() (int, error) {
 // It first closes every descriptor the process inherited above standard error.
 // A descriptor keeps the rights it was opened with after the restriction.
 // It sets no_new_privs and applies a Landlock ruleset granting rules, with the signal and abstract-socket scopes.
+// The ruleset carries the TCP layer tcp.
 // It then installs the static seccomp filter, which refuses clone3 and every system call of a foreign ABI.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
 // It fails naming the path of a rule whose path cannot be opened.
-func Restrict(rules []Rule) error {
+func Restrict(rules []Rule, tcp TCPFence) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := restrictLandlock(rules); err != nil {
+	if err := restrictLandlock(rules, tcp); err != nil {
 		return err
 	}
 	return installFilter()
 }
 
 // restrictLandlock closes the inherited descriptors, sets no_new_privs and applies a Landlock ruleset granting rules.
+// The ruleset carries the TCP layer tcp.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
-func restrictLandlock(rules []Rule) error {
+func restrictLandlock(rules []Rule, tcp TCPFence) error {
 	if err := closeInheritedDescriptors(); err != nil {
 		return err
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("tenter: set no_new_privs: %w", err)
 	}
-	rulesetFD, err := createRuleset()
+	rulesetFD, err := createRuleset(tcp)
 	if err != nil {
 		return err
 	}
@@ -117,11 +119,15 @@ func closeInheritedDescriptors() error {
 }
 
 // createRuleset creates a Landlock ruleset handling every ABI 9 filesystem right and the two scopes.
-// It handles no network right.
-func createRuleset() (int, error) {
+// Under TCPFenced it also handles binding and connecting TCP sockets, rights Landlock ABI 4 brought;
+// under TCPUnfenced it handles no network right.
+func createRuleset(tcp TCPFence) (int, error) {
 	attr := unix.LandlockRulesetAttr{
 		Access_fs: HandledAccess,
 		Scoped:    unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | unix.LANDLOCK_SCOPE_SIGNAL,
+	}
+	if tcp == TCPFenced {
+		attr.Access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 	}
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	if errno != 0 {

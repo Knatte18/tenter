@@ -1,4 +1,5 @@
-// grantlist.go loads a grant list from the caller's grants file, the one source of what a restriction allows.
+// grantlist.go loads the caller's grants file, the one source of what a restriction allows:
+// its grant list, and its env and network sections.
 
 package grants
 
@@ -14,58 +15,97 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// grantList is the shape of a grants file: one top-level key holding a map of grant names to grants.
-type grantList struct {
-	Grants map[string]Grant `yaml:"grants"`
+// policyFile is the shape of a grants file.
+// A section the file leaves out, or sets to null, decodes to nil.
+type policyFile struct {
+	Grants  map[string]Grant `yaml:"grants"`
+	Env     *EnvPolicy       `yaml:"env"`
+	Network *NetworkPolicy   `yaml:"network"`
 }
 
-// LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
-// It refuses an empty path, and a file that holds no grant.
-// It refuses a file it cannot read, one that is not valid YAML, and one holding an unknown key at any level.
+// Policy is a checked grants file: its grants by name, and the environment and network its program gets.
+type Policy struct {
+	// Grants maps each grant's name to the grant.
+	Grants map[string]Grant
+	// Env is the file's env section.
+	Env EnvPolicy
+	// Network is the file's network section.
+	Network NetworkPolicy
+}
+
+// LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
+// It refuses an empty path, a file it cannot read, and one that is not valid YAML.
 // It refuses a file holding more than one YAML document.
-// It refuses a grant the grant check refuses, naming the grant.
-func LoadGrants(path string) (map[string]Grant, error) {
+// It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
+// It refuses a file that holds no grant, and a grant the grant check refuses, naming the grant.
+// It refuses a file without an env or a network section, and a section the env or network check refuses.
+func LoadPolicy(path string) (Policy, error) {
 	if path == "" {
-		return nil, errors.New("tenter: no grants file given; the grants file lists everything a restriction allows")
+		return Policy{}, errors.New("tenter: no grants file given; the grants file lists everything a restriction allows")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("tenter: read the grants file %s: %w", path, err)
+		return Policy{}, fmt.Errorf("tenter: read the grants file %s: %w", path, err)
 	}
-	grants, err := decodeGrantList(data)
+	file, err := decodePolicyFile(data)
 	if err != nil {
-		return nil, fmt.Errorf("tenter: the grants file %s is not valid: %w", path, err)
+		return Policy{}, fmt.Errorf("tenter: the grants file %s is not valid: %w", path, err)
 	}
-	if len(grants) == 0 {
-		return nil, fmt.Errorf("tenter: the grants file %s holds no grant", path)
+	if len(file.Grants) == 0 {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s holds no grant", path)
 	}
-	for _, name := range slices.Sorted(maps.Keys(grants)) {
-		if err := checkGrant(grants[name]); err != nil {
-			return nil, fmt.Errorf("tenter: the grant %s in %s %w", name, path, err)
+	for _, name := range slices.Sorted(maps.Keys(file.Grants)) {
+		if err := checkGrant(file.Grants[name]); err != nil {
+			return Policy{}, fmt.Errorf("tenter: the grant %s in %s %w", name, path, err)
 		}
 	}
-	return grants, nil
+	if file.Env == nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s holds no env section", path)
+	}
+	if err := CheckEnv(*file.Env); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
+	}
+	if file.Network == nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s holds no network section", path)
+	}
+	if err := CheckNetwork(*file.Network); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
+	}
+	return Policy{Grants: file.Grants, Env: *file.Env, Network: *file.Network}, nil
 }
 
-// decodeGrantList decodes data as a grants file, refusing a key no field of the file's shape holds.
+// LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
+// It refuses an empty path, a file it cannot read, and one that is not valid YAML.
+// It refuses a file holding more than one YAML document, and an unknown key at any level.
+// It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
+// It refuses a file without valid env and network sections.
+func LoadGrants(path string) (map[string]Grant, error) {
+	policy, err := LoadPolicy(path)
+	if err != nil {
+		return nil, err
+	}
+	return policy.Grants, nil
+}
+
+// decodePolicyFile decodes data as a grants file, refusing a key no field of the file's shape holds.
 // It refuses data that holds more than one YAML document.
-// Empty data holds no grant.
-func decodeGrantList(data []byte) (map[string]Grant, error) {
-	var list grantList
+// Empty data decodes to a file with no section.
+func decodePolicyFile(data []byte) (policyFile, error) {
+	var file policyFile
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&list); err != nil {
+	if err := decoder.Decode(&file); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, nil
+			return policyFile{}, nil
 		}
-		return nil, err
+		return policyFile{}, err
 	}
 	switch err := decoder.Decode(new(yaml.Node)); {
 	case errors.Is(err, io.EOF):
-		return list.Grants, nil
+		return file, nil
 	case err != nil:
-		return nil, err
+		return policyFile{}, err
 	default:
-		return nil, errors.New("holds more than one YAML document")
+		return policyFile{}, errors.New("holds more than one YAML document")
 	}
 }

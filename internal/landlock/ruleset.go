@@ -1,4 +1,4 @@
-// ruleset.go holds the Landlock ABI 9 filesystem rights and the Rule type a restriction is built from.
+// ruleset.go holds the Landlock ABI 9 filesystem rights, the Rule type and the TCP fence a restriction is built from.
 
 package landlock
 
@@ -37,3 +37,14 @@ type Rule struct {
 	// Dir reports whether Path is a directory, and not a single file.
 	Dir bool
 }
+
+// TCPFence is the Landlock TCP layer of a restriction.
+type TCPFence int
+
+const (
+	// TCPUnfenced handles no network right, so the ruleset leaves every TCP bind and connect open.
+	TCPUnfenced TCPFence = iota
+	// TCPFenced handles binding and connecting TCP sockets and grants neither,
+	// so a restricted process binds and connects no TCP port, on loopback included.
+	TCPFenced
+)

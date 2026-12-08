@@ -1,5 +1,6 @@
 // facade.go names the implementation's types and functions for importers outside the module:
-// each type is an alias for an internal type, and each function delegates to an internal one unchanged.
+// each type is an alias for an internal type, and each function but Restrict delegates to an internal one unchanged.
+// Restrict passes no TCP layer.
 
 package tenter
 
@@ -15,6 +16,9 @@ import (
 // Rule is one Landlock path rule of a ruleset: a path, the rights granted on it and a label naming its source.
 type Rule = landlock.Rule
 
+// TCPFence is the Landlock TCP layer of a restriction: unfenced, or fenced against every TCP bind and connect.
+type TCPFence = landlock.TCPFence
+
 // Grant is one entry of a grants file: a kind, a path and the access names granted on it.
 type Grant = grants.Grant
 
@@ -23,6 +27,16 @@ type GrantPlaces = grants.GrantPlaces
 
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
 type PathGrant = grants.PathGrant
+
+// Policy is a checked grants file: its grants by name, and the environment and network its program gets.
+type Policy = grants.Policy
+
+// EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller.
+type EnvPolicy = grants.EnvPolicy
+
+// NetworkPolicy is a grants file's network section: what the program reaches over the network.
+// Its TCPFence method answers the Landlock TCP layer the section asks for.
+type NetworkPolicy = grants.NetworkPolicy
 
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
 type Contract = contract.Contract
@@ -40,6 +54,17 @@ const (
 	HandledAccess = landlock.HandledAccess
 	// GrantKindPath is the kind of a grant that grants its access on its path, the one kind a grant may have.
 	GrantKindPath = grants.GrantKindPath
+	// TCPUnfenced handles no network right, so the ruleset leaves every TCP bind and connect open.
+	TCPUnfenced = landlock.TCPUnfenced
+	// TCPFenced handles binding and connecting TCP sockets and grants neither,
+	// so a restricted process binds and connects no TCP port, on loopback included.
+	TCPFenced = landlock.TCPFenced
+	// NetworkAccessNone is the network.access that keeps the program on a loopback interface of its own.
+	NetworkAccessNone = grants.NetworkAccessNone
+	// LocalTCPDeny is the network.local_tcp that lets the program bind and connect no TCP port, on loopback included.
+	LocalTCPDeny = grants.LocalTCPDeny
+	// LocalTCPAllow is the network.local_tcp that lets the program bind and connect TCP ports on its own loopback.
+	LocalTCPAllow = grants.LocalTCPAllow
 )
 
 // CheckKernel judges the answer of LandlockABI, refusing a kernel without Landlock or with an ABI below 9.
@@ -67,19 +92,57 @@ func CheckLegacyTIOCSTI(value string) error {
 // A descriptor keeps the rights it was opened with after the restriction.
 // It sets no_new_privs and applies a Landlock ruleset granting rules, with the signal and abstract-socket scopes.
 // It then installs a seccomp filter, which refuses clone3 and every system call of a foreign ABI.
+// It confines no network: the ruleset handles no network right, for a caller that confines the network itself.
 // It fails naming the path of a rule whose path cannot be opened.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
 func Restrict(rules []Rule) error {
-	return landlock.Restrict(rules)
+	return landlock.Restrict(rules, landlock.TCPUnfenced)
+}
+
+// RestrictWithTCPFence restricts the calling process and all its threads as Restrict does, with the TCP layer tcp.
+// Under TCPFenced the process and every process it starts bind and connect no TCP port.
+// The layer confines TCP alone.
+// The network namespace that keeps the program off the machine's network is the caller's to set up.
+// It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
+func RestrictWithTCPFence(rules []Rule, tcp TCPFence) error {
+	return landlock.Restrict(rules, tcp)
+}
+
+// LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
+// It refuses an empty path, a file it cannot read, and one that is not valid YAML.
+// It refuses a file holding more than one YAML document.
+// It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
+// It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
+// It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
+func LoadPolicy(path string) (Policy, error) {
+	return grants.LoadPolicy(path)
 }
 
 // LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
-// It refuses an empty path, and a file that holds no grant.
-// It refuses a file it cannot read, one that is not valid YAML, and one holding an unknown key at any level.
-// It refuses a file holding more than one YAML document.
-// It refuses a grant that is not valid, naming the grant.
+// It refuses every file LoadPolicy refuses.
 func LoadGrants(path string) (map[string]Grant, error) {
 	return grants.LoadGrants(path)
+}
+
+// CheckEnv refuses an env section that keeps a name which is empty or holds `=`, since neither names a variable.
+// The refusal reads as a predicate on the section's file, such as `lists "A=B" under env.keep, ...`.
+func CheckEnv(env EnvPolicy) error {
+	return grants.CheckEnv(env)
+}
+
+// CheckNetwork refuses a network section whose access is not none, proxy included, which this tenter does not serve.
+// It refuses one whose local_tcp is neither deny nor allow.
+// An empty value counts as a key the section does not set.
+// The refusal reads as a predicate on the section's file, such as `sets no network.access; must be none`.
+func CheckNetwork(network NetworkPolicy) error {
+	return grants.CheckNetwork(network)
+}
+
+// KeptEnvironment answers the NAME=value entries of environ, a process's environment, whose names keep lists.
+// The entries follow keep's order, and a name keep lists twice is kept once.
+// A name environ does not set is skipped, and one environ sets twice keeps its first value, as getenv answers it.
+func KeptEnvironment(environ, keep []string) []string {
+	return grants.KeptEnvironment(environ, keep)
 }
 
 // GrantsOf answers the grants of grantList whose kind is kind, in the order of their names.
@@ -112,12 +175,16 @@ func GrantAccess(names []string) uint64 {
 	return grants.GrantAccess(names)
 }
 
-// ContractOf answers the contract of the Landlock rules rules, which keeps their order.
+// ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
-// The network and the signals are the same for every ruleset the restriction applies.
-func ContractOf(rules []Rule) Contract {
-	return contract.ContractOf(rules)
+// The network reach follows network's access and local_tcp, and is never open.
+// It holds only for a program `tenter run` starts, which runs in a network namespace of its own;
+// a process that Restrict or RestrictWithTCPFence restricts gets no such namespace.
+// The signals are the same for every ruleset the restriction applies.
+// It panics on a network policy CheckNetwork refuses.
+func ContractOf(rules []Rule, network NetworkPolicy) Contract {
+	return contract.ContractOf(rules, network)
 }
 
 // OpenBeneath opens rel under root with flags and mode, and follows no symbolic link on the way.

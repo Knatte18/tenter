@@ -1,4 +1,4 @@
-// contract_test.go covers the contract a ruleset states.
+// contract_test.go covers the contract a ruleset and a network policy state.
 
 package contract_test
 
@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Knatte18/tenter/internal/contract"
+	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
 )
 
@@ -32,7 +33,7 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		{Path: "/srv/read", Access: readFile | readDir, Dir: true},
 		{Path: "/run/shared", Access: readFile | readDir | resolveUnix, Dir: true},
 	}
-	got := contract.ContractOf(rules)
+	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"})
 
 	wantInside := contract.InsideContract{
 		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared"},
@@ -47,7 +48,32 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 	if diff := cmp.Diff(wantConnect, got.Outside.Connect); diff != "" {
 		t.Errorf("ContractOf().Outside.Connect mismatch (-want +got):\n%s", diff)
 	}
-	if got.Outside.Network == "" || got.Outside.Signals == "" {
-		t.Errorf("ContractOf().Outside states the network %q and the signals %q; want both stated", got.Outside.Network, got.Outside.Signals)
+	if got.Outside.Signals == "" {
+		t.Errorf("ContractOf().Outside states no signals; want them stated")
+	}
+}
+
+func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		localTCP string
+		want     string
+	}{
+		{"LocalTCPDenyIsClosed", "deny",
+			"closed: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+				"and binds and connects no TCP port, on loopback included"},
+		{"LocalTCPAllowIsLoopbackOnly", "allow",
+			"loopback only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+				"and may bind and connect TCP ports on that interface, so it reaches nothing outside the namespace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.ContractOf(nil, grants.NetworkPolicy{Access: "none", LocalTCP: tt.localTCP})
+			if got.Outside.Network != tt.want {
+				t.Errorf("ContractOf().Outside.Network = %q; want %q", got.Outside.Network, tt.want)
+			}
+		})
 	}
 }

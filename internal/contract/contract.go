@@ -1,19 +1,26 @@
-// contract.go states a Landlock ruleset as a plain contract:
+// contract.go states a Landlock ruleset and a network policy as a plain contract:
 // the paths a restricted process may read, execute and write, and what it reaches beyond them.
 
 package contract
 
-import "github.com/Knatte18/tenter/internal/landlock"
+import (
+	"fmt"
 
-// What a restricted process reaches that no path rule decides, as the contract states it.
-const (
-	// networkReach is a restricted process's network.
-	// The ruleset handles no Landlock network right, and the seccomp filter adds no connect rule.
-	networkReach = "open: the ruleset handles no network right, so a restricted process reaches every host and port the machine reaches"
-	// scopedReach is what the ruleset's two scopes keep within the restriction.
-	scopedReach = "only to processes of its own domain or one nested below it: " +
-		"a restricted process signals no process outside its domain and connects to no abstract unix socket outside it"
+	"github.com/Knatte18/tenter/internal/grants"
+	"github.com/Knatte18/tenter/internal/landlock"
 )
+
+// scopedReach is what the ruleset's two scopes keep within the restriction.
+const scopedReach = "only to processes of its own domain or one nested below it: " +
+	"a restricted process signals no process outside its domain and connects to no abstract unix socket outside it"
+
+// networkReach is the network a process reaches under network.access none, by the value of network.local_tcp.
+var networkReach = map[string]string{
+	grants.LocalTCPDeny: "closed: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+		"and binds and connects no TCP port, on loopback included",
+	grants.LocalTCPAllow: "loopback only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+		"and may bind and connect TCP ports on that interface, so it reaches nothing outside the namespace",
+}
 
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
 type Contract struct {
@@ -46,16 +53,19 @@ type OutsideContract struct {
 	Signals string `json:"signals"`
 }
 
-// ContractOf answers the contract of the Landlock rules rules, which keeps their order.
+// ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants only making sockets lands in Sockets, and one that grants connecting lands in Connect as well.
-// The network and the signals are the same for every ruleset the restriction applies.
-func ContractOf(rules []landlock.Rule) Contract {
+// The network reach follows network's access and local_tcp;
+// it holds for a program `tenter run` starts, which runs in a network namespace of its own.
+// The signals are the same for every ruleset the restriction applies.
+// It panics on a network policy whose access is not none or whose local_tcp is neither deny nor allow.
+func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
 	contract := Contract{
 		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
 		Outside: OutsideContract{
 			Connect: []string{},
-			Network: networkReach,
+			Network: networkReachOf(network),
 			Signals: scopedReach,
 		},
 	}
@@ -76,4 +86,14 @@ func ContractOf(rules []landlock.Rule) Contract {
 		}
 	}
 	return contract
+}
+
+// networkReachOf answers the network reach the contract states for network.
+// It panics on a network policy whose access is not none or whose local_tcp is neither deny nor allow.
+func networkReachOf(network grants.NetworkPolicy) string {
+	reach, known := networkReach[network.LocalTCP]
+	if network.Access != grants.NetworkAccessNone || !known {
+		panic(fmt.Sprintf("tenter: no contract states the network policy %+v, which the network check refuses", network))
+	}
+	return reach
 }

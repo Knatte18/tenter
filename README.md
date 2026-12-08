@@ -1,7 +1,8 @@
 # tenter
 
-tenter confines a process tree on Linux with Landlock.
-It applies a ruleset built from the caller's list of grants, then starts the program it was given,
+tenter confines a process tree on Linux with Landlock, in user, network and PID namespaces of its own.
+It starts the program it was given under a ruleset built from the caller's list of grants,
+with the environment variables the caller keeps and the network the caller allows,
 so the program and every process it starts stay inside what the grants allow.
 
 The caller's grants file is the only source of what a program may reach:
@@ -15,13 +16,22 @@ what the restriction confines and how tenter is tested.
 Go code imports tenter as `github.com/Knatte18/tenter/tenter`, the module's one public package.
 Its types are aliases for the implementation's under `internal/`, split by area:
 `landlock` checks the kernel and applies the restriction, `grants` loads and resolves a grants file,
-`contract` states a ruleset as a plain contract, and `beneath` opens paths without following links.
+`contract` states a ruleset and a network policy as a plain contract,
+and `beneath` opens paths without following links.
 The `tenter` command lives in `cmd/tenter`.
+
+A Go caller can check a policy before it starts tenter:
+`LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
+`Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
+the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
+`ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
 
 ## Requirements
 
 - Linux on amd64 or arm64, with Landlock ABI 9 or later (Linux 7.1 or later).
 - The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0`.
+- Unprivileged user namespaces allowed: `kernel.unprivileged_userns_clone` at `1` where the kernel has it,
+  `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`.
 
 ## Running a program
 
@@ -37,12 +47,34 @@ tenter takes these steps in order:
 2. It loads the grants file.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names.
 4. It looks the program up on `PATH`.
-5. It restricts itself to the grants: it closes every descriptor it inherited above standard error,
-   applies the Landlock ruleset and installs a seccomp filter.
-6. It replaces itself with the program, which keeps the caller's environment unchanged.
+5. It starts itself again as a child in new user, network and PID namespaces, and stays as the child's parent.
+6. The child brings up `lo`, the one interface its network namespace holds.
+   It refuses the start when it finds another.
+7. The child drops every capability, on every thread, by running its own binary again,
+   and restricts itself to the grants:
+   it closes every descriptor it inherited above standard error,
+   applies the Landlock ruleset with the TCP layer the `network` section asks for and installs a seccomp filter.
+8. The child starts the program with the environment the `env` section keeps,
+   and stays as the PID namespace's first process until the program ends.
 
 The program's exit status is tenter's, and every process the program starts stays under the same restriction.
 No process can lift it.
+When the program ends, the kernel ends every process left in its namespace,
+a process that left the program's group or session included;
+when tenter itself is killed, its child dies with it, and the namespace's processes with the child.
+
+tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SIGCONT and SIGTSTP
+to the program's process group, and sends the program no other signal.
+When tenter's standard input is a terminal whose foreground group is tenter's,
+the program's group takes the terminal's foreground.
+The keys the terminal turns into signals, such as Ctrl-C, then reach the program alone.
+When the program then stops, tenter takes the foreground back and stops too, as the shell expects of a stopped job;
+continuing tenter continues the program,
+and continuing tenter in the foreground gives the program the foreground again.
+When tenter starts as a background job on a terminal, the program never takes the terminal's foreground:
+a program that reads the terminal stops, tenter does not stop with it,
+and bringing tenter to the foreground does not hand the program the terminal,
+so the program stays stopped until tenter is killed with SIGKILL.
 
 ### Exit statuses
 
@@ -50,16 +82,21 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, a grant that does not resolve, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, a grant that does not resolve, a refused namespace or `lo` that does not come up, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
 These follow coreutils `env`, but for a bare name whose only match on `PATH` is not executable:
 tenter skips that match and exits 127, where `env` exits 126.
 
+A refused namespace names the settings of the [requirements](#requirements) that cause it.
+
+A program that a signal ends makes tenter's exit status 128 plus the signal's number, as a shell reports it.
+
 ## Grants file
 
-A grants file is YAML with one top-level key, `grants`, mapping each grant's name to the grant:
+A grants file is YAML with three top-level keys, each required:
+`grants`, mapping each grant's name to the grant; `env`, the environment the program keeps; and `network`.
 
 ```yaml
 grants:
@@ -75,6 +112,11 @@ grants:
     kind: path
     path: ~/src/project
     access: [read, write]
+env:
+  keep: [PATH, HOME, LANG, TERM]
+network:
+  access: none
+  local_tcp: deny
 ```
 
 The file lists everything the program reaches, the program itself and the libraries it loads included:
@@ -91,14 +133,43 @@ a program outside every `exec` grant does not start.
   - `ioctl`: ioctl on devices;
   - `connect`: connect to unix sockets.
 
-tenter refuses a file that holds no grant, an unknown key at any level, more than one YAML document,
+### `env`
+
+The program's environment holds each name under `keep` that tenter's own environment sets, with its value.
+It holds nothing else.
+The process that starts the program holds the caller's whole environment,
+and it makes itself undumpable, so the program cannot read that environment through `/proc`.
+Names are exact, and a name tenter's environment does not set is skipped.
+`env: {}` keeps no variable.
+
+A kept name carries whatever the caller's environment holds, a token included; keeping it is the caller's choice.
+
+### `network`
+
+- `access` is `none`: the program runs in a network namespace of its own that holds `lo` alone,
+  so it reaches no host, the machine's own services on loopback included.
+  This tenter refuses `proxy` as not yet supported.
+- `local_tcp` is `deny` or `allow`.
+  - `deny` adds Landlock's TCP layer: the program binds and connects no TCP port, on `lo` included.
+  - `allow` lets the program bind and connect TCP ports on its own `lo`, as a test server needs.
+    The trade: such a start loses the Landlock TCP layer, and the namespace is its only network fence.
+
+### Refusals
+
+tenter refuses with 125 a file that holds no grant, an unknown key at any level, more than one YAML document,
 or a grant it cannot check, naming the grant.
+It refuses a file without its `env` or `network` section, naming the section,
+and one without `network.access` or `network.local_tcp`, naming the key.
+It refuses a name under `env.keep` that is empty or holds `=`, and a value of `access` or `local_tcp` it does not take.
 
 ## What the restriction leaves open
 
-The ruleset handles no network right, so a confined program reaches every host and port the machine reaches.
+**The machine's `/proc`.**
+No mount namespace comes in, so `/proc`, reachable through a grant, stays the host's.
+`/proc/self` names the calling process, but a pid from `getpid` or `$$` names another process's entry there,
+and a tool that lists `/proc`, such as `ps`, shows the host's pids.
 
-The restriction also leaves one channel open: the caller's controlling terminal.
+**The caller's terminal.**
 The program holds it on its standard descriptors, or opens it through a grant on `/dev/tty`.
 Such a grant's `ioctl` access reaches every terminal ioctl.
 Landlock gates no ioctl on a descriptor opened before the restriction, and the seccomp filter allows ioctl.
@@ -112,11 +183,27 @@ Three uses stay open:
 
 - A caller running tenter with `CAP_SYS_ADMIN`, such as root, keeps TIOCSTI open,
   since the kernel's refusal exempts that capability.
-- A process the program leaves running in the caller's session can make its group the terminal's foreground group.
-  It does so with TIOCSPGRP, and then reads what the caller types after tenter exits.
+- A process the program starts can make its group the terminal's foreground group with TIOCSPGRP,
+  and so read what the caller types while it runs.
   Neither Landlock nor the seccomp filter gates the call.
 - What the program writes to the terminal reaches the terminal emulator.
   The emulator's replies to query sequences arrive as the terminal's input.
 
 Run a program you do not trust on a terminal of its own, such as a pane of a terminal multiplexer,
 rather than on your shell's terminal.
+
+## The caller's duties
+
+tenter confines the program's files, environment and network; these stay the caller's to close:
+
+- Channels outside the network.
+  Whatever the caller relays from the program, such as its output to a chat service, a less confined process,
+  an issue tracker or a pull request body, leaves through the caller and not through tenter.
+- Writing inside and running outside.
+  A file the program writes under a granted path, such as `.git/config`, `.git/hooks`, `.envrc`,
+  an editor's tasks or a Makefile, runs unconfined once a process on the host acts on it.
+  Run git on the host with hooks off and `core.hooksPath` pinned.
+- Which start gets which policy.
+  tenter knows none of the caller's roles; the caller hands each start the file it should get.
+- What `env.keep` passes on, since a kept token goes to the program with its value.
+- No hard link or bind mount that shows the grants file under another path inside a granted directory.

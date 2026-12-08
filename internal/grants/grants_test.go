@@ -1,4 +1,4 @@
-// grants_test.go covers the grant list: a grants file's load and refusals.
+// grants_test.go covers the grants file: its load and refusals, and the environment its env section keeps.
 // It also covers the expansion of a grant's path and the rules a resolved list yields.
 
 package grants_test
@@ -38,30 +38,46 @@ func writeGrantsFile(t *testing.T, body string) string {
 	return path
 }
 
-func TestLoadGrants(t *testing.T) {
+// The sections of a valid grants file a test body is built from.
+const (
+	// oneGrant is a grants section holding the one grant ok.
+	oneGrant = "grants:\n  ok:\n    kind: path\n    path: /srv/x\n    access: [read]\n"
+	// envSection keeps PATH and HOME.
+	envSection = "env:\n  keep: [PATH, HOME]\n"
+	// networkSection gives no network and fences TCP.
+	networkSection = "network:\n  access: none\n  local_tcp: deny\n"
+)
+
+func TestLoadPolicy(t *testing.T) {
 	t.Parallel()
 
-	t.Run("AGrantsFileLoadsItsOwnGrantsAlone", func(t *testing.T) {
+	t.Run("AGrantsFileLoadsItsOwnGrantsEnvAndNetwork", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, "grants:\n"+
 			"  extra:\n    kind: path\n    path: /srv/extra\n    access: [read, connect]\n"+
-			"  ssh-config:\n    kind: path\n    path: ~/.ssh/config.d\n    access: [write]\n")
-		got, err := grants.LoadGrants(path)
+			"  ssh-config:\n    kind: path\n    path: ~/.ssh/config.d\n    access: [write]\n"+
+			envSection+"network:\n  access: none\n  local_tcp: allow\n")
+		got, err := grants.LoadPolicy(path)
 		if err != nil {
-			t.Fatalf("LoadGrants() error = %v; want nil", err)
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
 		}
-		want := map[string]grants.Grant{
-			"extra":      pathGrant("/srv/extra", "read", "connect"),
-			"ssh-config": pathGrant("~/.ssh/config.d", "write"),
+		want := grants.Policy{
+			Grants: map[string]grants.Grant{
+				"extra":      pathGrant("/srv/extra", "read", "connect"),
+				"ssh-config": pathGrant("~/.ssh/config.d", "write"),
+			},
+			Env:     grants.EnvPolicy{Keep: []string{"PATH", "HOME"}},
+			Network: grants.NetworkPolicy{Access: "none", LocalTCP: "allow"},
 		}
 		if diff := cmp.Diff(want, got); diff != "" {
-			t.Errorf("LoadGrants() mismatch (-want +got):\n%s", diff)
+			t.Errorf("LoadPolicy() mismatch (-want +got):\n%s", diff)
 		}
 	})
 
 	t.Run("APatternWithAStarInACharacterClassLoads", func(t *testing.T) {
 		t.Parallel()
-		path := writeGrantsFile(t, "grants:\n  keys:\n    kind: path\n    path: '/srv/id*[*[]'\n    access: [read]\n")
+		path := writeGrantsFile(t, "grants:\n  keys:\n    kind: path\n    path: '/srv/id*[*[]'\n    access: [read]\n"+
+			envSection+networkSection)
 		got, err := grants.LoadGrants(path)
 		if err != nil {
 			t.Fatalf("LoadGrants() error = %v; want nil", err)
@@ -73,53 +89,102 @@ func TestLoadGrants(t *testing.T) {
 
 	t.Run("ABadGrantsFileIsRefused", func(t *testing.T) {
 		t.Parallel()
-		const namesTheGrant, namesTheFile, cannotRead, holdsNoGrant, noPath = "grant", "file", "read", "empty", "no path"
+		const sections = envSection + networkSection
+		// A row's file is written from its body, unless absent names a file that does not exist or none names no file.
+		const absent, none = "absent", "none"
 		tests := []struct {
-			name   string
-			body   string
-			refuse string
+			name string
+			body string
+			file string
+			// wantPrefix opens the refusal, with {file} standing for the file's path.
+			wantPrefix string
 		}{
-			{"UnknownKind", "grants:\n  bad:\n    kind: socket\n    path: /srv/x\n    access: [read]\n", namesTheGrant},
-			{"NoAccess", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n", namesTheGrant},
-			{"UnknownAccess", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [own]\n", namesTheGrant},
-			{"RelativePath", "grants:\n  bad:\n    kind: path\n    path: srv/x\n    access: [read]\n", namesTheGrant},
-			{"AreaPlaceholder", "grants:\n  bad:\n    kind: path\n    path: '{area}/x'\n    access: [read]\n", namesTheGrant},
-			{"InvalidPattern", "grants:\n  bad:\n    kind: path\n    path: '/srv/[*'\n    access: [read]\n", namesTheGrant},
-			{"InvalidPatternAfterAStar", "grants:\n  bad:\n    kind: path\n    path: '/srv/id*['\n    access: [read]\n", namesTheGrant},
-			{"UnknownKeyInAGrant", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n    prompt: x\n", namesTheFile},
-			{"UnknownTopLevelKey", "grant:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n", namesTheFile},
-			{"InvalidYAML", "grants: [\n", namesTheFile},
-			{"SecondDocument", "grants:\n  ok:\n    kind: path\n    path: /srv/x\n    access: [read]\n---\ngrant: {}\n", namesTheFile},
-			{"MissingFile", "", cannotRead},
-			{"EmptyFile", "", holdsNoGrant},
-			{"NoGrant", "grants: {}\n", holdsNoGrant},
-			{"NoPath", "", noPath},
+			{"UnknownKind", "grants:\n  bad:\n    kind: socket\n    path: /srv/x\n    access: [read]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"NoAccess", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n" + sections, "", "tenter: the grant bad in {file} "},
+			{"UnknownAccess", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [own]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"RelativePath", "grants:\n  bad:\n    kind: path\n    path: srv/x\n    access: [read]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"AreaPlaceholder", "grants:\n  bad:\n    kind: path\n    path: '{area}/x'\n    access: [read]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"InvalidPattern", "grants:\n  bad:\n    kind: path\n    path: '/srv/[*'\n    access: [read]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"InvalidPatternAfterAStar", "grants:\n  bad:\n    kind: path\n    path: '/srv/id*['\n    access: [read]\n" + sections, "",
+				"tenter: the grant bad in {file} "},
+			{"UnknownKeyInAGrant", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n    prompt: x\n" + sections, "",
+				"tenter: the grants file {file} is not valid: "},
+			{"UnknownTopLevelKey", "grant:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" + sections, "",
+				"tenter: the grants file {file} is not valid: "},
+			{"InvalidYAML", "grants: [\n", "", "tenter: the grants file {file} is not valid: "},
+			{"SecondDocument", oneGrant + sections + "---\ngrant: {}\n", "", "tenter: the grants file {file} is not valid: "},
+			{"MissingFile", "", absent, "tenter: read the grants file {file}: "},
+			{"EmptyFile", "", "", "tenter: the grants file {file} holds no grant"},
+			{"NoGrant", "grants: {}\n" + sections, "", "tenter: the grants file {file} holds no grant"},
+			{"NoPath", "", none, "tenter: no grants file given; "},
+			{"MissingEnv", oneGrant + networkSection, "", "tenter: the grants file {file} holds no env section"},
+			{"NullEnv", oneGrant + "env:\n" + networkSection, "", "tenter: the grants file {file} holds no env section"},
+			{"KeptNameHoldingEquals", oneGrant + "env:\n  keep: [A=B]\n" + networkSection, "",
+				`tenter: the grants file {file} lists "A=B" under env.keep, which names no environment variable`},
+			{"UnknownKeyInEnv", oneGrant + envSection + "  set: {A: b}\n" + networkSection, "",
+				"tenter: the grants file {file} is not valid: "},
+			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
+			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
+				"tenter: the grants file {file} sets no network.access; must be none"},
+			{"ProxyAccessIsNotYetSupported", oneGrant + envSection + "network:\n  access: proxy\n  local_tcp: deny\n", "",
+				"tenter: the grants file {file} sets network.access to proxy, which this tenter does not support yet; must be none"},
+			{"UnknownAccess", oneGrant + envSection + "network:\n  access: open\n  local_tcp: deny\n", "",
+				`tenter: the grants file {file} sets network.access to "open"; must be none`},
+			{"MissingLocalTCP", oneGrant + envSection + "network:\n  access: none\n", "",
+				"tenter: the grants file {file} sets no network.local_tcp; must be one of [allow deny]"},
+			{"UnknownLocalTCP", oneGrant + envSection + "network:\n  access: none\n  local_tcp: some\n", "",
+				`tenter: the grants file {file} sets network.local_tcp to "some"; must be one of [allow deny]`},
+			{"ProxyKeyInNetwork", oneGrant + envSection + networkSection + "  proxy:\n    port: 3128\n", "",
+				"tenter: the grants file {file} is not valid: "},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 				var path string
-				switch tt.refuse {
-				case cannotRead:
+				switch tt.file {
+				case absent:
 					path = filepath.Join(t.TempDir(), "absent.yaml")
-				case noPath:
+				case none:
 				default:
 					path = writeGrantsFile(t, tt.body)
 				}
-				wantPrefix := map[string]string{
-					namesTheGrant: "tenter: the grant bad in " + path + " ",
-					namesTheFile:  "tenter: the grants file " + path + " is not valid: ",
-					cannotRead:    "tenter: read the grants file " + path + ": ",
-					holdsNoGrant:  "tenter: the grants file " + path + " holds no grant",
-					noPath:        "tenter: no grants file given; ",
-				}[tt.refuse]
-				_, err := grants.LoadGrants(path)
+				wantPrefix := strings.ReplaceAll(tt.wantPrefix, "{file}", path)
+				_, err := grants.LoadPolicy(path)
 				if err == nil || !strings.HasPrefix(err.Error(), wantPrefix) {
-					t.Errorf("LoadGrants() error = %v; want one opening %q", err, wantPrefix)
+					t.Errorf("LoadPolicy() error = %v; want one opening %q", err, wantPrefix)
 				}
 			})
 		}
 	})
+}
+
+func TestKeptEnvironmentKeepsTheListedNamesAlone(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/usr/bin", "TOKEN=secret", "HOME=/home/u", "EMPTY=", "HOME=/home/v"}
+	tests := []struct {
+		name string
+		keep []string
+		want []string
+	}{
+		{"KeptNamesFollowKeepWithTheirFirstValue", []string{"HOME", "EMPTY", "PATH"},
+			[]string{"HOME=/home/u", "EMPTY=", "PATH=/usr/bin"}},
+		{"NameTheEnvironmentLacksIsSkipped", []string{"MISSING", "PATH"}, []string{"PATH=/usr/bin"}},
+		{"NameKeptTwiceIsKeptOnce", []string{"PATH", "PATH"}, []string{"PATH=/usr/bin"}},
+		{"NoNameKeepsNothing", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(tt.want, grants.KeptEnvironment(environ, tt.keep)); diff != "" {
+				t.Errorf("KeptEnvironment(%q) mismatch (-want +got):\n%s", tt.keep, diff)
+			}
+		})
+	}
 }
 
 func TestGrantsOfAnswersTheGrantsOfOneKindInNameOrder(t *testing.T) {

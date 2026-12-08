@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/landlocktest"
@@ -20,6 +21,13 @@ const childEnv = "TENTER_COMMAND_CHILD"
 
 // settingPathEnv names the variable that, when set, names the file the child reads `dev.tty.legacy_tiocsti` from.
 const settingPathEnv = "TENTER_COMMAND_SETTING"
+
+// restrictionFailureEnv names the variable that, when set, holds the error the confined child's restriction fails with.
+const restrictionFailureEnv = "TENTER_COMMAND_RESTRICTION_FAILURE"
+
+// probes maps a probe's name, as the test binary's first argument, to the body the binary runs in place of its tests.
+// The body takes the arguments after the name; a file only one platform compiles adds its own probes.
+var probes = map[string]func(args []string) int{connectClientArg: connectUnixSocket}
 
 // usageLine is the line tenter prints after a usage error's text.
 const usageLine = "; usage: tenter run --grants <file> -- <program> [<args>]\n"
@@ -34,18 +42,37 @@ const systemGrants = "grants:\n" +
 	"  etc:\n    kind: path\n    path: /etc\n    access: [read]\n" +
 	"  dev-null:\n    kind: path\n    path: /dev/null\n    access: [read, write]\n"
 
+// policySections answers the env and network sections of a grants file that keep the names keep.
+// The sections give the program no network and set network.local_tcp to localTCP.
+func policySections(localTCP string, keep ...string) string {
+	return "env:\n  keep: [" + strings.Join(keep, ", ") + "]\n" +
+		"network:\n  access: none\n  local_tcp: " + localTCP + "\n"
+}
+
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == connectClientArg {
-		os.Exit(connectUnixSocket(os.Args[2]))
+	if len(os.Args) > 1 {
+		if probe := probes[os.Args[1]]; probe != nil {
+			os.Exit(probe(os.Args[2:]))
+		}
 	}
 	if os.Getenv(childEnv) == "1" {
 		settingPath := legacyTIOCSTIPath
 		if path := os.Getenv(settingPathEnv); path != "" {
 			settingPath = path
 		}
-		os.Exit(runTenter(os.Args[1:], settingPath))
+		os.Exit(runTenter(os.Args[1:], settingPath, confinementUnderTest()))
 	}
 	os.Exit(m.Run())
+}
+
+// confinementUnderTest answers the confinement of the command.
+// When restrictionFailureEnv is set, its restriction fails with that variable's text instead.
+func confinementUnderTest() confinement {
+	steps := realConfinement
+	if text := os.Getenv(restrictionFailureEnv); text != "" {
+		steps.restrict = func([]tenter.Rule, tenter.TCPFence) error { return errors.New(text) }
+	}
+	return steps
 }
 
 // tenterResult is what a run of tenter left: its standard output and error, and its exit status.
@@ -122,11 +149,12 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
 	dir := t.TempDir()
-	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants, 0o600)
+	sections := policySections(tenter.LocalTCPDeny, "PATH")
+	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+sections, 0o600)
 	badAccess := writeTestFile(t, dir, "bad-access.yaml",
-		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n", 0o600)
+		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n"+sections, 0o600)
 	unknownKey := writeTestFile(t, dir, "unknown-key.yaml",
-		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n", 0o600)
+		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n"+sections, 0o600)
 	ungranted := writeTestFile(t, dir, "ungranted", "#!/bin/sh\nexit 0\n", 0o700)
 	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
 	tests := []struct {
@@ -195,6 +223,12 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			nil,
 			[]string{"run", "--grants", grantsFile, "--", ungranted},
 			tenterResult{stderr: "tenter: exec " + ungranted + ": permission denied\n", status: exitCannotRun},
+		},
+		{
+			"RefusedRestrictionOfTheConfinedChildExits125WithItsLine",
+			[]string{restrictionFailureEnv + "=tenter: restrict the process with Landlock: invalid argument"},
+			[]string{"run", "--grants", grantsFile, "--", "/bin/true"},
+			tenterResult{stderr: "tenter: restrict the process with Landlock: invalid argument\n", status: exitRefused},
 		},
 	}
 	for _, tt := range tests {

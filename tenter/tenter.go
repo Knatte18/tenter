@@ -1,15 +1,22 @@
 // Package tenter confines a process tree on Linux with Landlock.
 //
 // CheckKernel and CheckLegacyTIOCSTI judge whether the kernel can run a restriction safely.
-// LoadGrants reads the caller's grants file, the only source of what a restriction allows;
+// LoadPolicy reads the caller's grants file, the only source of what a restriction allows;
 // tenter grants nothing of its own.
+// The file's grants list the paths a program reaches, its env section the environment variables the program keeps,
+// and its network section the network it reaches.
+// CheckEnv and CheckNetwork check those two sections for a caller that builds them itself.
+// KeptEnvironment builds the environment an env section keeps.
 // ResolvePathGrants resolves the grants on the machine, and RulesFromPathGrants turns them into Landlock rules.
-// Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts.
-// ContractOf states a ruleset as what a restricted process may do.
+// Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
+// RestrictWithTCPFence adds Landlock's TCP layer.
+// Neither confines the rest of the network: the network namespace a program runs in comes from `tenter run` alone.
+// ContractOf states a ruleset and a network policy as what a program `tenter run` starts may do.
 // OpenBeneath and OpenRegularBeneath open a path under a root and follow no symbolic link on the way.
 //
 // The package is the module's one public surface over the implementation under internal/:
-// its types are aliases for the internal types, and its functions delegate to the internal ones unchanged.
+// its types are aliases for the internal types, and its functions but Restrict delegate to the internal ones unchanged.
+// Restrict passes no TCP layer.
 package tenter
 
 // Version is tenter's release version in semantic-version form, without a leading v.
