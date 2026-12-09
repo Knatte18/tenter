@@ -1,5 +1,5 @@
-// trusted.go holds a proxy section's trusted routes and unix listener: their shapes and checks,
-// and the read of a route's credential.
+// trusted.go holds a proxy section's trusted routes and unix listener: their shapes and checks.
+// It also holds a route's token files and the read of a route's credential.
 
 package grants
 
@@ -36,6 +36,18 @@ type TrustedRoute struct {
 	Allow []string `yaml:"allow"`
 	// DenyBody lists the body selectors, such as `tools[].type=web_fetch*`, that refuse a JSON body one matches.
 	DenyBody []string `yaml:"deny_body"`
+	// AuthorizationTokens lists the files holding the tokens the program's own Authorization header may carry.
+	// When it is set, the route forwards a request only when its Authorization carries one of their tokens.
+	AuthorizationTokens []TokenFile `yaml:"authorization_tokens"`
+}
+
+// TokenFile is a file holding a token the program's own Authorization header may carry on a trusted route.
+type TokenFile struct {
+	// File is the path of the file, absolute or opening with `~`.
+	File string `yaml:"file"`
+	// Field is the path of the JSON string member holding the token, nested member names joined by `.`.
+	// Without it the token is the whole file, trimmed of the white space around it.
+	Field string `yaml:"field"`
 }
 
 // CredentialPolicy is a trusted route's credential: the header the route sets and the file holding its value.
@@ -76,7 +88,7 @@ func checkTrusted(proxyPolicy ProxyPolicy) error {
 // It refuses a route without an upstream, a credential header, a credential file or an allow pattern.
 // It refuses an upstream that is no host name, a header name that is no HTTP token,
 // and a credential file that is neither absolute nor opens with `~`.
-// It refuses a malformed allow pattern or body selector.
+// It refuses a malformed allow pattern or body selector, and authorization_tokens checkAuthorizationTokens refuses.
 func checkTrustedRoute(name string, route TrustedRoute) error {
 	key := "network.proxy.trusted." + name
 	switch {
@@ -113,6 +125,39 @@ func checkTrustedRoute(name string, route TrustedRoute) error {
 	for _, selector := range route.DenyBody {
 		if err := proxy.CheckBodySelector(selector); err != nil {
 			return fmt.Errorf("lists %q under %s.deny_body: %w", selector, key, err)
+		}
+	}
+	return checkAuthorizationTokens(key, route)
+}
+
+// checkAuthorizationTokens refuses route's authorization_tokens unless route forwards the program's own Authorization.
+// A route forwards it when its headers list Authorization and its credential header is another.
+// It refuses an entry without a file, a file neither absolute nor opening with `~`, and a malformed field path.
+// A refusal names the route by key.
+func checkAuthorizationTokens(key string, route TrustedRoute) error {
+	if len(route.AuthorizationTokens) == 0 {
+		return nil
+	}
+	isAuthorization := func(header string) bool { return strings.EqualFold(header, "Authorization") }
+	switch {
+	case !slices.ContainsFunc(route.Headers, isAuthorization):
+		return fmt.Errorf("sets %s.authorization_tokens without Authorization under %s.headers; "+
+			"the tokens pin the Authorization the program sends, which the route then forwards", key, key)
+	case isAuthorization(route.Credential.Header):
+		return fmt.Errorf("sets %s.authorization_tokens with Authorization as %s.credential.header, "+
+			"which replaces the Authorization the tokens pin", key, key)
+	}
+	for i, token := range route.AuthorizationTokens {
+		entry := fmt.Sprintf("%s.authorization_tokens[%d]", key, i)
+		if token.File == "" {
+			return fmt.Errorf("sets no %s.file", entry)
+		}
+		if _, err := ExpandGrantPath(token.File, GrantPlaces{Home: "/h"}); err != nil {
+			return fmt.Errorf("sets %s.file to %q, which is neither absolute nor opens with %s",
+				entry, token.File, homePlaceholder)
+		}
+		if err := proxy.CheckTokenField(token.Field); err != nil {
+			return fmt.Errorf("sets %s.field to %q: %w", entry, token.Field, err)
 		}
 	}
 	return nil

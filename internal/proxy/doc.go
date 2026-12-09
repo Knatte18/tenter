@@ -4,6 +4,8 @@
 // a global unicast address that is not the machine's own and lies inside none of its interfaces' on-link prefixes.
 // It forwards a plain-HTTP request on a trusted route over TLS to the route's upstream, with the caller's credential.
 // The request must first match an allow pattern by its method and path, and its JSON body pass the route's selectors.
+// A route that pins the program's own Authorization forwards it only when its token is one of the route's token files.
+// The proxy reads those files at each request.
 // A request reaches a route by its path's first segment on the TCP listener and by its Host on the unix listener.
 // The package binds the unix listener under a flock, replacing a stale socket file.
 // It refuses every other request with 403.

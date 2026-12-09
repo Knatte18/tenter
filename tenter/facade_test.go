@@ -79,6 +79,7 @@ var (
 	_ tenter.NetworkPolicy
 	_ tenter.ProxyPolicy
 	_ tenter.TrustedRoute
+	_ tenter.TokenFile
 	_ tenter.CredentialPolicy
 	_ tenter.UntrustedPolicy
 	_ tenter.BudgetPolicy
@@ -87,6 +88,7 @@ var (
 	_ tenter.ProxyServer
 	_ tenter.ProxyConfig
 	_ tenter.ProxyRoute
+	_ tenter.ProxyTokenSource
 	_ tenter.ProxyBudgets
 	_ tenter.BudgetCounter
 	_ tenter.DailyBudget

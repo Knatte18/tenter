@@ -10,6 +10,7 @@
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
 // It resolves the grants.
 // It refuses one that lets the program write or remove the grants file, the events file or the state file.
+// It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It reads each trusted route's credential and looks the program up on PATH.
 // It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
@@ -34,6 +35,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -192,7 +194,7 @@ type preparedStart struct {
 	dailyState string
 	// unixListener is the proxy's listener at network.proxy.unix_socket, or nil without one.
 	unixListener net.Listener
-	// routes are the proxy's trusted routes in the order of their names, each with its credential.
+	// routes are the proxy's trusted routes in the order of their names, each with its credential and its token files.
 	routes []tenter.ProxyRoute
 }
 
@@ -201,6 +203,7 @@ type preparedStart struct {
 // A grant on one of them then resolves.
 // It then resolves the grants, with `~` standing for the user's home directory.
 // It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
+// It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // It refuses one that covers a lock file or a credential file with any access.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,
@@ -281,7 +284,10 @@ func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tent
 }
 
 // trustedRoutes answers proxy's trusted routes in the order of their names, each with the credential its file holds.
-// The `~` of a credential file's path stands for the home directory places names.
+// Each also carries the files of the tokens it accepts, which the proxy reads at each request.
+// The `~` of a credential or token file's path stands for the home directory places names.
+// A token file is handed to the proxy by the path its links resolve to now,
+// so the file the proxy reads is the one the start checked against the grants.
 func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tenter.ProxyRoute, error) {
 	routes := make([]tenter.ProxyRoute, 0, len(proxy.Trusted))
 	for _, name := range slices.Sorted(maps.Keys(proxy.Trusted)) {
@@ -294,9 +300,22 @@ func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tente
 		if err != nil {
 			return nil, err
 		}
+		accepted := make([]tenter.ProxyTokenSource, 0, len(route.AuthorizationTokens))
+		for i, token := range route.AuthorizationTokens {
+			tokenFile, err := tenter.ExpandGrantPath(token.File, places)
+			if err != nil {
+				return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.authorization_tokens[%d].file %w", name, i, err)
+			}
+			resolvedFile, err := filepath.EvalSymlinks(tokenFile)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"tenter: network.proxy.trusted.%s.authorization_tokens[%d].file: resolve %s: %w", name, i, tokenFile, err)
+			}
+			accepted = append(accepted, tenter.ProxyTokenSource{File: resolvedFile, Field: token.Field})
+		}
 		routes = append(routes, tenter.ProxyRoute{
 			Name: name, Upstream: route.Upstream, CredentialHeader: route.Credential.Header, Credential: credential,
-			Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody,
+			Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody, AcceptedTokens: accepted,
 		})
 	}
 	return routes, nil

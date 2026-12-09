@@ -49,8 +49,13 @@ type NetworkPolicy = grants.NetworkPolicy
 type ProxyPolicy = grants.ProxyPolicy
 
 // TrustedRoute is a proxy section's trusted route: an upstream host the proxy forwards plain HTTP to over TLS.
-// It holds the route's credential, the headers it forwards, its allow patterns and its body selectors.
+// It holds the route's credential, the headers it forwards, its allow patterns and its body selectors,
+// and the files of the tokens the program's own Authorization may carry.
 type TrustedRoute = grants.TrustedRoute
+
+// TokenFile is a file holding a token the program's own Authorization header may carry on a trusted route.
+// It names the JSON field path of the token in the file, or none for the whole file.
+type TokenFile = grants.TokenFile
 
 // CredentialPolicy is a trusted route's credential: the header the route sets and the file holding its value.
 type CredentialPolicy = grants.CredentialPolicy
@@ -81,8 +86,13 @@ type ProxyServer = proxy.Server
 type ProxyConfig = proxy.Config
 
 // ProxyRoute is a trusted route as a proxy serves it: its name, its upstream and its credential header and value.
-// It also holds the headers it forwards, its allow patterns and its body selectors.
+// It also holds the headers it forwards, its allow patterns, its body selectors,
+// and the sources of the tokens the program's own Authorization may carry.
 type ProxyRoute = proxy.Route
+
+// ProxyTokenSource is a file a proxy reads at each request for a token the program's own Authorization may carry.
+// It names the JSON field path of the token in the file, or none for the whole file.
+type ProxyTokenSource = proxy.TokenSource
 
 // ProxyBudgets are the upload budgets a proxy counts per start, and whether it enforces them.
 // A nil budget is unlimited, so it bounds nothing even under enforce.
@@ -228,6 +238,8 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
 // It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
+// It refuses authorization_tokens on a route that does not forward the program's own Authorization,
+// and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
 // It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
@@ -260,6 +272,7 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 // ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
 // The `~` of a path stands for the home directory places names.
 // The program must not write or remove the grants file, the events file or the daily state file.
+// It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	return grants.ProtectedFiles(policy, grantsPath, places)
@@ -281,6 +294,7 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 // global unicast, not the machine's own, and inside none of its interfaces' on-link prefixes.
 // It forwards an origin-form request on a trusted route to the route's upstream over TLS, with the route's credential.
 // The request must first match an allow pattern by its method and path, and its JSON body pass the route's selectors.
+// On a route with token sources its Authorization must carry a token one of them holds, read at each request.
 // The proxy streams the upstream's answer back.
 // It refuses every other request with 403, and records each tunnel, request and refusal through config's event writer.
 // Once session_bytes is spent under enforce, it refuses every request without recording it.

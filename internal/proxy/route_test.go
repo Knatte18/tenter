@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,11 +137,13 @@ func (upstream *echoUpstream) network() proxy.Network {
 	}
 }
 
-// serveRoutes serves a proxy with rawRoute, privateRoute and testRoute on a new loopback listener.
+// serveRoutes serves a proxy with routes, then rawRoute, privateRoute and testRoute, on a new loopback listener.
 // On a second listener it routes by Host, where testRoute serves trustedHost.
 // It writes events through events and reaches upstream.
 // It answers the two listeners' addresses and the proxy.
-func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream) (string, string, *proxy.Server) {
+func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream, routes ...proxy.Route) (
+	string, string, *proxy.Server,
+) {
 	t.Helper()
 	listeners := make([]net.Listener, 2)
 	for i := range listeners {
@@ -151,7 +156,7 @@ func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream
 	server := proxy.NewServer(listeners[0], proxy.Config{
 		Ports: []int{443}, Network: upstream.network(), Events: events, Clock: fakeClock,
 		// Of two routes to one upstream, the later serves it on the listener routed by Host.
-		Routes: []proxy.Route{rawRoute, privateRoute, testRoute},
+		Routes: slices.Concat(routes, []proxy.Route{rawRoute, privateRoute, testRoute}),
 	})
 	served := make(chan error, 2)
 	go func() { served <- server.Serve() }()
@@ -385,6 +390,145 @@ func requestEvent(method, path string, status int) map[string]any {
 func refusedEvent(target, reason string) map[string]any {
 	return map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0,
 		"target": target, "reason": reason}
+}
+
+// tokenField is where the JSON token file of pinnedRoute holds its token.
+const tokenField = "oauth.accessToken"
+
+// pinnedRoute answers a route named pinned to trustedHost that forwards the program's own Authorization.
+// It accepts the token at tokenField of the JSON file jsonFile and the whole of the file plainFile.
+func pinnedRoute(jsonFile, plainFile string) proxy.Route {
+	return proxy.Route{
+		Name: "pinned", Upstream: trustedHost, CredentialHeader: "X-Route", Credential: "marker",
+		Headers: []string{"Authorization"}, Allow: []string{"GET /**"},
+		AcceptedTokens: []proxy.TokenSource{{File: jsonFile, Field: tokenField}, {File: plainFile}},
+	}
+}
+
+// getPinned answers a GET of /pinned/x with one Authorization header for each of authorizations, none for no value.
+func getPinned(authorizations ...string) string {
+	request := "GET /pinned/x HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+	for _, authorization := range authorizations {
+		request += "Authorization: " + authorization + "\r\n"
+	}
+	return request + "\r\n"
+}
+
+func TestPinnedRouteForwardsOnlyAnAuthorizationItsTokenFilesHold(t *testing.T) {
+	t.Parallel()
+	const jsonTokens = `{"oauth":{"accessToken":"json-token","refreshToken":"other"}}`
+	mismatch := "the request's Authorization matches no token the route pinned accepts"
+	tests := []struct {
+		name           string
+		jsonContent    string
+		plainContent   string
+		authorizations []string
+		wantStatus     int
+		// wantBody is the body the client gets back: for a forwarded request, what the upstream echoes.
+		wantBody string
+		// wantReason is the reason of the refused event, or empty for a forwarded request.
+		wantReason string
+	}{
+		{"TokenAtTheFieldPathIsForwarded", jsonTokens, "plain-token\n", []string{"Bearer json-token"},
+			http.StatusOK, "GET /x\nAuthorization: Bearer json-token\n", ""},
+		{"TokenOfTheWholeFileTrimmedIsForwarded", jsonTokens, "  plain-token\n", []string{"Bearer plain-token"},
+			http.StatusOK, "GET /x\nAuthorization: Bearer plain-token\n", ""},
+		{"ForeignTokenIsRefused", jsonTokens, "plain-token\n", []string{"Bearer stolen"},
+			http.StatusForbidden, "", mismatch},
+		{"TokenOfAnotherMemberIsRefused", jsonTokens, "plain-token\n", []string{"Bearer other"},
+			http.StatusForbidden, "", mismatch},
+		{"HeaderWithoutASchemeIsRefused", jsonTokens, "plain-token\n", []string{"json-token"},
+			http.StatusForbidden, "", mismatch},
+		{"NoAuthorizationIsRefused", jsonTokens, "plain-token\n", nil, http.StatusForbidden, "", mismatch},
+		{"RepeatedAuthorizationIsRefused", jsonTokens, "plain-token\n", []string{"Bearer json-token", "Bearer stolen"},
+			http.StatusForbidden, "", mismatch},
+		{"MalformedFileRefusesEvenAMatchingToken", `{"oauth":`, "plain-token\n", []string{"Bearer plain-token"},
+			http.StatusForbidden, "", "the route pinned cannot read the tokens it accepts: the file {json} is not JSON"},
+		{"FileWithoutTheFieldRefusesEvenAMatchingToken", `{"oauth":{}}`, "plain-token\n", []string{"Bearer plain-token"},
+			http.StatusForbidden, "",
+			"the route pinned cannot read the tokens it accepts: the file {json} holds no token at the field " + tokenField},
+		{"BlankFileRefusesEvenAMatchingToken", jsonTokens, " \n", []string{"Bearer json-token"}, http.StatusForbidden, "",
+			"the route pinned cannot read the tokens it accepts: the file {plain} holds no token"},
+		{"FileWithALineBreakInsideItsTokenRefusesEvenAMatchingToken", jsonTokens, "a\nb\n", []string{"Bearer json-token"},
+			http.StatusForbidden, "",
+			"the route pinned cannot read the tokens it accepts: the file {plain} holds a line break inside its token"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			jsonFile, plainFile := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "token")
+			writeFile(t, jsonFile, tt.jsonContent)
+			writeFile(t, plainFile, tt.plainContent)
+			var written bytes.Buffer
+			upstream := newEchoUpstream(t)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream,
+				pinnedRoute(jsonFile, plainFile))
+
+			reply := exchange(t, address, getPinned(tt.authorizations...))
+			server.Shutdown()
+
+			response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
+			if err != nil {
+				t.Fatalf("the proxy's reply %q is no HTTP response: %v", reply, err)
+			}
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != tt.wantStatus || string(body) != tt.wantBody {
+				t.Errorf("the proxy answered %d with %q; want %d with %q", response.StatusCode, body, tt.wantStatus, tt.wantBody)
+			}
+			wantEvent := map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "request", "conn": 1.0,
+				"route": "pinned", "method": "GET", "path": "/x", "status": 200.0, "duration_ms": 0.0,
+				"bytes_out": float64(len(getPinned(tt.authorizations...))), "bytes_in": float64(len(reply))}
+			if tt.wantReason != "" {
+				reason := strings.NewReplacer("{json}", jsonFile, "{plain}", plainFile).Replace(tt.wantReason)
+				wantEvent = refusedEvent("/pinned/x", reason)
+			}
+			if diff := cmp.Diff([]map[string]any{wantEvent}, readEvents(t, written.String())); diff != "" {
+				t.Errorf("the events mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPinnedRouteAcceptsATokenRewrittenInItsFileAtTheNextRequest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	jsonFile, plainFile := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "token")
+	writeFile(t, jsonFile, `{"oauth":{"accessToken":"old-token"}}`)
+	writeFile(t, plainFile, "plain-token\n")
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), newEchoUpstream(t),
+		pinnedRoute(jsonFile, plainFile))
+
+	before := statusOf(t, exchange(t, address, getPinned("Bearer old-token")))
+	writeFile(t, jsonFile, `{"oauth":{"accessToken":"new-token"}}`)
+	refreshed := statusOf(t, exchange(t, address, getPinned("Bearer new-token")))
+	stale := statusOf(t, exchange(t, address, getPinned("Bearer old-token")))
+
+	want := []int{http.StatusOK, http.StatusOK, http.StatusForbidden}
+	if got := []int{before, refreshed, stale}; !slices.Equal(got, want) {
+		t.Errorf("the old token before the rewrite, the new and the old after it were answered %v; want %v", got, want)
+	}
+}
+
+// writeFile writes content to the file at path with mode 0600.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// statusOf answers the status of reply, the proxy's answer.
+func statusOf(t *testing.T, reply string) int {
+	t.Helper()
+	response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
+	if err != nil {
+		t.Fatalf("the proxy's reply %q is no HTTP response: %v", reply, err)
+	}
+	return response.StatusCode
 }
 
 func TestTrustedRouteStreamsTheResponseAsItArrives(t *testing.T) {

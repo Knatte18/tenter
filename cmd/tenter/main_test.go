@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Knatte18/tenter/internal/landlocktest"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -239,6 +241,19 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 	events := filepath.Join(eventsDir, "events.jsonl")
 	eventsUnderWrite := writeTestFile(t, dir, "events-under-write.yaml", systemGrants+
 		pathGrant("events", eventsDir, "write")+proxyPolicySections(tenter.LocalTCPDeny, events, "PATH"), 0o600)
+	loginDir := filepath.Join(dir, "login")
+	if err := os.Mkdir(loginDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	login := writeTestFile(t, loginDir, ".credentials.json", `{"oauth":{"accessToken":"token"}}`, 0o600)
+	marker := writeTestFile(t, dir, "route-marker", "marker\n", 0o600)
+	tokenUnderWrite := writeTestFile(t, dir, "token-under-write.yaml", systemGrants+
+		pathGrant("login", loginDir, "read, write")+
+		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(dir, "token-events.jsonl"), "PATH")+
+		"    trusted:\n      claude:\n        upstream: api.anthropic.com\n"+
+		"        credential: {header: X-Route, file: "+marker+"}\n        headers: [Authorization]\n"+
+		"        allow: ['POST /v1/messages']\n"+
+		"        authorization_tokens: [{file: "+login+", field: oauth.accessToken}]\n", 0o600)
 	tests := []struct {
 		name string
 		env  []string
@@ -281,6 +296,16 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			[]string{"run", "--grants", eventsUnderWrite, "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: the grant events covers the events file " + events +
+					" with write, so the program could rewrite it\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"TokenFileUnderAWriteGrantExits125NamingTheFile",
+			nil,
+			[]string{"run", "--grants", tokenUnderWrite, "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant login covers a token file of the trusted route claude " + login +
 					" with write, so the program could rewrite it\n",
 				status: exitRefused,
 			},
@@ -330,5 +355,73 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTrustedRoutesHandOverTheTokenFilesByTheirResolvedPaths(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realDir, linkDir := filepath.Join(home, "real"), filepath.Join(home, "login")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(realDir, ".credentials.json"): "{}",
+		filepath.Join(home, "token"):                "plain\n",
+		filepath.Join(home, "credential"):           "secret\n",
+	}
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{"api": {
+		Upstream:   "example.com",
+		Credential: tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
+		AuthorizationTokens: []tenter.TokenFile{
+			{File: "~/login/.credentials.json", Field: "claudeAiOauth.accessToken"},
+			{File: filepath.Join(home, "token")},
+		},
+	}}}
+
+	routes, err := trustedRoutes(proxy, tenter.GrantPlaces{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []tenter.ProxyTokenSource{
+		{File: filepath.Join(realDir, ".credentials.json"), Field: "claudeAiOauth.accessToken"},
+		{File: filepath.Join(home, "token")},
+	}
+	if len(routes) != 1 {
+		t.Fatalf("trustedRoutes answered %d routes; want 1", len(routes))
+	}
+	if diff := cmp.Diff(want, routes[0].AcceptedTokens); diff != "" {
+		t.Errorf("the route's accepted tokens mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestTrustedRoutesRefuseATokenFileThatDoesNotResolve(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "credential"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{"api": {
+		Upstream:            "example.com",
+		Credential:          tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
+		AuthorizationTokens: []tenter.TokenFile{{File: "~/missing"}},
+	}}}
+
+	_, err := trustedRoutes(proxy, tenter.GrantPlaces{Home: home})
+
+	if err == nil || !strings.Contains(err.Error(), "network.proxy.trusted.api.authorization_tokens[0].file") {
+		t.Errorf("trustedRoutes with a missing token file = %v; want an error naming authorization_tokens[0].file", err)
 	}
 }

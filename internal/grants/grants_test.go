@@ -76,6 +76,14 @@ func routeLines(name, upstream, extra string) string {
 		"        credential: {header: Authorization, file: /srv/token}\n        allow: ['GET /**']\n" + extra
 }
 
+// pinnedRouteLines answers the lines of a trusted route claude that forwards the program's own Authorization.
+// Its credential sets X-Route, and extra adds lines of its own to the route.
+func pinnedRouteLines(extra string) string {
+	return "      claude:\n        upstream: api.anthropic.com\n" +
+		"        credential: {header: X-Route, file: /srv/marker}\n        headers: [Authorization]\n" +
+		"        allow: ['POST /v1/messages']\n" + extra
+}
+
 func TestLoadPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -136,7 +144,12 @@ func TestLoadPolicy(t *testing.T) {
 	t.Run("AProxyFileLoadsItsTrustedRoutesAndUnixSocket", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+
-			"    unix_socket: ~/tenter/proxy.sock\n"+trustedSection)
+			"    unix_socket: ~/tenter/proxy.sock\n"+trustedSection+
+			"      claude:\n        upstream: api.anthropic.com\n"+
+			"        credential: {header: X-Route, file: /srv/marker}\n        headers: [authorization]\n"+
+			"        allow: ['POST /v1/messages']\n        authorization_tokens:\n"+
+			"          - {file: ~/.claude/.credentials.json, field: claudeAiOauth.accessToken}\n"+
+			"          - {file: /srv/token}\n")
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
@@ -146,13 +159,24 @@ func TestLoadPolicy(t *testing.T) {
 			UnixSocket: "~/tenter/proxy.sock",
 			Events:     "~/tenter/events.jsonl",
 			Untrusted:  grants.UntrustedPolicy{Ports: []int{443, 8443}, Mode: "log"},
-			Trusted: map[string]grants.TrustedRoute{"gh": {
-				Upstream:   "github.com",
-				Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/tenter/gh-token"},
-				Headers:    []string{"Git-Protocol"},
-				Allow:      []string{"GET /Knatte18/**", "POST /Knatte18/*/git-upload-pack"},
-				DenyBody:   []string{"tools[].type=web_fetch*"},
-			}},
+			Trusted: map[string]grants.TrustedRoute{
+				"gh": {
+					Upstream:   "github.com",
+					Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/tenter/gh-token"},
+					Headers:    []string{"Git-Protocol"},
+					Allow:      []string{"GET /Knatte18/**", "POST /Knatte18/*/git-upload-pack"},
+					DenyBody:   []string{"tools[].type=web_fetch*"},
+				},
+				"claude": {
+					Upstream:   "api.anthropic.com",
+					Credential: grants.CredentialPolicy{Header: "X-Route", File: "/srv/marker"},
+					Headers:    []string{"authorization"},
+					Allow:      []string{"POST /v1/messages"},
+					AuthorizationTokens: []grants.TokenFile{
+						{File: "~/.claude/.credentials.json", Field: "claudeAiOauth.accessToken"}, {File: "/srv/token"},
+					},
+				},
+			},
 		}
 		if diff := cmp.Diff(want, got.Network.Proxy); diff != "" {
 			t.Errorf("LoadPolicy().Network.Proxy mismatch (-want +got):\n%s", diff)
@@ -303,6 +327,26 @@ func TestLoadPolicy(t *testing.T) {
 				`tenter: the grants file {file} lists "tools[.type" under network.proxy.trusted.gh.deny_body: a selector is `},
 			{"UnknownKeyInARoute", oneGrant + envSection + trustedOpening + routeLines("gh", "github.com", "        budget: 1\n"), "",
 				"tenter: the grants file {file} is not valid: "},
+			{"AuthorizationTokensOnARouteNotForwardingAuthorization", oneGrant + envSection + trustedOpening +
+				routeLines("gh", "github.com", "        authorization_tokens: [{file: /srv/gh-token}]\n"), "",
+				"tenter: the grants file {file} sets network.proxy.trusted.gh.authorization_tokens without Authorization " +
+					"under network.proxy.trusted.gh.headers; "},
+			{"AuthorizationTokensUnderAnAuthorizationCredential", oneGrant + envSection + trustedOpening +
+				routeLines("gh", "github.com", "        headers: [Authorization]\n"+
+					"        authorization_tokens: [{file: /srv/gh-token}]\n"), "",
+				"tenter: the grants file {file} sets network.proxy.trusted.gh.authorization_tokens with Authorization as " +
+					"network.proxy.trusted.gh.credential.header, which replaces the Authorization the tokens pin"},
+			{"TokenEntryWithoutAFile", oneGrant + envSection + trustedOpening +
+				pinnedRouteLines("        authorization_tokens: [{file: /srv/a}, {field: token}]\n"), "",
+				"tenter: the grants file {file} sets no network.proxy.trusted.claude.authorization_tokens[1].file"},
+			{"TokenFileRelative", oneGrant + envSection + trustedOpening +
+				pinnedRouteLines("        authorization_tokens: [{file: token}]\n"), "",
+				`tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].file to "token", ` +
+					"which is neither absolute nor opens with ~"},
+			{"TokenFieldWithAnEmptyMember", oneGrant + envSection + trustedOpening +
+				pinnedRouteLines("        authorization_tokens: [{file: /srv/a, field: 'oauth..token'}]\n"), "",
+				`tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].field to "oauth..token": ` +
+					"a field path is "},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -456,8 +500,13 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 			Daily: &grants.DailyPolicy{Key: "agent", State: "~/state/daily.json"},
 		},
 		Trusted: map[string]grants.TrustedRoute{
-			"gh":     {Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/keys/gh"}},
-			"claude": {Credential: grants.CredentialPolicy{Header: "x-api-key", File: "/srv/keys/claude"}},
+			"gh": {Credential: grants.CredentialPolicy{Header: "Authorization", File: "~/keys/gh"}},
+			"claude": {
+				Credential: grants.CredentialPolicy{Header: "x-api-key", File: "/srv/keys/claude"},
+				AuthorizationTokens: []grants.TokenFile{
+					{File: "~/.claude/.credentials.json", Field: "claudeAiOauth.accessToken"}, {File: "/srv/keys/token"},
+				},
+			},
 		},
 	}}}
 	tests := []struct {
@@ -467,13 +516,15 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 	}{
 		{"WithoutAProxyTheGrantsFileAlone", grants.Policy{Network: grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}},
 			[]grants.ProtectedFile{{Name: "the grants file", Path: "/srv/grants.yaml"}}},
-		{"AProxyAddsItsFilesWithTheLockAndCredentialFilesUnderAnyAccess", policy, []grants.ProtectedFile{
+		{"AProxyAddsItsFilesWithTheLockAndCredentialFilesUnderAnyAccessAndTheTokenFilesUnderWrite", policy, []grants.ProtectedFile{
 			{Name: "the grants file", Path: "/srv/grants.yaml"},
 			{Name: "the events file", Path: "/home/u/state/events.jsonl"},
 			{Name: "the daily state file", Path: "/home/u/state/daily.json"},
 			{Name: "the daily lock file", Path: "/home/u/state/daily.json.lock", AnyAccess: true},
 			{Name: "the unix socket's lock file", Path: "/run/tenter/proxy.sock.lock", AnyAccess: true},
 			{Name: "the credential file of the trusted route claude", Path: "/srv/keys/claude", AnyAccess: true},
+			{Name: "a token file of the trusted route claude", Path: "/home/u/.claude/.credentials.json"},
+			{Name: "a token file of the trusted route claude", Path: "/srv/keys/token"},
 			{Name: "the credential file of the trusted route gh", Path: "/home/u/keys/gh", AnyAccess: true},
 		}},
 	}

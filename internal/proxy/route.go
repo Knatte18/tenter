@@ -54,6 +54,10 @@ type Route struct {
 	Allow []string
 	// DenyBody lists the body selectors, such as `tools[].type=web_fetch*`, that refuse a JSON body one matches.
 	DenyBody []string
+	// AcceptedTokens lists the sources of the tokens the program's own Authorization header may carry.
+	// When it is set, the route refuses a request whose Authorization carries no token of theirs;
+	// when it is empty, the route forwards whatever Authorization its headers let through.
+	AcceptedTokens []TokenSource
 }
 
 // compiledRoute is a route with its patterns and selectors parsed.
@@ -142,7 +146,8 @@ func (server *Server) routeOf(request *http.Request, byHost bool) (*compiledRout
 
 // forward serves the request whose head is head, of the connection numbered connection, on route.
 // reader holds the bytes the client sent after the head, and path is the escaped path the route forwards to.
-// It refuses with 403 a method and path no allow pattern matches.
+// It refuses with 403 a method and path no allow pattern matches,
+// and a request whose Authorization the route's accepted tokens do not pass.
 // Under body selectors it refuses a body that passes MaxGuardedBodyBytes, is not JSON or that a selector matches.
 // It answers 502 for an upstream it cannot reach.
 // Otherwise it streams the upstream's answer back unbuffered, closes the connection and writes the request event.
@@ -158,6 +163,10 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 	if !slices.ContainsFunc(route.allow, func(pattern allowPattern) bool { return pattern.matches(request.Method, path) }) {
 		server.refuse(client, connection, target, http.StatusForbidden,
 			fmt.Sprintf("%s %s matches no allow pattern of the route %s", request.Method, path, route.route.Name), headBytes)
+		return
+	}
+	if reason := authorizationRefusal(request.Header, route.route); reason != "" {
+		server.refuse(client, connection, target, http.StatusForbidden, reason, headBytes)
 		return
 	}
 	var bytesIn int64

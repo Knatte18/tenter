@@ -67,7 +67,8 @@ tenter takes these steps in order:
    With `proxy.unix_socket` set it binds the [unix listener](#trusted-routes) there.
 3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names,
    so a grant on a file or socket step 2 created resolves.
-   It refuses a grant that covers the grants file, the events file or the daily state file with `write` or `socket`,
+   It refuses a grant that covers the grants file, the events file, the daily state file or a route's token file
+   with `write` or `socket`,
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
    It then reads each trusted route's credential file.
 4. It looks the program up on `PATH`.
@@ -108,7 +109,7 @@ When tenter itself fails, it prints one line opening `tenter:` on standard error
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file or the daily state file with `write` or `socket`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -207,12 +208,14 @@ A kept name carries whatever the caller's environment holds, a token included; k
           credential: {header: Authorization, file: ~/.config/tenter/github-token}
           headers: [Git-Protocol]
           allow: ["GET /Knatte18/**", "POST /Knatte18/*/git-upload-pack"]
-        anthropic:
+        claude:
           upstream: api.anthropic.com
-          credential: {header: x-api-key, file: ~/.config/tenter/anthropic-key}
-          headers: [anthropic-version, anthropic-beta]
+          credential: {header: X-Tenter-Route, file: ~/.config/tenter/route-marker}
+          headers: [Authorization, anthropic-version, anthropic-beta]
           allow: ["POST /v1/messages"]
           deny_body: ["mcp_servers", "tools[].type=web_fetch*"]
+          authorization_tokens:
+            - {file: ~/.claude/.credentials.json, field: claudeAiOauth.accessToken}
   ```
 
   - `port`, required, is the TCP port the proxy listens on, on the program's `lo`.
@@ -265,6 +268,7 @@ so the program reaches the host under the caller's credential without ever holdi
 | `headers` | request headers the route forwards beside the standard ones |
 | `allow`, required | `METHOD /path` patterns, of which a request must match one; `*` matches within one path segment and `**` across segments |
 | `deny_body` | selectors that refuse a JSON body one of them matches |
+| `authorization_tokens` | the files holding the tokens the program's own `Authorization` may carry; see [the program's own `Authorization`](#the-programs-own-authorization) |
 
 A request reaches a route two ways:
 
@@ -281,12 +285,13 @@ Before it forwards a request it:
 1. collapses each run of slashes in the path to one,
    and refuses an encoded slash or dot, a `.` or `..` segment and a malformed escape;
 2. refuses a method and path no `allow` pattern matches;
-3. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
+3. with `authorization_tokens` set, refuses a request whose `Authorization` carries no token of the listed files;
+4. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
    and refuses a body over that size, one that is not JSON, one nesting objects and arrays deeper than 10000 levels,
    one naming a member of an object twice, and one a selector matches;
-4. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
+5. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
    and the body with its length and transfer encoding, and drops every other header the program sent;
-5. sets the credential header to the credential, over any value the program sent.
+6. sets the credential header to the credential, over any value the program sent.
 
 The query string is forwarded unchanged and is not matched.
 The proxy verifies the upstream's certificate against the system roots
@@ -301,6 +306,37 @@ then optionally `=` and a value pattern in which `*` matches any characters.
 `mcp_servers` refuses a body whose top-level object holds that member, whatever its value;
 `tools[].type=web_fetch*` refuses one in which an element of `tools` has a `type` opening with `web_fetch`.
 A value pattern matches a string by its content and a number, boolean or `null` by its JSON text.
+
+##### The program's own `Authorization`
+
+A route that lists `Authorization` under `headers` forwards the credential the program sends.
+Without `authorization_tokens` it forwards any credential, an attacker's included:
+no trusted route has a budget, so a program holding a foreign key can send local files in bulk to an account another reads,
+and the events show only ordinary requests to the trusted host.
+`authorization_tokens` pins the credentials such a route forwards, each entry naming a file that holds one token:
+
+| Key | Meaning |
+| --- | --- |
+| `file`, required | the file holding the token, absolute or opening with `~` |
+| `field` | the path of the JSON string member holding the token, nested member names joined by `.`; without it the token is the whole file, trimmed of the white space around it |
+
+With the list set, the proxy forwards a request only when it carries one `Authorization` header,
+a scheme, one space and a token, whose token equals one a listed file holds.
+It reads the files at each request, so a token the caller's login refreshes counts at the next request without a restart.
+It refuses every other request with 403 and a `refused` event naming the route; no event holds a token.
+A file it cannot read, one that is not JSON under `field` or one that holds no token refuses every request on the route,
+and the event says why.
+A listed file whose path does not resolve at the start fails the start with 125.
+tenter reads each file at the path its links resolve to at the start, so a link the program replaces later changes nothing.
+A login that relinks the path instead of rewriting the file it resolves to needs a restart for its new token to count.
+
+Claude Code keeps its login in `.credentials.json` in the directory `CLAUDE_CONFIG_DIR` names, or else in `~/.claude`;
+its access token sits at the field `claudeAiOauth.accessToken`.
+A caller that runs several logins names the file of the login each start uses.
+
+The list needs `Authorization` under `headers` and a `credential.header` other than `Authorization`.
+tenter refuses a start where a grant covers a listed file with `write` or its directory with `socket`,
+so the program cannot put a token of its own there.
 
 The unix listener is a socket file of mode 0700, so only the caller's uid may connect to it;
 grant the program `connect` on it.
@@ -397,12 +433,15 @@ It refuses a trusted route whose name holds another character than letters, digi
 one without `upstream`, `credential.header`, `credential.file` or `allow`, an `upstream` that is no host name,
 a header name that is no HTTP token, a `credential.file` neither absolute nor opening with `~`,
 an `allow` pattern that is not a method, one space and a path opening with `/`, and a malformed selector.
+It refuses `authorization_tokens` on a route without `Authorization` under `headers`
+or with `Authorization` as `credential.header`,
+an entry without `file` or with a `file` neither absolute nor opening with `~`, and a `field` holding an empty member name.
 
-It refuses with 125 a start where a grant covers the grants file, the events file or the daily state file
-with `write` or `socket`:
+It refuses with 125 a start where a grant covers the grants file, the events file, the daily state file
+or a route's token file with `write` or `socket`:
 the grant's path, with every link resolved, is the file or a directory above it for `write`,
 and a directory above it for `socket`.
-The program could otherwise widen its next start's policy, erase its record or its spending;
+The program could otherwise widen its next start's policy, erase its record or its spending, or plant a token;
 `socket` lets it remove the file.
 A grant that only reads such a file is allowed.
 It refuses a grant that covers the daily lock file `<state>.lock`, the unix socket's lock file `<unix_socket>.lock`
@@ -457,7 +496,8 @@ tenter confines the program's files, environment and network; these stay the cal
 - What `env.keep` passes on, since a kept token goes to the program with its value.
 - Watching the events file, since tenter sends no alert.
 - No hard link or bind mount that shows the grants file, the events file, the daily state or lock file,
-  the unix socket's lock file or a credential file under another path inside a granted directory.
+  the unix socket's lock file, a credential file or a token file under another path inside a granted directory.
+- Pinning every route that forwards the program's own `Authorization` with `authorization_tokens`.
 - Setting each budget the caller wants bounded, since an unset budget bounds nothing.
 - Who reaches the unix listener.
   Any process of the caller's uid that reaches the socket file reaches the trusted routes under the caller's credential,

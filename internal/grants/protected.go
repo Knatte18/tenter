@@ -28,6 +28,7 @@ type ProtectedFile struct {
 // ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
 // The `~` of a path stands for the home directory places names.
 // The program must not write or remove the grants file, the events file or the daily state file.
+// It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	files := []ProtectedFile{{Name: "the grants file", Path: grantsPath}}
@@ -47,10 +48,13 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(proxyPolicy.Trusted)) {
+		route := proxyPolicy.Trusted[name]
 		listed = append(listed, ProtectedFile{
-			Name: "the credential file of the trusted route " + name, Path: proxyPolicy.Trusted[name].Credential.File,
-			AnyAccess: true,
+			Name: "the credential file of the trusted route " + name, Path: route.Credential.File, AnyAccess: true,
 		})
+		for _, token := range route.AuthorizationTokens {
+			listed = append(listed, ProtectedFile{Name: "a token file of the trusted route " + name, Path: token.File})
+		}
 	}
 	for _, file := range listed {
 		expanded, err := ExpandGrantPath(file.Path, places)

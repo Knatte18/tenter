@@ -159,6 +159,8 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
 // It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
+// It refuses authorization_tokens on a route that does not forward the program's own Authorization,
+// and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
 // It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
