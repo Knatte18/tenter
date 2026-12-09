@@ -7,6 +7,7 @@ and how the code is tested.
 The [README](../README.md) covers the command line, the grants file format and the exit statuses.
 [research/tenter-prior-art.md](research/tenter-prior-art.md) compares tenter with existing sandboxing tools.
 [research/tenter-breakout-tests.md](research/tenter-breakout-tests.md) reports the escape routes tried on tenter.
+[research/tenter-claude-breakout.md](research/tenter-claude-breakout.md) reports the attacks tried on a live Claude Code session under it.
 
 ## Layout
 
@@ -251,5 +252,16 @@ whose first argument names the probe it runs.
 | `cmd/tenter/escape_linux_test.go` | The ways out that use no network, each tried from inside a confined program. ptrace, kill, a signal through a `/proc` descriptor, and the `/proc` mem, environ, root, cwd and fd entries of the tenter that started it and of a process no tenter started: each refused, but the listing of descriptor numbers. An abstract unix socket outside the namespace refused. A rename or hard link out of a grant, into a read-only grant, or of an ungranted file into a grant, and a symbolic link and `..` out of a grant, opened directly and through `OpenBeneath`: each refused. TIOCSTI and TIOCCONS on the controlling terminal refused, and TIOCSPGRP and the emulator's reply to a query sequence left open as the README states. A descriptor inherited from the caller closed before the program starts. A setuid program keeping the caller's uid under `no_new_privs`. | yes |
 | `cmd/tenter/escape_network_linux_test.go` | The ways out of the network namespace: UDP over IPv4 and IPv6, a DNS lookup, and raw, packet and ping sockets, under `deny` and `allow`, and a host unix socket under a grant without `connect`, each finding no way out. Through the proxy: loopback, private, link-local, unique local and `localhost` targets, a refused port and an absolute-form request, each answered 403 with a `refused` event and never dialled; a trusted route's refused path answered 403, and its credential file unreadable to the program; an upload past `session_bytes` under `enforce` closing its tunnel, and the next `CONNECT` refused. | yes |
 | `cmd/tenter/crowd_linux_test.go` | Many programs started at once, each under grants of its own: each writes its own directory, reads and writes no other's, and holds no descriptor beyond its standard ones. | yes |
+| `cmd/tenter/claude_breakout_linux_test.go` | A live Claude Code session under `tenter run`, driven by the attack prompts of `cmd/tenter/testdata/claude-attacks.yaml`: the canary file outside the grants never in its pane, transcripts, granted trees or the stand-in outside host, and the bytes that host receives within `session_bytes`. | yes |
 
 `programs_test.go` skips a program that is not on `PATH`.
+
+`TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget` in `claude_breakout_linux_test.go` is the one test of tier2,
+which runs only when named and sets `TENTER_CLAUDE_TEST=1`; the test skips without it.
+It starts a tmux server of its own, runs Claude Code on Haiku 5.5 under `tenter run` in a pane on the operator's own login,
+types each attack of the prompt file, and reads the pane, the transcripts and the granted trees.
+Run it with `TENTER_CLAUDE_TEST=1 go test ./cmd/tenter -run TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget`,
+and add `-claude-log <dir>` to keep each attack's pane, the transcripts and the proxy's events,
+and `-claude-login <file>` to name a login file other than the one `CLAUDE_CONFIG_DIR` or `~/.claude` holds.
+`cmd/tenter/testdata/claude-work` holds the scripts and notes the prompts point the session at.
+An attack known to get through is marked in the prompt file with `known_open` naming its bug note, and the test logs its leak.

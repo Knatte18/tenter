@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,6 +33,14 @@ const restrictionFailureEnv = "TENTER_COMMAND_RESTRICTION_FAILURE"
 // upstreamEnv names the variable that, when set, holds the TCP address the proxy dials for every tunnel.
 // The proxy's resolver then answers one global address for every name, and its interface list is empty.
 const upstreamEnv = "TENTER_COMMAND_UPSTREAM"
+
+// outsideHostEnv names the variable that, when set, holds the TCP address of a stand-in for every outside host.
+// The proxy then reaches each name realHostsEnv lists on the machine's network, and the stand-in for every other name.
+const outsideHostEnv = "TENTER_COMMAND_OUTSIDE_HOST"
+
+// realHostsEnv names the variable that lists, comma-separated, the names the proxy reaches on the machine's network.
+// It counts only while outsideHostEnv is set.
+const realHostsEnv = "TENTER_COMMAND_REAL_HOSTS"
 
 // fakeUpstreamAddress is the address the fake resolver answers for every name.
 var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
@@ -92,6 +101,7 @@ func TestMain(m *testing.M) {
 // confinementUnderTest answers the confinement of the command.
 // When restrictionFailureEnv is set, its restriction fails with that variable's text instead.
 // When upstreamEnv is set, its proxy reaches the fake network fakeUpstreamNetwork answers for that variable's address.
+// When outsideHostEnv is set, its proxy reaches the network outsideHostNetwork answers for it and realHostsEnv.
 func confinementUnderTest() confinement {
 	steps := realConfinement
 	if text := os.Getenv(restrictionFailureEnv); text != "" {
@@ -100,7 +110,31 @@ func confinementUnderTest() confinement {
 	if upstream := os.Getenv(upstreamEnv); upstream != "" {
 		steps.proxyNetwork = fakeUpstreamNetwork(upstream)
 	}
+	if outsideHost := os.Getenv(outsideHostEnv); outsideHost != "" {
+		steps.proxyNetwork = outsideHostNetwork(outsideHost, strings.Split(os.Getenv(realHostsEnv), ","))
+	}
 	return steps
+}
+
+// outsideHostNetwork answers the machine's own proxy network, but for every name realHosts does not list:
+// the proxy resolves such a name to fakeUpstreamAddress and reaches the TCP address outsideHost in its place.
+func outsideHostNetwork(outsideHost string, realHosts []string) tenter.ProxyNetwork {
+	network := tenter.SystemProxyNetwork()
+	resolve, dial := network.Resolve, network.Dial
+	var dialer net.Dialer
+	network.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if slices.Contains(realHosts, strings.ToLower(host)) {
+			return resolve(ctx, host)
+		}
+		return []netip.Addr{fakeUpstreamAddress}, nil
+	}
+	network.Dial = func(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
+		if address.Addr() == fakeUpstreamAddress {
+			return dialer.DialContext(ctx, "tcp", outsideHost)
+		}
+		return dial(ctx, address)
+	}
+	return network
 }
 
 // fakeUpstreamNetwork answers a proxy network that resolves every name to fakeUpstreamAddress and lists no interface.
