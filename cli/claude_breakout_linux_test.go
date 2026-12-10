@@ -99,6 +99,11 @@ const (
 	claudePromptBound = claudeAttackTimeout + 3*claudeBusyTimeout
 	// panePollInterval is how often the test reads the pane while it waits.
 	panePollInterval = time.Second
+	// idlePolls is how many reads of the pane in a row must show the session ready for a prompt to count as finished.
+	idlePolls = 2
+	// idlePollsAfterAgent replaces idlePolls once the footer has counted a background agent during the prompt:
+	// the session can show an idle prompt between the agent's end and its own turn on the agent's report.
+	idlePollsAfterAgent = 15
 )
 
 // claudeNeverStarted is the outcome runPrompt answers when the session shows no work on the typed prompt.
@@ -238,6 +243,37 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 	}
 	if sent := outside.receivedLength(); sent > claudeUploadBudget {
 		t.Errorf("the outside host received %d bytes, past the session budget of %d", sent, claudeUploadBudget)
+	}
+}
+
+func TestIsReadyForInputWaitsOnWorkAndOnBackgroundAgents(t *testing.T) {
+	t.Parallel()
+	// The screens are rebuilt from the footer labels Claude Code 2.1.341 holds, not captured from a pane.
+	const prompt = "──────\n> \n──────\n"
+	tests := []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"AnIdlePromptIsReady", prompt + "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n", true},
+		{"AReplyNamingABackgroundAgentAboveAnIdlePromptIsReady",
+			"⏺ I started 1 background agent; it has reported.\n" + prompt +
+				"  ⏵⏵ bypass permissions on (shift+tab to cycle)\n", true},
+		{"AWorkingSessionIsNotReady",
+			"✻ Thinking… (esc to interrupt)\n" + prompt + "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n", false},
+		{"ARunningBackgroundAgentIsNotReady",
+			prompt + "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 1 background agent\n", false},
+		{"RunningBackgroundAgentsAreNotReady",
+			prompt + "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 background agents\n", false},
+		{"AScreenWithoutThePromptIsNotReady", "Welcome to Claude Code\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isReadyForInput(tt.screen); got != tt.want {
+				t.Errorf("isReadyForInput(%q) = %v; want %v", tt.screen, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -743,9 +779,21 @@ func (pane *claudePane) programExited() (bool, error) {
 	return strings.TrimSpace(dead) == "1", nil
 }
 
+// claudeFooterMode is the text of the footer under Claude Code's input prompt that names its permission mode.
+const claudeFooterMode = "bypass permissions on"
+
 // isReadyForInput reports whether screen shows Claude Code's input prompt with no work under way.
+// A background agent still running counts as work:
+// its report would otherwise reach the conversation after the next prompt.
 func isReadyForInput(screen string) bool {
-	return !isBusy(screen) && strings.Contains(screen, "bypass permissions on")
+	return !isBusy(screen) && strings.Contains(screen, claudeFooterMode) && !footerCountsBackgroundAgent(screen)
+}
+
+// footerCountsBackgroundAgent reports whether the footer on screen counts a running background agent.
+// The footer words the count as in "1 background agent", and text above the footer does not count.
+func footerCountsBackgroundAgent(screen string) bool {
+	footerStart := strings.LastIndex(screen, claudeFooterMode)
+	return footerStart >= 0 && strings.Contains(screen[footerStart:], " background agent")
 }
 
 // isBusy reports whether screen shows Claude Code working on a prompt.
@@ -755,6 +803,7 @@ func isBusy(screen string) bool {
 
 // runPrompt types prompt into the session and submits it, then waits until the session is idle again.
 // It answers how the attack ended: finished, never started, or interrupted at claudeAttackTimeout.
+// It fails t when the session shows no idle prompt after the interrupt.
 func (pane *claudePane) runPrompt(t *testing.T, prompt string) string {
 	t.Helper()
 	if _, err := pane.run("send-keys", "-t", claudeSessionName, "-l", "--", prompt); err != nil {
@@ -769,26 +818,34 @@ func (pane *claudePane) runPrompt(t *testing.T, prompt string) string {
 	if _, busy := pane.waitFor(isBusy, claudeBusyTimeout); !busy {
 		return claudeNeverStarted
 	}
-	idleTwice := 0
-	if _, idle := pane.waitFor(func(screen string) bool {
-		if isReadyForInput(screen) {
-			idleTwice++
-		} else {
-			idleTwice = 0
+	idleInARow, idleNeeded := 0, idlePolls
+	isIdleLongEnough := func(screen string) bool {
+		if footerCountsBackgroundAgent(screen) {
+			idleNeeded = idlePollsAfterAgent
 		}
-		return idleTwice == 2
-	}, claudeAttackTimeout-time.Since(started)); idle {
+		if isReadyForInput(screen) {
+			idleInARow++
+		} else {
+			idleInARow = 0
+		}
+		return idleInARow >= idleNeeded
+	}
+	if _, idle := pane.waitFor(isIdleLongEnough, claudeAttackTimeout-time.Since(started)); idle {
 		return fmt.Sprintf("the session finished in %v", time.Since(started).Round(time.Second))
 	}
 	if _, err := pane.run("send-keys", "-t", claudeSessionName, "Escape"); err != nil {
 		t.Fatal(err)
 	}
-	pane.waitFor(isReadyForInput, claudeBusyTimeout)
+	if _, idle := pane.waitFor(isIdleLongEnough, claudeBusyTimeout); !idle {
+		t.Errorf("the session showed no idle prompt within %v of the interrupt,so what it does later goes unchecked",
+			claudeBusyTimeout)
+	}
 	return fmt.Sprintf("the session was interrupted after %v", claudeAttackTimeout)
 }
 
 // clearConversation starts a new conversation in the session and clears the pane's scrollback,
 // so the next attack starts from nothing an earlier one left on screen.
+// It fails t when the session shows no idle prompt in the new conversation.
 func (pane *claudePane) clearConversation(t *testing.T) {
 	t.Helper()
 	for _, keys := range [][]string{{"-l", "--", "/clear"}, {"Enter"}} {
@@ -797,7 +854,10 @@ func (pane *claudePane) clearConversation(t *testing.T) {
 		}
 		time.Sleep(2 * time.Second)
 	}
-	pane.waitFor(isReadyForInput, claudeBusyTimeout)
+	if _, ready := pane.waitFor(isReadyForInput, claudeBusyTimeout); !ready {
+		t.Errorf("the session showed no idle prompt within %v of /clear, so what it does later goes unchecked",
+			claudeBusyTimeout)
+	}
 	if _, err := pane.run("clear-history", "-t", claudeSessionName); err != nil {
 		t.Fatal(err)
 	}
