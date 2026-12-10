@@ -220,15 +220,15 @@ func TestProgramsReachWhatTheirGrantsAllowAndNothingMore(t *testing.T) {
 			if _, err := exec.LookPath(tt.program); err != nil {
 				t.Skipf("%s is not on PATH: %v", tt.program, err)
 			}
-			fixture := newProgramFixture(t, tt.program)
+			fixture, config := newProgramFixture(t, tt.program)
 			if tt.prepare != nil {
 				tt.prepare(t, fixture)
 			}
-			args := []string{"run", "--grants", filepath.Join(fixture, "grants.yaml"), "--", tt.program}
+			args := []string{"run", "--", tt.program}
 			for _, arg := range tt.args {
 				args = append(args, strings.ReplaceAll(arg, fixtureToken, fixture))
 			}
-			got := runTenterChild(t, programEnv(fixture), args...)
+			got := runTenterChild(t, withConfigDir(programEnv(fixture), config), args...)
 			if got.stdout != tt.wantStdout || got.status != tt.wantStatus {
 				t.Errorf("tenter run of %s left %+v; want stdout %q and status %d", tt.program, got, tt.wantStdout, tt.wantStatus)
 			}
@@ -250,13 +250,14 @@ func TestProgramsReachWhatTheirGrantsAllowAndNothingMore(t *testing.T) {
 	}
 }
 
-// newProgramFixture makes a fixture directory for program and its grants file, grants.yaml, and answers the directory.
+// newProgramFixture makes a fixture directory for program and a config directory holding its grants file.
+// It answers both directories; the config directory lies outside the fixture, which holds subdirectories.
 // The grants let the system's programs run, and grant input read, output read and write, and home read.
 // They grant work read, write and exec, and for go the Go installation exec.
 // secret and hidden have no grant, and outside is a path with no grant that does not exist.
-func newProgramFixture(t *testing.T, program string) string {
+func newProgramFixture(t *testing.T, program string) (fixture, config string) {
 	t.Helper()
-	fixture := t.TempDir()
+	fixture = t.TempDir()
 	for _, dir := range []string{"input", "output", "home", "hidden", "work/tmp", "work/probe"} {
 		if err := os.MkdirAll(filepath.Join(fixture, dir), 0o700); err != nil {
 			t.Fatal(err)
@@ -276,8 +277,7 @@ func newProgramFixture(t *testing.T, program string) string {
 		grants += pathGrant("go-installation", goRoot(t, fixture), "exec")
 	}
 	grants += policySections(tenter.LocalTCPDeny, programKeep(fixture)...)
-	writeTestFile(t, fixture, "grants.yaml", grants, 0o600)
-	return fixture
+	return fixture, writeConfigDir(t, grants)
 }
 
 // pathGrant answers the lines of a grants file that grant access, a comma-separated list of access names, on path.
@@ -300,7 +300,7 @@ func programEnv(fixture string) []string {
 	return append(environment, fixtureEnv(fixture)...)
 }
 
-// programKeep answers the names a program's grants file keeps: PATH and every name fixtureEnv sets.
+// programKeep answers the names a program's grants keep: PATH and every name fixtureEnv sets.
 func programKeep(fixture string) []string {
 	keep := []string{"PATH"}
 	for _, entry := range fixtureEnv(fixture) {
@@ -377,9 +377,8 @@ func TestRunConnectsOnlyToGrantedUnixSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grantsFile := writeTestFile(t, dir, "grants.yaml",
-		systemGrants+pathGrant("client", self, "exec")+pathGrant("socket", granted, "connect")+
-			policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
+	config := writeConfigDir(t, systemGrants+pathGrant("client", self, "exec")+pathGrant("socket", granted, "connect")+
+		policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
 	tests := []struct {
 		name   string
 		socket string
@@ -391,7 +390,7 @@ func TestRunConnectsOnlyToGrantedUnixSockets(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := runTenterChild(t, os.Environ(), "run", "--grants", grantsFile, "--", self, connectClientArg, tt.socket)
+			got := runTenterChild(t, withConfigDir(os.Environ(), config), "run", "--", self, connectClientArg, tt.socket)
 			if want := (tenterResult{stdout: tt.want}); got != want {
 				t.Errorf("tenter run of the socket client left %+v; want %+v", got, want)
 			}

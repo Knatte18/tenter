@@ -115,7 +115,8 @@ func TestReadOnlyPathsStayReadOnlyInsideAWriteGrant(t *testing.T) {
 	}
 	roFile := writeTestFile(t, anc, "ro-file", "read-only\n", 0o600)
 	writeTestFile(t, roDir, "inner", "inner\n", 0o600)
-	// The grants file lies under the write grant, and the read-only path ro-dir covers it.
+	// The config directory is ro-dir, which holds regular files alone.
+	// Its grants file lies under the write grant, and the read-only path ro-dir covers it.
 	grantsFile := writeTestFile(t, roDir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
 		pathGrant("tree", tree, "read, write")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+
 		"read_only:\n"+readOnlyEntry("file", roFile, "")+readOnlyEntry("dir", roDir, "")+
@@ -142,14 +143,15 @@ func TestReadOnlyPathsStayReadOnlyInsideAWriteGrant(t *testing.T) {
 		{"unlink", filepath.Join(submount, "inner"), "EROFS"},
 		{"rename", filepath.Join(submount, "inner"), "EROFS"},
 	}
-	args := []string{"run", "--grants", grantsFile, "--", self, readOnlyProbe}
+	args := []string{"run", "--", self, readOnlyProbe}
 	var want strings.Builder
 	for _, operation := range operations {
 		args = append(args, operation.operation, operation.path)
 		fmt.Fprintf(&want, "%s %s: %s\n", operation.operation, operation.path, operation.want)
 	}
 
-	got := runTenterInOuterNamespace(t, anc, append(os.Environ(), submountEnv+"="+submount), args...)
+	env := withConfigDir(append(os.Environ(), submountEnv+"="+submount), roDir)
+	got := runTenterInOuterNamespace(t, anc, env, args...)
 
 	// The copy that ran tenter prints its namespace's mount table on standard error when the start left a mount in it.
 	if want := (tenterResult{stdout: want.String()}); got != want {
@@ -277,10 +279,10 @@ func TestHostRenameOverAReadOnlyFileEndsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	roFile := writeTestFile(t, tree, "ro-file", "read-only\n", 0o600)
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", systemGrants+pathGrant("tree", tree, "read, write")+
-		policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnlyEntry("file", roFile, ""), 0o600)
-	child := exec.Command(self, "run", "--grants", grantsFile, "--", "sh", "-c", "echo ready; while :; do sleep 1; done")
-	child.Env = append(os.Environ(), childEnv+"=1")
+	config := writeConfigDir(t, systemGrants+pathGrant("tree", tree, "read, write")+
+		policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnlyEntry("file", roFile, ""))
+	child := exec.Command(self, "run", "--", "sh", "-c", "echo ready; while :; do sleep 1; done")
+	child.Env = append(withConfigDir(os.Environ(), config), childEnv+"=1")
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -364,9 +366,9 @@ func TestConfinedProgramRunsAloneOnLoopbackBehindItsTCPFence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tt.localTCP), 0o600)
-			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
-			if got := runTenterChild(t, os.Environ(), args...); got != tt.want {
+			config := writeConfigDir(t, probeGrants(self, tt.localTCP))
+			args := append([]string{"run", "--"}, tt.command...)
+			if got := runTenterChild(t, withConfigDir(os.Environ(), config), args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 		})
@@ -385,7 +387,7 @@ func TestRunReachesTheHiddenRolesThroughTheMountedPath(t *testing.T) {
 	ungranted := writeTestFile(t, dir, "ungranted", "content\n", 0o600)
 	grants := strings.Replace(probeGrants(self, tenter.LocalTCPDeny),
 		"grants:\n", "grants:\n"+pathGrant("granted", granted, "read"), 1)
-	grantsFile := writeTestFile(t, dir, "grants.yaml", grants, 0o600)
+	config := writeConfigDir(t, grants)
 	readBoth := `cat "$1" >/dev/null && echo granted; cat "$2" >/dev/null 2>&1 || echo refused; exit 3`
 	tests := []struct {
 		name    string
@@ -419,13 +421,13 @@ func TestRunReachesTheHiddenRolesThroughTheMountedPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := os.Environ()
+			env := withConfigDir(os.Environ(), config)
 			var args []string
 			if tt.mounted {
 				env = append(env, parentEnv+"=host")
 				args = []string{"tenter"}
 			}
-			args = append(args, "run", "--grants", grantsFile)
+			args = append(args, "run")
 			if !tt.noSeparator {
 				args = append(args, "--")
 			}
@@ -464,15 +466,25 @@ func TestProxyCarriesTheProgramsTunnelThroughItsPortAlone(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			events := filepath.Join(dir, "events.jsonl")
-			grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
-				proxyPolicySections(tenter.LocalTCPDeny, events, "PATH", "GOCOVERDIR"), 0o600)
-			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
-			if got := runTenterChild(t, append(os.Environ(), upstreamEnv+"="+upstream), args...); got != tt.want {
+			// The events file lies in a directory the start makes.
+			stateDir := filepath.Join(dir, "state")
+			events := filepath.Join(stateDir, "events.jsonl")
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+				proxyPolicySections(tenter.LocalTCPDeny, events, "PATH", "GOCOVERDIR"))
+			args := append([]string{"run", "--"}, tt.command...)
+			env := withConfigDir(append(os.Environ(), upstreamEnv+"="+upstream), config)
+			if got := runTenterChild(t, env, args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 			if diff := cmp.Diff(tt.wantEvents, eventNames(t, events)); diff != "" {
 				t.Errorf("the events file's events mismatch (-want +got):\n%s", diff)
+			}
+			info, err := os.Stat(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o700 {
+				t.Errorf("the events file's directory has mode %v; want 0700", got)
 			}
 		})
 	}
@@ -503,13 +515,13 @@ func TestStartReplacesAStaleSocketAtUnixSocketWithOneOfMode0700(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The grant on the socket resolves, since tenter binds the socket before it resolves the grants.
-	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+	config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
 		pathGrant("socket", socket, "connect")+
 		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(dir, "events.jsonl"), "PATH", "GOCOVERDIR")+
-		"    unix_socket: "+socket+"\n", 0o600)
-	args := []string{"run", "--grants", grantsFile, "--", self, unixSocketProbe, socket}
+		"    unix_socket: "+socket+"\n")
+	args := []string{"run", "--", self, unixSocketProbe, socket}
 
-	got := runTenterChild(t, os.Environ(), args...)
+	got := runTenterChild(t, withConfigDir(os.Environ(), config), args...)
 
 	if want := (tenterResult{stdout: "Srwx------\nconnected\n"}); got != want {
 		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
@@ -535,11 +547,11 @@ func TestSocketGrantLetsAProgramBindASocketAndRemoveAFileAlone(t *testing.T) {
 	}
 	writeTestFile(t, sockets, "existing", "existing\n", 0o600)
 	writeTestFile(t, sockets, "removable", "", 0o600)
-	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
-		pathGrant("sockets", sockets, "socket")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
-	args := []string{"run", "--grants", grantsFile, "--", self, socketDirectoryProbe, sockets}
+	config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+		pathGrant("sockets", sockets, "socket")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+	args := []string{"run", "--", self, socketDirectoryProbe, sockets}
 
-	got := runTenterChild(t, os.Environ(), args...)
+	got := runTenterChild(t, withConfigDir(os.Environ(), config), args...)
 
 	want := tenterResult{stdout: "bind socket: done\nremove file: done\ncreate file: EACCES\nmake directory: EACCES\n" +
 		"make symlink: EACCES\nmake fifo: EACCES\nwrite file: EACCES\nread file: EACCES\n"}
@@ -684,10 +696,9 @@ func eventNames(t *testing.T, path string) []string {
 func TestSignalSentToTenterReachesTheProgram(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml",
-		systemGrants+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
+	config := writeConfigDir(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))
 	const script = `trap 'echo got TERM; exit 3' TERM; echo ready; while :; do sleep 1; done`
-	running, output := startTenterChild(t, "run", "--grants", grantsFile, "--", "sh", "-c", script)
+	running, output := startTenterChild(t, withConfigDir(os.Environ(), config), "run", "--", "sh", "-c", script)
 	readReady(t, output)
 	if err := running.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -712,8 +723,8 @@ func TestNoProcessOfTheProgramOutlivesTenter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-	running, output := startTenterChild(t, "run", "--grants", grantsFile, "--", self, escapeProbe)
+	config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+	running, output := startTenterChild(t, withConfigDir(os.Environ(), config), "run", "--", self, escapeProbe)
 	readReady(t, output)
 	if err := running.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -725,10 +736,10 @@ func TestNoProcessOfTheProgramOutlivesTenter(t *testing.T) {
 	}
 }
 
-// startTenterChild starts tenter with args in a child copy of the test binary, with the test's environment.
+// startTenterChild starts tenter with args in a child copy of the test binary, with the environment env and childEnv set.
 // It answers the running child and a reader of its standard output, whose reads fail once confinedDeadline has passed.
 // The test's cleanup kills the child if it still runs and waits for it.
-func startTenterChild(t *testing.T, args ...string) (*exec.Cmd, *bufio.Reader) {
+func startTenterChild(t *testing.T, env []string, args ...string) (*exec.Cmd, *bufio.Reader) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -740,7 +751,7 @@ func startTenterChild(t *testing.T, args ...string) (*exec.Cmd, *bufio.Reader) {
 	}
 	t.Cleanup(func() { reader.Close() })
 	child := exec.Command(self, args...)
-	child.Env = append(os.Environ(), childEnv+"=1")
+	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
 	child.Stdout = writer
 	err = child.Start()
 	writer.Close()

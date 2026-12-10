@@ -1,18 +1,28 @@
 // protected.go is the covered-path check: it lists the files of a policy tenter trusts.
 // It refuses a grant that lets the program write or remove one, or open one.
 // A start that mounts read-only paths may lift the write and removal refusal for a file one of them covers.
+// It also keeps the program's write and socket grants off the approval store, above it and inside it.
 
 package grants
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
+	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
+
+// approvalStoreBeneathHome is where the approval store lies beneath the user's home directory.
+const approvalStoreBeneathHome = ".local/state/tenter/approved"
 
 // ProtectedFile is a file tenter trusts and the program must not write or remove, such as the events file.
 // Some such files, such as a lock file, the program must not open at all.
@@ -34,6 +44,7 @@ type ProtectedFile struct {
 // The program must not write or remove the grants file, the events file or the daily state file.
 // It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
+// A route without a credential has no credential file.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	files := []ProtectedFile{{Name: "the grants file", Path: grantsPath}}
 	proxyPolicy := policy.Network.Proxy
@@ -53,9 +64,11 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 	}
 	for _, name := range slices.Sorted(maps.Keys(proxyPolicy.Trusted)) {
 		route := proxyPolicy.Trusted[name]
-		listed = append(listed, ProtectedFile{
-			Name: "the credential file of the trusted route " + name, Path: route.Credential.File, AnyAccess: true,
-		})
+		if route.Credential.File != "" {
+			listed = append(listed, ProtectedFile{
+				Name: "the credential file of the trusted route " + name, Path: route.Credential.File, AnyAccess: true,
+			})
+		}
 		for _, token := range route.AuthorizationTokens {
 			listed = append(listed, ProtectedFile{Name: "a token file of the trusted route " + name, Path: token.File})
 		}
@@ -124,6 +137,54 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 		}
 	}
 	return nil
+}
+
+// ApprovalStorePath answers the directory of the approval store: .local/state/tenter/approved under the user's home.
+// The home directory is the one the password database gives the user, read with no environment variable.
+func ApprovalStorePath() (string, error) {
+	account, err := user.LookupId(fmt.Sprint(os.Getuid()))
+	if err != nil {
+		return "", fmt.Errorf("tenter: find the home directory in the password database: %w", err)
+	}
+	if !filepath.IsAbs(account.HomeDir) {
+		return "", fmt.Errorf("tenter: the password database gives the home directory %q, which is no absolute path",
+			account.HomeDir)
+	}
+	return filepath.Join(account.HomeDir, approvalStoreBeneathHome), nil
+}
+
+// CheckApprovalStore refuses a resolved grant with write or socket that covers store, the approval store's directory.
+// It refuses one whose path lies inside store as well.
+// store need not exist: its links are resolved as far as its path exists.
+func CheckApprovalStore(resolved []PathGrant, store string) error {
+	target, err := resolveExistingLinks(store)
+	if err != nil {
+		return fmt.Errorf("tenter: resolve the approval store %s: %w", store, err)
+	}
+	for _, grant := range resolved {
+		if !grant.Writes() && grant.Access&landlock.AccessMakeSocket == 0 {
+			continue
+		}
+		if liesAtOrBeneath(target, grant.Path) {
+			return fmt.Errorf("tenter: the grant %s covers the approval store %s with write or socket, "+
+				"so the program could rewrite an approval", grant.Name, store)
+		}
+		if liesAtOrBeneath(grant.Path, target) {
+			return fmt.Errorf("tenter: the grant %s lies inside the approval store %s with write or socket, "+
+				"so the program could rewrite an approval", grant.Name, store)
+		}
+	}
+	return nil
+}
+
+// resolveExistingLinks answers path, an absolute path, with every link on the way resolved, a dangling one included.
+// From the first name that does not exist, or lies below a name that is no directory, the rest is joined unresolved.
+func resolveExistingLinks(path string) (string, error) {
+	target, _, err := resolveLinks(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return target, nil
+	}
+	return target, err
 }
 
 // liesUnderMount reports whether path, a clean absolute path, lies at or beneath one of mounts.

@@ -3,18 +3,28 @@
 //
 // Usage:
 //
-//	tenter run --grants <file> -- <program> [<args>]
+//	tenter run [--set <name>=<value>]... [--] [<program> [<args>]]
 //
+// A program name is required unless the host built the command with [WithDefaultProgram].
+// --set gives a placeholder's value, once per name.
 // tenter checks the kernel and its terminal input setting.
-// It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
+// It finds the config directory: TENTER_CONFIG_DIR when set, else `_tenter` in the start root.
+// The start root is the first directory up from the working directory that holds a `.git` entry.
+// Without one up to `/`, it is the working directory.
+// It reads the directory's regular files once and refuses a directory holding any other entry.
+// Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
+// tenter fills the file's placeholders from --set or the start root and checks each value.
+// It expands the `~/` opening an env.set value with the home directory.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
+// It creates a missing parent directory of either with mode 0700.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
 // It resolves the grants and the read-only paths, and prints a line for each read-only path it skips.
 // It refuses one that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only path over the grants file, the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
-// It reads each trusted route's credential and looks the program up on PATH.
+// It refuses a write or socket grant over the approval store, or inside it.
+// It reads each trusted route's credential, where the route has one, and looks the program up on PATH.
 // It watches the directories of the read-only paths and the pins above them.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
@@ -26,6 +36,7 @@
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
+// A --set for a placeholder the grants file does not declare is a usage error.
 // It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.
 //

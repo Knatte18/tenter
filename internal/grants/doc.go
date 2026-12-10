@@ -1,6 +1,8 @@
 // Package grants loads the caller's grants file, the one source of what a restriction allows.
 // The file lists the path grants and the paths that stay read-only inside a start.
-// It lists the environment variables the program keeps and the network it reaches.
+// It declares placeholders, which only such a path may open with, and which each start fills with a checked value.
+// It lists the environment variables the program keeps or is given, and the network it reaches.
+// Its required key asks a start to refuse when a layer of the confinement is missing.
 // Under network.access proxy the network section sets up the proxy that serves the program's network.
 // It also sets the upload budgets the proxy holds untrusted hosts to, under log or enforce.
 // It sets the trusted routes and the optional unix listener through which the program reaches the caller's trusted hosts.
@@ -10,6 +12,7 @@
 // It lists the files tenter trusts and refuses a grant that lets the program write or remove one.
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.
+// It refuses a write or socket grant that covers the approval store or lies inside it.
 // It reads a trusted route's credential and builds the program's environment.
 // It names the TCP layer the network section asks for.
 package grants

@@ -29,6 +29,7 @@ type TrustedRoute struct {
 	// Upstream is the host name the route forwards to, on port 443.
 	Upstream string `yaml:"upstream"`
 	// Credential is the header the route sets and the file holding its value.
+	// A route that sets AuthorizationTokens may leave it out, and then adds no header.
 	Credential CredentialPolicy `yaml:"credential"`
 	// Headers lists the request headers the route forwards beside the standard ones.
 	Headers []string `yaml:"headers"`
@@ -85,12 +86,14 @@ func checkTrusted(proxyPolicy ProxyPolicy) error {
 
 // checkTrustedRoute refuses the route named name unless its name is letters, digits, `.`, `_` and `-`.
 // The name must open with a letter or digit.
-// It refuses a route without an upstream, a credential header, a credential file or an allow pattern.
+// It refuses a route without an upstream or an allow pattern.
+// It refuses one without a credential header or file, unless it sets authorization_tokens and no credential at all.
 // It refuses an upstream that is no host name, a header name that is no HTTP token,
 // and a credential file that is neither absolute nor opens with `~`.
 // It refuses a malformed allow pattern or body selector, and authorization_tokens checkAuthorizationTokens refuses.
 func checkTrustedRoute(name string, route TrustedRoute) error {
 	key := "network.proxy.trusted." + name
+	credentialless := route.Credential == CredentialPolicy{} && len(route.AuthorizationTokens) > 0
 	switch {
 	case !routeNamePattern.MatchString(name):
 		return fmt.Errorf("names the trusted route %q under network.proxy.trusted; "+
@@ -99,16 +102,19 @@ func checkTrustedRoute(name string, route TrustedRoute) error {
 		return fmt.Errorf("sets no %s.upstream", key)
 	case !hostNamePattern.MatchString(route.Upstream):
 		return fmt.Errorf("sets %s.upstream to %q, which is no host name", key, route.Upstream)
+	case credentialless:
 	case route.Credential.Header == "":
-		return fmt.Errorf("sets no %s.credential.header", key)
+		return fmt.Errorf("sets no %s.credential.header; only a route with authorization_tokens may leave out its credential",
+			key)
 	case !headerNamePattern.MatchString(route.Credential.Header):
 		return fmt.Errorf("sets %s.credential.header to %q, which is no header name", key, route.Credential.Header)
 	case route.Credential.File == "":
 		return fmt.Errorf("sets no %s.credential.file", key)
-	case len(route.Allow) == 0:
+	}
+	if len(route.Allow) == 0 {
 		return fmt.Errorf("sets no %s.allow; a route without a pattern forwards nothing", key)
 	}
-	if _, err := ExpandGrantPath(route.Credential.File, GrantPlaces{Home: "/h"}); err != nil {
+	if _, err := ExpandGrantPath(route.Credential.File, GrantPlaces{Home: "/h"}); !credentialless && err != nil {
 		return fmt.Errorf("sets %s.credential.file to %q, which is neither absolute nor opens with %s",
 			key, route.Credential.File, homePlaceholder)
 	}

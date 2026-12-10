@@ -44,7 +44,7 @@ type Route struct {
 	Name string
 	// Upstream is the host name the route forwards to, on port 443.
 	Upstream string
-	// CredentialHeader is the request header the proxy sets to Credential.
+	// CredentialHeader is the request header the proxy sets to Credential, or empty for a route that adds no header.
 	CredentialHeader string
 	// Credential is the value of the credential header.
 	Credential string
@@ -146,6 +146,7 @@ func (server *Server) routeOf(request *http.Request, byHost bool) (*compiledRout
 
 // forward serves the request whose head is head, of the connection numbered connection, on route.
 // reader holds the bytes the client sent after the head, and path is the escaped path the route forwards to.
+// It refuses with 403 a request carrying an Upgrade header, which the route would forward as a plain request.
 // It refuses with 403 a method and path no allow pattern matches,
 // and a request whose Authorization the route's accepted tokens do not pass.
 // Under body selectors it refuses a body that passes MaxGuardedBodyBytes, is not JSON or that a selector matches.
@@ -160,6 +161,11 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 		panic(fmt.Sprintf("tenter: the request head %q parsed once and then failed to parse: %v", head, err))
 	}
 	target := request.RequestURI
+	if _, upgrade := request.Header["Upgrade"]; upgrade {
+		server.refuse(client, connection, target, http.StatusForbidden,
+			"the request asks for an Upgrade, and the route "+route.route.Name+" forwards plain HTTP alone", headBytes)
+		return
+	}
 	if !slices.ContainsFunc(route.allow, func(pattern allowPattern) bool { return pattern.matches(request.Method, path) }) {
 		server.refuse(client, connection, target, http.StatusForbidden,
 			fmt.Sprintf("%s %s matches no allow pattern of the route %s", request.Method, path, route.route.Name), headBytes)
@@ -245,7 +251,7 @@ func guardBody(body io.Reader, selectors []bodySelector) ([]byte, error) {
 }
 
 // forwardedHeader answers the headers a request with the headers incoming carries to route's upstream.
-// They are the standard headers and the route's own list, as incoming holds them, and the credential header.
+// They are the standard headers and the route's own list, as incoming holds them, and the credential header if any.
 // A request without a User-Agent gets none, where the transport would add its own.
 func forwardedHeader(incoming http.Header, route Route) http.Header {
 	header := http.Header{}
@@ -254,7 +260,9 @@ func forwardedHeader(incoming http.Header, route Route) http.Header {
 			header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
 		}
 	}
-	header.Set(route.CredentialHeader, route.Credential)
+	if route.CredentialHeader != "" {
+		header.Set(route.CredentialHeader, route.Credential)
+	}
 	if _, set := header["User-Agent"]; !set {
 		header["User-Agent"] = []string{""}
 	}

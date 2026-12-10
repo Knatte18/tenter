@@ -151,9 +151,10 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-			args := []string{"run", "--grants", grantsFile, "--", self, reachProcessProbe, tt.target}
-			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: refusedEverywhere}); got != want {
+			config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+			args := []string{"run", "--", self, reachProcessProbe, tt.target}
+			env := withConfigDir(os.Environ(), config)
+			if got, want := runTenterChild(t, env, args...), (tenterResult{stdout: refusedEverywhere}); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 			}
 		})
@@ -246,10 +247,10 @@ func TestConfinedProgramConnectsToNoAbstractSocketOutsideItsRestriction(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-	args := []string{"run", "--grants", grantsFile, "--", self, abstractSocketProbe, name}
+	config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+	args := []string{"run", "--", self, abstractSocketProbe, name}
 
-	got := runTenterChild(t, os.Environ(), args...)
+	got := runTenterChild(t, withConfigDir(os.Environ(), config), args...)
 
 	if want := (tenterResult{stdout: "ECONNREFUSED\n"}); got != want {
 		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
@@ -305,15 +306,16 @@ func TestFilesMoveNeitherOutOfNorIntoAGrantedTree(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newMoveFixture(t)
-			grantsFile := writeTestFile(t, fixture, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
 				pathGrant("granted", filepath.Join(fixture, "granted"), "read, write")+
 				pathGrant("readonly", filepath.Join(fixture, "readonly"), "read")+
-				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"), 0o600)
-			args := []string{"run", "--grants", grantsFile, "--", self, fileOperationProbe, tt.operation}
+				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+			args := []string{"run", "--", self, fileOperationProbe, tt.operation}
 			for _, path := range tt.paths {
 				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
 			}
-			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
+			env := withConfigDir(os.Environ(), config)
+			if got, want := runTenterChild(t, env, args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 			}
 			checkFileContent(t, filepath.Join(fixture, "granted", "file"), "granted\n")
@@ -490,16 +492,17 @@ func TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newReadOnlyFixture(t)
-			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
 				pathGrant("proc", "/proc", "read")+pathGrant("fixture", fixture, "read, write")+
 				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+"read_only:\n"+
 				readOnlyEntry("file", filepath.Join(fixture, "anc", "ro-file"), "")+
-				readOnlyEntry("dir", filepath.Join(fixture, "anc", "ro-dir"), ""), 0o600)
-			args := []string{"run", "--grants", grantsFile, "--", self, fileOperationProbe, tt.operation}
+				readOnlyEntry("dir", filepath.Join(fixture, "anc", "ro-dir"), ""))
+			args := []string{"run", "--", self, fileOperationProbe, tt.operation}
 			for _, path := range tt.paths {
 				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
 			}
-			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
+			env := withConfigDir(os.Environ(), config)
+			if got, want := runTenterChild(t, env, args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 			}
 			checkFileContent(t, filepath.Join(fixture, "anc", "ro-file"), "read-only\n")
@@ -537,11 +540,11 @@ func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-	args := []string{"run", "--grants", grantsFile, "--", self, terminalProbe}
+	config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+	args := []string{"run", "--", self, terminalProbe}
 
 	// The test answers the query as a terminal emulator would, with the cursor at the first row and column.
-	got := runTenterOnTerminal(t, cursorPositionQuery, "\x1b[1;1R\n", args...)
+	got := runTenterOnTerminal(t, withConfigDir(os.Environ(), config), cursorPositionQuery, "\x1b[1;1R\n", args...)
 
 	// TIOCSPGRP and the emulator's reply stay open by design: the README's terminal bound names both.
 	// The terminal echoes the reply, its escape shown as ^[, before the program prints what it read.
@@ -552,10 +555,11 @@ func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
 }
 
 // runTenterOnTerminal runs tenter with args in a child copy of the test binary, in a session of its own.
+// The child's environment is env, a list of NAME=value entries, with childEnv set.
 // The session's controlling terminal is a new pseudo-terminal on the child's standard descriptors.
 // Once the terminal shows query, it writes reply to the terminal's input, as a terminal emulator answers a query.
 // It answers what the terminal showed, with each CR LF as LF.
-func runTenterOnTerminal(t *testing.T, query, reply string, args ...string) string {
+func runTenterOnTerminal(t *testing.T, env []string, query, reply string, args ...string) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -563,7 +567,7 @@ func runTenterOnTerminal(t *testing.T, query, reply string, args ...string) stri
 	}
 	primary, secondary := openPseudoTerminal(t)
 	child := exec.Command(self, args...)
-	child.Env = append(os.Environ(), childEnv+"=1")
+	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
 	child.Stdin, child.Stdout, child.Stderr = secondary, secondary, secondary
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	err = child.Start()
@@ -668,9 +672,9 @@ func TestNoDescriptorInheritedFromTheCallerReachesTheProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	grantsFile := writeTestFile(t, dir, "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-	child := exec.Command(self, "run", "--grants", grantsFile, "--", self, descriptorsProbe, secret)
-	child.Env = append(os.Environ(), childEnv+"=1")
+	config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+	child := exec.Command(self, "run", "--", self, descriptorsProbe, secret)
+	child.Env = append(withConfigDir(os.Environ(), config), childEnv+"=1")
 	// tenter passes its child descriptors 3 to 5, and 6 under a proxy,
 	// so the copies above them pass into the child unless closed.
 	child.ExtraFiles = []*os.File{held, held, held, held, held, held}
@@ -710,10 +714,10 @@ func TestSetuidProgramGainsNothingUnderTheRestriction(t *testing.T) {
 		t.Fatal(err)
 	}
 	program := setuidRootProgram(t)
-	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
-	args := []string{"run", "--grants", grantsFile, "--", self, setuidProbe, program}
+	config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
+	args := []string{"run", "--", self, setuidProbe, program}
 
-	got := runTenterChild(t, os.Environ(), args...)
+	got := runTenterChild(t, withConfigDir(os.Environ(), config), args...)
 
 	// The user namespace maps only the caller's uid, so root, the program's owner, has no mapping there,
 	// and the kernel ignores the setuid bit on that ground too.

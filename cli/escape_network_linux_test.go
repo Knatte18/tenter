@@ -89,11 +89,10 @@ func TestConfinedProgramLeavesItsNetworkNamespaceByNoOtherWay(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml",
-				systemGrants+pathGrant("probe", self, "exec")+tt.grants+
-					policySections(tt.localTCP, "PATH", "GOCOVERDIR"), 0o600)
-			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
-			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: tt.want}); got != want {
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+tt.grants+
+				policySections(tt.localTCP, "PATH", "GOCOVERDIR"))
+			args := append([]string{"run", "--"}, tt.command...)
+			if got, want := runTenterChild(t, withConfigDir(os.Environ(), config), args...), (tenterResult{stdout: tt.want}); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 			}
 		})
@@ -213,16 +212,16 @@ func TestProxyKeepsTheProgramToWhatItsPolicyAllows(t *testing.T) {
 				writeTestFile(t, fixture, "token", tt.credential, 0o600)
 			}
 			events := filepath.Join(fixture, "events.jsonl")
-			grantsFile := writeTestFile(t, fixture, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
 				"env:\n  keep: [PATH, GOCOVERDIR]\n"+
 				"network:\n  access: proxy\n  local_tcp: "+tenter.LocalTCPDeny+"\n"+
 				"  proxy:\n    port: "+strconv.Itoa(proxyPort)+"\n    events: "+events+"\n"+
-				strings.ReplaceAll(tt.proxy, fixtureToken, fixture), 0o600)
-			args := []string{"run", "--grants", grantsFile, "--"}
+				strings.ReplaceAll(tt.proxy, fixtureToken, fixture))
+			args := []string{"run", "--"}
 			for _, arg := range tt.command {
 				args = append(args, strings.ReplaceAll(arg, fixtureToken, fixture))
 			}
-			env := os.Environ()
+			env := withConfigDir(os.Environ(), config)
 			if tt.fakeUpstream {
 				env = append(env, upstreamEnv+"="+upstream)
 			}

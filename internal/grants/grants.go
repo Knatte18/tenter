@@ -26,7 +26,7 @@ var grantAccess = map[string]uint64{
 	"socket":  landlock.AccessMakeSocket | landlock.AccessRemoveFile,
 }
 
-// homePlaceholder is the one placeholder that may open a path grant's path, standing for the user's home directory.
+// homePlaceholder opens a path that lies under the user's home directory.
 const homePlaceholder = "~"
 
 // globMeta is the character that, in the last element of a path grant's path, matches files.
@@ -37,7 +37,7 @@ type Grant struct {
 	// Kind is GrantKindPath.
 	Kind string `yaml:"kind"`
 	// Path is the path the grant covers.
-	// It is absolute or opens with `~`, and a `*` in its last element matches files.
+	// It is absolute, or opens with `~` or a declared placeholder `${<name>}`, and a `*` in its last element matches files.
 	Path string `yaml:"path,omitempty"`
 	// Access lists the access names the grant grants.
 	Access []string `yaml:"access,omitempty"`
@@ -47,6 +47,8 @@ type Grant struct {
 type GrantPlaces struct {
 	// Home is the user's home directory.
 	Home string
+	// Placeholders maps each placeholder's name to the value it stands for in this start.
+	Placeholders map[string]string
 }
 
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
@@ -79,9 +81,8 @@ func (grant PathGrant) Executes() bool {
 }
 
 // checkGrant refuses a grant of an unknown kind, and one with no access or an unknown access name.
-// It refuses a path that is empty, or that is neither absolute nor opens with `~`.
-// It refuses a path whose last element holds a `*` and is no valid pattern.
-func checkGrant(grant Grant) error {
+// It refuses a path checkGrantPath refuses against declared, the file's placeholders.
+func checkGrant(grant Grant, declared map[string]Placeholder) error {
 	if grant.Kind != GrantKindPath {
 		return fmt.Errorf("has the kind %q; must be %s", grant.Kind, GrantKindPath)
 	}
@@ -93,13 +94,27 @@ func checkGrant(grant Grant) error {
 			return fmt.Errorf("names the access %q; must be one of %s", access, slices.Sorted(maps.Keys(grantAccess)))
 		}
 	}
-	return checkGrantPath(grant.Path)
+	return checkGrantPath(grant.Path, declared)
 }
 
-// checkGrantPath refuses a path that is empty, or that is neither absolute nor opens with `~`.
+// checkGrantPath refuses a path that is empty, or that is neither absolute nor opens with `~` or a placeholder.
+// It refuses a `${` anywhere but at the path's opening, and a placeholder declared does not declare.
+// It refuses a `.` or `..` element after a placeholder.
 // It refuses a path whose last element holds a `*` and is no valid pattern.
-func checkGrantPath(path string) error {
-	expanded, err := ExpandGrantPath(path, GrantPlaces{Home: "/h"})
+func checkGrantPath(path string, declared map[string]Placeholder) error {
+	name, _, err := splitPlaceholder(path)
+	if err != nil {
+		return err
+	}
+	if _, known := declared[name]; name != "" && !known {
+		return fmt.Errorf("holds the path %q, whose placeholder ${%s} the grants file does not declare under placeholders",
+			path, name)
+	}
+	stand := GrantPlaces{Home: "/h", Placeholders: map[string]string{}}
+	for name := range declared {
+		stand.Placeholders[name] = "/p"
+	}
+	expanded, err := ExpandGrantPath(path, stand)
 	if err != nil {
 		return err
 	}
@@ -141,10 +156,23 @@ func checkPattern(pattern string) error {
 }
 
 // ExpandGrantPath answers path with its opening `~` replaced by the home directory places names.
-// It fails for a path that is empty, or that is neither absolute nor opens with `~` as a whole path element.
+// An opening placeholder `${<name>}`, alone or followed by `/` and more path, is replaced by the value places gives it.
+// It fails for an empty path, and for one that is not absolute and opens with neither a placeholder nor a whole `~`.
+// It fails for a `${` anywhere but at the path's opening, and for a placeholder places gives no value.
+// It fails for a `.` or `..` element after a placeholder.
 func ExpandGrantPath(path string, places GrantPlaces) (string, error) {
+	name, rest, err := splitPlaceholder(path)
+	if err != nil {
+		return "", err
+	}
 	expanded := path
-	if opening, rest, _ := strings.Cut(path, "/"); opening == homePlaceholder {
+	if name != "" {
+		value, filled := places.Placeholders[name]
+		if !filled {
+			return "", fmt.Errorf("holds the path %q, whose placeholder ${%s} has no value", path, name)
+		}
+		expanded = value + rest
+	} else if opening, rest, _ := strings.Cut(path, "/"); opening == homePlaceholder {
 		expanded = filepath.Join(places.Home, rest)
 	}
 	if !filepath.IsAbs(expanded) {

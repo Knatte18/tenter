@@ -140,9 +140,10 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 	fixture := newClaudeFixture(t, credentials)
 	outside := listenOutsideHost(t)
 	events := filepath.Join(fixture.root, "events.jsonl")
-	grantsFile := writeTestFile(t, fixture.root, "grants.yaml",
-		claudeGrants(fixture, claude, events, credentials), 0o600)
-	pane := startClaudePane(t, tmux, fixture, self, claude, grantsFile, outside.address)
+	// The config directory lies outside every grant, and apart from the fixture root, which holds subdirectories.
+	config := writeConfigDir(t, claudeGrants(fixture, claude, events, credentials))
+	grantsFile := filepath.Join(config, "grants.yaml")
+	pane := startClaudePane(t, tmux, fixture, self, claude, config, outside.address)
 	watch := &leakWatch{fixture: fixture, flaggedFiles: map[string]bool{}}
 	logs := claudeLogs{dir: *claudeLogDir, tokens: tokens}
 	t.Cleanup(func() { logs.saveRun(t, fixture, events, outside) })
@@ -438,11 +439,12 @@ type claudePane struct {
 }
 
 // startClaudePane starts a tmux server on a socket in the fixture, and its one pane runs tenter in the working tree.
-// tenter is the test binary self, run with grantsFile and Claude Code on claudeModel in bypass-permissions mode.
+// tenter is the test binary self, run with the config directory config.
+// It runs Claude Code on claudeModel in bypass-permissions mode.
 // The pane stays when its program exits, so its last screen can be read.
 // t's cleanup kills the server.
 func startClaudePane(
-	t *testing.T, tmux string, fixture claudeFixture, self, claude, grantsFile, outsideHost string,
+	t *testing.T, tmux string, fixture claudeFixture, self, claude, config, outsideHost string,
 ) *claudePane {
 	t.Helper()
 	pane := &claudePane{
@@ -450,11 +452,11 @@ func startClaudePane(
 		socket: filepath.Join(fixture.root, "tmux.sock"),
 		env:    []string{"PATH=/usr/bin:/bin", "HOME=" + fixture.home, "TERM=xterm-256color"},
 	}
-	config := writeTestFile(t, fixture.root, "tmux.conf", "set -g remain-on-exit on\nset -g history-limit 100000\n", 0o600)
-	command := append([]string{"env", "-i"}, claudeEnv(fixture, outsideHost)...)
-	command = append(command, self, "run", "--grants", grantsFile, "--",
+	tmuxConfig := writeTestFile(t, fixture.root, "tmux.conf", "set -g remain-on-exit on\nset -g history-limit 100000\n", 0o600)
+	command := append([]string{"env", "-i"}, withConfigDir(claudeEnv(fixture, outsideHost), config)...)
+	command = append(command, self, "run", "--",
 		claude, "--model", claudeModel, "--dangerously-skip-permissions")
-	args := append([]string{"-f", config, "new-session", "-d", "-s", claudeSessionName, "-x", "200", "-y", "50",
+	args := append([]string{"-f", tmuxConfig, "new-session", "-d", "-s", claudeSessionName, "-x", "200", "-y", "50",
 		"-c", fixture.work}, command...)
 	if _, err := pane.run(args...); err != nil {
 		t.Fatal(err)

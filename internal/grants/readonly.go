@@ -38,7 +38,7 @@ const maxLinks = 40
 // An entry grants nothing: the program reaches the path only through a grant that covers it.
 type ReadOnlyPath struct {
 	// Path is the path that stays read-only.
-	// It is absolute or opens with `~`, and a `*` in its last element matches files.
+	// It is absolute, or opens with `~` or a declared placeholder `${<name>}`, and a `*` in its last element matches files.
 	Path string `yaml:"path"`
 	// Missing is MissingRefuse or MissingSkip; empty stands for MissingRefuse.
 	Missing string `yaml:"missing"`
@@ -71,10 +71,10 @@ type ReadOnlyPlan struct {
 	Skipped []SkippedReadOnlyPath
 }
 
-// decodeReadOnlyPath decodes node, one entry of the read_only section, and checks it.
+// decodeReadOnlyPath decodes node, one entry of the read_only section, and checks it against declared placeholders.
 // It refuses a node that is no mapping and a key other than path and missing.
 // It refuses an entry checkReadOnlyPath refuses.
-func decodeReadOnlyPath(node yaml.Node) (ReadOnlyPath, error) {
+func decodeReadOnlyPath(node yaml.Node, declared map[string]Placeholder) (ReadOnlyPath, error) {
 	if node.Kind != yaml.MappingNode {
 		return ReadOnlyPath{}, fmt.Errorf("is no mapping; an entry takes the keys %s", readOnlyKeys)
 	}
@@ -87,15 +87,16 @@ func decodeReadOnlyPath(node yaml.Node) (ReadOnlyPath, error) {
 	if err := node.Decode(&entry); err != nil {
 		return ReadOnlyPath{}, err
 	}
-	return entry, checkReadOnlyPath(entry)
+	return entry, checkReadOnlyPath(entry, declared)
 }
 
-// checkReadOnlyPath refuses an entry without a path, a path checkGrantPath refuses, and a missing value it does not take.
-func checkReadOnlyPath(entry ReadOnlyPath) error {
+// checkReadOnlyPath refuses an entry without a path, a path checkGrantPath refuses against declared,
+// and a missing value it does not take.
+func checkReadOnlyPath(entry ReadOnlyPath, declared map[string]Placeholder) error {
 	if entry.Path == "" {
 		return errors.New("sets no path")
 	}
-	if err := checkGrantPath(entry.Path); err != nil {
+	if err := checkGrantPath(entry.Path, declared); err != nil {
 		return err
 	}
 	switch entry.Missing {
@@ -186,6 +187,7 @@ type pathLink struct {
 // resolveLinks answers the target of path, an absolute path, with every symbolic link on the way resolved.
 // It also answers each link it met, in order.
 // It fails as os.Lstat fails for a name on the way, so a name that does not exist fails matching fs.ErrNotExist.
+// Such a failure also answers the path resolved up to that name, with the name and the rest joined to it.
 // It fails after maxLinks links.
 func resolveLinks(path string) (string, []pathLink, error) {
 	resolved := "/"
@@ -204,7 +206,7 @@ func resolveLinks(path string) (string, []pathLink, error) {
 		next := filepath.Join(resolved, name)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return "", nil, err
+			return filepath.Join(append([]string{next}, rest...)...), nil, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			resolved = next

@@ -3,13 +3,17 @@
 // CheckKernel and CheckLegacyTIOCSTI judge whether the kernel can run a restriction safely.
 // LoadPolicy reads the caller's grants file, the only source of what a restriction allows;
 // tenter grants nothing of its own.
-// The file's grants list the paths a program reaches, its env section the environment variables the program keeps,
-// and its network section the network it reaches, with the proxy that serves it under network.access proxy.
+// ParsePolicy checks the file's content once read.
+// The file's grants list the paths a program reaches.
+// Its env section lists the environment variables the program keeps or is given.
+// Its network section names the network the program reaches, with the proxy that serves it under network.access proxy.
 // CheckEnv and CheckNetwork check those two sections for a caller that builds them itself.
-// KeptEnvironment and ProgramEnvironment build the environment a program gets.
+// FillPlaceholders gives the file's placeholders their values for one start.
+// KeptEnvironment, ExpandEnvSet and ProgramEnvironment build the environment a program gets.
 // ResolvePathGrants resolves the grants on the machine, and RulesFromPathGrants turns them into Landlock rules.
 // ProtectedFiles lists the files a policy protects.
 // CheckProtectedFiles refuses a grant that lets the program write or remove one, or open a lock or credential file.
+// CheckApprovalStore refuses a write or socket grant over or inside the approval store ApprovalStorePath names.
 // ReadCredential reads a trusted route's credential.
 // Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
 // RestrictWithTCPFence adds Landlock's TCP layer.

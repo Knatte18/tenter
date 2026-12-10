@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/spf13/cobra"
 
+	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/internal/landlocktest"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -50,6 +51,13 @@ const outsideHostEnv = "TENTER_COMMAND_OUTSIDE_HOST"
 // It counts only while outsideHostEnv is set.
 const realHostsEnv = "TENTER_COMMAND_REAL_HOSTS"
 
+// approvalStoreEnv names the variable that names the approval store a start checks its grants against.
+// It stands in for the store under the user's home in the test process and every copy it starts.
+const approvalStoreEnv = "TENTER_COMMAND_APPROVAL_STORE"
+
+// defaultProgramEnv names the variable that, when set, names the default program of the child copy's command.
+const defaultProgramEnv = "TENTER_COMMAND_DEFAULT_PROGRAM"
+
 // fakeUpstreamAddress is the address the fake resolver answers for every name.
 var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
 
@@ -65,10 +73,10 @@ var probes = map[string]func(args []string) int{connectClientArg: connectUnixSoc
 var runWrapper func(root *cobra.Command) int
 
 // usageLine is the line tenter prints after a usage error's text.
-const usageLine = "; usage: tenter run --grants <file> -- <program> [<args>]\n"
+const usageLine = "; usage: tenter run [--set <name>=<value>]... [--] [<program> [<args>]]\n"
 
 // mountedUsageLine is the line tenter prints after a usage error's text under a command named `host`.
-const mountedUsageLine = "; usage: host tenter run --grants <file> -- <program> [<args>]\n"
+const mountedUsageLine = "; usage: host tenter run [--set <name>=<value>]... [--] [<program> [<args>]]\n"
 
 // systemGrants is the body of a grants file that lets /bin/sh and the programs it starts load and run.
 // It also lets them write to /dev/null.
@@ -103,12 +111,26 @@ func TestMain(m *testing.M) {
 			os.Exit(probe(os.Args[2:]))
 		}
 	}
+	approvalStoreForTests = os.Getenv(approvalStoreEnv)
+	if approvalStoreForTests == "" {
+		// No test makes this directory or grants a path over it, so it refuses no test's grants.
+		approvalStoreForTests = filepath.Join(os.TempDir(), "tenter-test-approval-store")
+		// The copies a test starts with the test's environment take the same store.
+		if err := os.Setenv(approvalStoreEnv, approvalStoreForTests); err != nil {
+			fmt.Fprintf(os.Stderr, "set %s: %v\n", approvalStoreEnv, err)
+			os.Exit(2)
+		}
+	}
 	if os.Getenv(childEnv) == "1" {
 		settingPath := legacyTIOCSTIPath
 		if path := os.Getenv(settingPathEnv); path != "" {
 			settingPath = path
 		}
-		root := newCommand(settingPath, confinementUnderTest())
+		var with []Option
+		if program := os.Getenv(defaultProgramEnv); program != "" {
+			with = append(with, WithDefaultProgram(program))
+		}
+		root := newCommand(settingPath, confinementUnderTest(), with...)
 		if os.Getenv(parentEnv) == "host" {
 			root = newHostRoot(root)
 		}
@@ -238,6 +260,23 @@ func readOnlyEntry(name, path, missing string) string {
 	return entry
 }
 
+// writeConfigDir writes body as the grants file of a new config directory and answers the directory.
+// The directory's path has every symbolic link resolved, as the start names it in its lines.
+func writeConfigDir(t *testing.T, body string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, configdir.GrantsFileName, body, 0o600)
+	return dir
+}
+
+// withConfigDir answers env, a list of NAME=value entries, with TENTER_CONFIG_DIR naming the config directory dir.
+func withConfigDir(env []string, dir string) []string {
+	return append(env[:len(env):len(env)], configdir.Variable+"="+dir)
+}
+
 // writeTestFile writes content to the file name in dir with mode and answers its path.
 func writeTestFile(t *testing.T, dir, name, content string, mode fs.FileMode) string {
 	t.Helper()
@@ -283,19 +322,21 @@ func TestUsageErrorExits125WithOneLine(t *testing.T) {
 		{"SeparatorBeforeTheVerb", false, []string{"--", "run"}, `tenter: unknown verb "--"` + usageLine},
 		{"NoProgram", false, []string{"run"}, "tenter: no program given" + usageLine},
 		{"NoProgramAfterSeparator", false, []string{"run", "--"}, "tenter: no program given" + usageLine},
-		{"NoGrants", false, []string{"run", "--", "/bin/true"}, "tenter: no grants file given" + usageLine},
-		{"GrantsWithoutFile", false, []string{"run", "--grants"}, "tenter: flag needs an argument: --grants" + usageLine},
 		{
-			"GrantsWithEmptyFile", false, []string{"run", "--grants=", "--", "/bin/true"},
-			"tenter: --grants names no file" + usageLine,
+			"GrantsFlag", false, []string{"run", "--grants", "g", "--", "/bin/true"},
+			"tenter: unknown flag: --grants" + usageLine,
+		},
+		{"SetWithoutValue", false, []string{"run", "--set"}, "tenter: flag needs an argument: --set" + usageLine},
+		{
+			"SetWithoutAName", false, []string{"run", "--set", "/srv/repo", "--", "/bin/true"},
+			`tenter: --set "/srv/repo" names no placeholder; give it as <name>=<value>` + usageLine,
+		},
+		{
+			"SetTwiceForOneName", false, []string{"run", "--set", "repo=/a", "--set=repo=/b", "--", "/bin/true"},
+			"tenter: --set names the placeholder repo twice; give each once" + usageLine,
 		},
 		{"UnknownFlag", false, []string{"run", "--all", "--", "/bin/true"}, "tenter: unknown flag: --all" + usageLine},
 		{"UnknownFlagBeforeTheVerb", false, []string{"--all", "run"}, "tenter: unknown flag: --all" + usageLine},
-		{
-			"SingleDashGrants", false, []string{"run", "-grants", "g", "--", "/bin/true"},
-			"tenter: unknown shorthand flag: 'g' in -grants" + usageLine,
-		},
-		{"GrantsBeforeTheVerb", false, []string{"--grants", "g", "run"}, "tenter: no program given" + usageLine},
 		{"MountedNoVerb", true, []string{"tenter"}, "host tenter: no verb given" + mountedUsageLine},
 		{"MountedUnknownVerb", true, []string{"tenter", "frob"}, `host tenter: unknown verb "frob"` + mountedUsageLine},
 		{"MountedHelpVerb", true, []string{"tenter", "help"}, `host tenter: unknown verb "help"` + mountedUsageLine},
@@ -349,7 +390,6 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
-	grantsFile := filepath.Join(dir, "grants.yaml")
 	settingRefusal := "dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
 		"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n"
 	tests := []struct {
@@ -371,7 +411,7 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 	}{
 		{
 			name: "MountedRunHelp", mounted: true, args: []string{"tenter", "run", "--help"},
-			wantLine: "  host tenter run --grants <file> -- <program> [<args>]",
+			wantLine: "  host tenter run [--set <name>=<value>]... [--] [<program> [<args>]]",
 		},
 		{
 			name: "MountedHelp", mounted: true, args: []string{"tenter", "--help"},
@@ -380,12 +420,12 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 		{name: "HostHelp", mounted: true, args: []string{"--help"}, wantListed: "tenter"},
 		{name: "Help", args: []string{"--help"}, wantListed: "run", unwantedListed: "help"},
 		{
-			name: "RefusedSetting", args: []string{"run", "--grants", grantsFile, "--", "/bin/true"},
+			name: "RefusedSetting", args: []string{"run", "--", "/bin/true"},
 			refusedSetting: true, wantStatus: 125, wantStderr: "tenter: " + settingRefusal,
 		},
 		{
 			name: "MountedRefusedSetting", mounted: true,
-			args:           []string{"tenter", "run", "--grants", grantsFile, "--", "/bin/true"},
+			args:           []string{"tenter", "run", "--", "/bin/true"},
 			refusedSetting: true, wantStatus: 125, wantStderr: "host tenter: " + settingRefusal,
 		},
 	}
@@ -439,16 +479,17 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 	}
 }
 
-func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
+func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	sections := policySections(tenter.LocalTCPDeny, "PATH")
-	grantsFile := writeTestFile(t, dir, "grants.yaml", systemGrants+sections, 0o600)
-	badAccess := writeTestFile(t, dir, "bad-access.yaml",
-		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n"+sections, 0o600)
-	unknownKey := writeTestFile(t, dir, "unknown-key.yaml",
-		"grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n"+sections, 0o600)
+	config := writeConfigDir(t, systemGrants+sections)
+	badAccess := writeConfigDir(t, "grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n"+sections)
+	unknownKey := writeConfigDir(t, "grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n"+sections)
 	ungranted := writeTestFile(t, dir, "ungranted", "#!/bin/sh\nexit 0\n", 0o700)
 	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
 	eventsDir := filepath.Join(dir, "events")
@@ -456,31 +497,55 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := filepath.Join(eventsDir, "events.jsonl")
-	eventsUnderWrite := writeTestFile(t, dir, "events-under-write.yaml", systemGrants+
-		pathGrant("events", eventsDir, "write")+proxyPolicySections(tenter.LocalTCPDeny, events, "PATH"), 0o600)
+	eventsUnderWrite := writeConfigDir(t, systemGrants+
+		pathGrant("events", eventsDir, "write")+proxyPolicySections(tenter.LocalTCPDeny, events, "PATH"))
 	loginDir := filepath.Join(dir, "login")
 	if err := os.Mkdir(loginDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	login := writeTestFile(t, loginDir, ".credentials.json", `{"oauth":{"accessToken":"token"}}`, 0o600)
 	marker := writeTestFile(t, dir, "route-marker", "marker\n", 0o600)
-	tokenUnderWrite := writeTestFile(t, dir, "token-under-write.yaml", systemGrants+
+	tokenUnderWrite := writeConfigDir(t, systemGrants+
 		pathGrant("login", loginDir, "read, write")+
 		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(dir, "token-events.jsonl"), "PATH")+
 		"    trusted:\n      claude:\n        upstream: api.anthropic.com\n"+
 		"        credential: {header: X-Route, file: "+marker+"}\n        headers: [Authorization]\n"+
 		"        allow: ['POST /v1/messages']\n"+
-		"        authorization_tokens: [{file: "+login+", field: oauth.accessToken}]\n", 0o600)
+		"        authorization_tokens: [{file: "+login+", field: oauth.accessToken}]\n")
+	storeParent := filepath.Join(dir, "home")
+	store := filepath.Join(storeParent, "approved")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repoOverStore := writeConfigDir(t, "placeholders:\n  repo: {kind: dir}\n"+systemGrants+
+		"  repo:\n    kind: path\n    path: '${repo}'\n    access: [read, write]\n"+sections)
+	// linkedConfig is a link, in a write-granted directory, to a config directory a read-only path covers.
+	linkedParent := filepath.Join(dir, "linked")
+	linkedTarget, linkedConfig := filepath.Join(linkedParent, "cfg"), filepath.Join(linkedParent, "_tenter")
+	if err := os.MkdirAll(linkedTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, linkedTarget, configdir.GrantsFileName, systemGrants+pathGrant("linked", linkedParent, "read, write")+
+		sections+"read_only:\n"+readOnlyEntry("cfg", linkedTarget, ""), 0o600)
+	if err := os.Symlink(linkedTarget, linkedConfig); err != nil {
+		t.Fatal(err)
+	}
+	envSet := writeConfigDir(t, systemGrants+"env:\n  keep: [PATH]\n  set: {GIVEN: ~/given, LITERAL: a~/b}\n"+
+		"network:\n  access: none\n  local_tcp: deny\n")
+	absent := filepath.Join(dir, "absent")
 	tests := []struct {
 		name string
 		env  []string
-		args []string
-		want tenterResult
+		// config is the config directory the run reads its grants file from.
+		config string
+		args   []string
+		want   tenterResult
 	}{
 		{
 			"TerminalSettingOtherThan0Exits125",
 			[]string{settingPathEnv + "=" + settingAt1},
-			[]string{"run", "--grants", grantsFile, "--", "/bin/true"},
+			config,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
 					"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n",
@@ -488,11 +553,23 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			},
 		},
 		{
+			"MissingConfigDirectoryExits125NamingIt",
+			nil,
+			absent,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: no config directory at " + absent +
+					"; name one with TENTER_CONFIG_DIR, or make one with `tenter init`\n",
+				status: exitRefused,
+			},
+		},
+		{
 			"GrantWithUnknownAccessExits125NamingTheGrant",
 			nil,
-			[]string{"run", "--grants", badAccess, "--", "/bin/true"},
+			badAccess,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
-				stderr: "tenter: the grant scratch in " + badAccess +
+				stderr: "tenter: the grant scratch in " + filepath.Join(badAccess, "grants.yaml") +
 					` names the access "fly"; must be one of [connect exec ioctl read socket write]` + "\n",
 				status: exitRefused,
 			},
@@ -500,9 +577,10 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"GrantsFileWithUnknownKeyExits125OnOneLine",
 			nil,
-			[]string{"run", "--grants", unknownKey, "--", "/bin/true"},
+			unknownKey,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
-				stderr: "tenter: the grants file " + unknownKey +
+				stderr: "tenter: the grants file " + filepath.Join(unknownKey, "grants.yaml") +
 					" is not valid: yaml: unmarshal errors: line 5: field acces not found in type grants.Grant\n",
 				status: exitRefused,
 			},
@@ -510,7 +588,8 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"EventsFileUnderAWriteGrantExits125NamingTheGrant",
 			nil,
-			[]string{"run", "--grants", eventsUnderWrite, "--", "/bin/true"},
+			eventsUnderWrite,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: the grant events covers the events file " + events +
 					" with write, so the program could rewrite it\n",
@@ -520,7 +599,8 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"TokenFileUnderAWriteGrantExits125NamingTheFile",
 			nil,
-			[]string{"run", "--grants", tokenUnderWrite, "--", "/bin/true"},
+			tokenUnderWrite,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
 				stderr: "tenter: the grant login covers a token file of the trusted route claude " + login +
 					" with write, so the program could rewrite it\n",
@@ -528,9 +608,57 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			},
 		},
 		{
+			"ValueForAnUndeclaredPlaceholderExits125AsAUsageError",
+			nil,
+			config,
+			[]string{"run", "--set", "repo=" + dir, "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: a value is given for the placeholder repo, " +
+					"which the grants file does not declare under placeholders" + usageLine,
+				status: exitRefused,
+			},
+		},
+		{
+			"ConfigDirectoryThroughALinkInAWriteGrantedDirectoryExits125",
+			nil,
+			linkedConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant linked covers the grants file " + filepath.Join(linkedConfig, "grants.yaml") +
+					" with write, so the program could rewrite it\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"PlaceholderValuePuttingAWriteGrantOverTheApprovalStoreExits125",
+			[]string{approvalStoreEnv + "=" + store},
+			repoOverStore,
+			[]string{"run", "--set", "repo=" + storeParent, "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant repo covers the approval store " + store +
+					" with write or socket, so the program could rewrite an approval\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"EnvSetReachesTheProgramWithAnOpeningTildeSlashExpanded",
+			[]string{"HOME=/home/someone"},
+			envSet,
+			[]string{"run", "--", "/bin/sh", "-c", `echo "$GIVEN $LITERAL"`},
+			tenterResult{stdout: "/home/someone/given a~/b\n"},
+		},
+		{
+			"DefaultProgramRunsWhenTheCommandLineNamesNone",
+			[]string{defaultProgramEnv + "=/bin/false"},
+			config,
+			[]string{"run"},
+			tenterResult{status: 1},
+		},
+		{
 			"BareNameNotOnPathExits127",
 			nil,
-			[]string{"run", "--grants", grantsFile, "--", "tenter-test-missing-program"},
+			config,
+			[]string{"run", "--", "tenter-test-missing-program"},
 			tenterResult{
 				stderr: `tenter: exec: "tenter-test-missing-program": executable file not found in $PATH` + "\n",
 				status: exitNotFound,
@@ -539,7 +667,8 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"MissingPathExits127",
 			nil,
-			[]string{"run", "--grants", grantsFile, "--", filepath.Join(dir, "missing")},
+			config,
+			[]string{"run", "--", filepath.Join(dir, "missing")},
 			tenterResult{
 				stderr: `tenter: exec: "` + filepath.Join(dir, "missing") + `": stat ` + filepath.Join(dir, "missing") +
 					": no such file or directory\n",
@@ -549,19 +678,22 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 		{
 			"DirectoryExits126",
 			nil,
-			[]string{"run", "--grants", grantsFile, "--", dir},
+			config,
+			[]string{"run", "--", dir},
 			tenterResult{stderr: `tenter: exec: "` + dir + `": is a directory` + "\n", status: exitCannotRun},
 		},
 		{
 			"ProgramOutsideEveryExecGrantExits126",
 			nil,
-			[]string{"run", "--grants", grantsFile, "--", ungranted},
+			config,
+			[]string{"run", "--", ungranted},
 			tenterResult{stderr: "tenter: exec " + ungranted + ": permission denied\n", status: exitCannotRun},
 		},
 		{
 			"RefusedRestrictionOfTheConfinedChildExits125WithItsLine",
 			[]string{restrictionFailureEnv + "=tenter: restrict the process with Landlock: invalid argument"},
-			[]string{"run", "--grants", grantsFile, "--", "/bin/true"},
+			config,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{stderr: "tenter: restrict the process with Landlock: invalid argument\n", status: exitRefused},
 		},
 		{
@@ -570,14 +702,16 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 				restrictionFailureEnv + "=tenter: restrict the process with Landlock: invalid argument",
 				parentEnv + "=host",
 			},
-			[]string{"tenter", "run", "--grants", grantsFile, "--", "/bin/true"},
+			config,
+			[]string{"tenter", "run", "--", "/bin/true"},
 			tenterResult{stderr: "host tenter: restrict the process with Landlock: invalid argument\n", status: exitRefused},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := runTenterChild(t, append(os.Environ(), tt.env...), tt.args...); got != tt.want {
+			env := withConfigDir(append(os.Environ(), tt.env...), tt.config)
+			if got := runTenterChild(t, env, tt.args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, tt.want)
 			}
 		})
@@ -602,18 +736,19 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	absent := filepath.Join(dir, "absent")
-	grantsWith := func(name, readOnly string) string {
-		return writeTestFile(t, dir, name, systemGrants+pathGrant("tree", tree, "read, write")+
-			policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnly, 0o600)
+	configWith := func(readOnly string) string {
+		return writeConfigDir(t, systemGrants+pathGrant("tree", tree, "read, write")+
+			policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnly)
 	}
 	tests := []struct {
-		name       string
-		grantsFile string
-		want       tenterResult
+		name string
+		// config is the config directory the run reads its grants file from.
+		config string
+		want   tenterResult
 	}{
 		{
 			"MissingPathUnderRefuseExits125NamingTheEntry",
-			grantsWith("refuse.yaml", readOnlyEntry("absent", absent, "")),
+			configWith(readOnlyEntry("absent", absent, "")),
 			tenterResult{
 				stderr: "tenter: the read-only path absent names " + absent +
 					", which matches no existing path; set missing: skip on the entry to start without it\n",
@@ -622,7 +757,7 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 		},
 		{
 			"PathThroughALinkInAWriteCoveredDirectoryExits125NamingTheLink",
-			grantsWith("link.yaml", readOnlyEntry("linked", link, "")),
+			configWith(readOnlyEntry("linked", link, "")),
 			tenterResult{
 				stderr: "tenter: the read-only path linked reaches " + link + " through the link " + link +
 					", which lies in a directory the grant tree covers with write; " +
@@ -632,7 +767,7 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 		},
 		{
 			"MissingPathUnderSkipStartsWithOneLine",
-			grantsWith("skip.yaml", readOnlyEntry("absent", absent, "skip")),
+			configWith(readOnlyEntry("absent", absent, "skip")),
 			tenterResult{
 				stderr: "tenter: the read-only path absent names " + absent +
 					", which matches no existing path; it is skipped, and nothing keeps it read-only\n",
@@ -642,15 +777,15 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			args := []string{"run", "--grants", tt.grantsFile, "--", "/bin/true"}
-			if got := runTenterChild(t, os.Environ(), args...); got != tt.want {
+			args := []string{"run", "--", "/bin/true"}
+			if got := runTenterChild(t, withConfigDir(os.Environ(), tt.config), args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestTrustedRoutesHandOverTheTokenFilesByTheirResolvedPaths(t *testing.T) {
+func TestTrustedRoutesHandOverTheirCredentialAndTheTokenFilesByTheirResolvedPaths(t *testing.T) {
 	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -673,29 +808,35 @@ func TestTrustedRoutesHandOverTheTokenFilesByTheirResolvedPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{"api": {
-		Upstream:   "example.com",
-		Credential: tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
-		AuthorizationTokens: []tenter.TokenFile{
-			{File: "~/login/.credentials.json", Field: "claudeAiOauth.accessToken"},
-			{File: filepath.Join(home, "token")},
+	proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{
+		"api": {
+			Upstream:   "example.com",
+			Credential: tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
+			AuthorizationTokens: []tenter.TokenFile{
+				{File: "~/login/.credentials.json", Field: "claudeAiOauth.accessToken"},
+				{File: filepath.Join(home, "token")},
+			},
 		},
-	}}}
+		"own": {Upstream: "example.org", AuthorizationTokens: []tenter.TokenFile{{File: "~/token"}}},
+	}}
 
 	routes, err := trustedRoutes(proxy, tenter.GrantPlaces{Home: home})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []tenter.ProxyTokenSource{
-		{File: filepath.Join(realDir, ".credentials.json"), Field: "claudeAiOauth.accessToken"},
-		{File: filepath.Join(home, "token")},
+	want := []tenter.ProxyRoute{
+		{
+			Name: "api", Upstream: "example.com", CredentialHeader: "X-Route", Credential: "secret",
+			AcceptedTokens: []tenter.ProxyTokenSource{
+				{File: filepath.Join(realDir, ".credentials.json"), Field: "claudeAiOauth.accessToken"},
+				{File: filepath.Join(home, "token")},
+			},
+		},
+		{Name: "own", Upstream: "example.org", AcceptedTokens: []tenter.ProxyTokenSource{{File: filepath.Join(home, "token")}}},
 	}
-	if len(routes) != 1 {
-		t.Fatalf("trustedRoutes answered %d routes; want 1", len(routes))
-	}
-	if diff := cmp.Diff(want, routes[0].AcceptedTokens); diff != "" {
-		t.Errorf("the route's accepted tokens mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff(want, routes); diff != "" {
+		t.Errorf("the routes mismatch (-want +got):\n%s", diff)
 	}
 }
 

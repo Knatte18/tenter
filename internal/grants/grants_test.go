@@ -1,12 +1,16 @@
 // grants_test.go covers the grants file: its load and refusals, and the environment its env and network sections give.
-// It also covers the expansion of a grant's path and the rules a resolved list yields.
+// It also covers the expansion of a grant's path, the filling of placeholders and the rules a resolved list yields.
 // It covers the files a policy protects, the refusal of a grant that reaches one, and the read of a credential.
+// It covers the refusal of a grant that writes over or inside the approval store.
 // It covers the read-only paths' resolution into a start's mounts and pins, and the refusals a mount lifts.
 
 package grants_test
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,6 +115,46 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("AFileLoadsItsRequiredKeyPlaceholdersAndEnvSet", func(t *testing.T) {
+		t.Parallel()
+		path := writeGrantsFile(t, "required: true\n"+
+			"placeholders:\n  repo: {kind: dir, default: start-root}\n  login: {kind: file}\n"+
+			"grants:\n"+
+			"  repo: &repo\n    kind: path\n    path: '${repo}'\n    access: [read, write]\n"+
+			"  merged: {<<: *repo}\n"+
+			"  listed: {<<: [*repo]}\n"+
+			"  src:\n    kind: path\n    path: '${repo}/src'\n    access: [read]\n"+
+			"  login:\n    kind: path\n    path: '${login}'\n    access: [read]\n"+
+			"read_only:\n  hooks:\n    path: '${repo}/.git/hooks'\n"+
+			"env:\n  keep: [PATH]\n  set: {CLAUDE_CONFIG_DIR: ~/.claude, MODE: plain}\n"+networkSection)
+		got, err := grants.LoadPolicy(path)
+		if err != nil {
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
+		}
+		want := grants.Policy{
+			Required: true,
+			Placeholders: map[string]grants.Placeholder{
+				"repo":  {Kind: "dir", Default: "start-root"},
+				"login": {Kind: "file"},
+			},
+			Grants: map[string]grants.Grant{
+				"repo":   pathGrant("${repo}", "read", "write"),
+				"merged": pathGrant("${repo}", "read", "write"),
+				"listed": pathGrant("${repo}", "read", "write"),
+				"src":    pathGrant("${repo}/src", "read"),
+				"login":  pathGrant("${login}", "read"),
+			},
+			ReadOnly: map[string]grants.ReadOnlyPath{"hooks": {Path: "${repo}/.git/hooks"}},
+			Env: grants.EnvPolicy{
+				Keep: []string{"PATH"}, Set: map[string]string{"CLAUDE_CONFIG_DIR": "~/.claude", "MODE": "plain"},
+			},
+			Network: grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("LoadPolicy() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
 	t.Run("AProxyFileLoadsItsProxySectionWithItsBudgets", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+
@@ -150,7 +194,10 @@ func TestLoadPolicy(t *testing.T) {
 			"        credential: {header: X-Route, file: /srv/marker}\n        headers: [authorization]\n"+
 			"        allow: ['POST /v1/messages']\n        authorization_tokens:\n"+
 			"          - {file: ~/.claude/.credentials.json, field: claudeAiOauth.accessToken}\n"+
-			"          - {file: /srv/token}\n")
+			"          - {file: /srv/token}\n"+
+			"      codex:\n        upstream: chatgpt.com\n        headers: [Authorization]\n"+
+			"        allow: ['POST /backend-api/codex/responses']\n"+
+			"        authorization_tokens: [{file: ~/.codex/auth.json, field: tokens.access_token}]\n")
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
@@ -176,6 +223,12 @@ func TestLoadPolicy(t *testing.T) {
 					AuthorizationTokens: []grants.TokenFile{
 						{File: "~/.claude/.credentials.json", Field: "claudeAiOauth.accessToken"}, {File: "/srv/token"},
 					},
+				},
+				"codex": {
+					Upstream:            "chatgpt.com",
+					Headers:             []string{"Authorization"},
+					Allow:               []string{"POST /backend-api/codex/responses"},
+					AuthorizationTokens: []grants.TokenFile{{File: "~/.codex/auth.json", Field: "tokens.access_token"}},
 				},
 			},
 		}
@@ -271,7 +324,51 @@ func TestLoadPolicy(t *testing.T) {
 			{"NullEnv", oneGrant + "env:\n" + networkSection, "", "tenter: the grants file {file} holds no env section"},
 			{"KeptNameHoldingEquals", oneGrant + "env:\n  keep: [A=B]\n" + networkSection, "",
 				`tenter: the grants file {file} lists "A=B" under env.keep, which names no environment variable`},
-			{"UnknownKeyInEnv", oneGrant + envSection + "  set: {A: b}\n" + networkSection, "",
+			{"UnknownKeyInEnv", oneGrant + envSection + "  unset: {A: b}\n" + networkSection, "",
+				"tenter: the grants file {file} is not valid: "},
+			{"SetNameHoldingEquals", oneGrant + "env:\n  keep: [PATH]\n  set: {'A=B': c}\n" + networkSection, "",
+				`tenter: the grants file {file} sets "A=B" under env.set, which names no environment variable`},
+			{"NameKeptAndSet", oneGrant + "env:\n  keep: [PATH, HOME]\n  set: {HOME: /h}\n" + networkSection, "",
+				"tenter: the grants file {file} names HOME under both env.keep and env.set; a variable is kept or set, not both"},
+			{"UndeclaredPlaceholder", "grants:\n  bad:\n    kind: path\n    path: '${repo}/x'\n    access: [read]\n" + sections, "",
+				`tenter: the grant bad in {file} holds the path "${repo}/x", ` +
+					"whose placeholder ${repo} the grants file does not declare under placeholders"},
+			{"PlaceholderInsideAPath", "placeholders:\n  repo: {kind: dir}\n" +
+				"grants:\n  bad:\n    kind: path\n    path: '/srv/${repo}'\n    access: [read]\n" + sections, "",
+				`tenter: the grant bad in {file} holds the path "/srv/${repo}", which holds ${ other than at its opening`},
+			{"PlaceholderFollowedByOtherThanASlash", "placeholders:\n  repo: {kind: dir}\n" +
+				"grants:\n  bad:\n    kind: path\n    path: '${repo}x'\n    access: [read]\n" + sections, "",
+				`tenter: the grant bad in {file} holds the path "${repo}x", whose placeholder ${repo} is followed by other than /`},
+			{"PlaceholderFollowedByADotDot", "placeholders:\n  repo: {kind: dir}\n" +
+				"grants:\n  bad:\n    kind: path\n    path: '${repo}/..'\n    access: [read]\n" + sections, "",
+				`tenter: the grant bad in {file} holds the path "${repo}/..", ` +
+					"whose placeholder ${repo} is followed by a . or .. element"},
+			{"PlaceholderThroughAnAliasInAnEnvSetValue", "placeholders:\n  repo: {kind: dir}\n" +
+				"grants:\n  ok:\n    kind: path\n    path: &p '${repo}'\n    access: [read]\n" +
+				"env:\n  keep: [PATH]\n  set: {REPO: *p}\n" + networkSection, "",
+				`tenter: the grants file {file} sets env.set.REPO to "${repo}", where no placeholder may stand; `},
+			{"ReadOnlyPathWithAnUndeclaredPlaceholder", oneGrant + "read_only:\n  hooks:\n    path: '${repo}/.git/hooks'\n" + sections,
+				"", `tenter: the read-only path hooks in {file} holds the path "${repo}/.git/hooks", ` +
+					"whose placeholder ${repo} the grants file does not declare under placeholders"},
+			{"PlaceholderInTheEventsPath", "placeholders:\n  repo: {kind: dir}\n" + oneGrant + envSection + proxyAccess +
+				"  proxy:\n    port: 3128\n    events: '${repo}/events'\n", "",
+				`tenter: the grants file {file} sets network.proxy.events to "${repo}/events", where no placeholder may stand; `},
+			{"PlaceholderInAnEnvSetValue", "placeholders:\n  repo: {kind: dir}\n" + oneGrant +
+				"env:\n  keep: [PATH]\n  set: {REPO: '${repo}'}\n" + networkSection, "",
+				`tenter: the grants file {file} sets env.set.REPO to "${repo}", where no placeholder may stand; `},
+			{"PlaceholderInAKey", "grants:\n  '${a}':\n    kind: path\n    path: /srv/x\n    access: [read]\n" + sections, "",
+				`tenter: the grants file {file} holds the key "${a}", where no placeholder may stand; `},
+			{"PlaceholderWithAnInvalidName", "placeholders:\n  Repo: {kind: dir}\n" + oneGrant + sections, "",
+				`tenter: the grants file {file} declares the placeholder "Repo"; a placeholder's name matches `},
+			{"PlaceholderWithoutAKind", "placeholders:\n  repo: {default: start-root}\n" + oneGrant + sections, "",
+				"tenter: the grants file {file} sets no placeholders.repo.kind; must be one of [dir file]"},
+			{"PlaceholderWithAnUnknownKind", "placeholders:\n  repo: {kind: socket}\n" + oneGrant + sections, "",
+				`tenter: the grants file {file} sets placeholders.repo.kind to "socket"; must be one of [dir file]`},
+			{"PlaceholderWithAnUnknownDefault", "placeholders:\n  repo: {kind: dir, default: cwd}\n" + oneGrant + sections, "",
+				`tenter: the grants file {file} sets placeholders.repo.default to "cwd"; must be start-root`},
+			{"RecursiveAliasInAReadOnlyEntry", oneGrant + "read_only:\n  hooks: &x {path: /srv/x, again: *x}\n" + sections, "",
+				"tenter: the grants file {file} is not valid: "},
+			{"UnknownKeyInAPlaceholder","placeholders:\n  repo: {kind: dir, mode: ro}\n" + oneGrant + sections, "",
 				"tenter: the grants file {file} is not valid: "},
 			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
 			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
@@ -340,6 +437,10 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grants file {file} sets no network.proxy.trusted.gh.upstream"},
 			{"UpstreamWithAScheme", oneGrant + envSection + trustedOpening + routeLines("gh", "'https://github.com'", ""), "",
 				`tenter: the grants file {file} sets network.proxy.trusted.gh.upstream to "https://github.com", which is no host name`},
+			{"RouteWithNeitherCredentialNorTokens", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n        allow: ['GET /**']\n", "",
+				"tenter: the grants file {file} sets no network.proxy.trusted.gh.credential.header; " +
+					"only a route with authorization_tokens may leave out its credential"},
 			{"RouteWithoutCredentialFile", oneGrant + envSection + trustedOpening +
 				"      gh:\n        upstream: github.com\n        credential: {header: Authorization}\n        allow: ['GET /**']\n", "",
 				"tenter: the grants file {file} sets no network.proxy.trusted.gh.credential.file"},
@@ -429,21 +530,27 @@ func TestKeptEnvironmentKeepsTheListedNamesAlone(t *testing.T) {
 	}
 }
 
-func TestProgramEnvironmentSetsTheProxyVariablesOverKeptOnes(t *testing.T) {
+func TestProgramEnvironmentGivesTheSetVariablesAndTheProxyVariablesOverKeptOrSetOnes(t *testing.T) {
 	t.Parallel()
 	environ := []string{"PATH=/usr/bin", "HTTPS_PROXY=http://elsewhere:8080", "TOKEN=secret", "no_proxy=example.com"}
-	env := grants.EnvPolicy{Keep: []string{"no_proxy", "PATH", "HTTPS_PROXY"}}
+	env := grants.EnvPolicy{
+		Keep: []string{"no_proxy", "PATH", "HTTPS_PROXY"},
+		Set:  map[string]string{"https_proxy": "http://set:1", "EDITOR": "vi"},
+	}
 	tests := []struct {
 		name    string
 		network grants.NetworkPolicy
 		want    []string
 	}{
-		{"AccessNoneKeepsTheKeptNamesAlone", grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
-			[]string{"no_proxy=example.com", "PATH=/usr/bin", "HTTPS_PROXY=http://elsewhere:8080"}},
-		{"AccessProxySetsTheProxyVariablesOverKeptOnes",
+		{"AccessNoneKeepsTheKeptNamesAndAddsTheSetOnesInNameOrder", grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
+			[]string{
+				"no_proxy=example.com", "PATH=/usr/bin", "HTTPS_PROXY=http://elsewhere:8080",
+				"EDITOR=vi", "https_proxy=http://set:1",
+			}},
+		{"AccessProxySetsTheProxyVariablesOverKeptAndSetOnes",
 			grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: &grants.ProxyPolicy{Port: 3128, Events: "/srv/events"}},
 			[]string{
-				"PATH=/usr/bin",
+				"PATH=/usr/bin", "EDITOR=vi",
 				"HTTP_PROXY=http://127.0.0.1:3128", "HTTPS_PROXY=http://127.0.0.1:3128",
 				"http_proxy=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128",
 				"NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1",
@@ -456,6 +563,179 @@ func TestProgramEnvironmentSetsTheProxyVariablesOverKeptOnes(t *testing.T) {
 				t.Errorf("ProgramEnvironment() mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestExpandEnvSetExpandsAnOpeningTildeSlashAlone(t *testing.T) {
+	t.Parallel()
+	env := grants.EnvPolicy{Keep: []string{"PATH"}, Set: map[string]string{
+		"UNDER_HOME": "~/.claude", "HOME_ITSELF": "~/", "OTHER_USER": "~u/x", "INSIDE": "a~/b", "ABSOLUTE": "/srv/x",
+	}}
+
+	got := grants.ExpandEnvSet(env, grants.GrantPlaces{Home: "/home/u"})
+
+	want := grants.EnvPolicy{Keep: []string{"PATH"}, Set: map[string]string{
+		"UNDER_HOME": "/home/u/.claude", "HOME_ITSELF": "/home/u", "OTHER_USER": "~u/x", "INSIDE": "a~/b", "ABSOLUTE": "/srv/x",
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("ExpandEnvSet() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestFillPlaceholdersTakesTheGivenValueOrTheStartRootAndRefusesABadOne(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, login, repoLink := filepath.Join(dir, "repo"), filepath.Join(dir, "login"), filepath.Join(dir, "repo-link")
+	startRoot := filepath.Join(dir, "root")
+	sub := filepath.Join(repo, "sub")
+	for _, directory := range []string{repo, startRoot, sub} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{login, filepath.Join(repo, "f")} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// deep points into repo, so `deep/..` is repo with the link followed first and dir with it dropped first.
+	deep := filepath.Join(dir, "deep")
+	for link, target := range map[string]string{repoLink: repo, deep: sub} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	declared := map[string]grants.Placeholder{
+		"repo":  {Kind: grants.PlaceholderKindDir, Default: grants.PlaceholderDefaultStartRoot},
+		"login": {Kind: grants.PlaceholderKindFile},
+	}
+	tests := []struct {
+		name string
+		set  map[string]string
+		want map[string]string
+		// wantErr opens the refusal, with {dir} standing for the test's directory; empty for values answered.
+		wantErr        string
+		wantUndeclared bool
+	}{
+		{"GivenValuesAreTakenCleaned", map[string]string{"repo": repo + "/", "login": login},
+			map[string]string{"repo": repo, "login": login}, "", false},
+		{"StartRootFillsAPlaceholderGivenNoValue", map[string]string{"login": login},
+			map[string]string{"repo": startRoot, "login": login}, "", false},
+		{"LinkToAnEntryOfTheKindIsTakenUnresolved", map[string]string{"repo": repoLink, "login": login},
+			map[string]string{"repo": repoLink, "login": login}, "", false},
+		{"PlaceholderWithNoValueIsRefused", map[string]string{}, nil,
+			"tenter: the placeholder login has no value; give it one with --set login=<path>", false},
+		{"UndeclaredNameIsRefused", map[string]string{"login": login, "other": repo}, nil,
+			"tenter: a value is given for the placeholder other, which the grants file does not declare under placeholders",
+			true},
+		{"RelativeValueIsRefused", map[string]string{"login": "login"}, nil,
+			`tenter: the placeholder login takes "login", which is no absolute path`, false},
+		{"RootIsRefused", map[string]string{"repo": "/", "login": login}, nil,
+			`tenter: the placeholder repo takes "/", which is /, and a placeholder never stands for the whole file system`, false},
+		{"MissingEntryIsRefused", map[string]string{"login": filepath.Join(dir, "absent")}, nil,
+			`tenter: the placeholder login takes "{dir}/absent", which does not resolve to an existing entry: `, false},
+		{"EntryOfTheWrongKindIsRefused", map[string]string{"repo": login, "login": login}, nil,
+			`tenter: the placeholder repo takes "{dir}/login", which is no directory, the kind dir the placeholder declares`,
+			false},
+		{"LineBreakIsRefused", map[string]string{"login": login + "\n"}, nil,
+			`tenter: the placeholder login takes "{dir}/login\n", which holds ${ or a line break`, false},
+		{"DirectoryForAFilePlaceholderIsRefused", map[string]string{"login": repo}, nil,
+			`tenter: the placeholder login takes "{dir}/repo", which is no regular file, the kind file the placeholder declares`,
+			false},
+		{"ValueIsCheckedAsCleaned", map[string]string{"login": deep + "/../f"}, nil,
+			`tenter: the placeholder login takes "{dir}/deep/../f", which does not resolve to an existing entry: `, false},
+		{"GlobCharacterIsRefused", map[string]string{"login": dir + "/a*"}, nil,
+			`tenter: the placeholder login takes "{dir}/a*", which holds a character a path pattern reads`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := grants.FillPlaceholders(declared, tt.set, startRoot)
+			wantErr := strings.ReplaceAll(tt.wantErr, "{dir}", dir)
+			if (wantErr == "") != (err == nil) || !strings.HasPrefix(errorText(err), wantErr) {
+				t.Fatalf("FillPlaceholders() error = %q; want one opening %q", errorText(err), wantErr)
+			}
+			if undeclared := errors.Is(err, grants.ErrUndeclaredPlaceholder); undeclared != tt.wantUndeclared {
+				t.Errorf("FillPlaceholders() error matches ErrUndeclaredPlaceholder: %t; want %t", undeclared, tt.wantUndeclared)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("FillPlaceholders() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(home, ".local", "state", "tenter", "approved")
+	entry, other := filepath.Join(store, "entry"), filepath.Join(home, "other")
+	for _, made := range []string{entry, other} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unmade := filepath.Join(home, "unmade", "approved")
+	dangling, plain := filepath.Join(home, "dangling"), filepath.Join(home, "plain")
+	if err := os.Symlink(filepath.Join(other, "gone"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plain, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	throughDangling, belowAFile := filepath.Join(dangling, "approved"), filepath.Join(plain, "approved")
+	covers := "tenter: the grant g covers the approval store %s with write or socket, so the program could rewrite an approval"
+	tests := []struct {
+		name    string
+		grant   grants.Grant
+		store   string
+		wantErr string
+	}{
+		{"WriteGrantOnTheHomeIsRefused", pathGrant(home, "write"), store, fmt.Sprintf(covers, store)},
+		{"SocketGrantAboveTheStoreIsRefused", pathGrant(filepath.Join(home, ".local"), "socket"), store,
+			fmt.Sprintf(covers, store)},
+		{"WriteGrantInsideTheStoreIsRefused", pathGrant(entry, "write"), store,
+			"tenter: the grant g lies inside the approval store " + store +
+				" with write or socket, so the program could rewrite an approval"},
+		{"WriteGrantOverAStoreNotYetMadeIsRefused", pathGrant(home, "write"), unmade, fmt.Sprintf(covers, unmade)},
+		{"ReadGrantOnTheHomeIsAccepted", pathGrant(home, "read"), store, ""},
+		{"WriteGrantOnASiblingIsAccepted", pathGrant(other, "write"), store, ""},
+		{"WriteGrantOverTheTargetOfADanglingLinkOnTheStoresPathIsRefused", pathGrant(other, "write"), throughDangling,
+			fmt.Sprintf(covers, throughDangling)},
+		{"StoreBelowAFileIsAccepted", pathGrant(other, "write"), belowAFile, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant}, grants.GrantPlaces{Home: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := errorText(grants.CheckApprovalStore(resolved, tt.store)); got != tt.wantErr {
+				t.Errorf("CheckApprovalStore() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The test sets HOME, which is process-global, so it does not run in parallel.
+func TestApprovalStorePathLiesUnderThePasswordDatabasesHomeWhateverHOMESays(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := grants.ApprovalStorePath()
+
+	if want := filepath.Join(account.HomeDir, ".local/state/tenter/approved"); got != want || err != nil {
+		t.Errorf("ApprovalStorePath() = %q, %v; want %q", got, err, want)
 	}
 }
 
@@ -593,6 +873,7 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 					{File: "~/.claude/.credentials.json", Field: "claudeAiOauth.accessToken"}, {File: "/srv/keys/token"},
 				},
 			},
+			"codex": {AuthorizationTokens: []grants.TokenFile{{File: "~/.codex/auth.json", Field: "tokens.access_token"}}},
 		},
 	}}}
 	tests := []struct {
@@ -611,6 +892,7 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 			{Name: "the credential file of the trusted route claude", Path: "/srv/keys/claude", AnyAccess: true},
 			{Name: "a token file of the trusted route claude", Path: "/home/u/.claude/.credentials.json"},
 			{Name: "a token file of the trusted route claude", Path: "/srv/keys/token"},
+			{Name: "a token file of the trusted route codex", Path: "/home/u/.codex/auth.json"},
 			{Name: "the credential file of the trusted route gh", Path: "/home/u/keys/gh", AnyAccess: true},
 		}},
 	}
@@ -814,9 +1096,9 @@ func TestGrantAccessOfSocketIsMakingASocketAndRemovingAFile(t *testing.T) {
 	}
 }
 
-func TestExpandGrantPathExpandsTheHomeDirectoryAlone(t *testing.T) {
+func TestExpandGrantPathExpandsTheHomeDirectoryAndAnOpeningPlaceholder(t *testing.T) {
 	t.Parallel()
-	places := grants.GrantPlaces{Home: "/home/u"}
+	places := grants.GrantPlaces{Home: "/home/u", Placeholders: map[string]string{"repo": "/work/repo"}}
 	tests := []struct {
 		path    string
 		want    string
@@ -825,6 +1107,13 @@ func TestExpandGrantPathExpandsTheHomeDirectoryAlone(t *testing.T) {
 		{"/dev/tty", "/dev/tty", false},
 		{"~/.ssh/config", "/home/u/.ssh/config", false},
 		{"~", "/home/u", false},
+		{"${repo}", "/work/repo", false},
+		{"${repo}/src/", "/work/repo/src", false},
+		{"${other}/x", "", true},
+		{"/srv/${repo}", "", true},
+		{"${repo}x", "", true},
+		{"${repo}/..", "", true},
+		{"${Repo}", "", true},
 		{"~u/.ssh", "", true},
 		{"{area}/x", "", true},
 		{"srv/x", "", true},

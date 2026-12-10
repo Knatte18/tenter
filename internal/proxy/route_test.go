@@ -56,7 +56,9 @@ var privateRoute = proxy.Route{
 }
 
 // echoedHeaders are the request headers the fake upstream echoes back, each value it received on a line of its own.
-var echoedHeaders = []string{"Accept", "Authorization", "Content-Type", "Cookie", "Git-Protocol", "User-Agent", "X-Leak"}
+var echoedHeaders = []string{
+	"Accept", "Authorization", "Content-Type", "Cookie", "Git-Protocol", "User-Agent", "X-Leak", "X-Route",
+}
 
 // echoUpstream is a fake TLS upstream.
 // A request to /redirect gets a redirect elsewhere.
@@ -217,6 +219,14 @@ func TestTrustedRouteForwardsOnlyWhatItsGuardsAllow(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 			wantEvent: refusedEvent("/api/repos/Knatte18",
 				"DELETE /repos/Knatte18 matches no allow pattern of the route api"),
+		},
+		{
+			name: "UpgradeRequestIsRefusedBeforeItsAllowPatternMatches",
+			request: "GET /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n" +
+				"Upgrade: websocket\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+			wantEvent: refusedEvent("/api/repos/Knatte18",
+				"the request asks for an Upgrade, and the route api forwards plain HTTP alone"),
 		},
 		{
 			name:       "PathNoPatternAllowsIsRefused",
@@ -428,30 +438,35 @@ func TestPinnedRouteForwardsOnlyAnAuthorizationItsTokenFilesHold(t *testing.T) {
 		wantBody string
 		// wantReason is the reason of the refused event, or empty for a forwarded request.
 		wantReason string
+		// noCredential serves the route without a credential header and value.
+		noCredential bool
 	}{
 		{"TokenAtTheFieldPathIsForwarded", jsonTokens, "plain-token\n", []string{"Bearer json-token"},
-			http.StatusOK, "GET /x\nAuthorization: Bearer json-token\n", ""},
+			http.StatusOK, "GET /x\nAuthorization: Bearer json-token\nX-Route: marker\n", "", false},
 		{"TokenOfTheWholeFileTrimmedIsForwarded", jsonTokens, "  plain-token\n", []string{"Bearer plain-token"},
-			http.StatusOK, "GET /x\nAuthorization: Bearer plain-token\n", ""},
+			http.StatusOK, "GET /x\nAuthorization: Bearer plain-token\nX-Route: marker\n", "", false},
+		{"CredentialLessRouteForwardsTheTokenAndAddsNoHeader", jsonTokens, "plain-token\n", []string{"Bearer json-token"},
+			http.StatusOK, "GET /x\nAuthorization: Bearer json-token\n", "", true},
 		{"ForeignTokenIsRefused", jsonTokens, "plain-token\n", []string{"Bearer stolen"},
-			http.StatusForbidden, "", mismatch},
+			http.StatusForbidden, "", mismatch, false},
 		{"TokenOfAnotherMemberIsRefused", jsonTokens, "plain-token\n", []string{"Bearer other"},
-			http.StatusForbidden, "", mismatch},
+			http.StatusForbidden, "", mismatch, false},
 		{"HeaderWithoutASchemeIsRefused", jsonTokens, "plain-token\n", []string{"json-token"},
-			http.StatusForbidden, "", mismatch},
-		{"NoAuthorizationIsRefused", jsonTokens, "plain-token\n", nil, http.StatusForbidden, "", mismatch},
+			http.StatusForbidden, "", mismatch, false},
+		{"NoAuthorizationIsRefused", jsonTokens, "plain-token\n", nil, http.StatusForbidden, "", mismatch, false},
 		{"RepeatedAuthorizationIsRefused", jsonTokens, "plain-token\n", []string{"Bearer json-token", "Bearer stolen"},
-			http.StatusForbidden, "", mismatch},
+			http.StatusForbidden, "", mismatch, false},
 		{"MalformedFileRefusesEvenAMatchingToken", `{"oauth":`, "plain-token\n", []string{"Bearer plain-token"},
-			http.StatusForbidden, "", "the route pinned cannot read the tokens it accepts: the file {json} is not JSON"},
+			http.StatusForbidden, "", "the route pinned cannot read the tokens it accepts: the file {json} is not JSON", false},
 		{"FileWithoutTheFieldRefusesEvenAMatchingToken", `{"oauth":{}}`, "plain-token\n", []string{"Bearer plain-token"},
 			http.StatusForbidden, "",
-			"the route pinned cannot read the tokens it accepts: the file {json} holds no token at the field " + tokenField},
+			"the route pinned cannot read the tokens it accepts: the file {json} holds no token at the field " + tokenField,
+			false},
 		{"BlankFileRefusesEvenAMatchingToken", jsonTokens, " \n", []string{"Bearer json-token"}, http.StatusForbidden, "",
-			"the route pinned cannot read the tokens it accepts: the file {plain} holds no token"},
+			"the route pinned cannot read the tokens it accepts: the file {plain} holds no token", false},
 		{"FileWithALineBreakInsideItsTokenRefusesEvenAMatchingToken", jsonTokens, "a\nb\n", []string{"Bearer json-token"},
 			http.StatusForbidden, "",
-			"the route pinned cannot read the tokens it accepts: the file {plain} holds a line break inside its token"},
+			"the route pinned cannot read the tokens it accepts: the file {plain} holds a line break inside its token", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -462,8 +477,11 @@ func TestPinnedRouteForwardsOnlyAnAuthorizationItsTokenFilesHold(t *testing.T) {
 			writeFile(t, plainFile, tt.plainContent)
 			var written bytes.Buffer
 			upstream := newEchoUpstream(t)
-			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream,
-				pinnedRoute(jsonFile, plainFile))
+			route := pinnedRoute(jsonFile, plainFile)
+			if tt.noCredential {
+				route.CredentialHeader, route.Credential = "", ""
+			}
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream, route)
 
 			reply := exchange(t, address, getPinned(tt.authorizations...))
 			server.Shutdown()

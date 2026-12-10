@@ -1,5 +1,5 @@
 // command.go builds the command tree and prepares a run.
-// Preparing a run covers the usage checks, the host checks, the grants and the files the proxy uses.
+// Preparing a run covers the usage checks, the host checks, the config directory, the grants and the proxy's files.
 
 package cli
 
@@ -18,13 +18,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/tenter"
 )
 
 // The exit statuses of a failure of tenter's own, as coreutils env uses them.
 const (
 	// exitRefused is the status of a usage error and of a refused kernel or terminal setting.
-	// It is also the status of grants that fail to load or resolve, of a refused namespace and of a refused restriction.
+	// It is also the status of a config directory that cannot be found or read, and of a placeholder value refused.
+	// So is that of grants that fail to load or resolve, of a refused namespace and of a refused restriction.
 	// A failed mount or capability drop of the confined child takes it as well.
 	// So does a start that a host replace of a read-only path ends.
 	exitRefused = 125
@@ -69,6 +71,26 @@ var realConfinement = confinement{
 	proxyNetwork: tenter.SystemProxyNetwork(),
 }
 
+// approvalStoreForTests, when not empty, is the approval store's directory in place of the one under the user's home.
+// Only test code sets it.
+var approvalStoreForTests string
+
+// Option sets how the command [Command] answers behaves.
+type Option func(*options)
+
+// options is what the options given to [Command] set.
+type options struct {
+	// defaultProgram is the program `tenter run` runs when it names none, or empty for none.
+	defaultProgram string
+}
+
+// WithDefaultProgram makes `tenter run` run program when its command line names none.
+// program is a path, or a name looked up on PATH.
+// The program passes the same config directory, policy and checks as one the command line names.
+func WithDefaultProgram(program string) Option {
+	return func(set *options) { set.defaultProgram = program }
+}
+
 // Command answers a fresh `tenter` command, to execute on its own or to add under another command.
 // Its verbs and roles return an *ExitError for every exit status other than 0.
 // Each prints its own line for a failure of its own before it returns one.
@@ -77,16 +99,20 @@ var realConfinement = confinement{
 // ExitStatus answers 125 for such an error.
 // Under Cobra's default, a persistent hook of a parent command does not run for it or its subcommands;
 // under cobra.EnableTraverseRunHooks it does, so such a host must keep its hooks out of the subtree.
-func Command() *cobra.Command {
-	return newCommand(legacyTIOCSTIPath, realConfinement)
+func Command(with ...Option) *cobra.Command {
+	return newCommand(legacyTIOCSTIPath, realConfinement, with...)
 }
 
-// newCommand answers a fresh `tenter` command whose runs start the program through steps.
+// newCommand answers a fresh `tenter` command, set by with, whose runs start the program through steps.
 // The runs read the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
-func newCommand(settingPath string, steps confinement) *cobra.Command {
+func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Command {
+	var set options
+	for _, option := range with {
+		option(&set)
+	}
 	root := &cobra.Command{
 		Use:               "tenter",
-		Short:             "Run a program confined to what a grants file lists",
+		Short:             "Run a program confined to what its config directory's grants file lists",
 		Args:              cobra.ArbitraryArgs,
 		SilenceErrors:     true,
 		SilenceUsage:      true,
@@ -96,21 +122,29 @@ func newCommand(settingPath string, steps confinement) *cobra.Command {
 		PersistentPostRunE: func(*cobra.Command, []string) error { return nil },
 	}
 	run := &cobra.Command{
-		Use:                   runVerb + " --grants <file> -- <program> [<args>]",
-		Short:                 "Run a program confined to what the grants file lists",
+		Use:                   runVerb + " [--set <name>=<value>]... [--] [<program> [<args>]]",
+		Short:                 "Run a program confined to what its config directory's grants file lists",
 		DisableFlagsInUseLine: true,
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 	}
-	grantsPath := run.Flags().String("grants", "", "the grants file listing everything the program may reach")
+	setValues := run.Flags().StringArray("set", nil, "a placeholder's value for this start, as <name>=<value>, once per name")
 	// Every argument from the program's name on is the program's own, a flag included.
 	run.Flags().SetInterspersed(false)
 	run.RunE = func(executed *cobra.Command, args []string) error {
 		at := newMountPoint(root, executed)
-		if err := checkRunArguments(executed.Flags().Changed("grants"), *grantsPath, args); err != nil {
+		placeholderValues, err := parseSetValues(*setValues)
+		if err != nil {
 			return usageError(at, run, err)
 		}
-		return statusError(runTenter(*grantsPath, args, settingPath, steps, at))
+		command := args
+		if len(command) == 0 && set.defaultProgram != "" {
+			command = []string{set.defaultProgram}
+		}
+		if len(command) == 0 {
+			return usageError(at, run, errors.New("no program given"))
+		}
+		return statusError(runTenter(placeholderValues, command, settingPath, steps, at, run.UseLine()))
 	}
 
 	refuseVerb := func(executed *cobra.Command, verb string) error {
@@ -221,28 +255,39 @@ func statusError(status int) error {
 	return &ExitError{Status: status}
 }
 
-// checkRunArguments refuses a --grants that is given and names no file, args that name no program, and no --grants.
-func checkRunArguments(grantsGiven bool, grantsPath string, args []string) error {
-	if grantsGiven && grantsPath == "" {
-		return errors.New("--grants names no file")
+// parseSetValues answers the placeholder values the --set values give, by name.
+// It refuses a value with no `=` or no name before it, and a name given twice.
+func parseSetValues(given []string) (map[string]string, error) {
+	values := make(map[string]string, len(given))
+	for _, value := range given {
+		name, placeholderValue, found := strings.Cut(value, "=")
+		if !found || name == "" {
+			return nil, fmt.Errorf("--set %q names no placeholder; give it as <name>=<value>", value)
+		}
+		if _, twice := values[name]; twice {
+			return nil, fmt.Errorf("--set names the placeholder %s twice; give each once", name)
+		}
+		values[name] = placeholderValue
 	}
-	if len(args) == 0 {
-		return errors.New("no program given")
-	}
-	if !grantsGiven {
-		return errors.New("no grants file given")
-	}
-	return nil
+	return values, nil
 }
 
-// runTenter runs the program's command line command under the grants file at grantsPath, through the confinement steps.
+// runTenter runs the program's command line command through the confinement steps.
+// The start's policy is the grants file of its config directory, with placeholderValues given to its placeholders.
 // It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
+// A value for a placeholder the grants file does not declare is a usage error, printed with useLine.
 // It answers the exit status tenter takes: the program's, or that of a failure of tenter's own, which it prints at at.
-func runTenter(grantsPath string, command []string, settingPath string, steps confinement, at mountPoint) int {
+func runTenter(
+	placeholderValues map[string]string, command []string, settingPath string, steps confinement, at mountPoint,
+	useLine string,
+) int {
 	if err := checkHost(settingPath); err != nil {
 		return fail(at, exitRefused, err)
 	}
-	start, err := prepareStart(grantsPath)
+	start, err := prepareStart(placeholderValues)
+	if errors.Is(err, tenter.ErrUndeclaredPlaceholder) {
+		err = fmt.Errorf("%w; usage: %s", err, useLine)
+	}
 	if err != nil {
 		return fail(at, exitRefused, err)
 	}
@@ -285,6 +330,7 @@ func readLegacyTIOCSTI(path string) string {
 // It holds the read-only mounts and pins the child makes.
 // Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
 type preparedStart struct {
+	// policy is the grants file's policy, its env.set values expanded under the home directory.
 	policy tenter.Policy
 	rules  []tenter.Rule
 	// readOnly is the start's read-only mounts and pins, with the read-only paths it skipped.
@@ -299,21 +345,40 @@ type preparedStart struct {
 	routes []tenter.ProxyRoute
 }
 
-// prepareStart prepares the start the grants file at grantsPath allows.
+// prepareStart prepares the start the grants file of the config directory allows.
+// It finds the config directory from the working directory and TENTER_CONFIG_DIR, and reads its files once.
+// It fills the grants file's placeholders from placeholderValues, else the start root.
+// It refuses a value for a placeholder the file does not declare, with an error matching tenter.ErrUndeclaredPlaceholder.
+// It expands the `~/` opening an env.set value with the home directory.
 // Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
 // A grant on one of them then resolves.
-// It then resolves the grants and the read-only paths, with `~` standing for the user's home directory.
+// It then resolves the grants and the read-only paths.
+// In their paths `~` stands for the home directory, and a placeholder for its value.
 // It refuses a read-only path that matches no existing path under missing: refuse.
 // It refuses one that passes through a link in a directory a write grant covers.
 // It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only mount over the grants file, the events file or a token file lifts those two refusals.
 // It refuses one that covers a lock file or a credential file with any access.
+// It refuses a write or socket grant that covers the approval store or lies inside it.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,
 // and the files and the socket file stay on disk when a later step refuses the start.
-func prepareStart(grantsPath string) (preparedStart, error) {
-	policy, err := tenter.LoadPolicy(grantsPath)
+func prepareStart(placeholderValues map[string]string) (preparedStart, error) {
+	workDir, err := os.Getwd()
+	if err != nil {
+		return preparedStart{}, fmt.Errorf("tenter: find the working directory: %w", err)
+	}
+	config, err := configdir.Find(workDir, os.Getenv(configdir.Variable))
+	if err != nil {
+		return preparedStart{}, err
+	}
+	grantsPath := config.GrantsPath()
+	policy, err := tenter.ParsePolicy(grantsPath, config.Grants())
+	if err != nil {
+		return preparedStart{}, err
+	}
+	filled, err := tenter.FillPlaceholders(policy.Placeholders, placeholderValues, config.StartRoot)
 	if err != nil {
 		return preparedStart{}, err
 	}
@@ -321,7 +386,8 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	if err != nil {
 		return preparedStart{}, fmt.Errorf("tenter: find the home directory: %w", err)
 	}
-	places := tenter.GrantPlaces{Home: home}
+	places := tenter.GrantPlaces{Home: home, Placeholders: filled}
+	policy.Env = tenter.ExpandEnvSet(policy.Env, places)
 	start := preparedStart{policy: policy}
 	proxy := policy.Network.Proxy
 	if proxy != nil {
@@ -329,7 +395,9 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 			return preparedStart{}, err
 		}
 	}
-	protected, err := tenter.ProtectedFiles(policy, grantsPath, places)
+	// The check takes the path the directory was found at, links included.
+	// A read-only mount then lifts no refusal where a link on that path lies in a write-covered directory.
+	protected, err := tenter.ProtectedFiles(policy, filepath.Join(config.Named, configdir.GrantsFileName), places)
 	if err != nil {
 		return preparedStart{}, err
 	}
@@ -343,6 +411,13 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	if err := tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts); err != nil {
 		return preparedStart{}, err
 	}
+	store, err := approvalStore()
+	if err != nil {
+		return preparedStart{}, err
+	}
+	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
+		return preparedStart{}, err
+	}
 	start.rules = tenter.RulesFromPathGrants(resolved)
 	if proxy != nil {
 		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
@@ -352,14 +427,27 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	return start, nil
 }
 
+// approvalStore answers the approval store's directory: approvalStoreForTests when set.
+// Otherwise it is the one under the home directory the password database gives the user.
+func approvalStore() (string, error) {
+	if approvalStoreForTests != "" {
+		return approvalStoreForTests, nil
+	}
+	return tenter.ApprovalStorePath()
+}
+
 // openProxyFiles opens and creates the files proxy uses, with `~` standing for the home directory places names.
-// It opens the events file for append, creating it with mode 0600.
+// It opens the events file for append, creating it with mode 0600 and a missing parent directory with mode 0700.
 // Under a daily budget it creates the state file and its lock file with mode 0600 where they are missing.
+// It creates a missing parent directory of the state file with mode 0700.
 // With a unix socket it binds the unix listener there.
 func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) error {
 	eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
 	if err != nil {
 		return fmt.Errorf("tenter: network.proxy.events %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(eventsPath), 0o700); err != nil {
+		return fmt.Errorf("tenter: create the events file's directory: %w", err)
 	}
 	if start.events, err = os.OpenFile(eventsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
 		return fmt.Errorf("tenter: open the events file: %w", err)
@@ -367,6 +455,9 @@ func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tent
 	if daily := proxy.Untrusted.Daily; daily != nil {
 		if start.dailyState, err = tenter.ExpandGrantPath(daily.State, places); err != nil {
 			return fmt.Errorf("tenter: network.proxy.untrusted.daily.state %w", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(start.dailyState), 0o700); err != nil {
+			return fmt.Errorf("tenter: create the daily state file's directory: %w", err)
 		}
 		dailyFiles := []struct{ name, path string }{
 			{"the daily state file", start.dailyState}, {"the daily lock file", tenter.DailyLockPath(start.dailyState)},
@@ -391,6 +482,7 @@ func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tent
 }
 
 // trustedRoutes answers proxy's trusted routes in the order of their names, each with the credential its file holds.
+// A route without a credential file carries no credential and reads no file for one.
 // Each also carries the files of the tokens it accepts, which the proxy reads at each request.
 // The `~` of a credential or token file's path stands for the home directory places names.
 // A token file is handed to the proxy by the path its links resolve to now,
@@ -399,13 +491,15 @@ func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tente
 	routes := make([]tenter.ProxyRoute, 0, len(proxy.Trusted))
 	for _, name := range slices.Sorted(maps.Keys(proxy.Trusted)) {
 		route := proxy.Trusted[name]
-		file, err := tenter.ExpandGrantPath(route.Credential.File, places)
-		if err != nil {
-			return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file %w", name, err)
-		}
-		credential, err := tenter.ReadCredential(file)
-		if err != nil {
-			return nil, err
+		var credential string
+		if route.Credential.File != "" {
+			file, err := tenter.ExpandGrantPath(route.Credential.File, places)
+			if err != nil {
+				return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file %w", name, err)
+			}
+			if credential, err = tenter.ReadCredential(file); err != nil {
+				return nil, err
+			}
 		}
 		accepted := make([]tenter.ProxyTokenSource, 0, len(route.AuthorizationTokens))
 		for i, token := range route.AuthorizationTokens {

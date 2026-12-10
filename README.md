@@ -9,7 +9,7 @@ The proxy records every connection in a file the caller names, and holds what th
 It reaches the caller's trusted hosts only through routes that add TLS and the caller's credential
 and let through only the methods, paths, headers and bodies the caller allows.
 
-The caller's grants file is the only source of what a program may reach:
+The grants file in the caller's [config directory](#config-directory) is the only source of what a program may reach:
 tenter ships no grant list of its own and allows nothing the file does not list.
 
 [docs/overview.md](docs/overview.md) maps the packages, the steps that start a restricted program,
@@ -26,7 +26,14 @@ and `beneath` opens paths without following links.
 The `tenter` command's code lives in `cli/` and its `main` in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
-`LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
+`LoadPolicy` loads and checks a grants file, `ParsePolicy` checks the content of one the caller has read,
+and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
+`FillPlaceholders` answers the values of a policy's [placeholders](#placeholders) for one start
+from the values the caller gives and a start root, and refuses a value `tenter run` refuses;
+a value for an undeclared placeholder fails with an error that matches `ErrUndeclaredPlaceholder`.
+`Placeholder` is the type of a declaration, with the kinds `PlaceholderKindDir` and `PlaceholderKindFile`
+and the default `PlaceholderDefaultStartRoot`.
+`ExpandEnvSet` expands the `~/` opening of a policy's [`env.set`](#env) values.
 `ProtectedFiles` lists the files of a policy the program must not write or remove,
 such as the grants file and the events file, or must not open at all, such as a lock file or a credential file;
 `CheckProtectedFiles` refuses a grant that reaches one.
@@ -35,6 +42,8 @@ and `CheckProtectedFilesUnderReadOnlyPaths` is the protected-file check of a sta
 a read-only path over a write-protected file lifts its `write` and `socket` refusal.
 That check holds only for a start that mounts the paths, as `tenter run` does;
 `CheckProtectedFiles` takes no read-only path and lifts no refusal.
+`ApprovalStorePath` answers the [approval store](#the-approval-store)'s directory,
+and `CheckApprovalStore` refuses a resolved grant with `write` or `socket` over it or inside it.
 `ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network
@@ -49,6 +58,7 @@ It reads the rules alone, so it lists a path under a read-only path under `Write
 `cli.Command` answers a fresh `tenter` command, which a host mounts with Cobra's `AddCommand`,
 as lym mounts it as `lym tenter`.
 The command's verbs and roles return a `*cli.ExitError` for every exit status other than 0.
+`cli.Command` takes options: `cli.WithDefaultProgram` names the program `tenter run` runs when its command line names none.
 `cli.ExitStatus` answers the status of an error the command returned,
 and 125 for one that is no `*cli.ExitError`, such as one a host's own code returns
 or one Cobra returns itself, as for a completion request with no argument.
@@ -86,28 +96,36 @@ The commit after it sets the next `-dev` version.
 ## Running a program
 
 ```sh
-tenter run --grants <file> -- <program> [<args>]
+tenter run [--set <name>=<value>]... [--] [<program> [<args>]]
 ```
 
-`--grants` is required: without it tenter starts nothing.
-`--grants=<file>` works too, and `-h` and `--help` print the help.
-A single-dash `-grants` is refused as a flag error.
+The policy is the grants file of the [config directory](#config-directory); no flag names another file,
+and `--grants` is an unknown flag.
+`--set` gives the value of a [placeholder](#placeholders) for this start, once per name.
+A second `--set` for one name, one without `<name>=` and one for an undeclared name are usage errors.
+The program name is required,
+unless the host that mounts the command built it with `cli.WithDefaultProgram`; `cmd/tenter` does not.
+`-h` and `--help` print the help.
 `lym tenter run ...`, or any other host's mount, runs the same command with its own path, such as `lym tenter`, in its lines.
 tenter takes these steps in order:
 
 1. It checks that the kernel supports Landlock ABI 9 and that `dev.tty.legacy_tiocsti` reads `0`.
    A setting it cannot read counts as not `0`.
-2. It loads the grants file.
-   Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing.
-   Under a daily budget it also creates the state file and its lock file `<state>.lock` with mode 0600 where missing.
+2. It finds the [config directory](#config-directory), reads its files once and loads its grants file.
+   It fills the file's [placeholders](#placeholders) and expands the `~/` opening of its [`env.set`](#env) values.
+   Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing,
+   and a missing parent directory of the events file with mode 0700.
+   Under a daily budget it also creates the state file and its lock file `<state>.lock` with mode 0600 where missing,
+   and a missing parent directory of the state file with mode 0700.
    With `proxy.unix_socket` set it binds the [unix listener](#trusted-routes) there.
 3. It resolves the grants and the [read-only paths](#read_only) on the machine,
-   with `~` standing for the home directory `$HOME` names,
+   with `~` standing for the home directory `$HOME` names and a placeholder for its value,
    so a grant on a file or socket step 2 created resolves.
    It prints one line for each read-only path `missing: skip` skips.
    It refuses a grant that covers the grants file, the events file, the daily state file or a route's token file
    with `write` or `socket`, unless a read-only path covers the file,
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
+   It refuses a `write` or `socket` grant that covers the [approval store](#the-approval-store) or lies inside it.
    It then reads each trusted route's credential file.
 4. It looks the program up on `PATH`.
 5. It watches the directory of each read-only path and pin,
@@ -161,7 +179,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a refused kernel, a refused terminal setting, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -175,11 +193,30 @@ A pin or read-only mount the child cannot make names the path and the error.
 
 A program that a signal ends makes tenter's exit status 128 plus the signal's number, as a shell reports it.
 
+## Config directory
+
+A start reads its policy from one config directory:
+the directory `TENTER_CONFIG_DIR` names when it is set and not empty, else `_tenter/` in the start root.
+`TENTER_CONFIG_DIR` must be an absolute path to an existing directory.
+The start root is the first directory up from the working directory that holds a `.git` entry, a directory or a file,
+or the working directory when none up to `/` does.
+tenter runs no git to find it.
+One directory applies, and a `_tenter/` elsewhere is ignored.
+
+The directory holds `grants.yaml`, and may hold other regular files, such as notes.
+A subdirectory, a symbolic link or another entry that is no regular file refuses the start.
+tenter reads each file once, at the start.
+A missing directory or grants file refuses the start with a line that names the path it looked at,
+`TENTER_CONFIG_DIR` and `tenter init`.
+
 ## Grants file
 
 A grants file is YAML with three required top-level keys:
-`grants`, mapping each grant's name to the grant; `env`, the environment the program keeps; and `network`.
-A fourth, [`read_only`](#read_only), is optional.
+`grants`, mapping each grant's name to the grant; `env`, the environment the program keeps and is given; and `network`.
+Three more are optional:
+[`read_only`](#read_only), [`placeholders`](#placeholders) and `required`.
+`required: true` is loaded and checked, and is reserved for a later change that makes a start refuse
+when a layer of the confinement is missing on the machine; it changes nothing at a start today.
 
 ```yaml
 grants:
@@ -206,7 +243,7 @@ The file lists everything the program reaches, the program itself and the librar
 a program outside every `exec` grant does not start.
 
 - `kind` is `path`, the one kind a grant has.
-- `path` is absolute or opens with `~` for the home directory.
+- `path` is absolute or opens with `~` for the home directory or with a [placeholder](#placeholders), `${<name>}`.
   A `*` in its last element matches files, such as `~/.ssh/*.pub`.
   A path that does not exist on the machine gets no rule.
 - `access` lists some of:
@@ -219,6 +256,38 @@ a program outside every `exec` grant does not start.
     no regular file, directory, symlink, fifo or device is created, and no file is read or written.
     Add `connect` to also connect to the sockets.
     On a single file `socket` grants nothing.
+
+### `placeholders`
+
+`placeholders` declares names a grant's `path` and a `read_only` entry's `path` may open with,
+so one grants file serves every checkout or file a start names:
+
+```yaml
+placeholders:
+  repo: {kind: dir, default: start-root}
+  notes: {kind: file}
+grants:
+  project:
+    kind: path
+    path: ${repo}/src
+    access: [read, write]
+```
+
+- A name matches `[a-z][a-z0-9_]*`.
+- `kind` is `dir` or `file`, required.
+- `default` is `start-root`, optional: a start given no value fills the placeholder with the start root.
+- A path opens with `${<name>}`, alone or followed by `/` and more path.
+  That path holds no `.` or `..` element.
+  A `${` anywhere else in the file, a key name, another key's value or inside a path, refuses the load,
+  as does a name the file does not declare.
+
+A start takes a placeholder's value from `--set <name>=<value>`, else from `default: start-root`;
+with neither it refuses, naming the placeholder.
+A value is cleaned of `.` and `..` elements first.
+It must be absolute, hold no `${`, no line break and none of `*`, `?`, `[` and `\`, and not be `/`.
+A checkout whose path holds one of those four characters is refused as a value, even where no grant holds a `*`.
+It must resolve, through every link, to an existing entry of the declared kind and not to `/`.
+The protected-file check runs after the values are filled.
 
 ### `read_only`
 
@@ -235,7 +304,7 @@ read_only:
 ```
 
 - `path` takes the forms a grant's `path` takes:
-  absolute or opening with `~`, with a `*` in its last element matching files.
+  absolute or opening with `~` or a placeholder, with a `*` in its last element matching files.
 - `missing` is `refuse`, the default, or `skip`.
   Under `refuse` a path that does not exist, or a pattern that matches nothing, refuses the start with 125.
   Under `skip` tenter prints one line opening `tenter:` that names the entry and the path, and starts without it;
@@ -278,6 +347,18 @@ Names are exact, and a name tenter's environment does not set is skipped.
 `env: {}` keeps no variable.
 
 A kept name carries whatever the caller's environment holds, a token included; keeping it is the caller's choice.
+
+`env.set` maps a variable's name to the value the program is given, whatever the caller's environment holds:
+
+```yaml
+env:
+  keep: [PATH, HOME]
+  set: {GOPATH: ~/go, CI: "1"}
+```
+
+The set variables follow the kept ones, and the proxy variables, which win, follow them.
+A value opening with `~/` has the `~` expanded with the home directory; any other value is literal.
+A name under both `keep` and `set` refuses the load.
 
 ### `network`
 
@@ -367,8 +448,8 @@ so the program reaches the host under the caller's credential without ever holdi
 | Key | Meaning |
 | --- | --- |
 | `upstream`, required | the host name the route forwards to, on port 443 |
-| `credential.header`, required | the request header the proxy sets to the credential |
-| `credential.file`, required | the file holding the credential, absolute or opening with `~`, read once at start and trimmed of its final newline |
+| `credential.header`, required unless the route sets `authorization_tokens` and no credential | the request header the proxy sets to the credential |
+| `credential.file`, required unless the route sets `authorization_tokens` and no credential | the file holding the credential, absolute or opening with `~`, read once at start and trimmed of its final newline |
 | `headers` | request headers the route forwards beside the standard ones |
 | `allow`, required | `METHOD /path` patterns, of which a request must match one; `*` matches within one path segment and `**` across segments |
 | `deny_body` | selectors that refuse a JSON body one of them matches |
@@ -388,14 +469,19 @@ Before it forwards a request it:
 
 1. collapses each run of slashes in the path to one,
    and refuses an encoded slash or dot, a `.` or `..` segment and a malformed escape;
-2. refuses a method and path no `allow` pattern matches;
-3. with `authorization_tokens` set, refuses a request whose `Authorization` carries no token of the listed files;
-4. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
+2. refuses with 403 a request carrying an `Upgrade` header, before it forwards anything;
+3. refuses a method and path no `allow` pattern matches;
+4. with `authorization_tokens` set, refuses a request whose `Authorization` carries no token of the listed files;
+5. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
    and refuses a body over that size, one that is not JSON, one nesting objects and arrays deeper than 10000 levels,
    one naming a member of an object twice, and one a selector matches;
-5. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
+6. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
    and the body with its length and transfer encoding, and drops every other header the program sent;
-6. sets the credential header to the credential, over any value the program sent.
+7. sets the credential header to the credential, over any value the program sent.
+
+A route with `authorization_tokens` may leave out `credential`:
+it then sets no header, and tenter reads and protects no credential file for it.
+A route with neither `credential` nor `authorization_tokens` refuses the load.
 
 The query string is forwarded unchanged and is not matched.
 The proxy verifies the upstream's certificate against the system roots
@@ -525,7 +611,13 @@ tenter refuses with 125 a file that holds no grant, an unknown key at any level,
 or a grant it cannot check, naming the grant.
 It refuses a file without its `env` or `network` section, naming the section,
 and one without `network.access` or `network.local_tcp`, naming the key.
-It refuses a name under `env.keep` that is empty or holds `=`, and a value of `access` or `local_tcp` it does not take.
+It refuses a name under `env.keep` or `env.set` that is empty or holds `=`, a name under both,
+and a value of `access` or `local_tcp` it does not take.
+It refuses a placeholder whose name does not match `[a-z][a-z0-9_]*`, whose `kind` is missing or neither `dir` nor `file`,
+or whose `default` is other than `start-root`.
+It refuses a `${` anywhere but at the opening of a grant's or a `read_only` entry's `path`,
+a `${<name>}` followed by anything but `/` and more path, or by a path holding a `.` or `..` element,
+and a placeholder the file does not declare.
 It refuses `proxy` under `access: none`, `access: proxy` without `proxy`, a `proxy` section without `port` or `events`,
 a port outside 1 to 65535, and an `events` path neither absolute nor opening with `~`.
 It refuses an `untrusted.mode` other than `log` or `enforce`, a missing one, and a negative budget.
@@ -534,7 +626,8 @@ and a `daily` section without `key` or with a `state` path neither absolute nor 
 It refuses a `unix_socket` path neither absolute nor opening with `~`,
 and two trusted routes naming one `upstream`, case-folded, in a file that sets `unix_socket`.
 It refuses a trusted route whose name holds another character than letters, digits, `.`, `_` and `-`,
-one without `upstream`, `credential.header`, `credential.file` or `allow`, an `upstream` that is no host name,
+one without `upstream` or `allow`, one without `credential.header` or `credential.file` unless it sets
+`authorization_tokens` and no credential, an `upstream` that is no host name,
 a header name that is no HTTP token, a `credential.file` neither absolute nor opening with `~`,
 an `allow` pattern that is not a method, one space and a path opening with `/`, and a malformed selector.
 It refuses `authorization_tokens` on a route without `Authorization` under `headers`
@@ -575,6 +668,15 @@ The line names the path when the refused watch is a directory's,
 and `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances` at an inotify limit.
 A start also ends with 125 when a host process replaces, removes or renames a read-only path or pin,
 or the watch loses events, with one line naming the path, or every read-only path and pin.
+
+### The approval store
+
+The approval store is a directory per machine, `.local/state/tenter/approved/` under the home directory
+the password database gives the user, not the one `$HOME` names.
+A start joins it to the protected paths:
+a `write` or `socket` grant that covers the store or lies at or inside it refuses the start with 125,
+whether or not the store exists yet.
+The program could otherwise rewrite an approval.
 
 ## What the restriction leaves open
 

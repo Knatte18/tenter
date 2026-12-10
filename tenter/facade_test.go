@@ -29,6 +29,15 @@ var (
 	_ = tenter.MaxGuardedBodyBytes
 	_ = tenter.ErrDailyBudgetSpent
 	_ = tenter.LoadPolicy
+	_ = tenter.ParsePolicy
+	_ = tenter.FillPlaceholders
+	_ = tenter.ExpandEnvSet
+	_ = tenter.ApprovalStorePath
+	_ = tenter.CheckApprovalStore
+	_ = tenter.ErrUndeclaredPlaceholder
+	_ = tenter.PlaceholderKindDir
+	_ = tenter.PlaceholderKindFile
+	_ = tenter.PlaceholderDefaultStartRoot
 	_ = tenter.LoadGrants
 	_ = tenter.CheckEnv
 	_ = tenter.CheckNetwork
@@ -77,6 +86,7 @@ var (
 	_ tenter.TCPFence
 	_ tenter.Grant
 	_ tenter.GrantPlaces
+	_ tenter.Placeholder
 	_ tenter.PathGrant
 	_ tenter.Policy
 	_ tenter.ReadOnlyPath

@@ -18,16 +18,22 @@ import (
 // policyFile is the shape of a grants file.
 // A section the file leaves out, or sets to null, decodes to nil.
 type policyFile struct {
-	Grants map[string]Grant `yaml:"grants"`
+	Required     bool                   `yaml:"required"`
+	Placeholders map[string]Placeholder `yaml:"placeholders"`
+	Grants       map[string]Grant       `yaml:"grants"`
 	// ReadOnly holds each read-only path's entry undecoded, so a refusal of its keys can name the entry.
 	ReadOnly map[string]yaml.Node `yaml:"read_only"`
 	Env      *EnvPolicy           `yaml:"env"`
 	Network  *NetworkPolicy       `yaml:"network"`
 }
 
-// Policy is a checked grants file: its grants and read-only paths by name.
+// Policy is a checked grants file: its grants, read-only paths and placeholders by name.
 // It also holds the environment and network its program gets.
 type Policy struct {
+	// Required makes a start refuse when a layer of the confinement is missing on the machine.
+	Required bool
+	// Placeholders maps each placeholder's name to its declaration, and is nil for a file without one.
+	Placeholders map[string]Placeholder
 	// Grants maps each grant's name to the grant.
 	Grants map[string]Grant
 	// ReadOnly maps each read-only path's name to its entry, and is nil for a file without one.
@@ -39,13 +45,7 @@ type Policy struct {
 }
 
 // LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
-// It refuses an empty path, a file it cannot read, and one that is not valid YAML.
-// It refuses a file holding more than one YAML document.
-// It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
-// It refuses a file that holds no grant, and a grant the grant check refuses, naming the grant.
-// It refuses a read-only path with an empty name, and one with another key than path and missing, naming the entry.
-// It refuses a read-only path without a path, with a path a grant's path may not hold or with another missing value.
-// It refuses a file without an env or a network section, and a section the env or network check refuses.
+// It refuses an empty path and a file it cannot read, and every file ParsePolicy refuses.
 func LoadPolicy(path string) (Policy, error) {
 	if path == "" {
 		return Policy{}, errors.New("tenter: no grants file given; the grants file lists everything a restriction allows")
@@ -54,15 +54,35 @@ func LoadPolicy(path string) (Policy, error) {
 	if err != nil {
 		return Policy{}, fmt.Errorf("tenter: read the grants file %s: %w", path, err)
 	}
+	return ParsePolicy(path, data)
+}
+
+// ParsePolicy answers the checked policy of data, the content of the grants file at path, which names it in a refusal.
+// It refuses data that is not valid YAML, and data holding more than one YAML document.
+// It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
+// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path, a key included.
+// It refuses a placeholder whose name, kind or default is not valid, naming it.
+// It refuses a file that holds no grant, and a grant the grant check refuses, naming the grant.
+// A grant's path may open with a declared placeholder alone, and so may a read-only path's.
+// It refuses a read-only path with an empty name, and one with another key than path and missing, naming the entry.
+// It refuses a read-only path without a path, with a path a grant's path may not hold or with another missing value.
+// It refuses a file without an env or a network section, and a section the env or network check refuses.
+func ParsePolicy(path string, data []byte) (Policy, error) {
 	file, err := decodePolicyFile(data)
 	if err != nil {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s is not valid: %w", path, err)
+	}
+	if err := checkPlaceholderPlaces(data); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
+	}
+	if err := checkPlaceholders(file.Placeholders); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
 	}
 	if len(file.Grants) == 0 {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s holds no grant", path)
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Grants)) {
-		if err := checkGrant(file.Grants[name]); err != nil {
+		if err := checkGrant(file.Grants[name], file.Placeholders); err != nil {
 			return Policy{}, fmt.Errorf("tenter: the grant %s in %s %w", name, path, err)
 		}
 	}
@@ -71,7 +91,7 @@ func LoadPolicy(path string) (Policy, error) {
 		if name == "" {
 			return Policy{}, fmt.Errorf("tenter: the grants file %s names a read-only path with an empty name", path)
 		}
-		entry, err := decodeReadOnlyPath(file.ReadOnly[name])
+		entry, err := decodeReadOnlyPath(file.ReadOnly[name], file.Placeholders)
 		if err != nil {
 			return Policy{}, fmt.Errorf("tenter: the read-only path %s in %s %w", name, path, err)
 		}
@@ -92,7 +112,10 @@ func LoadPolicy(path string) (Policy, error) {
 	if err := CheckNetwork(*file.Network); err != nil {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
 	}
-	return Policy{Grants: file.Grants, ReadOnly: readOnly, Env: *file.Env, Network: *file.Network}, nil
+	return Policy{
+		Required: file.Required, Placeholders: file.Placeholders, Grants: file.Grants, ReadOnly: readOnly,
+		Env: *file.Env, Network: *file.Network,
+	}, nil
 }
 
 // LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.

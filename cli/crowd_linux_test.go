@@ -51,11 +51,10 @@ func TestManyProgramsAtOnceEachStayWithinTheirOwnGrants(t *testing.T) {
 		if err := os.Mkdir(own(index), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		grantsFile := writeTestFile(t, base, "grants-"+strconv.Itoa(index)+".yaml",
-			systemGrants+pathGrant("own", own(index), "read, write")+pathGrant("gate", gate, "read")+
-				pathGrant("proc", "/proc", "read")+
-				policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
-		child, output := startTenterChild(t, "run", "--grants", grantsFile, "--",
+		config := writeConfigDir(t, systemGrants+pathGrant("own", own(index), "read, write")+
+			pathGrant("gate", gate, "read")+pathGrant("proc", "/proc", "read")+
+			policySections(tenter.LocalTCPDeny, "PATH"))
+		child, output := startTenterChild(t, withConfigDir(os.Environ(), config), "run", "--",
 			"sh", "-c", crowdScript, "sh", own(index), gate, own(index+1))
 		crowd[index] = running{child, output}
 	}

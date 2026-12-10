@@ -27,13 +27,18 @@ type TCPFence = landlock.TCPFence
 // Grant is one entry of a grants file: a kind, a path and the access names granted on it.
 type Grant = grants.Grant
 
-// GrantPlaces carries the directories the placeholders of a grant's path stand for.
+// GrantPlaces carries the directories the placeholders of a grant's path stand for:
+// the home directory, and the value each declared placeholder takes in a start.
 type GrantPlaces = grants.GrantPlaces
+
+// Placeholder is a grants file's declaration of a placeholder: its kind, and whether the start root fills it by default.
+// A grant's or read-only path's path may open with it as `${<name>}`.
+type Placeholder = grants.Placeholder
 
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
 type PathGrant = grants.PathGrant
 
-// Policy is a checked grants file: its grants and read-only paths by name.
+// Policy is a checked grants file: its grants, read-only paths and placeholders by name, and its required key.
 // It also holds the environment and network its program gets.
 type Policy = grants.Policy
 
@@ -54,7 +59,8 @@ type SkippedReadOnlyPath = grants.SkippedReadOnlyPath
 // It also holds the skipped entries.
 type ReadOnlyPlan = grants.ReadOnlyPlan
 
-// EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller.
+// EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller,
+// and the variables it is given with their values.
 type EnvPolicy = grants.EnvPolicy
 
 // NetworkPolicy is a grants file's network section: what the program reaches over the network.
@@ -69,6 +75,7 @@ type ProxyPolicy = grants.ProxyPolicy
 // TrustedRoute is a proxy section's trusted route: an upstream host the proxy forwards plain HTTP to over TLS.
 // It holds the route's credential, the headers it forwards, its allow patterns and its body selectors,
 // and the files of the tokens the program's own Authorization may carry.
+// A route with such token files may hold no credential, and then adds no header.
 type TrustedRoute = grants.TrustedRoute
 
 // TokenFile is a file holding a token the program's own Authorization header may carry on a trusted route.
@@ -174,6 +181,12 @@ const (
 	MissingRefuse = grants.MissingRefuse
 	// MissingSkip is the read-only path's missing that starts without a path that matches no existing path.
 	MissingSkip = grants.MissingSkip
+	// PlaceholderKindDir is the kind of a placeholder whose value is a directory.
+	PlaceholderKindDir = grants.PlaceholderKindDir
+	// PlaceholderKindFile is the kind of a placeholder whose value is a regular file.
+	PlaceholderKindFile = grants.PlaceholderKindFile
+	// PlaceholderDefaultStartRoot is the default that fills a placeholder given no value with the start root.
+	PlaceholderDefaultStartRoot = grants.PlaceholderDefaultStartRoot
 	// DailyLeaseBytes is the size of the lease a start reserves from the day's daily_bytes budget at a time.
 	// Under enforce a lease is never more than the day's remainder.
 	DailyLeaseBytes = proxy.DailyLeaseBytes
@@ -183,6 +196,9 @@ const (
 
 // ErrDailyBudgetSpent is the failure of a daily spend under enforce that the day's daily_bytes budget cannot cover.
 var ErrDailyBudgetSpent = proxy.ErrDailyBudgetSpent
+
+// ErrUndeclaredPlaceholder is the failure of FillPlaceholders for a value given to a placeholder no declaration names.
+var ErrUndeclaredPlaceholder = grants.ErrUndeclaredPlaceholder
 
 // CheckKernel judges the answer of LandlockABI, refusing a kernel without Landlock or with an ABI below 9.
 // Each refusal names the way forward: boot a kernel of Linux 7.1 or later.
@@ -227,14 +243,52 @@ func RestrictWithTCPFence(rules []Rule, tcp TCPFence, connectPorts ...uint16) er
 }
 
 // LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
-// It refuses an empty path, a file it cannot read, and one that is not valid YAML.
-// It refuses a file holding more than one YAML document.
+// It refuses an empty path and a file it cannot read, and every file ParsePolicy refuses.
+func LoadPolicy(path string) (Policy, error) {
+	return grants.LoadPolicy(path)
+}
+
+// ParsePolicy answers the checked policy of data, the content of the grants file at path, which names it in a refusal.
+// It refuses data that is not valid YAML, and data holding more than one YAML document.
 // It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
+// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path, a key included,
+// and a placeholder declaration that is not valid.
 // It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
 // It refuses a read-only path that is not valid, naming the entry.
 // It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
-func LoadPolicy(path string) (Policy, error) {
-	return grants.LoadPolicy(path)
+func ParsePolicy(path string, data []byte) (Policy, error) {
+	return grants.ParsePolicy(path, data)
+}
+
+// FillPlaceholders answers the value of each placeholder declared declares for one start, by name.
+// A placeholder takes its value from set, else startRoot under the default start-root;
+// otherwise the start is refused naming the placeholder.
+// It refuses a name set gives that declared does not declare, with an error matching ErrUndeclaredPlaceholder.
+// A value is checked and answered cleaned, its links unresolved.
+// It refuses a value that is not absolute, holds `${` or a line break, or is `/` or resolves to it.
+// It refuses one holding `*`, `?`, `[` or `\`, which a path pattern reads.
+// It refuses one that does not resolve through every link to an existing entry of the placeholder's kind.
+func FillPlaceholders(declared map[string]Placeholder, set map[string]string, startRoot string) (map[string]string, error) {
+	return grants.FillPlaceholders(declared, set, startRoot)
+}
+
+// ExpandEnvSet answers env with the `~/` opening a value of its set expanded to the home directory places names.
+// Any other value is kept as it is.
+func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
+	return grants.ExpandEnvSet(env, places)
+}
+
+// ApprovalStorePath answers the directory of the approval store: .local/state/tenter/approved under the user's home.
+// The home directory is the one the password database gives the user, read with no environment variable.
+func ApprovalStorePath() (string, error) {
+	return grants.ApprovalStorePath()
+}
+
+// CheckApprovalStore refuses a resolved grant with write or socket that covers store, the approval store's directory.
+// It refuses one whose path lies inside store as well.
+// store need not exist: its links are resolved as far as its path exists.
+func CheckApprovalStore(resolved []PathGrant, store string) error {
+	return grants.CheckApprovalStore(resolved, store)
 }
 
 // LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
@@ -243,7 +297,8 @@ func LoadGrants(path string) (map[string]Grant, error) {
 	return grants.LoadGrants(path)
 }
 
-// CheckEnv refuses an env section that keeps a name which is empty or holds `=`, since neither names a variable.
+// CheckEnv refuses an env section that keeps or sets a name which is empty or holds `=`, since neither names a variable.
+// It refuses a name the section both keeps and sets.
 // The refusal reads as a predicate on the section's file, such as `lists "A=B" under env.keep, ...`.
 func CheckEnv(env EnvPolicy) error {
 	return grants.CheckEnv(env)
@@ -259,7 +314,8 @@ func CheckEnv(env EnvPolicy) error {
 // and a daily section without a key or a state path that is absolute or opens with `~`.
 // It refuses a unix_socket path that is neither absolute nor opens with `~`.
 // It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
-// It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
+// It refuses a route without an upstream host name or an allow pattern.
+// It refuses one without a credential header and file, unless it sets authorization_tokens and no credential at all.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
 // It refuses authorization_tokens on a route that does not forward the program's own Authorization,
 // and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
@@ -286,8 +342,10 @@ func KeptEnvironment(environ, keep []string) []string {
 
 // ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
 // It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
+// The variables env sets follow them in the order of their names, their values taken as they are.
 // Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
-// There it also sets NO_PROXY and no_proxy to the loopback names; each of the six replaces a kept value of its name.
+// There it also sets NO_PROXY and no_proxy to the loopback names;
+// each of the six replaces a value kept or set under its name.
 func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) []string {
 	return grants.ProgramEnvironment(environ, env, network)
 }
@@ -297,6 +355,7 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 // The program must not write or remove the grants file, the events file or the daily state file.
 // It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
+// A route without a credential has no credential file.
 func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
 	return grants.ProtectedFiles(policy, grantsPath, places)
 }
@@ -416,7 +475,10 @@ func RulesFromPathGrants(resolved []PathGrant) []Rule {
 }
 
 // ExpandGrantPath answers path with its opening `~` replaced by the home directory places names.
-// It fails for a path that is empty, or that is neither absolute nor opens with `~` as a whole path element.
+// An opening placeholder `${<name>}`, alone or followed by `/` and more path, is replaced by the value places gives it.
+// It fails for an empty path, and for one that is not absolute and opens with neither a placeholder nor a whole `~`.
+// It fails for a `${` anywhere but at the path's opening, and for a placeholder places gives no value.
+// It fails for a `.` or `..` element after a placeholder.
 func ExpandGrantPath(path string, places GrantPlaces) (string, error) {
 	return grants.ExpandGrantPath(path, places)
 }

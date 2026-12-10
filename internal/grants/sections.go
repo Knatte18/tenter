@@ -6,6 +6,8 @@ package grants
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,11 +54,18 @@ const maxPort = 65535
 // loopbackNames is what NO_PROXY holds under a proxy, so a client reaches its own loopback without the proxy.
 const loopbackNames = "127.0.0.1,localhost,::1"
 
-// EnvPolicy is a grants file's env section: the environment variables the program keeps from its caller.
+// EnvPolicy is a grants file's env section: the environment variables the program keeps from its caller,
+// and those it is given.
 type EnvPolicy struct {
-	// Keep lists the names of the variables the program keeps; the program gets no other.
+	// Keep lists the names of the variables the program keeps; the program gets no other but Set's and the proxy's.
 	Keep []string `yaml:"keep"`
+	// Set maps the name of each variable the program is given to its value.
+	// A value opening with `~/` lies under the home directory; any other is taken as it is.
+	Set map[string]string `yaml:"set"`
 }
+
+// homeOpening opens an env.set value that lies under the home directory.
+const homeOpening = homePlaceholder + "/"
 
 // NetworkPolicy is a grants file's network section: what the program reaches over the network.
 type NetworkPolicy struct {
@@ -136,15 +145,46 @@ func (network NetworkPolicy) TCPConnectPorts() []uint16 {
 	return []uint16{uint16(network.Proxy.Port)}
 }
 
-// CheckEnv refuses an env section that keeps a name which is empty or holds `=`, since neither names a variable.
+// CheckEnv refuses an env section that keeps or sets a name which is empty or holds `=`, since neither names a variable.
+// It refuses a name the section both keeps and sets.
 // The refusal reads as a predicate on the section's file, such as `lists "A=B" under env.keep, ...`.
 func CheckEnv(env EnvPolicy) error {
 	for _, name := range env.Keep {
-		if name == "" || strings.Contains(name, "=") {
+		if !namesVariable(name) {
 			return fmt.Errorf("lists %q under env.keep, which names no environment variable", name)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(env.Set)) {
+		if !namesVariable(name) {
+			return fmt.Errorf("sets %q under env.set, which names no environment variable", name)
+		}
+		if slices.Contains(env.Keep, name) {
+			return fmt.Errorf("names %s under both env.keep and env.set; a variable is kept or set, not both", name)
+		}
+	}
 	return nil
+}
+
+// namesVariable reports whether name names an environment variable: it is not empty and holds no `=`.
+func namesVariable(name string) bool {
+	return name != "" && !strings.Contains(name, "=")
+}
+
+// ExpandEnvSet answers env with the `~/` opening a value of its set expanded to the home directory places names.
+// Any other value is kept as it is.
+func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
+	if env.Set == nil {
+		return env
+	}
+	expanded := make(map[string]string, len(env.Set))
+	for name, value := range env.Set {
+		if rest, underHome := strings.CutPrefix(value, homeOpening); underHome {
+			value = filepath.Join(places.Home, rest)
+		}
+		expanded[name] = value
+	}
+	env.Set = expanded
+	return env
 }
 
 // CheckNetwork refuses a network section whose access is neither none nor proxy.
@@ -157,7 +197,8 @@ func CheckEnv(env EnvPolicy) error {
 // and a daily section without a key or a state path that is absolute or opens with `~`.
 // It refuses a unix_socket path that is neither absolute nor opens with `~`.
 // It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
-// It refuses a route without an upstream host name, a credential header and file, or an allow pattern.
+// It refuses a route without an upstream host name or an allow pattern.
+// It refuses one without a credential header and file, unless it sets authorization_tokens and no credential at all.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
 // It refuses authorization_tokens on a route that does not forward the program's own Authorization,
 // and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
@@ -293,10 +334,15 @@ func KeptEnvironment(environ, keep []string) []string {
 
 // ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
 // It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
+// The variables env sets follow them in the order of their names, their values taken as they are.
 // Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
-// There it also sets NO_PROXY and no_proxy to the loopback names; each of the six replaces a kept value of its name.
+// There it also sets NO_PROXY and no_proxy to the loopback names;
+// each of the six replaces a value kept or set under its name.
 func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) []string {
 	kept := KeptEnvironment(environ, env.Keep)
+	for _, name := range slices.Sorted(maps.Keys(env.Set)) {
+		kept = append(kept, name+"="+env.Set[name])
+	}
 	if network.Proxy == nil {
 		return kept
 	}
