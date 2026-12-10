@@ -55,7 +55,7 @@ Both run the caller's own binary again as a probe, so both take the command path
 the names from the host root's child down to the `tenter` command,
 empty for a binary whose root is that command and `[tenter]` under `lym tenter`.
 tenter does not check the path; one that reaches no probe makes `Confined` answer an error
-and counts the `namespaces` layer as missing.
+and counts the `namespaces` and `proc` layers as missing.
 Under a restriction that does not let the caller execute its own binary, `Confined` answers an error, not true,
 so a caller restricted by `Restrict` grants `exec` on its binary.
 `ReadCredential` reads a trusted route's credential file as tenter does.
@@ -103,12 +103,13 @@ The commit after it sets the next `-dev` version.
 ## Requirements
 
 tenter runs on Linux on amd64 or arm64, and every start installs a seccomp filter or refuses.
-The rest of the confinement is three layers, each of which a machine enforces or lacks:
+The rest of the confinement is four layers, each of which a machine enforces or lacks:
 
 | Layer | Needs | A start without it lets through |
 | --- | --- | --- |
 | `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
 | `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | No read-only path is mounted. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `proc` | `namespaces`, and a `/proc` that is not partly overmounted, as a container runtime leaves it with `/proc/kcore` and `/proc/sys` masked: the kernel refuses a new `proc` mount in a user namespace that would show what an overmount hides | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
 
 A start goes on without a missing layer only when the directory's approval shows it missing,
@@ -155,6 +156,8 @@ tenter takes these steps in order:
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
    It refuses a `write` or `socket` grant that covers the [approval store](#the-approval-store) or lies inside it.
    It then reads each trusted route's credential file.
+   With the `proc` and `landlock` layers it refuses a grant that resolves to the `/proc` entry of a process other than pid 1,
+   as `/proc/self`, `/proc/mounts` and `/proc/net` do, since the program's `/proc` holds no such entry.
 4. It looks the program up on `PATH`.
 5. It watches the directory of each read-only path and pin,
    then starts itself again as a child in new user, mount, network and PID namespaces, and stays as the child's parent.
@@ -162,7 +165,8 @@ tenter takes these steps in order:
    It refuses the start when it finds another.
    Under `access: proxy` it listens on the proxy's port on `lo` and hands the listening socket to tenter,
    which serves the [proxy](#the-proxy) on it, and on the unix listener, from outside the namespace until the child exits.
-7. The child pins each directory above a read-only path that a `write` grant could let the program move,
+7. The child mounts a new `proc` instance over `/proc`, which lists the processes of its PID namespace alone.
+   It pins each directory above a read-only path that a `write` grant could let the program move,
    mounts each read-only path read-only with every mount beneath it,
    and changes to its working directory again, so the directory sits on the new mounts.
    It holds `CAP_SYS_ADMIN` in its own user namespace for these mounts alone.
@@ -177,6 +181,7 @@ Without `namespaces`, step 3 resolves no read-only path and no read-only path li
 step 5 starts the child in the caller's namespaces, the child skips `lo` and the mounts,
 and it listens on the proxy's port on the host's `127.0.0.1`.
 Without `landlock`, step 7 applies no ruleset and installs the seccomp filter alone.
+Without `proc`, step 7 leaves the host's `/proc` in place.
 
 The program's exit status is tenter's, and every process the program starts stays under the same restriction.
 No process can lift it.
@@ -214,7 +219,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
@@ -768,10 +773,12 @@ a process left running could write it again.
 
 ## What the restriction leaves open
 
-**The machine's `/proc`.**
-`/proc` stays the host's, in a mount namespace of the program's own too, reachable through a grant.
+**The machine's `/proc` without the `proc` layer.**
+A start without the [`proc` layer](#requirements) leaves `/proc` the host's, reachable through a grant.
 `/proc/self` names the calling process, but a pid from `getpid` or `$$` names another process's entry there,
 and a tool that lists `/proc`, such as `ps`, shows the host's pids.
+With the layer, `/proc` lists the program's PID namespace alone,
+while its machine-wide files, such as `/proc/meminfo`, stay readable through a grant.
 
 **The caller's terminal.**
 The program holds it on its standard descriptors, or opens it through a grant on `/dev/tty`.

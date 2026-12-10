@@ -29,6 +29,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -136,17 +137,32 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 		_ = outsider.Process.Kill()
 		_ = outsider.Wait()
 	})
-	// The pid namespace hides the pid from ptrace and kill, and refuses a signal through /proc with EINVAL.
+	// Under the host's /proc the pid namespace hides the pid from ptrace and kill.
+	// It refuses a signal through /proc with EINVAL.
 	// Listing the fd directory shows only the descriptors' numbers, which the README's /proc bound leaves open;
 	// what each descriptor reaches stays refused.
-	const refusedEverywhere = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\nmem-write EACCES\n" +
-		"environ EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\nroot-file EACCES\n"
+	const refusedUnderTheHostsProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\n" +
+		"mem-write EACCES\nenviron EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\n" +
+		"root-file EACCES\n"
+	// A private /proc holds no entry for a process outside the namespace.
+	const refusedUnderAPrivateProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal ENOENT\nmem-read ENOENT\n" +
+		"mem-write ENOENT\nenviron ENOENT\nroot ENOENT\ncwd ENOENT\nfd ENOENT\nfd-target ENOENT\nfd-open ENOENT\n" +
+		"root-file ENOENT\n"
+	outsiderPid := strconv.Itoa(outsider.Process.Pid)
+	// The program finds tenter through /proc as the parent of the namespace's init.
+	// A private /proc does not show it, so tenter is a target under the host's /proc alone.
 	tests := []struct {
 		name   string
 		target string
+		// hostProc injects a report missing the proc layer, so the program sees the host's /proc.
+		hostProc bool
+		want     tenterResult
 	}{
-		{"TenterThatStartedTheProgram", tenterTarget},
-		{"ProcessNoTenterStarted", strconv.Itoa(outsider.Process.Pid)},
+		{"TenterThatStartedTheProgramUnderTheHostsProc", tenterTarget, true,
+			tenterResult{stdout: refusedUnderTheHostsProc, stderr: procNotEnforcedLine}},
+		{"ProcessNoTenterStartedUnderTheHostsProc", outsiderPid, true,
+			tenterResult{stdout: refusedUnderTheHostsProc, stderr: procNotEnforcedLine}},
+		{"ProcessNoTenterStartedUnderAPrivateProc", outsiderPid, false, tenterResult{stdout: refusedUnderAPrivateProc}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,8 +170,11 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 			config := writeConfigDir(t, probeGrants(self, tenter.LocalTCPDeny))
 			args := []string{"run", "--", self, reachProcessProbe, tt.target}
 			env := withConfigDir(os.Environ(), config)
-			if got, want := runTenterChild(t, env, args...), (tenterResult{stdout: refusedEverywhere}); got != want {
-				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+			if tt.hostProc {
+				env = append(env, reportEnv+"="+approval.LayerProc)
+			}
+			if got := runTenterChild(t, env, args...); got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 		})
 	}
@@ -195,7 +214,7 @@ func reachProcess(args []string) int {
 }
 
 // targetPid answers the host pid target names: the number itself, or for tenterTarget the parent of the namespace's init.
-// /proc is the host's, so its PPid fields name host pids.
+// For tenterTarget /proc must be the host's, whose PPid fields name host pids.
 func targetPid(target string) (int, error) {
 	if target != tenterTarget {
 		return strconv.Atoi(target)
@@ -486,7 +505,8 @@ func TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround(t *testing.T) {
 			[]string{unmountOperation, fixtureToken + "/anc/ro-dir"}, "EINVAL"},
 		{"WriteThroughACloneOfTheGrantsMountAloneInANamespaceOfItsOwn", ownNamespaceOperation,
 			[]string{treeWriteOperation, fixtureToken, "anc/ro-file"}, "EINVAL"},
-		{"WriteThroughTheRootOfTenter", tenterRootWriteOperation, []string{fixtureToken + "/anc/ro-file"}, "EACCES"},
+		{"WriteThroughTheRootOfTenterUnderTheHostsProc", tenterRootWriteOperation,
+			[]string{fixtureToken + "/anc/ro-file"}, "EACCES"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -502,7 +522,14 @@ func TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround(t *testing.T) {
 				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
 			}
 			env := withConfigDir(os.Environ(), config)
-			if got, want := runTenterChild(t, env, args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
+			want := tenterResult{stdout: tt.want + "\n"}
+			// A private /proc holds no entry for tenter, outside the namespace,
+			// so the write through its root runs under the host's /proc, where the ptrace access check meets it.
+			if tt.operation == tenterRootWriteOperation {
+				env = append(env, reportEnv+"="+approval.LayerProc)
+				want.stderr = procNotEnforcedLine
+			}
+			if got := runTenterChild(t, env, args...); got != want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 			}
 			checkFileContent(t, filepath.Join(fixture, "anc", "ro-file"), "read-only\n")
@@ -797,7 +824,7 @@ func startSetuidProgram(args []string) int {
 }
 
 // effectiveUidOfChild answers the effective uid of the process's child named name, once it runs that program.
-// It polls the children of every thread until deadline, since /proc is the host's and the child's pid is not.
+// It polls the children of every thread until deadline, which name the child by its pid in the namespace /proc shows.
 // A child still named as its parent has not run its program yet, and its uid is the parent's.
 func effectiveUidOfChild(name string, deadline time.Time) (string, error) {
 	for time.Now().Before(deadline) {

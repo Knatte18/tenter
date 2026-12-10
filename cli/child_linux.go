@@ -2,7 +2,8 @@
 
 // child_linux.go is the confined child: tenter started again by its parent.
 // Its user, mount, network and PID namespaces are its own, unless the start goes on without the namespaces layer.
-// In its first role it brings lo up and makes the read-only mounts and pins, neither of them without namespaces.
+// In its first role it brings lo up, mounts a private /proc and makes the read-only mounts and pins.
+// It does none of them without namespaces.
 // It then clears its capabilities and runs its own binary again.
 // Under network.access proxy it first passes the proxy's listener to its parent.
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
@@ -45,7 +46,8 @@ func runConfinementProbe(at mountPoint) int {
 
 // runChild runs the confined child's first role: it sets up the namespaces and runs tenter's own binary again.
 // With args naming the proxy's port, it listens on that port on 127.0.0.1 and passes the listener to its parent.
-// It reads the mount plan from its parent and makes its pins and read-only mounts before it clears its capabilities.
+// It reads the mount plan from its parent before it clears its capabilities.
+// It mounts the plan's private /proc, then makes its pins and read-only mounts.
 // A plan without namespaces has it leave lo, the interfaces and the mounts alone.
 // The new image takes the restricting role and keeps the pid,
 // so a child in a PID namespace of its own stays the namespace's init.
@@ -80,6 +82,11 @@ func runChild(args []string, at mountPoint) int {
 		}
 	}
 	if namespaces {
+		if plan.PrivateProc {
+			if err := mountPrivateProc(); err != nil {
+				return reportFailure(at, status, exitRefused, err)
+			}
+		}
 		if err := makeMounts(plan); err != nil {
 			return reportFailure(at, status, exitRefused, err)
 		}

@@ -227,7 +227,8 @@ func Confined(commandPath []string) (bool, error) {
 // It reads the config directory TENTER_CONFIG_DIR or the start root of workDir names, and writes nothing.
 // commandPath names the commands from the host root's child down to the `tenter` command.
 // It is empty for a binary whose root is that command.
-// The check runs the caller's own binary again through it; a path reaching no probe counts `namespaces` as missing.
+// The check runs the caller's own binary again through it;
+// a path reaching no probe counts `namespaces` and `proc` as missing.
 // A refusal of the check matches ErrNotApproved or ErrLayerDropped, and its text is the line a start prints.
 // A config directory or an approval that cannot be read fails with an error matching neither.
 func CheckApproval(commandPath []string, workDir string) error {

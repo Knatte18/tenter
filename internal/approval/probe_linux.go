@@ -64,16 +64,34 @@ func probeOutcome(state *os.ProcessState, stderr string) string {
 
 // ProbeNamespaces tries the namespaces of a start in a probe child reached through commandPath:
 // new user, mount, network and PID namespaces, lo brought up and a read-only mount.
-// It answers nil when the child made them all, and otherwise an error naming how the probe failed.
-func ProbeNamespaces(commandPath []string) error {
+// It then tries a private /proc: a new proc instance of the probe's PID namespace mounted over /proc.
+// It answers two errors, nil for what the child made:
+// namespaces names how the namespaces failed, and proc why no private /proc was mounted.
+// proc is not nil whenever namespaces is not.
+func ProbeNamespaces(commandPath []string) (namespaces, proc error) {
 	state, stdout, stderr, err := runProbe(commandPath, NamespacesProbeRole, NamespaceAttributes())
 	if err != nil {
-		return fmt.Errorf("tenter: start the namespaces probe: %w", err)
+		return fmt.Errorf("tenter: start the namespaces probe: %w", err), errNoMountNamespace
 	}
-	if !state.Success() || stdout != NamespacesProbeLine+"\n" {
-		return fmt.Errorf("tenter: the namespaces probe failed with %s", probeOutcome(state, stderr))
+	return readNamespacesProbe(state, stdout, stderr)
+}
+
+// readNamespacesProbe reads how the namespaces probe child ended and what it wrote.
+// It answers two errors, nil for what the child made:
+// namespaces names how the namespaces failed, and proc why no private /proc was mounted.
+func readNamespacesProbe(state *os.ProcessState, stdout, stderr string) (namespaces, proc error) {
+	made := NamespacesProbeLine + "\n"
+	switch {
+	case state.Success() && stdout == made+ProcProbeLine+"\n":
+		return nil, nil
+	case state.Success() && stdout == made:
+		// The probe writes the refused mount's line alone on standard error.
+		if reason := strings.TrimSpace(stderr); reason != "" {
+			return nil, errors.New(reason)
+		}
+		return nil, errors.New("tenter: the namespaces probe mounted no private /proc and wrote no reason")
 	}
-	return nil
+	return fmt.Errorf("tenter: the namespaces probe failed with %s", probeOutcome(state, stderr)), errNoMountNamespace
 }
 
 // Confined reports whether the calling process runs under a tenter restriction.

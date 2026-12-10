@@ -11,7 +11,7 @@
 //
 // The report of this machine says which layers it enforces now.
 // Probe children are the running binary started again.
-// They find whether the namespaces can be made and whether the caller already runs confined.
+// They find whether the namespaces and a private /proc can be made, and whether the caller already runs confined.
 //
 // The store guards against the confined program only while Landlock keeps that program from writing it,
 // and the terminal layer keeps it from typing into the caller's shell.

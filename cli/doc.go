@@ -13,8 +13,8 @@
 // The start root is the first directory up from the working directory that holds a `.git` entry.
 // Without one up to `/`, it is the working directory.
 // It reads the directory's regular files once and refuses a directory holding any other entry.
-// It reports which layers the machine enforces: `landlock`, `namespaces` and `terminal`.
-// `landlock` stands for Landlock ABI 9, and `terminal` for `dev.tty.legacy_tiocsti` at 0.
+// It reports which layers the machine enforces: `landlock`, `namespaces`, `proc` and `terminal`.
+// `landlock` stands for Landlock ABI 9, `proc` for a private /proc, and `terminal` for `dev.tty.legacy_tiocsti` at 0.
 // Before it parses a file, it refuses a directory whose files are not approved,
 // and a layer enforced at the approval and missing now.
 // Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
@@ -31,16 +31,21 @@
 // A read-only path over the grants file, the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It refuses a write or socket grant over the approval store, or inside it.
-// It reads each trusted route's credential, where the route has one, and looks the program up on PATH.
+// It reads each trusted route's credential, where the route has one.
+// Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
+// It looks the program up on PATH.
 // It watches the directories of the read-only paths and the pins above them.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
+// The child mounts a /proc of its PID namespace.
+// It lists the processes of that namespace alone: the child and the program's.
+// Without `proc` it keeps the host's /proc.
 // The child pins the directories above the read-only paths and mounts the read-only paths read-only.
 // It restricts itself to the rules the grants give and starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start.
 // The program and every process it starts stay inside the grants, and none outlives the child.
-// Without `namespaces` the child runs in the caller's namespaces and mounts no read-only path.
+// Without `namespaces` the child runs in the caller's namespaces and mounts neither /proc nor a read-only path.
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.
 // A process that leaves the group can outlive tenter, and a killed tenter or child leaves the whole program running.

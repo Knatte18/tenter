@@ -3,7 +3,7 @@
 // supervise_linux.go is the parent's side of a start.
 // It starts the confined child in new user, mount, network and PID namespaces.
 // A start that goes on without the namespaces layer keeps the child in the caller's own.
-// It hands the child the read-only paths and pins to mount, and the checked policy.
+// It hands the child the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
 // It ends the start when a host process replaces a read-only path or pin.
@@ -93,6 +93,8 @@ type childSpec struct {
 type mountPlan struct {
 	// WithoutNamespaces is set for a child in no namespaces of its own, which sets up neither lo nor a mount.
 	WithoutNamespaces bool
+	// PrivateProc is set when the child mounts a new proc instance of its PID namespace over /proc.
+	PrivateProc bool
 	// Pins are the directories the child binds over themselves, outermost first.
 	Pins []string
 	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
@@ -136,27 +138,32 @@ func startConfined(
 	if network.Proxy != nil {
 		proxy = newProxyPlan(*network.Proxy, start, at)
 	}
-	return superviseChild(spec, start.readOnly, proxy, !start.withoutNamespaces, steps, at)
+	mounts := mountPlanOf(start.readOnly)
+	mounts.WithoutNamespaces = start.withoutNamespaces
+	mounts.PrivateProc = !start.withoutPrivateProc
+	return superviseChild(spec, start.readOnly, mounts, proxy, steps, at)
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
 // The child's command line reaches its role through at's path.
 // Before the start it watches the directories of readOnly's mounts and pins.
 // A watch the kernel refuses answers exitRefused.
-// It hands the child readOnly's pins and mounts to make before the child restricts itself.
+// It hands the child mounts, the plan of readOnly's pins and mounts, to make before the child restricts itself.
 // With proxy, it writes the start event and receives the proxy's listener from the child.
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
-// With namespaces the child starts in new ones; without, it only dies with tenter and leads a process group.
+// Unless mounts is without namespaces the child starts in new ones;
+// without, it only dies with tenter and leads a process group.
 // A refused start answers exitRefused.
 // With namespaces its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
 // A host process that replaces a read-only path or pin kills the child and answers exitRefused, naming the path.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func superviseChild(
-	spec childSpec, readOnly tenter.ReadOnlyPlan, proxy *proxyPlan, namespaces bool, steps confinement, at mountPoint,
+	spec childSpec, readOnly tenter.ReadOnlyPlan, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
 ) (int, error) {
+	namespaces := !mounts.WithoutNamespaces
 	watch, err := watchReadOnlyPaths(readOnly)
 	if err != nil {
 		return exitRefused, err
@@ -206,8 +213,6 @@ func superviseChild(
 	}
 	// A child that ends before it reads the mount plan or the spec reports its own end,
 	// so a failed write needs no report of its own.
-	mounts := mountPlanOf(readOnly)
-	mounts.WithoutNamespaces = !namespaces
 	_ = json.NewEncoder(channels.mounts).Encode(mounts)
 	channels.mounts.Close()
 	_ = json.NewEncoder(channels.spec).Encode(spec)

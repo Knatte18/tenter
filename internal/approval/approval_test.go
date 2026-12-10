@@ -60,7 +60,9 @@ func entryOf(dir string, files map[string][]byte) approval.Entry {
 // reportMissing is a report that enforces every layer but the named ones.
 func reportMissing(names ...string) approval.Report {
 	var report approval.Report
-	for _, name := range []string{approval.LayerLandlock, approval.LayerNamespaces, approval.LayerTerminal} {
+	for _, name := range []string{
+		approval.LayerLandlock, approval.LayerNamespaces, approval.LayerProc, approval.LayerTerminal,
+	} {
 		layer := approval.Layer{Name: name, Enforced: true}
 		for _, missing := range names {
 			if missing == name {

@@ -252,7 +252,8 @@ func injectedReport(missing string) approval.Report {
 // everyLayerMissing answers a report that shows no layer enforced.
 func everyLayerMissing() approval.Report {
 	return approval.Report{Layers: []approval.Layer{
-		{Name: approval.LayerLandlock}, {Name: approval.LayerNamespaces}, {Name: approval.LayerTerminal},
+		{Name: approval.LayerLandlock}, {Name: approval.LayerNamespaces}, {Name: approval.LayerProc},
+		{Name: approval.LayerTerminal},
 	}}
 }
 
@@ -417,6 +418,7 @@ func approveWorkDir(t *testing.T, configDir string, namespacesEnforced bool) {
 		Report: approval.Report{Layers: []approval.Layer{
 			{Name: approval.LayerLandlock},
 			{Name: approval.LayerNamespaces, Enforced: namespacesEnforced},
+			{Name: approval.LayerProc},
 			{Name: approval.LayerTerminal},
 		}},
 	})

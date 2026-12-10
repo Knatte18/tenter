@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,7 @@ const (
 	// So is that of a missing layer under required: true and of network.local_tcp: allow without the namespaces layer.
 	// So is that of a refused placeholder value and of grants that fail to load or resolve,
 	// and that of a refused namespace and a refused restriction.
+	// So is that of a grant on a process's /proc entry that the program's private /proc does not hold.
 	// A failed mount or capability drop of the confined child takes it as well.
 	// So does a start that a host replace of a read-only path ends.
 	// It is also the status of every refusal of approve.
@@ -375,6 +377,13 @@ func runTenter(
 		return fail(at, exitRefused, err)
 	}
 	start.withoutLandlock = containsLayer(missing, approval.LayerLandlock)
+	start.withoutPrivateProc = containsLayer(missing, approval.LayerProc)
+	// Without Landlock the child opens no rule's path.
+	if !start.withoutNamespaces && !start.withoutPrivateProc && !start.withoutLandlock {
+		if err := checkRulesInPrivateProc(start.rules); err != nil {
+			return fail(at, exitRefused, err)
+		}
+	}
 	for _, skipped := range start.readOnly.Skipped {
 		at.printLine(fmt.Errorf("tenter: the read-only path %s names %s, which matches no existing path; "+
 			"it is skipped, and nothing keeps it read-only", skipped.Name, skipped.Path))
@@ -388,6 +397,23 @@ func runTenter(
 		return fail(at, status, err)
 	}
 	return status
+}
+
+// checkRulesInPrivateProc refuses a rule on the /proc entry of a process other than pid 1.
+// A new proc instance of a PID namespace that holds its init alone has no such entry for the rule to open.
+// A path through /proc/self, such as /proc/mounts, resolves to such an entry.
+func checkRulesInPrivateProc(rules []tenter.Rule) error {
+	for _, rule := range rules {
+		below, underProc := strings.CutPrefix(rule.Path, "/proc/")
+		entry, _, _ := strings.Cut(below, "/")
+		pid, err := strconv.Atoi(entry)
+		if underProc && err == nil && pid != 1 {
+			return fmt.Errorf("tenter: the grant %s resolves to %s, and the program's private /proc holds no entry "+
+				"for the pid %d; way forward: grant /proc itself, or a path under /proc that passes through "+
+				"no per-process link", rule.Source, rule.Path, pid)
+		}
+	}
+	return nil
 }
 
 // containsLayer reports whether layers holds the layer named name.
@@ -439,6 +465,8 @@ type preparedStart struct {
 	withoutNamespaces bool
 	// withoutLandlock is set when the child restricts itself without Landlock.
 	withoutLandlock bool
+	// withoutPrivateProc is set when the child keeps the host's /proc.
+	withoutPrivateProc bool
 }
 
 // prepareStart prepares the start that policy, the grants file of the config directory config, allows.

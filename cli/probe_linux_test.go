@@ -202,9 +202,9 @@ func TestConfinedAnswersFromTheProbeChildsEnd(t *testing.T) {
 			tenterResult{stderr: cannotTell, status: 125},
 		},
 		{
-			"NamespacesProbeMakesItsNamespaces",
+			"NamespacesProbeMakesItsNamespacesAndAPrivateProc",
 			func(*testing.T) any { return fmt.Sprint(approval.ProbeNamespaces(nil)) },
-			"<nil>",
+			"<nil> <nil>",
 		},
 		{"CheckApprovalStandalone", checkApproval(), "<nil>"},
 		{"CheckApprovalMounted", checkApproval("tenter"), "<nil>"},

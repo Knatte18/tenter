@@ -6,9 +6,10 @@ package approval
 
 import "errors"
 
-// ProbeNamespaces answers errors.ErrUnsupported, since the namespaces are those of Linux.
-func ProbeNamespaces([]string) error {
-	return errors.ErrUnsupported
+// ProbeNamespaces answers errors.ErrUnsupported for the namespaces and the private /proc.
+// Both are those of Linux.
+func ProbeNamespaces([]string) (namespaces, proc error) {
+	return errors.ErrUnsupported, errors.ErrUnsupported
 }
 
 // Confined answers errors.ErrUnsupported, since the restriction is that of Linux.

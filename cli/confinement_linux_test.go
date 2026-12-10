@@ -9,7 +9,7 @@
 // It covers the child's roles under a command mounted below another one.
 // It covers read-only paths inside a write grant, a submount beneath one included,
 // and the end of a start whose read-only path a host process replaces.
-// It covers what a start without the namespaces or without Landlock still confines.
+// It covers the private /proc, and what a start without the namespaces, Landlock or the private /proc still confines.
 
 package cli
 
@@ -71,7 +71,12 @@ const (
 	// readOnlyProbe runs the file operations its arguments name, in pairs of an operation and a path.
 	// It prints each operation and path with done or the errno's name.
 	readOnlyProbe = "probe-read-only"
+	// procProbe prints the pid /proc/self names and the pids /proc lists, with its own pid printed as program.
+	procProbe = "probe-proc"
 )
+
+// procNotEnforcedLine is the line of a start whose injected report shows the proc layer alone missing.
+const procNotEnforcedLine = "tenter: not enforced: proc (injected)\n"
 
 // confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
 const confinedDeadline = 30 * time.Second
@@ -90,6 +95,7 @@ func init() {
 	probes[unixSocketProbe] = statAndConnectUnixSocket
 	probes[socketDirectoryProbe] = exerciseSocketDirectory
 	probes[readOnlyProbe] = exerciseReadOnlyPaths
+	probes[procProbe] = printProcView
 	if submount := os.Getenv(submountEnv); submount != "" {
 		runWrapper = func(root *cobra.Command) int { return runOverASubmount(root, submount) }
 	}
@@ -365,6 +371,9 @@ func TestConfinedProgramRunsAloneOnLoopbackBehindItsTCPFence(t *testing.T) {
 			tenterResult{stdout: "unset\n"}},
 		{"InitEnvironmentIsUnreadable", tenter.LocalTCPDeny, []string{self, initEnvironProbe},
 			tenterResult{stdout: "EACCES\n"}},
+		// The child is the namespace's init, pid 1, and the program the one process it starts.
+		{"ProcListsTheNamespacesProcessesAlone", tenter.LocalTCPDeny, []string{self, procProbe},
+			tenterResult{stdout: "self program\nlisted 1 program\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -734,7 +743,7 @@ func TestStartWithoutALayerKeepsTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxyConfig := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+sections)
-	// $0 is the granted file, $1 the ungranted one, $2 the test binary and $3 the probe's name.
+	// $0 is the granted file, $1 the ungranted one, $2 the test binary, $3 the probe's name and $4 the test's pid.
 	const script = `cat "$0"; if cat "$1" >/dev/null 2>&1; then echo read; else echo refused; fi; "$2" "$3" plain`
 	tests := []struct {
 		name    string
@@ -770,12 +779,20 @@ func TestStartWithoutALayerKeepsTheOthers(t *testing.T) {
 					approvalStoreForTests + " and approve each config directory again)\n",
 			},
 		},
+		{
+			// The test's process lies outside the program's PID namespace, so only the host's /proc lists it.
+			name: "WithoutPrivateProc", missing: approval.LayerProc, config: config,
+			script: script + `; if [ -e "/proc/$4" ]; then echo host /proc; fi`,
+			want:   tenterResult{stdout: "granted\nrefused\ntrue\nhost /proc\n", stderr: procNotEnforcedLine},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env := withConfigDir(append(os.Environ(), reportEnv+"="+tt.missing), tt.config)
-			args := []string{"run", "--", "sh", "-c", tt.script, granted, ungranted, self, confinedProbe}
+			args := []string{
+				"run", "--", "sh", "-c", tt.script, granted, ungranted, self, confinedProbe, strconv.Itoa(os.Getpid()),
+			}
 			got := runTenterChild(t, env, args...)
 			if tt.leavesSleeper {
 				lines := strings.TrimSuffix(got.stdout, "\n")
@@ -991,11 +1008,43 @@ func readInitEnvironment([]string) int {
 		fmt.Println(err)
 		return 1
 	}
-	// /proc is the host's, so its PPid names the init by its host pid.
+	// PPid names the init by its pid in the PID namespace /proc belongs to.
 	if _, err := os.ReadFile("/proc/" + statusField(status, "PPid:") + "/environ"); err != nil {
 		return printErrno(err)
 	}
 	fmt.Println("read")
+	return 0
+}
+
+// printProcView prints the pid /proc/self names, and the pids /proc lists in the order it reads them.
+// It prints the process's own pid as program.
+// That number varies between runs, since the threads of the namespace's init take pids before the program starts.
+func printProcView([]string) int {
+	self, err := os.Readlink("/proc/self")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	own := strconv.Itoa(os.Getpid())
+	label := func(pid string) string {
+		if pid == own {
+			return "program"
+		}
+		return pid
+	}
+	var pids []string
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err == nil {
+			pids = append(pids, label(entry.Name()))
+		}
+	}
+	fmt.Println("self", label(self))
+	fmt.Println("listed", strings.Join(pids, " "))
 	return 0
 }
 
@@ -1021,7 +1070,7 @@ func printCapabilities([]string) int {
 	for _, set := range capabilitySets(status) {
 		fmt.Println(set[0], set[1])
 	}
-	// /proc is the host's, so its PPid names the init by its host pid.
+	// PPid names the init by its pid in the PID namespace /proc belongs to.
 	parentTasks := "/proc/" + statusField(status, "PPid:") + "/task"
 	threads, err := os.ReadDir(parentTasks)
 	if err != nil {

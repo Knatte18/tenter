@@ -2,7 +2,8 @@
 
 // namespace_linux.go sets up the namespaces the confined child runs in:
 // the bring-up of lo, the interface check and the capability drop before an exec.
-// It makes the read-only mounts and pins in the child's mount namespace, and words a refusal the namespaces cause.
+// It makes the read-only mounts, the pins and the private /proc in the child's mount namespace,
+// and words a refusal the namespaces cause.
 // It also holds the namespaces probe, which tries those steps in a child of its own.
 
 package cli
@@ -26,7 +27,9 @@ const loopbackName = "lo"
 
 // runNamespacesProbe runs the namespaces probe's role, in the new namespaces its caller started it in.
 // It brings lo up and mounts the directory of the running binary read-only, then writes the probe's line.
-// A failed step is printed at the mount point and answers exitRefused.
+// It then mounts a private /proc and writes the line of that.
+// A failed step before the first line is printed at the mount point and answers exitRefused.
+// A refused /proc mount writes its error alone on standard error and answers 0.
 func runNamespacesProbe(at mountPoint) int {
 	if err := bringUpLoopback(); err != nil {
 		return fail(at, exitRefused, fmt.Errorf("tenter: bring up lo in the probe's network namespace: %w", err))
@@ -40,7 +43,23 @@ func runNamespacesProbe(at mountPoint) int {
 		return fail(at, exitRefused, err)
 	}
 	fmt.Println(approval.NamespacesProbeLine)
+	if err := mountPrivateProc(); err != nil {
+		fmt.Fprintln(at.stderr, oneLine(err))
+		return 0
+	}
+	fmt.Println(approval.ProcProbeLine)
 	return 0
+}
+
+// mountPrivateProc mounts a new proc instance over /proc in the calling process's mount namespace.
+// The instance belongs to the caller's PID namespace and lists that namespace's processes alone.
+// The kernel refuses it in a user namespace whose /proc is partly overmounted.
+// The new instance would show what the overmounts hide.
+func mountPrivateProc() error {
+	if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("tenter: mount a private /proc in the program's mount namespace: %w", err)
+	}
+	return nil
 }
 
 // readMountPlan reads the plan the parent writes on the mounts pipe, and closes the pipe.

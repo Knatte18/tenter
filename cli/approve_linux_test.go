@@ -50,7 +50,7 @@ func TestApproveShowsTheDiffAndWritesTheEntryOnYesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := withConfigDir(append(os.Environ(), reportEnv+"="+approval.LayerTerminal), dir)
-	first :=systemGrants + policySections(tenter.LocalTCPDeny, "PATH")
+	first := systemGrants + policySections(tenter.LocalTCPDeny, "PATH")
 	second := systemGrants + policySections(tenter.LocalTCPDeny, "PATH", "HOME")
 	// A yes typed before the prompt must not answer it.
 	typedAhead := ""
@@ -81,6 +81,7 @@ func TestApproveShowsTheDiffAndWritesTheEntryOnYesAlone(t *testing.T) {
 	wantReport := approval.Report{Layers: []approval.Layer{
 		{Name: approval.LayerLandlock, Enforced: true},
 		{Name: approval.LayerNamespaces, Enforced: true},
+		{Name: approval.LayerProc, Enforced: true},
 		{Name: approval.LayerTerminal, Reason: "injected"},
 	}}
 	if diff := cmp.Diff(wantReport, approved.Report); diff != "" {

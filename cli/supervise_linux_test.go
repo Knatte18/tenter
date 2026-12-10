@@ -2,6 +2,7 @@
 
 // supervise_linux_test.go covers the start's refusals and endings that need no namespace.
 // These are the approval check, the starts without missing layers and a namespace start the kernel refuses.
+// So is the refusal of a grant on a process's /proc entry.
 // They also include a namespace holding more than lo, and the watch events that end a start.
 
 package cli
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -41,6 +43,7 @@ func TestStartChecksTheApprovalBeforeTheConfigAndStartsWithoutMissingLayers(t *t
 	line := func(text string) func(string, string) string {
 		return func(string, string) string { return text + "\n" }
 	}
+	ownEntry := "/proc/" + strconv.Itoa(os.Getpid())
 	// Every row injects a report, so none depends on what the machine enforces.
 	const noConfinement = "landlock,namespaces"
 	tests := []struct {
@@ -85,15 +88,15 @@ func TestStartChecksTheApprovalBeforeTheConfigAndStartsWithoutMissingLayers(t *t
 		},
 		{
 			name: "EveryLayerMissingPrintsOneLineAndStarts", grants: closed, approved: &everyMissing,
-			missing: "landlock,namespaces,terminal",
+			missing: "landlock,namespaces,proc,terminal",
 			wantStderr: line("tenter: not enforced: landlock (injected" + storeStep + "), namespaces (injected), " +
-				"terminal (injected" + storeStep + ")"),
+				"proc (injected), terminal (injected" + storeStep + ")"),
 		},
 		{
 			name: "RequiredRefusesAfterTheApprovalCheck", grants: required, approved: &everyMissing,
-			missing: "landlock,namespaces,terminal", wantStatus: exitRefused,
+			missing: "landlock,namespaces,proc,terminal", wantStatus: exitRefused,
 			wantStderr: line("tenter: the grants file sets required: true, and a layer is missing: " +
-				"landlock (injected), namespaces (injected), terminal (injected); " +
+				"landlock (injected), namespaces (injected), proc (injected), terminal (injected); " +
 				"way forward: restore the layer, or drop required: true and approve again"),
 		},
 		{
@@ -124,6 +127,19 @@ func TestStartChecksTheApprovalBeforeTheConfigAndStartsWithoutMissingLayers(t *t
 					" with write, so the program could rewrite it\n"
 			},
 			opensEvents: true,
+		},
+		{
+			// The grant on pid 1, whose name sorts first, passes.
+			name: "GrantOnAProcessEntryUnderAPrivateProcExits125",
+			grants: func(string) string {
+				return systemGrants + pathGrant("init", "/proc/1", "read") + pathGrant("own", ownEntry, "read") +
+					policySections(tenter.LocalTCPDeny, "PATH")
+			},
+			approved: &everyMissing, missing: "terminal", wantStatus: exitRefused,
+			wantStderr: line("tenter: not enforced: terminal (injected" + storeStep + ")\n" +
+				"tenter: the grant own resolves to " + ownEntry + ", and the program's private /proc holds no entry " +
+				"for the pid " + strconv.Itoa(os.Getpid()) + "; way forward: grant /proc itself, " +
+				"or a path under /proc that passes through no per-process link"),
 		},
 	}
 	for _, tt := range tests {
@@ -167,7 +183,7 @@ func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	command := Command()
 	command.SetErr(&stderr)
 	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
-	status, err := superviseChild(spec, tenter.ReadOnlyPlan{}, nil, true, refused, newMountPoint(command, command))
+	status, err := superviseChild(spec, tenter.ReadOnlyPlan{}, mountPlan{}, nil, refused, newMountPoint(command, command))
 	const want = "tenter: start the confined child in new user, mount, network and PID namespaces: operation not permitted; " +
 		"the kernel or a security module refuses the program's namespaces; " +
 		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, " +
