@@ -17,9 +17,10 @@ import (
 
 // The values network.access takes.
 const (
-	// NetworkAccessNone gives the program no network beyond the loopback interface of a network namespace of its own.
+	// NetworkAccessNone gives the program no network beyond a loopback interface.
+	// The interface is that of a network namespace of its own while the machine enforces the namespaces layer.
 	NetworkAccessNone = "none"
-	// NetworkAccessProxy gives the program, beyond that loopback interface, the proxy its network.proxy section sets up.
+	// NetworkAccessProxy gives the program, beyond loopback, the proxy its network.proxy section sets up.
 	NetworkAccessProxy = "proxy"
 )
 
@@ -51,7 +52,7 @@ const modeValues = "[" + UntrustedModeEnforce + " " + UntrustedModeLog + "]"
 // maxPort is the highest TCP port; the lowest is 1.
 const maxPort = 65535
 
-// loopbackNames is what NO_PROXY holds under a proxy, so a client reaches its own loopback without the proxy.
+// loopbackNames is what NO_PROXY holds under a proxy, so a client reaches loopback without the proxy.
 const loopbackNames = "127.0.0.1,localhost,::1"
 
 // EnvPolicy is a grants file's env section: the environment variables the program keeps from its caller,
@@ -81,6 +82,7 @@ type NetworkPolicy struct {
 // It also holds what the proxy lets the program reach.
 type ProxyPolicy struct {
 	// Port is the TCP port the proxy listens on, on the loopback interface of the program's network namespace.
+	// For a program that runs without one, it is the host's loopback interface.
 	Port int `yaml:"port"`
 	// UnixSocket is the path of the unix socket the proxy also listens on for the trusted routes, or empty for none.
 	// The path is absolute or opens with `~`.

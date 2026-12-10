@@ -9,6 +9,7 @@
 // It covers the child's roles under a command mounted below another one.
 // It covers read-only paths inside a write grant, a submount beneath one included,
 // and the end of a start whose read-only path a host process replaces.
+// It covers what a start without the namespaces or without Landlock still confines.
 
 package cli
 
@@ -35,6 +36,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -121,6 +123,7 @@ func TestReadOnlyPathsStayReadOnlyInsideAWriteGrant(t *testing.T) {
 		pathGrant("tree", tree, "read, write")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+
 		"read_only:\n"+readOnlyEntry("file", roFile, "")+readOnlyEntry("dir", roDir, "")+
 		readOnlyEntry("mounted", filepath.Join(tree, "mounted"), ""), 0o600)
+	approveConfigDir(t, approvalStoreForTests, roDir, "", everyLayerMissing())
 	operations := []struct{ operation, path, want string }{
 		{"create", "sibling", "done"},
 		{"write", "sibling", "done"},
@@ -691,6 +694,124 @@ func eventNames(t *testing.T, path string) []string {
 		names = append(names, event.Event)
 	}
 	return names
+}
+
+func TestStartWithoutALayerKeepsTheOthers(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	granted := writeTestFile(t, dir, "granted", "granted\n", 0o600)
+	ungranted := writeTestFile(t, dir, "ungranted", "ungranted\n", 0o600)
+	config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+pathGrant("proc", "/proc", "read")+
+		pathGrant("granted", granted, "read")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+	hostNetwork, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without namespaces the proxy listens on the host's loopback, so its port is one free there.
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// other is a second listener of the host, which only Landlock keeps the program from.
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	proxyAddress := free.Addr().String()
+	sections := strings.Replace(
+		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(t.TempDir(), "events.jsonl"), "PATH", "GOCOVERDIR"),
+		"port: "+strconv.Itoa(proxyPort), "port: "+strconv.Itoa(free.Addr().(*net.TCPAddr).Port), 1)
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	proxyConfig := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+sections)
+	// $0 is the granted file, $1 the ungranted one, $2 the test binary and $3 the probe's name.
+	const script = `cat "$0"; if cat "$1" >/dev/null 2>&1; then echo read; else echo refused; fi; "$2" "$3" plain`
+	tests := []struct {
+		name    string
+		missing string
+		config  string
+		script  string
+		// leavesSleeper is set for a script whose last line is the pid of a process it leaves in its group.
+		leavesSleeper bool
+		want          tenterResult
+	}{
+		{
+			name: "WithoutNamespaces", missing: approval.LayerNamespaces, config: config,
+			script:        script + `; readlink /proc/self/ns/net; sleep 100 >/dev/null 2>&1 & echo $!`,
+			leavesSleeper: true,
+			want: tenterResult{
+				stdout: "granted\nrefused\ntrue\n" + hostNetwork + "\n",
+				stderr: "tenter: not enforced: namespaces (injected)\n",
+			},
+		},
+		{
+			name: "ProxyWithoutNamespaces", missing: approval.LayerNamespaces, config: proxyConfig,
+			script: `"$2" ` + connectTCPProbe + " " + proxyAddress + `; "$2" ` + connectTCPProbe + " " + other.Addr().String(),
+			want: tenterResult{
+				stdout: "connected\nEACCES\n",
+				stderr: "tenter: not enforced: namespaces (injected)\n",
+			},
+		},
+		{
+			name: "WithoutLandlock", missing: approval.LayerLandlock, config: config, script: script,
+			want: tenterResult{
+				stdout: "granted\nread\ntrue\n",
+				stderr: "tenter: not enforced: landlock (injected; once every process of this start has ended, remove " +
+					approvalStoreForTests + " and approve each config directory again)\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := withConfigDir(append(os.Environ(), reportEnv+"="+tt.missing), tt.config)
+			args := []string{"run", "--", "sh", "-c", tt.script, granted, ungranted, self, confinedProbe}
+			got := runTenterChild(t, env, args...)
+			if tt.leavesSleeper {
+				lines := strings.TrimSuffix(got.stdout, "\n")
+				last := strings.LastIndex(lines, "\n") + 1
+				pid, err := strconv.Atoi(lines[last:])
+				if err != nil {
+					t.Fatalf("tenter %q left %+v, whose last line is no pid", args, got)
+				}
+				got.stdout = lines[:last]
+				checkProcessEnds(t, pid)
+			}
+			if got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
+			}
+		})
+	}
+}
+
+// checkProcessEnds fails t unless the process pid ends within confinedDeadline, and then kills it.
+// A process that waits to be reaped has ended.
+func checkProcessEnds(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(confinedDeadline)
+	for {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		// The state follows the command's name, which the file holds in parentheses.
+		if errors.Is(err, fs.ErrNotExist) || bytes.Contains(stat, []byte(") Z ")) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("process %d still runs after the start ended", pid)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestSignalSentToTenterReachesTheProgram(t *testing.T) {

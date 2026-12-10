@@ -1,5 +1,7 @@
-// Package cli holds the start sequence of `tenter run` and exports the `tenter` command as [Command].
-// The command runs a program confined with Landlock, in user, mount, network and PID namespaces of its own.
+// Package cli holds the start sequence of `tenter run` and the approval of `tenter approve`.
+// It exports the `tenter` command as [Command].
+// The command runs a program confined with Landlock and seccomp, in user, mount, network and PID namespaces of its own.
+// It goes without a layer the machine lacks when the approval of the program's config directory shows it missing.
 //
 // Usage:
 //
@@ -7,12 +9,17 @@
 //
 // A program name is required unless the host built the command with [WithDefaultProgram].
 // --set gives a placeholder's value, once per name.
-// tenter checks the kernel and its terminal input setting.
-// It finds the config directory: TENTER_CONFIG_DIR when set, else `_tenter` in the start root.
+// tenter finds the config directory: TENTER_CONFIG_DIR when set, else `_tenter` in the start root.
 // The start root is the first directory up from the working directory that holds a `.git` entry.
 // Without one up to `/`, it is the working directory.
 // It reads the directory's regular files once and refuses a directory holding any other entry.
+// It reports which layers the machine enforces: `landlock`, `namespaces` and `terminal`.
+// `landlock` stands for Landlock ABI 9, and `terminal` for `dev.tty.legacy_tiocsti` at 0.
+// Before it parses a file, it refuses a directory whose files are not approved,
+// and a layer enforced at the approval and missing now.
 // Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
+// A file with required: true refuses any missing layer, and one with network.local_tcp allow a missing `namespaces`.
+// Otherwise tenter prints one `not enforced` line naming the missing layers and goes on without them.
 // tenter fills the file's placeholders from --set or the start root and checks each value.
 // It expands the `~/` opening an env.set value with the home directory.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
@@ -28,17 +35,35 @@
 // It watches the directories of the read-only paths and the pins above them.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
-// tenter serves the proxy on it, and on the unix listener, from outside the namespace until the child exits.
+// tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
 // The child pins the directories above the read-only paths and mounts the read-only paths read-only.
 // It restricts itself to the rules the grants give and starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start.
 // The program and every process it starts stay inside the grants, and none outlives the child.
+// Without `namespaces` the child runs in the caller's namespaces and mounts no read-only path.
+// The proxy then listens on the host's loopback.
+// The child kills what is left of the program's group when the program ends.
+// A process that leaves the group can outlive tenter, and a killed tenter or child leaves the whole program running.
+// Without `landlock` the child installs the seccomp filter alone, and the grants confine nothing.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
+// A refused start includes one not approved and one whose approval had a layer now missing.
+// It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // A --set for a placeholder the grants file does not declare is a usage error.
 // It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.
+//
+// `tenter approve` approves a config directory, which a run needs:
+//
+//	tenter approve
+//
+// It refuses when it runs inside a tenter confinement or cannot tell, and without a controlling terminal.
+// It finds the config directory as a run does and refuses one whose grants file does not load.
+// On /dev/tty it shows the diff of the files against the approved copy.
+// It also shows the commits since that approval that touch the directory, and which layers the machine enforces.
+// It writes the approval on the answer yes alone.
+// Its exit status is 125 for each refusal, any other answer and a failed write included, and it then writes nothing.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.
 // The host must:

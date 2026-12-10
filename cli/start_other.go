@@ -19,6 +19,16 @@ func runChild(_ []string, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)
 }
 
+// runNamespacesProbe refuses with exitRefused, since the namespaces are those of Linux.
+func runNamespacesProbe(at mountPoint) int {
+	return fail(at, exitRefused, errNoNamespaces)
+}
+
+// runConfinementProbe refuses with exitRefused, since the restriction is that of Linux.
+func runConfinementProbe(at mountPoint) int {
+	return fail(at, exitRefused, errNoNamespaces)
+}
+
 // runRestrictedChild refuses with exitRefused, since tenter starts a confined program on Linux alone.
 func runRestrictedChild(_ confinement, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)

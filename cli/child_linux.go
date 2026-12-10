@@ -1,12 +1,13 @@
 //go:build linux
 
-// child_linux.go is the confined child: tenter started again by its parent in new namespaces.
-// Its user, mount, network and PID namespaces are its own.
-// In its first role it brings lo up and makes the read-only mounts and pins.
+// child_linux.go is the confined child: tenter started again by its parent.
+// Its user, mount, network and PID namespaces are its own, unless the start goes on without the namespaces layer.
+// In its first role it brings lo up and makes the read-only mounts and pins, neither of them without namespaces.
 // It then clears its capabilities and runs its own binary again.
 // Under network.access proxy it first passes the proxy's listener to its parent.
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
-// It then stays as the PID namespace's init until the program ends.
+// It then stays as the program's parent, the PID namespace's init in a namespace of its own, until the program ends.
+// The file also holds the confinement probe's role.
 
 package cli
 
@@ -21,40 +22,67 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/landlock"
 )
 
+// runConfinementProbe runs the confinement probe's role: it makes the call a restriction's filter kills.
+// A process under that filter never returns from the call.
+// Without it the kernel answers EINVAL, and the role writes the probe's line.
+// Any other answer is printed at the mount point and answers exitRefused.
+func runConfinementProbe(at mountPoint) int {
+	// The kill then dumps no core.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return fail(at, exitRefused, fmt.Errorf("tenter: the confinement probe could not make itself undumpable: %w", err))
+	}
+	if err := unix.Prctl(landlock.ProbeOption, 0, 0, 0, 0); !errors.Is(err, unix.EINVAL) {
+		return fail(at, exitRefused, fmt.Errorf("tenter: the confinement probe's call answered %v", err))
+	}
+	fmt.Println(approval.ConfinementProbeLine)
+	return 0
+}
+
 // runChild runs the confined child's first role: it sets up the namespaces and runs tenter's own binary again.
-// With args naming the proxy's port, it listens on that port on lo and passes the listener to its parent.
-// It reads the pins and read-only paths from its parent and mounts them before it clears its capabilities.
-// The new image takes the restricting role and keeps the pid, so the child stays the namespace's init.
+// With args naming the proxy's port, it listens on that port on 127.0.0.1 and passes the listener to its parent.
+// It reads the mount plan from its parent and makes its pins and read-only mounts before it clears its capabilities.
+// A plan without namespaces has it leave lo, the interfaces and the mounts alone.
+// The new image takes the restricting role and keeps the pid,
+// so a child in a PID namespace of its own stays the namespace's init.
 // It inherits the spec and status pipes and starts with no capability on any thread.
 // A failure goes on the status pipe for the parent to print, and runChild answers its status.
 func runChild(args []string, at mountPoint) int {
 	// The exec runs from this thread, the one whose capabilities decide those of the new image.
 	runtime.LockOSThread()
 	status := os.NewFile(statusDescriptor, "status pipe")
-	if err := bringUpLoopback(); err != nil {
-		return reportFailure(at, status, exitRefused, namespaceRefusal("bring up lo in the program's network namespace", err))
-	}
-	names, err := interfaceNames()
-	if err != nil {
-		return reportFailure(at, status, exitRefused,
-			fmt.Errorf("tenter: list the interfaces of the program's network namespace: %w", err))
-	}
-	if err := checkOnlyLoopback(names); err != nil {
-		return reportFailure(at, status, exitRefused, err)
-	}
-	if len(args) > 0 {
-		if err := passProxyListener(args[0]); err != nil {
-			return reportFailure(at, status, exitRefused, err)
-		}
-	}
 	plan, err := readMountPlan()
 	if err != nil {
 		return reportFailure(at, status, exitRefused, err)
 	}
-	if err := makeMounts(plan); err != nil {
-		return reportFailure(at, status, exitRefused, err)
+	namespaces := !plan.WithoutNamespaces
+	if namespaces {
+		if err := bringUpLoopback(); err != nil {
+			return reportFailure(at, status, exitRefused,
+				namespaceRefusal("bring up lo in the program's network namespace", err))
+		}
+		names, err := interfaceNames()
+		if err != nil {
+			return reportFailure(at, status, exitRefused,
+				fmt.Errorf("tenter: list the interfaces of the program's network namespace: %w", err))
+		}
+		if err := checkOnlyLoopback(names); err != nil {
+			return reportFailure(at, status, exitRefused, err)
+		}
+	}
+	if len(args) > 0 {
+		if err := passProxyListener(args[0], namespaces); err != nil {
+			return reportFailure(at, status, exitRefused, err)
+		}
+	}
+	if namespaces {
+		if err := makeMounts(plan); err != nil {
+			return reportFailure(at, status, exitRefused, err)
+		}
 	}
 	if err := clearCapabilitiesForExec(); err != nil {
 		return reportFailure(at, status, exitRefused, err)
@@ -84,7 +112,12 @@ func runRestrictedChild(steps confinement, at mountPoint) int {
 	if err != nil {
 		return reportFailure(at, status, exitRefused, err)
 	}
-	if err := steps.restrict(spec.Rules, spec.TCPFence, spec.TCPConnectPorts...); err != nil {
+	if spec.WithoutLandlock {
+		err = steps.restrictWithoutLandlock()
+	} else {
+		err = steps.restrict(spec.Rules, spec.TCPFence, spec.TCPConnectPorts...)
+	}
+	if err != nil {
 		return reportFailure(at, status, exitRefused, err)
 	}
 	return runProgramAsInit(spec, status, at)
@@ -111,8 +144,10 @@ func reportFailure(at mountPoint, status io.Writer, exitStatus int, err error) i
 	return exitStatus
 }
 
-// runProgramAsInit starts the program in a process group of its own and stays as the namespace's init until it ends.
-// It reaps every process of the namespace and relays each forwarded signal to the program's group.
+// runProgramAsInit starts the program in a process group of its own and stays as its parent until it ends.
+// As the init of a PID namespace it reaps every process of the namespace, and otherwise its own children alone.
+// It relays each forwarded signal to the program's group.
+// With spec without namespaces, it kills what is left of that group once the program has ended.
 // It reports the program's start and each of its stops on status.
 // With spec's terminal foreground, the program's group takes the foreground at its start and again at each SIGCONT;
 // continueInBackgroundSignal continues the group without handing it the foreground.
@@ -140,6 +175,10 @@ func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 		switch {
 		case received == syscall.SIGCHLD:
 			if exitStatus, ended := reapChildren(program, status); ended {
+				// The end of a PID namespace kills what the program left running; without one the group is what is reachable.
+				if spec.WithoutNamespaces {
+					_ = syscall.Kill(-program, syscall.SIGKILL)
+				}
 				return exitStatus
 			}
 		case received == continueInBackgroundSignal:
@@ -153,7 +192,8 @@ func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 	}
 }
 
-// reapChildren reaps every process of the namespace that has ended, and reports a stop of program on status.
+// reapChildren reaps every child of the calling process that has ended, and reports a stop of program on status.
+// The children of a PID namespace's init include every orphaned process of the namespace.
 // Once program has ended, it answers program's exit status, or 128 plus the number of its signal, and true.
 func reapChildren(program int, status io.Writer) (int, bool) {
 	for {

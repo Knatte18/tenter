@@ -1,8 +1,9 @@
 //go:build linux
 
 // proxy_linux.go serves the proxy of a start under network.access proxy.
-// The child listens on the proxy's port on lo inside its network namespace and passes the socket to the parent.
-// The parent serves it, and the unix listener it bound itself, from outside the namespace until the child exits.
+// The child listens on the proxy's port on 127.0.0.1 and passes the socket to the parent:
+// on lo inside its network namespace, or on the host's loopback in a start without namespaces.
+// The parent serves it, and the unix listener it bound itself, until the child exits.
 
 package cli
 
@@ -68,10 +69,12 @@ func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart, at mountPoint)
 // errNoProxyListener is the failure of a message from the child that carries no single descriptor.
 var errNoProxyListener = errors.New("tenter: the confined child passed no proxy listener")
 
-// passProxyListener listens on 127.0.0.1 at the port portText names, in the child's network namespace.
+// passProxyListener listens on 127.0.0.1 at the port portText names, in the calling process's network namespace.
 // It passes the listening socket to the parent over listenerDescriptor.
 // It closes the child's copies of the socket and of listenerDescriptor, so the parent holds the only copy.
-func passProxyListener(portText string) error {
+// Connections an ended start left in TIME_WAIT do not block the port, while a socket listening on it does.
+// Without namespaces, where another start can hold the port, a refused listen names the way past it.
+func passProxyListener(portText string, namespaces bool) error {
 	defer unix.Close(listenerDescriptor)
 	port, err := strconv.ParseUint(portText, 10, 16)
 	if err != nil {
@@ -82,11 +85,23 @@ func passProxyListener(portText string) error {
 		return fmt.Errorf("tenter: open the proxy's listening socket: %w", err)
 	}
 	defer unix.Close(listener)
+	// The connections the proxy accepts inherit the option.
+	if err := unix.SetsockoptInt(listener, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
+		return fmt.Errorf("tenter: set the proxy's listening socket to reuse its address: %w", err)
+	}
+	refusedListen := func(err error) error {
+		refusal := fmt.Errorf("tenter: listen on the proxy's port 127.0.0.1:%d: %w", port, err)
+		if namespaces {
+			return refusal
+		}
+		return fmt.Errorf("%w; way forward: set another network.proxy.port and approve again, "+
+			"or end the start that holds it", refusal)
+	}
 	if err := unix.Bind(listener, &unix.SockaddrInet4{Port: int(port), Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		return fmt.Errorf("tenter: listen on the proxy's port 127.0.0.1:%d in the program's network namespace: %w", port, err)
+		return refusedListen(err)
 	}
 	if err := unix.Listen(listener, unix.SOMAXCONN); err != nil {
-		return fmt.Errorf("tenter: listen on the proxy's port 127.0.0.1:%d in the program's network namespace: %w", port, err)
+		return refusedListen(err)
 	}
 	if err := unix.Sendmsg(listenerDescriptor, []byte{0}, unix.UnixRights(listener), nil, 0); err != nil {
 		return fmt.Errorf("tenter: pass the proxy's listener to tenter's parent: %w", err)

@@ -409,6 +409,7 @@ func claudeEnv(fixture claudeFixture, outsideHost string) []string {
 		childEnv + "=1",
 		outsideHostEnv + "=" + outsideHost,
 		realHostsEnv + "=" + claudeUpstream,
+		approvalStoreEnv + "=" + approvalStoreForTests,
 	}
 	if coverage, set := os.LookupEnv("GOCOVERDIR"); set {
 		environment = append(environment, "GOCOVERDIR="+coverage)

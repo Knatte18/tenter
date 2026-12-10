@@ -16,8 +16,9 @@ import (
 const scopedReach = "only to processes of its own domain or one nested below it: " +
 	"a restricted process signals no process outside its domain and connects to no abstract unix socket outside it"
 
-// namespaceReach is what the network namespace of every start leaves the process.
-const namespaceReach = "the process runs in a network namespace of its own that holds the loopback interface alone"
+// namespaceReach is what the network namespace of a start leaves the process, on a machine that enforces it.
+const namespaceReach = "while the namespaces layer is enforced, " +
+	"the process runs in a network namespace of its own that holds the loopback interface alone"
 
 // tunnelReach is what the proxy lets a process reach; %v stands for the ports a CONNECT may name.
 const tunnelReach = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
@@ -83,7 +84,11 @@ type OutsideContract struct {
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
 // Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
-// It holds for a program `tenter run` starts, which runs in a network namespace of its own.
+// It holds for a program `tenter run` starts with every layer enforced.
+// Without the namespaces layer the program runs on the host's network, and UDP to the host and the internet is open.
+// Under access proxy its TCP connects then reach the proxy's port on any address,
+// and a policy with local_tcp allow refuses such a start.
+// Inside, Connect, the TCP clauses of Network and Signals hold only while the landlock layer is enforced.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy the network check refuses.
 func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {

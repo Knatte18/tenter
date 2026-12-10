@@ -57,6 +57,7 @@ func LandlockABI() (int, error) {
 // The ruleset carries the TCP layer tcp.
 // Under TCPFenced the process may still connect to each of connectPorts; under TCPUnfenced they change nothing.
 // It then installs the static seccomp filter, which refuses clone3 and every system call of a foreign ABI.
+// The filter kills a process that calls prctl with ProbeOption.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
 // It fails naming the path of a rule whose path cannot be opened.
 func Restrict(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
@@ -64,6 +65,23 @@ func Restrict(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
 	defer runtime.UnlockOSThread()
 	if err := restrictLandlock(rules, tcp, connectPorts); err != nil {
 		return err
+	}
+	return installFilter()
+}
+
+// RestrictWithoutLandlock puts the calling process and all its threads under the seccomp filter alone.
+// It applies no Landlock ruleset, so the process reaches every file its user can.
+// It closes every descriptor the process inherited above standard error, sets no_new_privs and installs the filter.
+// The filter refuses clone3 and every system call of a foreign ABI.
+// It also kills a process that calls prctl with ProbeOption.
+func RestrictWithoutLandlock() error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := closeInheritedDescriptors(); err != nil {
+		return err
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("tenter: set no_new_privs: %w", err)
 	}
 	return installFilter()
 }

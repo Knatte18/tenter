@@ -18,6 +18,8 @@
 // Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
 // RestrictWithTCPFence adds Landlock's TCP layer.
 // Neither confines the rest of the network: the network namespace a program runs in comes from `tenter run` alone.
+// Confined reports whether the caller already runs restricted.
+// CheckApproval answers whether the config directory's approval lets a start run.
 // NewProxyServer serves the proxy, its trusted routes included, on listeners the caller holds;
 // NewEventWriter records its events, and ListenProxyUnix binds its unix listener.
 // ProxyUnixLockPath names the lock file that listener's bind holds.
@@ -27,8 +29,9 @@
 // OpenBeneath and OpenRegularBeneath open a path under a root and follow no symbolic link on the way.
 //
 // The package is the module's one public surface over the implementation under internal/:
-// its types are aliases for the internal types, and its functions but Restrict delegate to the internal ones unchanged.
-// Restrict passes no TCP layer.
+// its types are aliases for the internal types,
+// and its functions but Restrict and CheckApproval delegate to the internal ones unchanged.
+// Restrict passes no TCP layer, and CheckApproval composes the internal calls of a start's approval check.
 package tenter
 
 // Version is tenter's version in semantic-version form, without a leading v.

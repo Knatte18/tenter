@@ -1,4 +1,5 @@
 // kernel.go judges the kernel's answers on its Landlock support and on its terminal input setting.
+// It also names the confinement probe's prctl option, which every platform builds.
 
 package landlock
 
@@ -16,6 +17,10 @@ const kernelWayForward = "way forward: boot a kernel of Linux 7.1 or later"
 
 // legacyTIOCSTIOff is the content of the `dev.tty.legacy_tiocsti` setting that stops a process typing into a terminal.
 const legacyTIOCSTIOff = "0"
+
+// ProbeOption is the prctl option number of the confinement probe's call: the bytes `TENT`, which no kernel defines.
+// The restriction's seccomp filter kills a process that makes the call; without the filter the kernel answers EINVAL.
+const ProbeOption = 0x54454e54
 
 // CheckLegacyTIOCSTI judges value, the trimmed content of the kernel's `dev.tty.legacy_tiocsti` setting.
 // It refuses anything but 0, since a restricted program shares its caller's controlling terminal.

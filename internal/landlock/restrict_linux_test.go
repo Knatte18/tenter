@@ -26,8 +26,87 @@ const writeInheritedChild = "write-inherited"
 // inheritedFD is the descriptor the child inherits, the first above standard error.
 const inheritedFD = 3
 
+// probeCallChild names the child body that restricts itself as probeRestrictionEnv says and makes the probe call.
+const probeCallChild = "probe-call"
+
+// probeRestrictionEnv names how the probe-call child restricts itself: `none`, `restrict` or `without-landlock`.
+const probeRestrictionEnv = "TENTER_PROBE_RESTRICTION"
+
 func init() {
 	childBodies[writeInheritedChild] = writeThroughInheritedDescriptor
+	childBodies[probeCallChild] = callProbeOption
+}
+
+// callProbeOption restricts the process as probeRestrictionEnv names and calls prctl with the probe's option.
+// It prints `ok` or the name of the errno the call got.
+func callProbeOption() int {
+	// The kill the call can end in would otherwise dump core.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	var err error
+	switch os.Getenv(probeRestrictionEnv) {
+	case "restrict":
+		err = landlock.Restrict(nil, landlock.TCPUnfenced)
+	case "without-landlock":
+		err = landlock.RestrictWithoutLandlock()
+	}
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	err = unix.Prctl(landlock.ProbeOption, 0, 0, 0, 0)
+	var errno syscall.Errno
+	switch {
+	case err == nil:
+		fmt.Println("ok")
+	case errors.As(err, &errno):
+		fmt.Println(unix.ErrnoName(errno))
+	default:
+		fmt.Println(err)
+	}
+	return 0
+}
+
+func TestProbeCallKillsARestrictedProcessAndAnswersEINVALOutside(t *testing.T) {
+	landlocktest.Require(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		restriction string
+		// signal ends the child, or is -1 for a child that exits 0.
+		signal syscall.Signal
+		output string
+	}{
+		{restriction: "none", signal: -1, output: "EINVAL\n"},
+		{restriction: "restrict", signal: syscall.SIGSYS},
+		{restriction: "without-landlock", signal: syscall.SIGSYS},
+	}
+	for _, row := range rows {
+		t.Run(row.restriction, func(t *testing.T) {
+			t.Parallel()
+			child := exec.Command(self)
+			child.Env = append(os.Environ(), childEnv+"="+probeCallChild, probeRestrictionEnv+"="+row.restriction)
+			output, err := child.Output()
+			if child.ProcessState == nil {
+				t.Fatalf("start the child: %v", err)
+			}
+			status := child.ProcessState.Sys().(syscall.WaitStatus)
+			if got := status.Signal(); got != row.signal {
+				t.Errorf("the child ended by signal %d; want %d (%v)", got, row.signal, err)
+			}
+			if row.signal == -1 && status.ExitStatus() != 0 {
+				t.Errorf("the child exited %d; want 0", status.ExitStatus())
+			}
+			if string(output) != row.output {
+				t.Errorf("the child printed %q; want %q", output, row.output)
+			}
+		})
+	}
 }
 
 // writeThroughInheritedDescriptor restricts the process with no rule granted and writes through inheritedFD.

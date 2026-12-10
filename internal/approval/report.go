@@ -1,0 +1,97 @@
+// report.go holds the enforcement report: the layers of a start's confinement, each enforced or missing.
+// It also builds the report of this machine.
+
+package approval
+
+import (
+	"os"
+	"strings"
+
+	"github.com/Knatte18/tenter/internal/landlock"
+)
+
+// The names of a report's layers, in the order a report lists them.
+const (
+	LayerLandlock   = "landlock"
+	LayerNamespaces = "namespaces"
+	LayerTerminal   = "terminal"
+)
+
+// Layer is one layer of the confinement and whether a machine enforces it.
+type Layer struct {
+	Name     string `json:"name"`
+	Enforced bool   `json:"enforced"`
+	// Reason says why the layer is missing, and is empty when it is enforced.
+	Reason string `json:"reason"`
+}
+
+// Report states what a machine enforces.
+// Layers holds LayerLandlock, LayerNamespaces and LayerTerminal, in that order.
+type Report struct {
+	Layers []Layer `json:"layers"`
+}
+
+// What a start without a layer lets through, as the layer's reason says after the failed check.
+const (
+	withoutLandlock = "; the program reaches every file you can, the approval store included, " +
+		"and can approve its own change"
+	// withoutLandlockOrNamespaces follows withoutLandlock when the namespaces are missing as well.
+	withoutLandlockOrNamespaces = ", and every TCP connect and bind to the host and the internet is open, " +
+		"and it can signal every process you run and connect to every abstract unix socket of this machine"
+	withoutNamespaces = "; the program runs without namespaces of its own: no read-only path is mounted, " +
+		"its processes can outlive tenter, UDP to the host and the internet is open, " +
+		"its TCP connects reach the proxy's port on any address, " +
+		"and the proxy listens on the host's 127.0.0.1 where every local process reaches it and its trusted routes; "
+	withoutTerminal = "; the program can push input into your shell through TIOCSTI"
+)
+
+// namespacesWayForward opens the way past a machine that refuses the namespaces.
+const namespacesWayForward = "way forward: allow unprivileged user namespaces"
+
+// namespaceSettings names the settings that namespacesWayForward goes through.
+const namespaceSettings = " through `kernel.unprivileged_userns_clone`, `user.max_user_namespaces` " +
+	"and `kernel.apparmor_restrict_unprivileged_userns`, and mount namespaces through `user.max_mnt_namespaces`"
+
+// ReadLegacyTIOCSTI answers the trimmed content of the file path, which holds the `dev.tty.legacy_tiocsti` setting.
+// A setting it cannot read answers empty, which the terminal check refuses.
+func ReadLegacyTIOCSTI(path string) string {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(content))
+}
+
+// CurrentReport answers the report of what this machine enforces now.
+// It tries the namespaces in a probe child reached through commandPath.
+// It reads the `dev.tty.legacy_tiocsti` setting from the file settingPath.
+// A missing layer's reason names the failed check and what a start without the layer lets through.
+func CurrentReport(commandPath []string, settingPath string) Report {
+	namespacesError := ProbeNamespaces(commandPath)
+	landlockConsequence := withoutLandlock
+	if namespacesError != nil {
+		landlockConsequence += withoutLandlockOrNamespaces
+	}
+	layer := func(name string, failed error, consequence string) Layer {
+		if failed == nil {
+			return Layer{Name: name, Enforced: true}
+		}
+		return Layer{Name: name, Reason: strings.TrimPrefix(failed.Error(), "tenter: ") + consequence}
+	}
+	return Report{Layers: []Layer{
+		layer(LayerLandlock, landlock.CheckKernel(landlock.LandlockABI()), landlockConsequence),
+		layer(LayerNamespaces, namespacesError, withoutNamespaces+namespacesWayForward+namespaceSettings),
+		layer(LayerTerminal, landlock.CheckLegacyTIOCSTI(ReadLegacyTIOCSTI(settingPath)), withoutTerminal),
+	}}
+}
+
+// Missing answers the layers that are not enforced, in the report's order.
+func (r Report) Missing() []Layer {
+	var missing []Layer
+	for _, layer := range r.Layers {
+		if !layer.Enforced {
+			missing = append(missing, layer)
+		}
+	}
+	return missing
+}

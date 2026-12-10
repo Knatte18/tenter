@@ -1,6 +1,8 @@
 # tenter
 
 tenter confines a process tree on Linux with Landlock, in user, mount, network and PID namespaces of its own.
+What this page states holds where the machine enforces every [layer](#requirements);
+a start can go on without one the approval of its config directory shows missing.
 It starts the program it was given under a ruleset built from the caller's list of grants,
 with the environment variables the caller keeps and the network the caller allows,
 so the program and every process it starts stay inside what the grants allow.
@@ -44,13 +46,26 @@ That check holds only for a start that mounts the paths, as `tenter run` does;
 `CheckProtectedFiles` takes no read-only path and lifts no refusal.
 `ApprovalStorePath` answers the [approval store](#the-approval-store)'s directory,
 and `CheckApprovalStore` refuses a resolved grant with `write` or `socket` over it or inside it.
+`CheckApproval` answers the approval check a start from a working directory makes, and writes nothing:
+its refusal matches `ErrNotApproved` for a config not approved,
+and `ErrLayerDropped` for a layer enforced at the approval and missing now.
+`Confined` reports whether the calling process already runs under a restriction, one `Restrict` applied included;
+an error is never to be read as unconfined.
+Both run the caller's own binary again as a probe, so both take the command path of the mounted command:
+the names from the host root's child down to the `tenter` command,
+empty for a binary whose root is that command and `[tenter]` under `lym tenter`.
+tenter does not check the path; one that reaches no probe makes `Confined` answer an error
+and counts the `namespaces` layer as missing.
+Under a restriction that does not let the caller execute its own binary, `Confined` answers an error, not true,
+so a caller restricted by `Restrict` grants `exec` on its binary.
 `ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network
 and neither keeps a read-only path read-only:
 the namespaces and the mounts come only from a confined child's start,
 a Go host starts one only by executing `cli.Command`, and no lower-level start is exported.
-`ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
+`ContractOf` states the network reach of the policy it is given,
+which holds only for a start through `tenter run` that enforces every layer.
 It reads the rules alone, so it lists a path under a read-only path under `Write` when a rule grants write there.
 
 ### Mounting the command
@@ -87,11 +102,19 @@ The commit after it sets the next `-dev` version.
 
 ## Requirements
 
-- Linux on amd64 or arm64, with Landlock ABI 9 or later (Linux 7.1 or later).
-- The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0`.
-- Unprivileged user namespaces allowed: `kernel.unprivileged_userns_clone` at `1` where the kernel has it,
-  `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`.
-- Mount namespaces allowed: `user.max_mnt_namespaces` above `0`.
+tenter runs on Linux on amd64 or arm64, and every start installs a seccomp filter or refuses.
+The rest of the confinement is three layers, each of which a machine enforces or lacks:
+
+| Layer | Needs | A start without it lets through |
+| --- | --- | --- |
+| `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
+| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | No read-only path is mounted. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
+
+A start goes on without a missing layer only when the directory's approval shows it missing,
+and never under `required: true`.
+It prints one line, `tenter: not enforced: <layer> (<reason>)[, ...]`.
+After a start without `landlock` or `terminal`, clear the [approval store](#the-approval-store).
 
 ## Running a program
 
@@ -109,9 +132,14 @@ unless the host that mounts the command built it with `cli.WithDefaultProgram`; 
 `lym tenter run ...`, or any other host's mount, runs the same command with its own path, such as `lym tenter`, in its lines.
 tenter takes these steps in order:
 
-1. It checks that the kernel supports Landlock ABI 9 and that `dev.tty.legacy_tiocsti` reads `0`.
-   A setting it cannot read counts as not `0`.
-2. It finds the [config directory](#config-directory), reads its files once and loads its grants file.
+1. It finds the [config directory](#config-directory) and reads its files once.
+   It finds which [layers](#requirements) the machine enforces; a `legacy_tiocsti` setting it cannot read counts as not `0`.
+   It refuses a directory whose files are not [approved](#the-approval-store),
+   and a layer the approval shows enforced that is missing now.
+2. It loads the grants file from the bytes it read.
+   Under `required: true` it refuses any missing layer,
+   and without `namespaces` it refuses `network.local_tcp: allow`.
+   Otherwise it prints the `not enforced` line for the missing layers.
    It fills the file's [placeholders](#placeholders) and expands the `~/` opening of its [`env.set`](#env) values.
    Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing,
    and a missing parent directory of the events file with mode 0700.
@@ -145,11 +173,18 @@ tenter takes these steps in order:
 8. The child starts the program with the environment the `env` section keeps,
    and stays as the PID namespace's first process until the program ends.
 
+Without `namespaces`, step 3 resolves no read-only path and no read-only path lifts a refusal,
+step 5 starts the child in the caller's namespaces, the child skips `lo` and the mounts,
+and it listens on the proxy's port on the host's `127.0.0.1`.
+Without `landlock`, step 7 applies no ruleset and installs the seccomp filter alone.
+
 The program's exit status is tenter's, and every process the program starts stays under the same restriction.
 No process can lift it.
-When the program ends, the kernel ends every process left in its namespace,
+While `namespaces` is enforced, the kernel ends every process left in the program's namespace when the program ends,
 a process that left the program's group or session included;
 when tenter itself is killed, its child dies with it, and the namespace's processes with the child.
+Without `namespaces`, the child kills what is left of the program's group when the program ends;
+a process that left the group runs on, and a killed tenter or child leaves the whole program running.
 The mounts and pins live in the program's mount namespace and propagate to no other,
 so the host's mount table holds none of them, during the start or after it.
 
@@ -179,7 +214,8 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a refused kernel, a refused terminal setting, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -209,14 +245,54 @@ tenter reads each file once, at the start.
 A missing directory or grants file refuses the start with a line that names the path it looked at,
 `TENTER_CONFIG_DIR` and `tenter init`.
 
+## Approving a config directory
+
+```sh
+tenter approve
+```
+
+A start runs only an approved config directory, and `tenter approve` is how a person approves one.
+It takes no flag and no argument, and `lym tenter approve`, or any other host's mount, is the same command.
+It takes these steps in order, and writes nothing when one refuses:
+
+1. It refuses to run inside a tenter confinement, and when it cannot tell whether it does.
+2. It opens the controlling terminal, `/dev/tty`, and refuses without one.
+3. It finds the [config directory](#config-directory) as `tenter run` does, reads its files directly, never through git,
+   and loads the grants file.
+4. It writes to the terminal:
+   - the unified diff of every file against the approved copy, or against nothing on a first approval;
+     an approval that cannot be read is named and counts as none;
+   - the commits from the approved commit to `HEAD` that touch the directory, when both exist;
+   - what the machine enforces now, one line per [layer](#requirements),
+     with the step that clears the [approval store](#the-approval-store) for a missing `landlock` or `terminal`.
+5. It discards the input typed so far, asks `Type yes to approve: ` and writes the approval on `yes` alone.
+
+A file that holds a NUL byte or is not valid UTF-8 shows as the hashes of its two sides.
+In the files' lines and names, the directory's path and the commit lines,
+control characters, Unicode format characters and invalid bytes show as `\xNN`, and a backslash as `\\`.
+
+The commit list comes from `git --no-pager --no-lazy-fetch log --oneline --no-show-signature --no-color`,
+with `log.showSignature` and `core.fsmonitor` off.
+These close three ways a repository's config makes that `git log` run a command:
+signature display, fsmonitor and lazy fetch.
+git still reads the repository's config, which a program with a `write` grant on `.git` can change.
+Neither that `git log` nor the `git rev-parse` that reads `HEAD` gets `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` or `GIT_NAMESPACE`, so no variable points either at another repository.
+When git fails, as under a git without `--no-lazy-fetch`, the list of an approval that recorded a commit is left out
+and a line says why:
+the approval covers the directory's files, not its history.
+
+The approval holds only while the `landlock` and `terminal` layers hold;
+see [the approval store](#the-approval-store).
+
 ## Grants file
 
 A grants file is YAML with three required top-level keys:
 `grants`, mapping each grant's name to the grant; `env`, the environment the program keeps and is given; and `network`.
 Three more are optional:
 [`read_only`](#read_only), [`placeholders`](#placeholders) and `required`.
-`required: true` is loaded and checked, and is reserved for a later change that makes a start refuse
-when a layer of the confinement is missing on the machine; it changes nothing at a start today.
+`required: true` refuses the start when the machine lacks any [layer](#requirements),
+whatever the approval shows.
 
 ```yaml
 grants:
@@ -311,8 +387,9 @@ read_only:
   the path then stays as writable as the grants make it.
 
 An entry grants nothing: the program reaches the path only through a grant that covers it.
-tenter mounts each path read-only in the program's mount namespace, with every mount beneath it,
-so a read-only path wins over every grant beneath it:
+tenter mounts each path read-only in the program's mount namespace, with every mount beneath it.
+A start without the `namespaces` layer mounts none.
+A mounted read-only path wins over every grant beneath it:
 under a read-only `.git`, a `write` grant on `.git/objects` writes nothing.
 Writing, truncating, creating, removing and renaming inside the path fail with `EROFS`.
 A path no `write` grant covers is mounted all the same; the mount changes nothing the program can do there.
@@ -363,8 +440,8 @@ A name under both `keep` and `set` refuses the load.
 ### `network`
 
 - `access` is `none` or `proxy`.
-  Either way the program runs in a network namespace of its own that holds `lo` alone,
-  so it reaches no host directly, the machine's own services on loopback included.
+  While the `namespaces` layer is enforced, either way the program runs in a network namespace of its own
+  that holds `lo` alone, so it reaches no host directly, the machine's own services on loopback included.
   - `none` gives it nothing more.
   - `proxy` gives it the proxy the `proxy` section sets up, its one way out of the namespace.
 - `local_tcp` is `deny` or `allow`.
@@ -403,8 +480,9 @@ A name under both `keep` and `set` refuses the load.
             - {file: ~/.claude/.credentials.json, field: claudeAiOauth.accessToken}
   ```
 
-  - `port`, required, is the TCP port the proxy listens on, on the program's `lo`.
-    A port below 1024 fails the start, since the program's namespace grants no privileged port.
+  - `port`, required, is the TCP port the proxy listens on, on the program's `lo`,
+    or on the host's in a start without the `namespaces` layer.
+    A port below 1024 fails a start with namespaces, since the program's namespace grants no privileged port.
   - `unix_socket`, optional, is the path of the [unix listener](#trusted-routes) for the trusted routes,
     absolute or opening with `~`.
   - `events`, required, is the file the proxy appends its [events](#events) to, absolute or opening with `~`.
@@ -428,7 +506,7 @@ and refuses every other request with 403, an absolute-form plain-HTTP request in
 For a `CONNECT` it:
 
 1. refuses with 403 a port outside `untrusted.ports`;
-2. resolves the host itself, so no DNS query leaves the program's namespace;
+2. resolves the host itself, so the program needs no DNS of its own;
 3. dials the first resolved address it accepts, so a second lookup cannot swap the address,
    and refuses with 403 a host none of whose addresses it accepts;
 4. answers 200 and carries the bytes both ways untouched, decrypting nothing.
@@ -534,7 +612,7 @@ tenter binds it holding an exclusive `flock` on `<unix_socket>.lock`.
 It removes a socket file at the path whose connect is refused, as one a killed start leaves,
 and refuses the start when a socket there accepts a connect or the path holds a file that is no socket.
 tenter removes the socket file when its proxy stops;
-a start refused before its namespace starts leaves the file for the next start to replace.
+a start refused before its child starts leaves the file for the next start to replace.
 
 #### Budgets
 
@@ -678,10 +756,20 @@ a `write` or `socket` grant that covers the store or lies at or inside it refuse
 whether or not the store exists yet.
 The program could otherwise rewrite an approval.
 
+[`tenter approve`](#approving-a-config-directory) writes the store.
+Every start checks the store before it parses the grants file.
+It refuses with 125 a config directory with no approval, or whose files differ from the approved ones,
+and a [layer](#requirements) the approval shows enforced that is missing now.
+
+A start without `landlock` lets the program rewrite the store,
+and one without `terminal` lets it type an approval into your shell.
+Once every process of such a start has ended, remove the store and approve each config directory again:
+a process left running could write it again.
+
 ## What the restriction leaves open
 
 **The machine's `/proc`.**
-The program's mount namespace leaves `/proc` the host's, reachable through a grant.
+`/proc` stays the host's, in a mount namespace of the program's own too, reachable through a grant.
 `/proc/self` names the calling process, but a pid from `getpid` or `$$` names another process's entry there,
 and a tool that lists `/proc`, such as `ps`, shows the host's pids.
 
@@ -690,10 +778,10 @@ The program holds it on its standard descriptors, or opens it through a grant on
 Such a grant's `ioctl` access reaches every terminal ioctl.
 Landlock gates no ioctl on a descriptor opened before the restriction, and the seccomp filter allows ioctl.
 
-The terminal check closes one use of that channel: TIOCSTI,
+The `terminal` layer closes one use of that channel: TIOCSTI,
 which pushes input into the caller's shell to run unconfined once tenter exits.
 With `dev.tty.legacy_tiocsti` at `0`, the kernel refuses TIOCSTI to a process without `CAP_SYS_ADMIN`.
-tenter checks the setting whether or not a standard descriptor is a terminal,
+The layer is judged whether or not a standard descriptor is a terminal,
 since a grant on `/dev/tty` reaches the controlling terminal either way.
 Three uses stay open:
 
@@ -710,7 +798,8 @@ rather than on your shell's terminal.
 
 ## The caller's duties
 
-tenter confines the program's files, environment and network; these stay the caller's to close:
+tenter confines the program's files, environment and network, as far as the enforced layers reach;
+these stay the caller's to close:
 
 - Channels outside the network.
   Whatever the caller relays from the program, such as its output to a chat service, a less confined process,
@@ -804,6 +893,8 @@ git reads `commondir` in any git directory where it exists,
 the common directory and a repository's own `.git` included,
 and no mount keeps a name from appearing that does not exist at the start.
 Run git on the host with `GIT_COMMON_DIR` set, which git takes over a `commondir` file.
+The git that [`tenter approve`](#approving-a-config-directory) runs does not take the variable,
+so a planted `commondir` chooses the config that git reads and the commits it lists.
 git clears `GIT_COMMON_DIR` for a submodule's git process,
 so that does not cover a `commondir` the program creates in a submodule's git directory.
 Where the program must not plant hooks in a submodule, list that submodule's whole git directory under `read_only`;

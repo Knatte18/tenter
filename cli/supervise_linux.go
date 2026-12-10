@@ -2,6 +2,7 @@
 
 // supervise_linux.go is the parent's side of a start.
 // It starts the confined child in new user, mount, network and PID namespaces.
+// A start that goes on without the namespaces layer keeps the child in the caller's own.
 // It hands the child the read-only paths and pins to mount, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
@@ -24,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -80,10 +82,17 @@ type childSpec struct {
 	// Foreground reports whether tenter's standard input is a terminal whose foreground group is tenter's.
 	// The child cannot see tenter's group from inside its PID namespace.
 	Foreground bool
+	// WithoutLandlock is set when the child restricts itself with the seccomp filter alone.
+	WithoutLandlock bool
+	// WithoutNamespaces is set for a child in no namespaces of its own.
+	// Such a child kills what is left of the program's group when the program ends.
+	WithoutNamespaces bool
 }
 
 // mountPlan is what the parent hands the child's first role to make in the program's mount namespace.
 type mountPlan struct {
+	// WithoutNamespaces is set for a child in no namespaces of its own, which sets up neither lo nor a mount.
+	WithoutNamespaces bool
 	// Pins are the directories the child binds over themselves, outermost first.
 	Pins []string
 	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
@@ -113,19 +122,21 @@ func startConfined(
 ) (int, error) {
 	network := start.policy.Network
 	spec := childSpec{
-		Rules:           start.rules,
-		TCPFence:        network.TCPFence(),
-		TCPConnectPorts: network.TCPConnectPorts(),
-		Environment:     tenter.ProgramEnvironment(os.Environ(), start.policy.Env, network),
-		Program:         program,
-		Args:            command,
-		Foreground:      holdsTerminalForeground(),
+		Rules:             start.rules,
+		TCPFence:          network.TCPFence(),
+		TCPConnectPorts:   network.TCPConnectPorts(),
+		Environment:       tenter.ProgramEnvironment(os.Environ(), start.policy.Env, network),
+		Program:           program,
+		Args:              command,
+		Foreground:        holdsTerminalForeground(),
+		WithoutLandlock:   start.withoutLandlock,
+		WithoutNamespaces: start.withoutNamespaces,
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil {
 		proxy = newProxyPlan(*network.Proxy, start, at)
 	}
-	return superviseChild(spec, start.readOnly, proxy, steps, at)
+	return superviseChild(spec, start.readOnly, proxy, !start.withoutNamespaces, steps, at)
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
@@ -137,12 +148,14 @@ func startConfined(
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
-// A start the kernel or a security module refuses answers exitRefused, naming the settings that cause it.
+// With namespaces the child starts in new ones; without, it only dies with tenter and leads a process group.
+// A refused start answers exitRefused.
+// With namespaces its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
 // A host process that replaces a read-only path or pin kills the child and answers exitRefused, naming the path.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func superviseChild(
-	spec childSpec, readOnly tenter.ReadOnlyPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+	spec childSpec, readOnly tenter.ReadOnlyPlan, proxy *proxyPlan, namespaces bool, steps confinement, at mountPoint,
 ) (int, error) {
 	watch, err := watchReadOnlyPaths(readOnly)
 	if err != nil {
@@ -158,7 +171,10 @@ func superviseChild(
 	child.Args = at.roleCommand(childRole)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.ExtraFiles = channels.childEnds
-	child.SysProcAttr = namespaceAttributes()
+	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
+	if namespaces {
+		child.SysProcAttr = approval.NamespaceAttributes()
+	}
 	if proxy != nil {
 		child.Args = append(child.Args, strconv.Itoa(proxy.policy.Port))
 		// A start event that cannot be written leaves the writer failed, and the proxy then refuses every connection.
@@ -178,6 +194,9 @@ func superviseChild(
 		if proxy != nil {
 			stopProxy(nil, proxy, exitRefused)
 		}
+		if !namespaces {
+			return exitRefused, fmt.Errorf("tenter: start the confined child: %w", err)
+		}
 		return exitRefused, namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", err)
 	}
 	if spec.Foreground {
@@ -187,7 +206,9 @@ func superviseChild(
 	}
 	// A child that ends before it reads the mount plan or the spec reports its own end,
 	// so a failed write needs no report of its own.
-	_ = json.NewEncoder(channels.mounts).Encode(mountPlanOf(readOnly))
+	mounts := mountPlanOf(readOnly)
+	mounts.WithoutNamespaces = !namespaces
+	_ = json.NewEncoder(channels.mounts).Encode(mounts)
 	channels.mounts.Close()
 	_ = json.NewEncoder(channels.spec).Encode(spec)
 	channels.spec.Close()

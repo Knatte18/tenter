@@ -1,6 +1,7 @@
 // facade.go names the implementation's types and functions for importers outside the module:
-// each type is an alias for an internal type, and each function but Restrict delegates to an internal one unchanged.
-// Restrict passes no TCP layer.
+// each type is an alias for an internal type.
+// Each function but Restrict and CheckApproval delegates to an internal one unchanged.
+// Restrict passes no TCP layer, and CheckApproval composes the internal calls of a start's approval check.
 
 package tenter
 
@@ -10,7 +11,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/internal/beneath"
+	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/internal/contract"
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -165,9 +168,10 @@ const (
 	// TCPFenced handles binding and connecting TCP sockets and grants neither but the connects a port rule allows,
 	// so a restricted process binds no TCP port and connects to none but those, on loopback included.
 	TCPFenced = landlock.TCPFenced
-	// NetworkAccessNone is the network.access that keeps the program on a loopback interface of its own.
+	// NetworkAccessNone is the network.access that gives the program no network but loopback.
+	// The loopback is the program's own while the machine enforces the namespaces layer.
 	NetworkAccessNone = grants.NetworkAccessNone
-	// NetworkAccessProxy is the network.access that adds, to the program's own loopback, the proxy network.proxy sets up.
+	// NetworkAccessProxy is the network.access that adds, to loopback, the proxy network.proxy sets up.
 	NetworkAccessProxy = grants.NetworkAccessProxy
 	// LocalTCPDeny is the network.local_tcp that lets the program bind no TCP port and connect to none but the proxy's.
 	LocalTCPDeny = grants.LocalTCPDeny
@@ -200,6 +204,45 @@ var ErrDailyBudgetSpent = proxy.ErrDailyBudgetSpent
 // ErrUndeclaredPlaceholder is the failure of FillPlaceholders for a value given to a placeholder no declaration names.
 var ErrUndeclaredPlaceholder = grants.ErrUndeclaredPlaceholder
 
+// ErrNotApproved matches the refusal of a config directory that has no approval, or whose files differ from it.
+var ErrNotApproved = approval.ErrNotApproved
+
+// ErrLayerDropped matches the refusal of a start that lacks a layer its approval had.
+var ErrLayerDropped = approval.ErrLayerDropped
+
+// legacyTIOCSTIPath is the file holding the kernel's `dev.tty.legacy_tiocsti` setting.
+const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
+
+// Confined reports whether the calling process runs under a tenter restriction, one Restrict applied included.
+// It learns this from a probe child: the caller's own binary, run again through commandPath.
+// commandPath names the commands from the host root's child down to the `tenter` command.
+// It is empty for a binary whose root is that command.
+// An error means the probe told neither, and is never to be read as unconfined.
+// A restriction that does not let the caller execute its own binary yields an error, not true.
+func Confined(commandPath []string) (bool, error) {
+	return approval.Confined(commandPath)
+}
+
+// CheckApproval answers the approval check a `tenter run` from workDir, an absolute path, makes before it starts.
+// It reads the config directory TENTER_CONFIG_DIR or the start root of workDir names, and writes nothing.
+// commandPath names the commands from the host root's child down to the `tenter` command.
+// It is empty for a binary whose root is that command.
+// The check runs the caller's own binary again through it; a path reaching no probe counts `namespaces` as missing.
+// A refusal of the check matches ErrNotApproved or ErrLayerDropped, and its text is the line a start prints.
+// A config directory or an approval that cannot be read fails with an error matching neither.
+func CheckApproval(commandPath []string, workDir string) error {
+	directory, err := configdir.Find(workDir, os.Getenv(configdir.Variable))
+	if err != nil {
+		return err
+	}
+	store, err := approval.StorePath()
+	if err != nil {
+		return err
+	}
+	report := approval.CurrentReport(commandPath, legacyTIOCSTIPath)
+	return approval.Check(store, directory.Path, directory.Files, report)
+}
+
 // CheckKernel judges the answer of LandlockABI, refusing a kernel without Landlock or with an ABI below 9.
 // Each refusal names the way forward: boot a kernel of Linux 7.1 or later.
 func CheckKernel(abi int, err error) error {
@@ -225,6 +268,7 @@ func CheckLegacyTIOCSTI(value string) error {
 // A descriptor keeps the rights it was opened with after the restriction.
 // It sets no_new_privs and applies a Landlock ruleset granting rules, with the signal and abstract-socket scopes.
 // It then installs a seccomp filter, which refuses clone3 and every system call of a foreign ABI.
+// The filter kills a process that makes the confinement probe's prctl call.
 // It confines no network: the ruleset handles no network right, for a caller that confines the network itself.
 // It fails naming the path of a rule whose path cannot be opened.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
@@ -491,10 +535,14 @@ func GrantAccess(names []string) uint64 {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
-// The network reach follows network's access and local_tcp, and is never open;
+// The network reach follows network's access and local_tcp;
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
-// It holds only for a program `tenter run` starts, which runs in a network namespace of its own;
-// a process that Restrict or RestrictWithTCPFence restricts gets no such namespace.
+// It holds only for a program `tenter run` starts with every layer enforced;
+// a process that Restrict or RestrictWithTCPFence restricts gets no network namespace of its own.
+// Without the namespaces layer the program runs on the host's network, and UDP to the host and the internet is open.
+// Under access proxy its TCP connects then reach the proxy's port on any address,
+// and a policy with local_tcp allow refuses such a start.
+// Inside, Connect, the TCP clauses of Network and Signals hold only while the landlock layer is enforced.
 // It reads the rules alone, so a path under a read-only path of a start shows under Write when a rule grants write there.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy CheckNetwork refuses.

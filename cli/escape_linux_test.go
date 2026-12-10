@@ -544,7 +544,7 @@ func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
 	args := []string{"run", "--", self, terminalProbe}
 
 	// The test answers the query as a terminal emulator would, with the cursor at the first row and column.
-	got := runTenterOnTerminal(t, withConfigDir(os.Environ(), config), cursorPositionQuery, "\x1b[1;1R\n", args...)
+	got, _ := runTenterOnTerminal(t, withConfigDir(os.Environ(), config), cursorPositionQuery, "\x1b[1;1R\n", args...)
 
 	// TIOCSPGRP and the emulator's reply stay open by design: the README's terminal bound names both.
 	// The terminal echoes the reply, its escape shown as ^[, before the program prints what it read.
@@ -558,14 +558,25 @@ func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
 // The child's environment is env, a list of NAME=value entries, with childEnv set.
 // The session's controlling terminal is a new pseudo-terminal on the child's standard descriptors.
 // Once the terminal shows query, it writes reply to the terminal's input, as a terminal emulator answers a query.
-// It answers what the terminal showed, with each CR LF as LF.
-func runTenterOnTerminal(t *testing.T, env []string, query, reply string, args ...string) string {
+// It answers what the terminal showed, with each CR LF as LF, and the child's exit status.
+func runTenterOnTerminal(t *testing.T, env []string, query, reply string, args ...string) (string, int) {
+	t.Helper()
+	return runTenterOnTerminalTypedAhead(t, env, "", query, reply, args...)
+}
+
+// runTenterOnTerminalTypedAhead is runTenterOnTerminal with typedAhead queued on the terminal before tenter starts.
+func runTenterOnTerminalTypedAhead(
+	t *testing.T, env []string, typedAhead, query, reply string, args ...string,
+) (string, int) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	primary, secondary := openPseudoTerminal(t)
+	if _, err := primary.WriteString(typedAhead); err != nil {
+		t.Fatal(err)
+	}
 	child := exec.Command(self, args...)
 	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
 	child.Stdin, child.Stdout, child.Stderr = secondary, secondary, secondary
@@ -596,7 +607,11 @@ func runTenterOnTerminal(t *testing.T, env []string, query, reply string, args .
 	}
 	// The read ends with EIO once every holder of the secondary side has closed it.
 	rest, _ := io.ReadAll(primary)
-	return strings.ReplaceAll(string(shown)+string(rest), "\r\n", "\n")
+	var exitErr *exec.ExitError
+	if err := child.Wait(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatalf("wait for tenter %q: %v", args, err)
+	}
+	return strings.ReplaceAll(string(shown)+string(rest), "\r\n", "\n"), child.ProcessState.ExitCode()
 }
 
 // openPseudoTerminal opens a new pseudo-terminal and answers its primary and secondary sides.

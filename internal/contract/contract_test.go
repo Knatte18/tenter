@@ -75,16 +75,16 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 		want    string
 	}{
 		{"AccessNoneUnderLocalTCPDenyIsClosed", grants.NetworkPolicy{Access: "none", LocalTCP: "deny"},
-			"closed: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+			"closed: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and binds and connects no TCP port, on loopback included"},
 		{"AccessNoneUnderLocalTCPAllowIsLoopbackOnly", grants.NetworkPolicy{Access: "none", LocalTCP: "allow"},
-			"loopback only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+			"loopback only: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and may bind and connect TCP ports on that interface, so it reaches nothing outside the namespace"},
 		{"AccessProxyUnderLocalTCPDenyIsProxyOnly", grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: proxy},
-			"proxy only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+			"proxy only: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and binds no TCP port and connects to none but the proxy's on loopback; " + tunnels},
 		{"AccessProxyUnderLocalTCPAllowIsLoopbackAndProxy", grants.NetworkPolicy{Access: "proxy", LocalTCP: "allow", Proxy: proxy},
-			"loopback and proxy: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+			"loopback and proxy: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and may bind and connect TCP ports on that interface, the proxy's included; " + tunnels},
 		{"TrustedRoutesNameTheirHostsOnce", grants.NetworkPolicy{Access: "proxy", LocalTCP: "deny", Proxy: &grants.ProxyPolicy{
 			Port: 3128, Events: "/srv/events", Untrusted: proxy.Untrusted,
@@ -94,7 +94,7 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 				"claude":  trustedRoute("api.anthropic.com"),
 			},
 		}},
-			"proxy only: the process runs in a network namespace of its own that holds the loopback interface alone, " +
+			"proxy only: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
 				"and binds no TCP port and connects to none but the proxy's on loopback; " + tunnels +
 				"; through the proxy's trusted routes it also reaches the hosts [api.anthropic.com github.com] over TLS, " +
 				"under the caller's credential and with only the methods, paths, headers and bodies each route lets through"},

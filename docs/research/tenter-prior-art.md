@@ -18,6 +18,8 @@ What tenter does today, from its code and [the README](../../README.md) and [ove
   (`internal/landlock/restrict_linux.go`, `cmd/tenter/supervise_linux.go`).
   Its mount namespace holds the host's tree and `/proc`, with the caller's read-only paths mounted read-only,
   so the program sees the host's files as far as its grants reach.
+  Where the machine lacks Landlock or the namespaces, a start whose approval shows it goes on without them;
+  what follows holds with every layer enforced.
 - **Filesystem.** Allow-only Landlock rules from the caller's grants file:
   `read`, `write`, `exec`, `ioctl` and `connect`.
   The ruleset handles every Landlock ABI 9 filesystem right, fixed, so behaviour is the same on every kernel from ABI 9.
@@ -26,7 +28,7 @@ What tenter does today, from its code and [the README](../../README.md) and [ove
   Landlock cannot deny a path beneath an allowed one, so a writable grant on a project makes `.git/hooks` writable too,
   unless a `read_only` path covers it.
   tenter refuses a grant that writes its own grants, events or daily state file.
-- **Network.** The network namespace holds `lo` alone.
+- **Network.** While the namespaces are enforced, the network namespace holds `lo` alone.
   Under `local_tcp: deny`, Landlock's TCP layer also refuses every bind and every connect but to the proxy's port.
   Under `access: proxy`, a proxy in the unconfined parent serves `CONNECT` alone,
   resolves the host itself, dials only a vetted global unicast address that is not the machine's own or on-link,
@@ -40,15 +42,19 @@ What tenter does today, from its code and [the README](../../README.md) and [ove
 - **Credentials.** None handled: a token reaches the program only if `env.keep` keeps it, with its value.
 - **Environment.** Cleared; only the names `env.keep` lists pass, plus the proxy variables.
   The init that holds the caller's environment is undumpable.
-- **seccomp.** A static filter that refuses foreign-ABI calls and `clone3`, and allows everything else,
+- **seccomp.** A static filter that refuses foreign-ABI calls and `clone3`,
+  kills a process that calls `prctl` with the confinement probe's option, which no kernel defines,
+  and allows everything else,
   `io_uring_setup` and user-namespace creation included (`internal/landlock/restrict_filter_linux.go`).
-- **Terminal.** tenter refuses to start unless `dev.tty.legacy_tiocsti` is `0`.
+- **Terminal.** Unless `dev.tty.legacy_tiocsti` is `0`, tenter starts with a `not enforced` line,
+  or refuses under `required: true`.
 - **Library or wrapper.** Both: the `tenter run` command, and the Go package `github.com/Knatte18/tenter/tenter`,
   which loads and checks a policy, states it as a plain contract (`ContractOf`) and restricts the calling process.
   Starting a confined child from Go is not exported.
 - **Policy.** One YAML grants file with `grants`, `env`, `network` and an optional `read_only`;
   unknown keys are refused.
-- **Kernel and platforms.** Linux 7.1 or later (Landlock ABI 9), amd64 or arm64, unprivileged user namespaces allowed.
+- **Kernel and platforms.** Linux on amd64 or arm64.
+  Enforcing all the layers needs Linux 7.1 or later (Landlock ABI 9) and unprivileged user namespaces.
 - **Maturity and license.** One early tag, `v0.1.0`, made before `tenter.Version` tracked releases;
   no users beyond its author; Apache-2.0.
 
@@ -276,7 +282,7 @@ since their docs gave too little on local confinement to compare.
 
 | Tool | Mechanism | Filesystem | Network and egress | Egress log | Upload limits | Credentials | Env | Form | Kernel and platforms | License |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tenter | Landlock ABI 9, seccomp, user, mount, net and PID namespaces | allow-only grants, read-only paths inside them | `lo` only, `CONNECT` proxy to vetted public addresses, no host list | JSON line per tunnel, close, refusal | per host, start, new hosts, day | none | cleared, keep list | CLI and Go package | Linux 7.1, amd64 and arm64 | Apache-2.0 |
+| tenter | Landlock ABI 9, seccomp, user, mount, net and PID namespaces; starts without a missing Landlock or namespaces once approved | allow-only grants, read-only paths inside them | `lo` only in its namespace, `CONNECT` proxy to vetted public addresses, no host list | JSON line per tunnel, close, refusal | per host, start, new hosts, day | none | cleared, keep list | CLI and Go package | Linux 7.1, amd64 and arm64 | Apache-2.0 |
 | sandbox-runtime | bubblewrap, optional seccomp; Seatbelt | read open, write allow list, deny inside | HTTP and SOCKS5 proxies, domain allow and deny | violations only | none | deny or mask, proxy injects | not cleared | TS library and CLI | Linux, macOS, Windows alpha | Apache-2.0 |
 | Codex CLI | bubblewrap, seccomp; Seatbelt | read-only root, writable roots, protected subpaths | proxy with domain rules, off by default | unconfirmed | none found | MITM header hooks | inherit all by default | helper in CLI | Linux, macOS, Windows | Apache-2.0 |
 | landrun | Landlock | allow-only | TCP and UDP port rules | Landlock audit | none | none | cleared | CLI | Linux 5.13 | MIT |
@@ -354,8 +360,8 @@ The cost of go-landlock:
 
 - a pre-1.0 API that changed across ten releases in ten months, with one main author;
 - the `psx` dependency, which below ABI 8 replaces thread handling tenter does not need,
-  since tenter refuses every kernel below ABI 9 and gets every thread through `LANDLOCK_RESTRICT_SELF_TSYNC` already;
-- an API built around stepping down on old kernels, the one behaviour tenter refuses;
+  since tenter applies no ruleset below ABI 9 and gets every thread through `LANDLOCK_RESTRICT_SELF_TSYNC` already;
+- an API built around stepping down on old kernels, where tenter applies its whole ruleset or none;
 - it does none of the rest of tenter's restriction, which stays tenter's own:
   closing inherited descriptors, the seccomp filter, the namespaces and the order the steps run in.
 

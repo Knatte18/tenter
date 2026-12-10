@@ -1,8 +1,9 @@
 //go:build linux
 
 // namespace_linux.go sets up the namespaces the confined child runs in:
-// the clone attributes that create them, the bring-up of lo, the interface check and the capability drop before an exec.
+// the bring-up of lo, the interface check and the capability drop before an exec.
 // It makes the read-only mounts and pins in the child's mount namespace, and words a refusal the namespaces cause.
+// It also holds the namespaces probe, which tries those steps in a child of its own.
 
 package cli
 
@@ -11,29 +12,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Knatte18/tenter/internal/approval"
 )
 
 // loopbackName is the name of the loopback interface, the one interface a new network namespace holds.
 const loopbackName = "lo"
 
-// namespaceAttributes answers the attributes that start the confined child in new namespaces.
-// Its user, mount, network and PID namespaces are its own.
-// The child maps its own user and group to themselves.
-// It holds CAP_NET_ADMIN as an ambient capability, to bring lo up, and CAP_SYS_ADMIN, to mount in its mount namespace.
-// It dies with SIGKILL when the thread that started it exits, and runs in a process group of its own.
-func namespaceAttributes() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{
-		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET | syscall.CLONE_NEWPID,
-		UidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}},
-		GidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getgid(), HostID: os.Getgid(), Size: 1}},
-		AmbientCaps: []uintptr{unix.CAP_NET_ADMIN, unix.CAP_SYS_ADMIN},
-		Pdeathsig:   syscall.SIGKILL,
-		Setpgid:     true,
+// runNamespacesProbe runs the namespaces probe's role, in the new namespaces its caller started it in.
+// It brings lo up and mounts the directory of the running binary read-only, then writes the probe's line.
+// A failed step is printed at the mount point and answers exitRefused.
+func runNamespacesProbe(at mountPoint) int {
+	if err := bringUpLoopback(); err != nil {
+		return fail(at, exitRefused, fmt.Errorf("tenter: bring up lo in the probe's network namespace: %w", err))
 	}
+	// The directory exists, since the probe runs from it, and no variable of the caller's chooses it.
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		return fail(at, exitRefused, fmt.Errorf("tenter: find the running binary: %w", err))
+	}
+	if err := makeMounts(mountPlan{ReadOnly: []string{filepath.Dir(self)}}); err != nil {
+		return fail(at, exitRefused, err)
+	}
+	fmt.Println(approval.NamespacesProbeLine)
+	return 0
 }
 
 // readMountPlan reads the plan the parent writes on the mounts pipe, and closes the pipe.

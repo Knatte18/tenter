@@ -15,10 +15,13 @@ import (
 const (
 	seccompNumberOffset       = 0
 	seccompArchitectureOffset = 4
+	// The low 32-bit word of the first argument, on the little-endian amd64 and arm64.
+	seccompFirstArgumentOffset = 16
 )
 
 // restrictionFilter returns the restriction's seccomp filter as a classic BPF program with no listener.
 // It refuses with ENOSYS every system call of a foreign ABI, and clone3, so glibc and Go fall back to clone.
+// It kills the process, running no signal handler, on a native prctl call whose option is ProbeOption.
 // It allows every other call, connect and io_uring_setup included.
 func restrictionFilter() []unix.SockFilter {
 	var p filterProgram
@@ -28,9 +31,16 @@ func restrictionFilter() []unix.SockFilter {
 	if foreignSyscallBit != 0 {
 		p.jumpIfSet(foreignSyscallBit, "refuse", "")
 	}
-	p.jumpIfEqual(unix.SYS_CLONE3, "refuse", "allow")
+	p.jumpIfEqual(unix.SYS_CLONE3, "refuse", "")
+	p.jumpIfEqual(unix.SYS_PRCTL, "", "allow")
+	// prctl takes its option as an int, so the kernel reads the low word alone.
+	p.load(seccompFirstArgumentOffset)
+	p.jumpIfEqual(ProbeOption, "kill", "allow")
 	p.label("refuse")
 	p.ret(unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS))
+	p.label("kill")
+	// SECCOMP_RET_TRAP would not end a Go process by SIGSYS: its runtime catches the signal.
+	p.ret(unix.SECCOMP_RET_KILL_PROCESS)
 	p.label("allow")
 	p.ret(unix.SECCOMP_RET_ALLOW)
 	return p.assemble()

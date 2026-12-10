@@ -1,5 +1,6 @@
 // command.go builds the command tree and prepares a run.
-// Preparing a run covers the usage checks, the host checks, the config directory, the grants and the proxy's files.
+// Preparing a run covers the usage checks, the report, the approval check and the config directory.
+// It also covers the grants and the proxy's files.
 
 package cli
 
@@ -18,17 +19,24 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/internal/configdir"
+	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/tenter"
 )
 
 // The exit statuses of a failure of tenter's own, as coreutils env uses them.
 const (
-	// exitRefused is the status of a usage error and of a refused kernel or terminal setting.
-	// It is also the status of a config directory that cannot be found or read, and of a placeholder value refused.
-	// So is that of grants that fail to load or resolve, of a refused namespace and of a refused restriction.
+	// exitRefused is the status of a usage error and of a config directory that cannot be found or read.
+	// It is the status of a config directory not approved and of a layer dropped since its approval.
+	// So is that of a missing layer under required: true and of network.local_tcp: allow without the namespaces layer.
+	// So is that of a refused placeholder value and of grants that fail to load or resolve,
+	// and that of a refused namespace and a refused restriction.
 	// A failed mount or capability drop of the confined child takes it as well.
 	// So does a start that a host replace of a read-only path ends.
+	// It is also the status of every refusal of approve.
+	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
+	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
 	exitRefused = 125
 	// exitCannotRun is the status of a program that exists but cannot be run.
 	exitCannotRun = 126
@@ -39,7 +47,7 @@ const (
 // exitSignalBase plus the number of the signal that ended a process is the exit status that stands for it, as in a shell.
 const exitSignalBase = 128
 
-// runVerb is the one verb tenter takes.
+// runVerb is the verb that runs a program confined.
 const runVerb = "run"
 
 // childRole names the hidden subcommand that makes tenter the confined child that its parent starts.
@@ -60,15 +68,22 @@ type confinement struct {
 	// restrict restricts the confined child before it starts the program.
 	// It takes the rules, the TCP layer and the ports that layer lets the child connect to.
 	restrict func([]tenter.Rule, tenter.TCPFence, ...uint16) error
+	// restrictWithoutLandlock restricts the confined child in place of restrict when the landlock layer is missing.
+	restrictWithoutLandlock func() error
+	// report answers what the machine enforces.
+	// It takes the command path a probe reaches its role through and the file of the terminal setting.
+	report func(commandPath []string, settingPath string) approval.Report
 	// proxyNetwork is how the proxy reaches the machine's network.
 	proxyNetwork tenter.ProxyNetwork
 }
 
 // realConfinement is the confinement every start of the command takes.
 var realConfinement = confinement{
-	startChild:   (*exec.Cmd).Start,
-	restrict:     tenter.RestrictWithTCPFence,
-	proxyNetwork: tenter.SystemProxyNetwork(),
+	startChild:              (*exec.Cmd).Start,
+	restrict:                tenter.RestrictWithTCPFence,
+	restrictWithoutLandlock: landlock.RestrictWithoutLandlock,
+	report:                  approval.CurrentReport,
+	proxyNetwork:            tenter.SystemProxyNetwork(),
 }
 
 // approvalStoreForTests, when not empty, is the approval store's directory in place of the one under the user's home.
@@ -104,7 +119,7 @@ func Command(with ...Option) *cobra.Command {
 }
 
 // newCommand answers a fresh `tenter` command, set by with, whose runs start the program through steps.
-// The runs read the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
+// The runs and approvals read the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
 func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Command {
 	var set options
 	for _, option := range with {
@@ -145,6 +160,22 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			return usageError(at, run, errors.New("no program given"))
 		}
 		return statusError(runTenter(placeholderValues, command, settingPath, steps, at, run.UseLine()))
+	}
+	approve := &cobra.Command{
+		Use:                   approveVerb,
+		Short:                 "Show a config directory and approve it from a terminal",
+		DisableFlagsInUseLine: true,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+	}
+	approve.Args = func(executed *cobra.Command, args []string) error {
+		if err := cobra.NoArgs(executed, args); err != nil {
+			return usageError(newMountPoint(root, executed), approve, err)
+		}
+		return nil
+	}
+	approve.RunE = func(executed *cobra.Command, _ []string) error {
+		return statusError(runApprove(settingPath, steps, newMountPoint(root, executed)))
 	}
 
 	refuseVerb := func(executed *cobra.Command, verb string) error {
@@ -195,10 +226,29 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			return statusError(runRestrictedChild(steps, newMountPoint(root, executed)))
 		},
 	}
-	root.AddCommand(run, help, child, restrictedChild)
+	probeRole := func(role string, probe func(mountPoint) int) *cobra.Command {
+		return &cobra.Command{
+			Use:                role,
+			Hidden:             true,
+			DisableFlagParsing: true,
+			Args:               cobra.ArbitraryArgs,
+			SilenceErrors:      true,
+			SilenceUsage:       true,
+			RunE: func(executed *cobra.Command, _ []string) error {
+				return statusError(probe(newMountPoint(root, executed)))
+			},
+		}
+	}
+	root.AddCommand(run, approve, help, child, restrictedChild,
+		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
+		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 
 	root.SetFlagErrorFunc(func(executed *cobra.Command, err error) error {
-		return usageError(newMountPoint(root, executed), run, err)
+		verb := run
+		if executed == approve {
+			verb = approve
+		}
+		return usageError(newMountPoint(root, executed), verb, err)
 	})
 	// A command without a parent answers Cobra's defaults, which keep a parent command's help out of the subtree.
 	defaults := &cobra.Command{}
@@ -241,9 +291,9 @@ func (at mountPoint) printLine(err error) {
 	fmt.Fprintf(at.stderr, "%s: %s\n", at.name, strings.TrimPrefix(oneLine(err), "tenter: "))
 }
 
-// usageError prints err with the usage line of the command run, and answers the error of a usage error's exit status.
-func usageError(at mountPoint, run *cobra.Command, err error) error {
-	at.printLine(fmt.Errorf("%w; usage: %s", err, run.UseLine()))
+// usageError prints err with the usage line of the command verb, and answers the error of a usage error's exit status.
+func usageError(at mountPoint, verb *cobra.Command, err error) error {
+	at.printLine(fmt.Errorf("%w; usage: %s", err, verb.UseLine()))
 	return &ExitError{Status: exitRefused}
 }
 
@@ -274,6 +324,8 @@ func parseSetValues(given []string) (map[string]string, error) {
 
 // runTenter runs the program's command line command through the confinement steps.
 // The start's policy is the grants file of its config directory, with placeholderValues given to its placeholders.
+// The directory's files, and what the machine enforces now, must pass the directory's approval before they are parsed.
+// A layer the machine lacks refuses the start under required: true, and is otherwise printed in one line.
 // It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
 // A value for a placeholder the grants file does not declare is a usage error, printed with useLine.
 // It answers the exit status tenter takes: the program's, or that of a failure of tenter's own, which it prints at at.
@@ -281,16 +333,48 @@ func runTenter(
 	placeholderValues map[string]string, command []string, settingPath string, steps confinement, at mountPoint,
 	useLine string,
 ) int {
-	if err := checkHost(settingPath); err != nil {
+	workDir, err := os.Getwd()
+	if err != nil {
+		return fail(at, exitRefused, fmt.Errorf("tenter: find the working directory: %w", err))
+	}
+	config, err := configdir.Find(workDir, os.Getenv(configdir.Variable))
+	if err != nil {
 		return fail(at, exitRefused, err)
 	}
-	start, err := prepareStart(placeholderValues)
+	report := steps.report(at.path, settingPath)
+	store, err := approvalStore()
+	if err != nil {
+		return fail(at, exitRefused, err)
+	}
+	if err := approval.Check(store, config.Path, config.Files, report); err != nil {
+		return fail(at, exitRefused, err)
+	}
+	policy, err := tenter.ParsePolicy(config.GrantsPath(), config.Grants())
+	if err != nil {
+		return fail(at, exitRefused, err)
+	}
+	missing := report.Missing()
+	if policy.Required && len(missing) > 0 {
+		return fail(at, exitRefused, fmt.Errorf("tenter: the grants file sets required: true, and a layer is missing: %s; "+
+			"way forward: restore the layer, or drop required: true and approve again", listLayers(missing)))
+	}
+	namespaces := !containsLayer(missing, approval.LayerNamespaces)
+	if !namespaces && policy.Network.LocalTCP == tenter.LocalTCPAllow {
+		return fail(at, exitRefused, errors.New("tenter: network.local_tcp: allow needs the program's own loopback, "+
+			"and the namespaces layer is missing; "+
+			"way forward: set network.local_tcp: deny and approve again, or allow unprivileged user namespaces"))
+	}
+	if len(missing) > 0 {
+		at.printLine(notEnforcedLine(missing, store))
+	}
+	start, err := prepareStart(config, policy, placeholderValues, namespaces)
 	if errors.Is(err, tenter.ErrUndeclaredPlaceholder) {
 		err = fmt.Errorf("%w; usage: %s", err, useLine)
 	}
 	if err != nil {
 		return fail(at, exitRefused, err)
 	}
+	start.withoutLandlock = containsLayer(missing, approval.LayerLandlock)
 	for _, skipped := range start.readOnly.Skipped {
 		at.printLine(fmt.Errorf("tenter: the read-only path %s names %s, which matches no existing path; "+
 			"it is skipped, and nothing keeps it read-only", skipped.Name, skipped.Path))
@@ -306,28 +390,36 @@ func runTenter(
 	return status
 }
 
-// checkHost refuses a kernel that cannot run the restriction,
-// and a terminal input setting that lets a restricted program type into the caller's terminal.
-// It reads that setting from the file settingPath.
-func checkHost(settingPath string) error {
-	if err := tenter.CheckKernel(tenter.LandlockABI()); err != nil {
-		return err
-	}
-	return tenter.CheckLegacyTIOCSTI(readLegacyTIOCSTI(settingPath))
+// containsLayer reports whether layers holds the layer named name.
+func containsLayer(layers []approval.Layer, name string) bool {
+	return slices.ContainsFunc(layers, func(layer approval.Layer) bool { return layer.Name == name })
 }
 
-// readLegacyTIOCSTI answers the trimmed content of the file path, which holds the `dev.tty.legacy_tiocsti` setting.
-// A setting it cannot read answers empty, which the terminal check refuses.
-func readLegacyTIOCSTI(path string) string {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return ""
+// listLayers answers each of layers as `<name> (<reason>)`, comma-separated.
+func listLayers(layers []approval.Layer) string {
+	listed := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		listed = append(listed, fmt.Sprintf("%s (%s)", layer.Name, layer.Reason))
 	}
-	return strings.TrimSpace(string(content))
+	return strings.Join(listed, ", ")
+}
+
+// notEnforcedLine answers the line of a start that goes on without the layers missing.
+// A start without `landlock` or `terminal` lets the program rewrite the approval store at store,
+// so the reason of each ends with the step that clears it.
+func notEnforcedLine(missing []approval.Layer, store string) error {
+	warned := slices.Clone(missing)
+	for i, layer := range warned {
+		if layer.Name == approval.LayerLandlock || layer.Name == approval.LayerTerminal {
+			warned[i].Reason += "; once every process of this start has ended, remove " + store +
+				" and approve each config directory again"
+		}
+	}
+	return fmt.Errorf("tenter: not enforced: %s", listLayers(warned))
 }
 
 // preparedStart is a start the parent has checked and prepared: the policy and the Landlock rules of its grants.
-// It holds the read-only mounts and pins the child makes.
+// It holds the read-only mounts and pins the child makes, and the layers the start goes on without.
 // Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
 type preparedStart struct {
 	// policy is the grants file's policy, its env.set values expanded under the home directory.
@@ -343,10 +435,13 @@ type preparedStart struct {
 	unixListener net.Listener
 	// routes are the proxy's trusted routes in the order of their names, each with its credential and its token files.
 	routes []tenter.ProxyRoute
+	// withoutNamespaces is set when the child starts in no namespaces of its own.
+	withoutNamespaces bool
+	// withoutLandlock is set when the child restricts itself without Landlock.
+	withoutLandlock bool
 }
 
-// prepareStart prepares the start the grants file of the config directory allows.
-// It finds the config directory from the working directory and TENTER_CONFIG_DIR, and reads its files once.
+// prepareStart prepares the start that policy, the grants file of the config directory config, allows.
 // It fills the grants file's placeholders from placeholderValues, else the start root.
 // It refuses a value for a placeholder the file does not declare, with an error matching tenter.ErrUndeclaredPlaceholder.
 // It expands the `~/` opening an env.set value with the home directory.
@@ -359,25 +454,15 @@ type preparedStart struct {
 // It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only mount over the grants file, the events file or a token file lifts those two refusals.
+// Without namespaces nothing can be mounted: it resolves no read-only path, and none lifts a refusal.
 // It refuses one that covers a lock file or a credential file with any access.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,
 // and the files and the socket file stay on disk when a later step refuses the start.
-func prepareStart(placeholderValues map[string]string) (preparedStart, error) {
-	workDir, err := os.Getwd()
-	if err != nil {
-		return preparedStart{}, fmt.Errorf("tenter: find the working directory: %w", err)
-	}
-	config, err := configdir.Find(workDir, os.Getenv(configdir.Variable))
-	if err != nil {
-		return preparedStart{}, err
-	}
-	grantsPath := config.GrantsPath()
-	policy, err := tenter.ParsePolicy(grantsPath, config.Grants())
-	if err != nil {
-		return preparedStart{}, err
-	}
+func prepareStart(
+	config configdir.Directory, policy tenter.Policy, placeholderValues map[string]string, namespaces bool,
+) (preparedStart, error) {
 	filled, err := tenter.FillPlaceholders(policy.Placeholders, placeholderValues, config.StartRoot)
 	if err != nil {
 		return preparedStart{}, err
@@ -388,7 +473,7 @@ func prepareStart(placeholderValues map[string]string) (preparedStart, error) {
 	}
 	places := tenter.GrantPlaces{Home: home, Placeholders: filled}
 	policy.Env = tenter.ExpandEnvSet(policy.Env, places)
-	start := preparedStart{policy: policy}
+	start := preparedStart{policy: policy, withoutNamespaces: !namespaces}
 	proxy := policy.Network.Proxy
 	if proxy != nil {
 		if err := start.openProxyFiles(*proxy, places); err != nil {
@@ -405,10 +490,15 @@ func prepareStart(placeholderValues map[string]string) (preparedStart, error) {
 	if err != nil {
 		return preparedStart{}, err
 	}
-	if start.readOnly, err = tenter.ResolveReadOnlyPaths(policy.ReadOnly, places, resolved); err != nil {
-		return preparedStart{}, err
+	if namespaces {
+		if start.readOnly, err = tenter.ResolveReadOnlyPaths(policy.ReadOnly, places, resolved); err != nil {
+			return preparedStart{}, err
+		}
+		err = tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts)
+	} else {
+		err = tenter.CheckProtectedFiles(resolved, protected)
 	}
-	if err := tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts); err != nil {
+	if err != nil {
 		return preparedStart{}, err
 	}
 	store, err := approvalStore()

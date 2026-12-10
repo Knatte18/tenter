@@ -1,13 +1,16 @@
 //go:build linux
 
-// supervise_linux_test.go covers the start's refusals and endings that need no namespace:
-// a namespace start the kernel refuses, a namespace holding more than lo, and the watch events that end a start.
+// supervise_linux_test.go covers the start's refusals and endings that need no namespace.
+// These are the approval check, the starts without missing layers and a namespace start the kernel refuses.
+// They also include a namespace holding more than lo, and the watch events that end a start.
 
 package cli
 
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +20,145 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/tenter"
 )
+
+func TestStartChecksTheApprovalBeforeTheConfigAndStartsWithoutMissingLayers(t *testing.T) {
+	t.Parallel()
+	closed := func(string) string { return systemGrants + policySections(tenter.LocalTCPDeny, "PATH") }
+	proxied := func(events string) string {
+		return systemGrants + proxyPolicySections(tenter.LocalTCPDeny, events, "PATH")
+	}
+	required := func(events string) string { return "required: true\n" + proxied(events) }
+	everyMissing, everyEnforced := everyLayerMissing(), injectedReport("")
+	storeStep := "; once every process of this start has ended, remove " + approvalStoreForTests +
+		" and approve each config directory again"
+	notApproved := func(config, _ string) string {
+		return "tenter: config " + config + " is not approved; run tenter approve from a terminal outside tenter\n"
+	}
+	line := func(text string) func(string, string) string {
+		return func(string, string) string { return text + "\n" }
+	}
+	// Every row injects a report, so none depends on what the machine enforces.
+	const noConfinement = "landlock,namespaces"
+	tests := []struct {
+		name string
+		// grants answers the grants file's body, given the file a proxy would write its events to.
+		grants func(events string) string
+		// approved is the report of the config directory's approval, or nil for no approval.
+		approved *approval.Report
+		// changed appends a line to the grants file after the approval.
+		changed bool
+		// missing lists the layers the start's report shows missing.
+		missing    string
+		wantStatus int
+		wantStderr func(config, events string) string
+		// opensEvents marks a row whose start gets as far as opening the events file.
+		opensEvents bool
+	}{
+		{
+			name: "NoEntryExits125", grants: proxied, missing: noConfinement,
+			wantStatus: exitRefused, wantStderr: notApproved,
+		},
+		{
+			name: "ChangedFileExits125", grants: proxied, approved: &everyMissing, changed: true, missing: noConfinement,
+			wantStatus: exitRefused, wantStderr: notApproved,
+		},
+		{
+			name: "LayerEnforcedAtApprovalAndMissingNowExits125", grants: proxied, approved: &everyEnforced,
+			missing: "terminal", wantStatus: exitRefused,
+			wantStderr: func(config, _ string) string {
+				return "tenter: terminal was enforced when config " + config +
+					" was approved and is missing now; run tenter approve\n"
+			},
+		},
+		{
+			name: "NotApprovedRefusesBeforeABadGrantsFile", grants: func(string) string { return "grants: [\n" },
+			missing: noConfinement, wantStatus: exitRefused, wantStderr: notApproved,
+		},
+		{
+			name: "LayerMissingAtApprovalAndEnforcedNowPasses", grants: closed, approved: &everyMissing,
+			missing:    noConfinement,
+			wantStderr: line("tenter: not enforced: landlock (injected" + storeStep + "), namespaces (injected)"),
+		},
+		{
+			name: "EveryLayerMissingPrintsOneLineAndStarts", grants: closed, approved: &everyMissing,
+			missing: "landlock,namespaces,terminal",
+			wantStderr: line("tenter: not enforced: landlock (injected" + storeStep + "), namespaces (injected), " +
+				"terminal (injected" + storeStep + ")"),
+		},
+		{
+			name: "RequiredRefusesAfterTheApprovalCheck", grants: required, approved: &everyMissing,
+			missing: "landlock,namespaces,terminal", wantStatus: exitRefused,
+			wantStderr: line("tenter: the grants file sets required: true, and a layer is missing: " +
+				"landlock (injected), namespaces (injected), terminal (injected); " +
+				"way forward: restore the layer, or drop required: true and approve again"),
+		},
+		{
+			name: "RequiredUnapprovedRefusesAsNotApproved", grants: required, missing: noConfinement,
+			wantStatus: exitRefused, wantStderr: notApproved,
+		},
+		{
+			name: "LocalTCPAllowWithoutNamespacesExits125",
+			grants: func(events string) string {
+				return systemGrants + proxyPolicySections(tenter.LocalTCPAllow, events, "PATH")
+			},
+			approved: &everyMissing, missing: "namespaces", wantStatus: exitRefused,
+			wantStderr: line("tenter: network.local_tcp: allow needs the program's own loopback, " +
+				"and the namespaces layer is missing; " +
+				"way forward: set network.local_tcp: deny and approve again, or allow unprivileged user namespaces"),
+		},
+		{
+			name: "ProtectedFileWithoutNamespacesExits125",
+			grants: func(events string) string {
+				return systemGrants + pathGrant("events", filepath.Dir(events), "write") +
+					proxyPolicySections(tenter.LocalTCPDeny, events, "PATH") +
+					"read_only:\n" + readOnlyEntry("events", events, "")
+			},
+			approved: &everyMissing, missing: "namespaces", wantStatus: exitRefused,
+			wantStderr: func(_, events string) string {
+				return "tenter: not enforced: namespaces (injected)\n" +
+					"tenter: the grant events covers the events file " + events +
+					" with write, so the program could rewrite it\n"
+			},
+			opensEvents: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			config, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := filepath.Join(dir, "events.jsonl")
+			body := tt.grants(events)
+			writeTestFile(t, config, configdir.GrantsFileName, body, 0o600)
+			if tt.approved != nil {
+				approveConfigDir(t, approvalStoreForTests, config, "", *tt.approved)
+			}
+			if tt.changed {
+				writeTestFile(t, config, configdir.GrantsFileName, body+"# changed\n", 0o600)
+			}
+			env := withConfigDir(append(os.Environ(), reportEnv+"="+tt.missing), config)
+
+			got := runTenterChild(t, env, "run", "--", "/bin/true")
+
+			if want := (tenterResult{stderr: tt.wantStderr(config, events), status: tt.wantStatus}); got != want {
+				t.Errorf("tenter run left %+v; want %+v", got, want)
+			}
+			if _, err := os.Lstat(events); !tt.opensEvents && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the events file exists after the run (%v); want it absent", err)
+			}
+		})
+	}
+}
 
 func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	t.Parallel()
@@ -27,7 +167,7 @@ func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	command := Command()
 	command.SetErr(&stderr)
 	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
-	status, err := superviseChild(spec, tenter.ReadOnlyPlan{}, nil, refused, newMountPoint(command, command))
+	status, err := superviseChild(spec, tenter.ReadOnlyPlan{}, nil, true, refused, newMountPoint(command, command))
 	const want = "tenter: start the confined child in new user, mount, network and PID namespaces: operation not permitted; " +
 		"the kernel or a security module refuses the program's namespaces; " +
 		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, " +

@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/spf13/cobra"
 
+	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/internal/landlocktest"
 	"github.com/Knatte18/tenter/tenter"
@@ -57,6 +58,9 @@ const approvalStoreEnv = "TENTER_COMMAND_APPROVAL_STORE"
 
 // defaultProgramEnv names the variable that, when set, names the default program of the child copy's command.
 const defaultProgramEnv = "TENTER_COMMAND_DEFAULT_PROGRAM"
+
+// reportEnv names the variable that, when set, lists comma-separated the layers the child copy's report shows missing.
+const reportEnv = "TENTER_COMMAND_REPORT"
 
 // fakeUpstreamAddress is the address the fake resolver answers for every name.
 var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
@@ -105,20 +109,37 @@ func proxyPolicySections(localTCP, events string, keep ...string) string {
 		"    untrusted:\n      ports: [443]\n      mode: log\n"
 }
 
+// quietCommand is a command of `host` that takes any arguments, prints nothing and succeeds.
+const quietCommand = "quiet"
+
+// probeRoleCommand reports whether args, the test binary's arguments, run a probe role of the command.
+func probeRoleCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	last := args[len(args)-1]
+	return last == approval.NamespacesProbeRole || last == approval.ConfinementProbeRole
+}
+
 func TestMain(m *testing.M) {
+	// A copy of the binary takes the store its caller names and creates none: a confined copy may write nowhere.
+	approvalStoreForTests = os.Getenv(approvalStoreEnv)
+	storeNamed := approvalStoreForTests != ""
+	if !storeNamed {
+		approvalStoreForTests = filepath.Join(os.TempDir(), "tenter-test-approval-store")
+	}
+	approval.StoreForTests = approvalStoreForTests
+	// A probe starts the test binary again, which would otherwise run the tests.
+	if probeRoleCommand(os.Args[1:]) {
+		root := newCommand(legacyTIOCSTIPath, realConfinement)
+		if len(os.Args[1:]) > 1 {
+			root = newHostRoot(root)
+		}
+		os.Exit(runUnderTest(root))
+	}
 	if len(os.Args) > 1 {
 		if probe := probes[os.Args[1]]; probe != nil {
 			os.Exit(probe(os.Args[2:]))
-		}
-	}
-	approvalStoreForTests = os.Getenv(approvalStoreEnv)
-	if approvalStoreForTests == "" {
-		// No test makes this directory or grants a path over it, so it refuses no test's grants.
-		approvalStoreForTests = filepath.Join(os.TempDir(), "tenter-test-approval-store")
-		// The copies a test starts with the test's environment take the same store.
-		if err := os.Setenv(approvalStoreEnv, approvalStoreForTests); err != nil {
-			fmt.Fprintf(os.Stderr, "set %s: %v\n", approvalStoreEnv, err)
-			os.Exit(2)
 		}
 	}
 	if os.Getenv(childEnv) == "1" {
@@ -139,7 +160,28 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runUnderTest(root))
 	}
-	os.Exit(m.Run())
+	if storeNamed {
+		os.Exit(m.Run())
+	}
+	os.Exit(runWithFreshStore(m))
+}
+
+// runWithFreshStore runs the tests against a new approval store, which it removes once they have run.
+func runWithFreshStore(m *testing.M) int {
+	// No test grants a path over this directory, so it refuses no test's grants.
+	store, err := os.MkdirTemp("", "tenter-test-approval-store-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "make the approval store: %v\n", err)
+		return 2
+	}
+	defer os.RemoveAll(store)
+	approvalStoreForTests, approval.StoreForTests = store, store
+	// The copies a test starts with the test's environment take the same store.
+	if err := os.Setenv(approvalStoreEnv, store); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", approvalStoreEnv, err)
+		return 2
+	}
+	return m.Run()
 }
 
 // runUnderTest executes root with the test binary's arguments and answers the exit status the run takes.
@@ -161,7 +203,12 @@ func newHostRoot(tenter *cobra.Command) *cobra.Command {
 	host := &cobra.Command{
 		Use: "host", SilenceErrors: true, SilenceUsage: true, PersistentPreRunE: refuse, PersistentPostRunE: refuse,
 	}
-	host.AddCommand(tenter)
+	accept := func(*cobra.Command, []string) error { return nil }
+	quiet := &cobra.Command{
+		Use: quietCommand, Hidden: true, DisableFlagParsing: true, Args: cobra.ArbitraryArgs,
+		PersistentPreRunE: accept, PersistentPostRunE: accept, RunE: accept,
+	}
+	host.AddCommand(tenter, quiet)
 	return host
 }
 
@@ -169,8 +216,12 @@ func newHostRoot(tenter *cobra.Command) *cobra.Command {
 // When restrictionFailureEnv is set, its restriction fails with that variable's text instead.
 // When upstreamEnv is set, its proxy reaches the fake network fakeUpstreamNetwork answers for that variable's address.
 // When outsideHostEnv is set, its proxy reaches the network outsideHostNetwork answers for it and realHostsEnv.
+// When reportEnv is set, its report is the one injectedReport answers for that variable's layers.
 func confinementUnderTest() confinement {
 	steps := realConfinement
+	if missing := os.Getenv(reportEnv); missing != "" {
+		steps.report = func([]string, string) approval.Report { return injectedReport(missing) }
+	}
 	if text := os.Getenv(restrictionFailureEnv); text != "" {
 		steps.restrict = func([]tenter.Rule, tenter.TCPFence, ...uint16) error { return errors.New(text) }
 	}
@@ -181,6 +232,28 @@ func confinementUnderTest() confinement {
 		steps.proxyNetwork = outsideHostNetwork(outsideHost, strings.Split(os.Getenv(realHostsEnv), ","))
 	}
 	return steps
+}
+
+// injectedReport answers a report that misses the layers named in missing, a comma-separated list.
+// Each of them has the reason `injected`, and the other layers are enforced.
+func injectedReport(missing string) approval.Report {
+	report := everyLayerMissing()
+	names := strings.Split(missing, ",")
+	for i, layer := range report.Layers {
+		if slices.Contains(names, layer.Name) {
+			report.Layers[i].Reason = "injected"
+		} else {
+			report.Layers[i].Enforced = true
+		}
+	}
+	return report
+}
+
+// everyLayerMissing answers a report that shows no layer enforced.
+func everyLayerMissing() approval.Report {
+	return approval.Report{Layers: []approval.Layer{
+		{Name: approval.LayerLandlock}, {Name: approval.LayerNamespaces}, {Name: approval.LayerTerminal},
+	}}
 }
 
 // outsideHostNetwork answers the machine's own proxy network, but for every name realHosts does not list:
@@ -247,7 +320,7 @@ func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
 // requireRestriction skips or fails t unless the kernel and its terminal input setting let tenter restrict a program.
 func requireRestriction(t *testing.T) {
 	t.Helper()
-	landlocktest.Require(t, tenter.CheckLegacyTIOCSTI(readLegacyTIOCSTI(legacyTIOCSTIPath)))
+	landlocktest.Require(t, tenter.CheckLegacyTIOCSTI(approval.ReadLegacyTIOCSTI(legacyTIOCSTIPath)))
 }
 
 // readOnlyEntry answers the lines of the entry name of a grants file's read_only section, naming path.
@@ -262,6 +335,7 @@ func readOnlyEntry(name, path, missing string) string {
 
 // writeConfigDir writes body as the grants file of a new config directory and answers the directory.
 // The directory's path has every symbolic link resolved, as the start names it in its lines.
+// It approves the directory with every layer missing, so a start passes the check on any machine.
 func writeConfigDir(t *testing.T, body string) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -269,7 +343,32 @@ func writeConfigDir(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	writeTestFile(t, dir, configdir.GrantsFileName, body, 0o600)
+	approveConfigDir(t, approvalStoreForTests, dir, "", everyLayerMissing())
 	return dir
+}
+
+// approveConfigDir writes to store the approval of the regular files dir holds now, with commit and report.
+func approveConfigDir(t *testing.T, store, dir, commit string, report approval.Report) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		if files[entry.Name()], err = os.ReadFile(filepath.Join(dir, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = approval.Write(store, approval.Entry{
+		Dir: dir, Files: files, Hash: approval.Hash(files), Report: report, Commit: commit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // withConfigDir answers env, a list of NAME=value entries, with TENTER_CONFIG_DIR naming the config directory dir.
@@ -285,6 +384,100 @@ func writeTestFile(t *testing.T, dir, name, content string, mode fs.FileMode) st
 		t.Fatal(err)
 	}
 	return path
+}
+
+// newWorkDir makes a start root holding a config directory and answers both paths.
+// Each path has every symbolic link resolved.
+func newWorkDir(t *testing.T) (workDir, configDir string) {
+	t.Helper()
+	workDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configDir = filepath.Join(workDir, configdir.DirName)
+	// The .git entry keeps the start root here wherever the temporary directory lies.
+	for _, dir := range []string{filepath.Join(workDir, ".git"), configDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, configDir, configdir.GrantsFileName, systemGrants, 0o600)
+	return workDir, configDir
+}
+
+// approveWorkDir writes the approval of configDir, a config directory newWorkDir made, to the test store.
+// The approved report shows `namespaces` as namespacesEnforced says and every other layer missing.
+func approveWorkDir(t *testing.T, configDir string, namespacesEnforced bool) {
+	t.Helper()
+	files := map[string][]byte{configdir.GrantsFileName: []byte(systemGrants)}
+	err := approval.Write(approvalStoreForTests, approval.Entry{
+		Dir:   configDir,
+		Files: files,
+		Hash:  approval.Hash(files),
+		Report: approval.Report{Layers: []approval.Layer{
+			{Name: approval.LayerLandlock},
+			{Name: approval.LayerNamespaces, Enforced: namespacesEnforced},
+			{Name: approval.LayerTerminal},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckApprovalAnswersTheStartsSentinels(t *testing.T) {
+	if os.Getenv(configdir.Variable) != "" {
+		t.Skip(configdir.Variable + " is set, which names the config directory in place of the test's")
+	}
+	t.Parallel()
+	tests := []struct {
+		name string
+		// approve, when set, approves the config directory before the check.
+		approve     func(t *testing.T, configDir string)
+		commandPath []string
+		wantIs      error
+		// wantLine is the refusal's line with %s for the config directory, or empty for no refusal.
+		wantLine string
+	}{
+		{
+			name:     "NotApproved",
+			wantIs:   tenter.ErrNotApproved,
+			wantLine: "tenter: config %s is not approved; run tenter approve from a terminal outside tenter",
+		},
+		{
+			name:    "ApprovedWithEveryLayerMissingPasses",
+			approve: func(t *testing.T, configDir string) { approveWorkDir(t, configDir, false) },
+		},
+		{
+			name:        "NamespacesEnforcedAtApprovalAndProbeReachingNoRole",
+			approve:     func(t *testing.T, configDir string) { approveWorkDir(t, configDir, true) },
+			commandPath: []string{"elsewhere"},
+			wantIs:      tenter.ErrLayerDropped,
+			wantLine:    "tenter: namespaces was enforced when config %s was approved and is missing now; run tenter approve",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			workDir, configDir := newWorkDir(t)
+			if tt.approve != nil {
+				tt.approve(t, configDir)
+			}
+
+			err := tenter.CheckApproval(tt.commandPath, workDir)
+
+			if tt.wantLine == "" {
+				if err != nil {
+					t.Errorf("CheckApproval(%q) = %v; want nil", tt.commandPath, err)
+				}
+				return
+			}
+			want := fmt.Sprintf(tt.wantLine, configDir)
+			if !errors.Is(err, tt.wantIs) || err.Error() != want {
+				t.Errorf("CheckApproval(%q) = %v; want %q matching %v", tt.commandPath, err, want, tt.wantIs)
+			}
+		})
+	}
 }
 
 func TestExitStatusAnswersTheCarriedStatus(t *testing.T) {
@@ -388,18 +581,10 @@ func availableCommands(help string) []string {
 
 func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
-	settingRefusal := "dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
-		"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n"
 	tests := []struct {
 		name    string
 		mounted bool
 		args    []string
-		// refusedSetting marks a row whose command reads a terminal setting that refuses every run.
-		refusedSetting bool
-		wantStatus     int
-		wantStderr     string
 		// wantLine, when set, is a whole line of the output.
 		wantLine string
 		// wantListed, when set, is a command the output's list of commands names.
@@ -419,25 +604,11 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 		},
 		{name: "HostHelp", mounted: true, args: []string{"--help"}, wantListed: "tenter"},
 		{name: "Help", args: []string{"--help"}, wantListed: "run", unwantedListed: "help"},
-		{
-			name: "RefusedSetting", args: []string{"run", "--", "/bin/true"},
-			refusedSetting: true, wantStatus: 125, wantStderr: "tenter: " + settingRefusal,
-		},
-		{
-			name: "MountedRefusedSetting", mounted: true,
-			args:           []string{"tenter", "run", "--", "/bin/true"},
-			refusedSetting: true, wantStatus: 125, wantStderr: "host tenter: " + settingRefusal,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			root := Command()
-			if tt.refusedSetting {
-				// The kernel check runs before the setting's, and its line differs by machine.
-				landlocktest.Require(t)
-				root = newCommand(settingAt1, realConfinement)
-			}
 			if tt.mounted {
 				root = newHostRoot(root)
 			}
@@ -448,20 +619,13 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 
 			err := root.Execute()
 
-			if got := ExitStatus(err); got != tt.wantStatus {
-				t.Errorf("tenter %q returned %v; want the exit status %d", tt.args, err, tt.wantStatus)
+			if err != nil {
+				t.Errorf("tenter %q returned %v; want nil", tt.args, err)
 			}
-			var exit *ExitError
-			if tt.wantStatus != 0 && !errors.As(err, &exit) {
-				t.Errorf("tenter %q returned %v; want an *ExitError", tt.args, err)
-			}
-			if got := stderr.String(); got != tt.wantStderr {
-				t.Errorf("tenter %q wrote %q as its error; want %q", tt.args, got, tt.wantStderr)
+			if got := stderr.String(); got != "" {
+				t.Errorf("tenter %q wrote %q as its error; want nothing", tt.args, got)
 			}
 			output := stdout.String()
-			if tt.wantStatus != 0 && output != "" {
-				t.Errorf("tenter %q wrote %q as its output; want nothing", tt.args, output)
-			}
 			if tt.wantLine != "" && !slices.Contains(strings.Split(output, "\n"), tt.wantLine) {
 				t.Errorf("tenter %q wrote %q; want the line %q", tt.args, output, tt.wantLine)
 			}
@@ -519,6 +683,8 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	}
 	repoOverStore := writeConfigDir(t, "placeholders:\n  repo: {kind: dir}\n"+systemGrants+
 		"  repo:\n    kind: path\n    path: '${repo}'\n    access: [read, write]\n"+sections)
+	// The row that names store checks the approval there.
+	approveConfigDir(t, store, repoOverStore, "", everyLayerMissing())
 	// linkedConfig is a link, in a write-granted directory, to a config directory a read-only path covers.
 	linkedParent := filepath.Join(dir, "linked")
 	linkedTarget, linkedConfig := filepath.Join(linkedParent, "cfg"), filepath.Join(linkedParent, "_tenter")
@@ -527,6 +693,7 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	}
 	writeTestFile(t, linkedTarget, configdir.GrantsFileName, systemGrants+pathGrant("linked", linkedParent, "read, write")+
 		sections+"read_only:\n"+readOnlyEntry("cfg", linkedTarget, ""), 0o600)
+	approveConfigDir(t, approvalStoreForTests, linkedTarget, "", everyLayerMissing())
 	if err := os.Symlink(linkedTarget, linkedConfig); err != nil {
 		t.Fatal(err)
 	}
@@ -542,14 +709,17 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 		want   tenterResult
 	}{
 		{
-			"TerminalSettingOtherThan0Exits125",
+			"TerminalSettingOtherThan0StartsWithANotEnforcedLine",
 			[]string{settingPathEnv + "=" + settingAt1},
 			config,
 			[]string{"run", "--", "/bin/true"},
 			tenterResult{
-				stderr: "tenter: dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
-					"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n",
-				status: exitRefused,
+				stderr: "tenter: not enforced: terminal (dev.tty.legacy_tiocsti reads \"1\", " +
+					"so a restricted process could type into the caller's terminal; " +
+					"way forward: set `dev.tty.legacy_tiocsti` to `0` as root; " +
+					"the program can push input into your shell through TIOCSTI; " +
+					"once every process of this start has ended, remove " + approvalStoreForTests +
+					" and approve each config directory again)\n",
 			},
 		},
 		{

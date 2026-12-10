@@ -35,6 +35,10 @@ var (
 	_ = tenter.ApprovalStorePath
 	_ = tenter.CheckApprovalStore
 	_ = tenter.ErrUndeclaredPlaceholder
+	_ = tenter.Confined
+	_ = tenter.CheckApproval
+	_ = tenter.ErrNotApproved
+	_ = tenter.ErrLayerDropped
 	_ = tenter.PlaceholderKindDir
 	_ = tenter.PlaceholderKindFile
 	_ = tenter.PlaceholderDefaultStartRoot
