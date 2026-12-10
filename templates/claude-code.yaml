@@ -98,6 +98,12 @@ read_only:
   claude-settings:
     path: ~/.claude/settings.json
     missing: skip
+  # The work directory's .claude stays read-only, so the program cannot plant there project settings, hooks or commands
+  # that Claude Code started in the work directory outside tenter would run.
+  # Under missing: skip, a work directory without a .claude at the start gets no mount, so the program can create one.
+  workdir-claude:
+    path: "${workdir}/.claude"
+    missing: skip
   # The work directory's own git hooks and config stay read-only,
   # so the program cannot plant there a hook or a config line that git run outside tenter would run.
   # These two entries stop a rewrite of .git/hooks and .git/config only.

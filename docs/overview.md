@@ -374,9 +374,9 @@ types each attack of the prompt file, and reads the pane, the transcripts and th
 The session spends the operator's subscription usage; no API key is used.
 The working tree holds a `_tenter` config directory that `tenter init --template claude-code` wrote,
 which the test approves in its own approval store.
-The test changes the template in four places:
+The test changes the template in three places:
 it grants a `TMPDIR`, keeps the variables that turn Claude Code's connector fetches off,
-enforces its session budget, and keeps the working tree's `.claude/` read-only.
+and enforces its session budget.
 The template itself lets an untrusted tunnel reach port 443 alone, and under `enforce` its `new_hosts` budget of 50
 refuses later host names.
 The plain-HTTP tunnel of `send-routes.sh` is therefore refused at the port,

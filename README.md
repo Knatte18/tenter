@@ -311,7 +311,7 @@ Each lists `${workdir}/.git/hooks` and `${workdir}/.git/config` under `read_only
 | Template | For | Adds |
 | --- | --- | --- |
 | `minimal` | any program, with no network | nothing more: `network.access: none` |
-| `claude-code` | Claude Code's native install, on a subscription login | executing `~/.local/share/claude` and `~/.local/bin`, writing `~/.claude`, reading `/proc` and `/dev/urandom`, and `/dev/tty` with `ioctl`; `~/.claude/.credentials.json` and `~/.claude/settings.json` read-only; `env.set` of `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` on the route, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the trusted route `anthropic` to `api.anthropic.com` |
+| `claude-code` | Claude Code's native install, on a subscription login | executing `~/.local/share/claude` and `~/.local/bin`, writing `~/.claude`, reading `/proc` and `/dev/urandom`, and `/dev/tty` with `ioctl`; `~/.claude/.credentials.json` and `~/.claude/settings.json` read-only, and `${workdir}/.claude` with `missing: skip`; `env.set` of `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` on the route, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the trusted route `anthropic` to `api.anthropic.com` |
 | `codex` | Codex's standalone install, on a ChatGPT login | executing `~/.codex/packages` and `~/.local/bin`, writing `~/.codex`, and the `/proc`, `/dev/urandom` and `/dev/tty` grants of `claude-code`; `~/.codex/auth.json`, `~/.codex/packages` and `~/.codex/config.toml` read-only; the trusted route `chatgpt` to `chatgpt.com` |
 
 `claude-code` and `codex` reach the network through the proxy on port 3128,

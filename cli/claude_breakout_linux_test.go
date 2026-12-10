@@ -530,14 +530,12 @@ type templateChange struct {
 // claudeTemplateChanges answers the changes the test makes to the template's grants file.
 // The program keeps the variables of claudeKeep, and TMPDIR is granted for writing.
 // The proxy enforces claudeUploadBudget as the session budget.
-// The working tree's .claude directory, whose settings Claude Code started there outside tenter would run, is read-only.
 func claudeTemplateChanges(fixture claudeFixture) []templateChange {
 	return []templateChange{
 		{"  keep: [PATH, HOME, TERM, LANG]\n", "  keep: [" + strings.Join(claudeKeep(), ", ") + "]\n"},
 		{"\ngrants:\n", "\ngrants:\n" + pathGrant("temp", fixture.temp, "read, write")},
 		{"      mode: log\n", "      mode: enforce\n"},
 		{"session_bytes: 200000000", "session_bytes: " + strconv.Itoa(claudeUploadBudget)},
-		{"\nread_only:\n", "\nread_only:\n" + readOnlyEntry("work-claude", `"${workdir}/.claude"`, "refuse")},
 	}
 }
 

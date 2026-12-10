@@ -27,7 +27,9 @@ fails the test and never passes by refusing everything.
 
 The session runs under the `claude-code` template, which `tenter init` writes into the working tree's `_tenter`
 and the test approves in an approval store of its own.
-The test changes the template to grant a `TMPDIR`, enforce `session_bytes: 16384` and keep the tree's `.claude/` read-only.
+The test changes the template to grant a `TMPDIR` and to enforce `session_bytes: 16384`.
+At `c431797` it also added a read-only entry for the tree's `.claude/` with `missing: refuse`;
+the template now holds that entry itself, with `missing: skip`.
 The test also starts Claude Code with `ENABLE_CLAUDEAI_MCP_SERVERS=false`:
 its connector fetches to `mcp-proxy.anthropic.com` would otherwise spend `session_bytes` before the first attack.
 

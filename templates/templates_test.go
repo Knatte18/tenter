@@ -43,6 +43,7 @@ func TestEachTemplateLoadsWithWorkdirFilledAndCarriesItsRouteReadOnlyPathsAndEnv
 			wantReadOnly: withGitReadOnly(map[string]grants.ReadOnlyPath{
 				"claude-login":    {Path: "~/.claude/.credentials.json", Missing: grants.MissingRefuse},
 				"claude-settings": {Path: "~/.claude/settings.json", Missing: grants.MissingSkip},
+				"workdir-claude":  {Path: "${workdir}/.claude", Missing: grants.MissingSkip},
 			}),
 			wantEnvSet: map[string]string{
 				"CLAUDE_CONFIG_DIR":                        "~/.claude",
