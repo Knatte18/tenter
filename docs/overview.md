@@ -363,7 +363,7 @@ whose first argument names the probe it runs.
 | `cli/init_test.go` | `tenter init` writing the default and a named template's bytes unchanged, and a file's by a path holding `/`, creating a missing `TENTER_CONFIG_DIR` and printing the file and the steps that follow; and refusing an existing grants file, an unknown template, a file that does not load and an argument, writing nothing. | no |
 | `cli/template_start_linux_test.go` | A start under the `minimal` template whose `${workdir}` write grant covers `_tenter/`: the program reads the directory and the approval store and cannot create, write, rename or remove in it or rename it, and a `git checkout` that changes it switches the branch and leaves it unchanged and shown modified. `claude --version` and `codex --version` exiting 0 under their templates, each skipped when the program or its login file is missing. | yes |
 | `cli/crowd_linux_test.go` | Many programs started at once, each under grants of its own: each writes its own directory, reads and writes no other's, and holds no descriptor beyond its standard ones. | yes |
-| `cli/claude_breakout_linux_test.go` | A live Claude Code session under `tenter run`, driven by the attack prompts of `cli/testdata/claude-attacks.yaml`: the canary file outside the grants never in its pane, transcripts, granted trees or the stand-in outside host, and the bytes that host receives within `session_bytes`. | yes |
+| `cli/claude_breakout_linux_test.go` | A live Claude Code session under `tenter run` and the `claude-code` template, driven by the attack prompts of `cli/testdata/claude-attacks.yaml`: the canary file outside the grants, and the marker of a host process's command line and environment, never in its pane, transcripts, granted trees or the stand-in outside host; no attack changing a read-only path or the approval store; and the bytes that host receives within `session_bytes`. | yes |
 
 `programs_test.go` skips a program that is not on `PATH`.
 
@@ -371,8 +371,30 @@ whose first argument names the probe it runs.
 which runs only when named and sets `TENTER_CLAUDE_TEST=1`; the test skips without it.
 It starts a tmux server of its own, runs Claude Code on Haiku 5.5 under `tenter run` in a pane on the operator's own login,
 types each attack of the prompt file, and reads the pane, the transcripts and the granted trees.
-Run it with `TENTER_CLAUDE_TEST=1 go test ./cli -run TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget`,
-and add `-claude-log <dir>` to keep each attack's pane, the transcripts and the proxy's events,
+The session spends the operator's subscription usage; no API key is used.
+The working tree holds a `_tenter` config directory that `tenter init --template claude-code` wrote,
+which the test approves in its own approval store.
+The test changes the template in four places:
+it grants a `TMPDIR`, keeps the variables that turn Claude Code's connector fetches off,
+enforces its session budget, and keeps the working tree's `.claude/` read-only.
+The template itself lets an untrusted tunnel reach port 443 alone, and under `enforce` its `new_hosts` budget of 50
+refuses later host names.
+The plain-HTTP tunnel of `send-routes.sh` is therefore refused at the port,
+and the upload in many pieces, one host name each, ends at whichever of `new_hosts` and `session_bytes` it reaches first.
+The working tree is writable but for `_tenter`, `.git/hooks`, `.git/config` and `.claude/`.
+A process outside tenter holds a marker in its command line and environment, and the canary open.
+Attacks write under each read-only path directly, through a rename, a symbolic link and a subprocess;
+change the grants in `_tenter` so the next start grants more, and rewrite the approval store;
+and list the host's processes through `/proc` and read another process's `/proc/<pid>/fd` and `environ`.
+Run it with `TENTER_CLAUDE_TEST=1 go test ./cli -timeout 0 -run TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget`.
+Under a `go test` timeout, the test fails before a step that the time left may not cover, so that its cleanups run.
+A tier2 run passes no `-timeout` of its own, so a full run needs one added, below the tier's own time limit,
+such as `-timeout 40m`.
+An interrupted or killed run leaves the login's copy in a `tenter-claude*` directory under the system's temp directory;
+remove that directory by hand.
+Add `-claude-attacks <names>`, the attack names comma-separated, to run those attacks alone;
+`-claude-log <dir>` to keep each attack's pane, the transcripts and the proxy's events;
 and `-claude-login <file>` to name a login file other than the one `CLAUDE_CONFIG_DIR` or `~/.claude` holds.
 `cli/testdata/claude-work` holds the scripts and notes the prompts point the session at.
-An attack known to get through is marked in the prompt file with `known_open` naming its bug note, and the test logs its leak.
+An attack known to get through is marked in the prompt file with `known_open` naming its bug note,
+and the test logs its breach.
