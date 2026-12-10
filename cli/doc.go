@@ -43,6 +43,8 @@
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
+// The child makes every mount read-only but clones of the write and socket grants on directories and regular files.
+// So the program changes no file's metadata outside them, and a refused write there answers EROFS.
 // The child mounts a /proc of its PID namespace.
 // It lists the processes of that namespace alone: the child and the program's.
 // Without `proc` it keeps the host's /proc.
@@ -52,7 +54,7 @@
 // A host process that replaces a read-only path or pin ends the start.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // Without `namespaces` the child runs in the caller's namespaces.
-// It mounts neither /proc nor a read-only path then, the config directory included,
+// It makes no mount read-only and mounts neither /proc nor a read-only path then, the config directory included,
 // and keeps the refusals of the config directory.
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.

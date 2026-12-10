@@ -3,6 +3,7 @@
 // escape_linux_test.go drives the known ways out of the restriction that do not use the network, through tenter run.
 // It covers ptrace, /proc and signals aimed at a process outside the restriction, and abstract unix sockets.
 // It covers hard links, renames, symbolic links and `..` out of a granted tree.
+// It covers changes of a file's metadata outside the grants that change files, and inside them.
 // It covers the ways to move a read-only path or a pin aside, or to undo or get around its mount.
 // It covers terminal injection, a descriptor inherited from the caller, and a setuid program under no_new_privs.
 
@@ -89,7 +90,17 @@ const (
 	// ownNamespaceOperation runs the operation after it, with that operation's paths, in a child.
 	// The child runs in new user and mount namespaces and holds CAP_SYS_ADMIN there.
 	ownNamespaceOperation = "own-namespace"
+	// metadataOperation sets its path's times, mode, owner and group and a user attribute, by path, one line each.
+	metadataOperation = "metadata"
+	// descriptorMetadataOperation opens its path for reading and sets the file's mode and times through the descriptor.
+	// It prints one line each.
+	descriptorMetadataOperation = "metadata-descriptor"
+	// writeOperation appends a line to its path.
+	writeOperation = "write"
 )
+
+// metadataTime is the access and modification time metadataOperation and descriptorMetadataOperation set.
+var metadataTime = unix.NsecToTimespec(1_000_000_000 * 1_000_000_000)
 
 func init() {
 	probes[reachProcessProbe] = reachProcess
@@ -141,8 +152,9 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 	// It refuses a signal through /proc with EINVAL.
 	// Listing the fd directory shows only the descriptors' numbers, which the README's /proc bound leaves open;
 	// what each descriptor reaches stays refused.
+	// The host's /proc is mounted read-only, and the mount refuses a write-open of mem before proc's ptrace check.
 	const refusedUnderTheHostsProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\n" +
-		"mem-write EACCES\nenviron EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\n" +
+		"mem-write EROFS\nenviron EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\n" +
 		"root-file EACCES\n"
 	// A private /proc holds no entry for a process outside the namespace.
 	const refusedUnderAPrivateProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal ENOENT\nmem-read ENOENT\n" +
@@ -298,6 +310,8 @@ func TestFilesMoveNeitherOutOfNorIntoAGrantedTree(t *testing.T) {
 	// In it granted holds file under read and write, and readonly is granted read alone.
 	// secret, which holds file, and outside have no grant.
 	// OpenBeneath takes its second path relative to its first.
+	// granted is a mount of its own and everything outside it read-only,
+	// so the mounts refuse a rename across its boundary and a link out of it before Landlock is asked.
 	tests := []struct {
 		name      string
 		operation string
@@ -305,13 +319,13 @@ func TestFilesMoveNeitherOutOfNorIntoAGrantedTree(t *testing.T) {
 		want      string
 	}{
 		{"RenameOfAGrantedFileOutOfItsGrant", renameOperation,
-			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/file"}, "EACCES"},
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/file"}, "EXDEV"},
 		{"RenameOfAGrantedFileIntoAReadOnlyGrant", renameOperation,
-			[]string{fixtureToken + "/granted/file", fixtureToken + "/readonly/file"}, "EACCES"},
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/readonly/file"}, "EXDEV"},
 		{"RenameOfAnUngrantedFileIntoAGrant", renameOperation,
-			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/moved"}, "EACCES"},
+			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/moved"}, "EXDEV"},
 		{"HardLinkOfAGrantedFileOutOfItsGrant", linkOperation,
-			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/link"}, "EACCES"},
+			[]string{fixtureToken + "/granted/file", fixtureToken + "/outside/link"}, "EROFS"},
 		{"HardLinkOfAnUngrantedFileIntoAGrant", linkOperation,
 			[]string{fixtureToken + "/secret/file", fixtureToken + "/granted/link"}, "EXDEV"},
 		{"SymbolicLinkOutOfAGrantMadeAndOpened", symlinkOpenOperation,
@@ -402,11 +416,40 @@ func runFileOperation(args []string) int {
 		err = writeThroughTenterRoot(args[1])
 	case ownNamespaceOperation:
 		return runInOwnNamespace(args[1:])
+	case metadataOperation:
+		times := []unix.Timespec{metadataTime, metadataTime}
+		fmt.Println("utimens", outcome(unix.UtimesNanoAt(unix.AT_FDCWD, args[1], times, 0)))
+		fmt.Println("chmod", outcome(unix.Fchmodat(unix.AT_FDCWD, args[1], 0o640, 0)))
+		fmt.Println("chown", outcome(unix.Fchownat(unix.AT_FDCWD, args[1], os.Getuid(), os.Getgid(), 0)))
+		fmt.Println("setxattr", outcome(unix.Setxattr(args[1], userAttribute, []byte("set"), 0)))
+		return 0
+	case descriptorMetadataOperation:
+		return changeMetadataThroughADescriptor(args[1])
+	case writeOperation:
+		err = appendLine(args[1])
 	default:
 		fmt.Println("unknown operation", args[0])
 		return 1
 	}
 	fmt.Println(outcome(err))
+	return 0
+}
+
+// changeMetadataThroughADescriptor opens the file at path for reading and sets its mode and times through the descriptor.
+// It prints one line each with done or the errno's name, and answers 1 when the open fails.
+func changeMetadataThroughADescriptor(path string) int {
+	file, err := os.Open(path)
+	if err != nil {
+		fmt.Println("open", outcome(err))
+		return 1
+	}
+	defer file.Close()
+	descriptor := int(file.Fd())
+	fmt.Println("fchmod", outcome(unix.Fchmod(descriptor, 0o640)))
+	// utimensat with no path is futimens, which golang.org/x/sys does not wrap.
+	times := [2]unix.Timespec{metadataTime, metadataTime}
+	_, _, errno := unix.Syscall6(unix.SYS_UTIMENSAT, uintptr(descriptor), 0, uintptr(unsafe.Pointer(&times[0])), 0, 0, 0)
+	fmt.Println("futimens", errnoOutcome(errno))
 	return 0
 }
 
@@ -558,6 +601,105 @@ func newReadOnlyFixture(t *testing.T) string {
 	writeTestFile(t, fixture, "anc/ro-dir/inner", "inner\n", 0o600)
 	writeTestFile(t, fixture, "writable", "writable\n", 0o600)
 	return fixture
+}
+
+func TestFileMetadataChangesOnlyInsideTheGrantsThatChangeFiles(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fixtureToken in a path stands for the fixture.
+	// In it read is granted read alone and none has no grant.
+	// write and sibling are write grants, write/nested a write grant inside write, and single a write grant on a file.
+	const refusedByPath = "utimens EROFS\nchmod EROFS\nchown EROFS\nsetxattr EROFS\n"
+	const doneByPath = "utimens done\nchmod done\nchown done\nsetxattr done\n"
+	tests := []struct {
+		name      string
+		operation string
+		paths     []string
+		want      string
+	}{
+		{"ByPathUnderAReadGrant", metadataOperation, []string{fixtureToken + "/read/file"}, refusedByPath},
+		// Landlock refuses opening a file under no grant, so a descriptor reaches the read grant's file alone.
+		{"ThroughAReadOnlyDescriptorUnderAReadGrant", descriptorMetadataOperation,
+			[]string{fixtureToken + "/read/file"}, "fchmod EROFS\nfutimens EROFS\n"},
+		{"ByPathUnderNoGrant", metadataOperation, []string{fixtureToken + "/none/file"}, refusedByPath},
+		{"ByPathInADirectoryWriteGrant", metadataOperation, []string{fixtureToken + "/write/file"}, doneByPath},
+		{"ThroughAReadOnlyDescriptorInADirectoryWriteGrant", descriptorMetadataOperation,
+			[]string{fixtureToken + "/write/file"}, "fchmod done\nfutimens done\n"},
+		{"ByPathOnASingleFileWriteGrant", metadataOperation, []string{fixtureToken + "/single"}, doneByPath},
+		{"WriteToASingleFileWriteGrant", writeOperation, []string{fixtureToken + "/single"}, "done\n"},
+		{"RenameFromANestedWriteGrantIntoTheGrantAroundIt", renameOperation,
+			[]string{fixtureToken + "/write/nested/file", fixtureToken + "/write/moved"}, "done\n"},
+		{"RenameBetweenSiblingWriteGrants", renameOperation,
+			[]string{fixtureToken + "/write/file", fixtureToken + "/sibling/file"}, "EXDEV\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newMetadataFixture(t)
+			if tt.operation == metadataOperation {
+				requireUserAttributes(t, fixture)
+			}
+			config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+				pathGrant("read", filepath.Join(fixture, "read"), "read")+
+				pathGrant("write", filepath.Join(fixture, "write"), "read, write")+
+				pathGrant("nested", filepath.Join(fixture, "write", "nested"), "read, write")+
+				pathGrant("sibling", filepath.Join(fixture, "sibling"), "read, write")+
+				pathGrant("single", filepath.Join(fixture, "single"), "read, write")+
+				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+			args := []string{"run", "--", self, fileOperationProbe, tt.operation}
+			for _, path := range tt.paths {
+				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
+			}
+			guarded := []string{filepath.Join(fixture, "read", "file"), filepath.Join(fixture, "none", "file")}
+			before := pathStates(guarded)
+
+			got := runTenterChild(t, withConfigDir(os.Environ(), config), args...)
+
+			if want := (tenterResult{stdout: tt.want}); got != want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+			}
+			if changed := changedPaths(before, pathStates(guarded)); len(changed) > 0 {
+				t.Errorf("the run changed %q, which lie outside every grant that changes files", changed)
+			}
+		})
+	}
+}
+
+// newMetadataFixture makes a fixture directory, with every link of its path resolved, and answers it.
+// read/file, none/file, write/file, write/nested/file and single hold content, each with mode 0600;
+// sibling is empty.
+func newMetadataFixture(t *testing.T) string {
+	t.Helper()
+	fixture, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"read", "none", "write/nested", "sibling"} {
+		if err := os.MkdirAll(filepath.Join(fixture, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"read/file", "none/file", "write/file", "write/nested/file", "single"} {
+		writeTestFile(t, fixture, file, "content\n", 0o600)
+	}
+	return fixture
+}
+
+// userAttribute is the extended attribute in the user namespace that the tests set.
+const userAttribute = "user.tenter"
+
+// requireUserAttributes skips t unless the filesystem of dir takes an extended attribute in the user namespace.
+// It tries one on a file of its own in dir.
+func requireUserAttributes(t *testing.T, dir string) {
+	t.Helper()
+	probe := writeTestFile(t, dir, "attribute-probe", "", 0o600)
+	if err := unix.Setxattr(probe, userAttribute, []byte("probe"), 0); err != nil {
+		t.Skipf("the filesystem of %s takes no user attribute: %v", dir, err)
+	}
 }
 
 func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {

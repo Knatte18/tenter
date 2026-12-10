@@ -39,7 +39,8 @@ const (
 	// withoutLandlockOrNamespaces follows withoutLandlock when the namespaces are missing as well.
 	withoutLandlockOrNamespaces = ", and every TCP connect and bind to the host and the internet is open, " +
 		"and it can signal every process you run and connect to every abstract unix socket of this machine"
-	withoutNamespaces = "; the program runs without namespaces of its own: no read-only path is mounted, " +
+	withoutNamespaces = "; the program runs without namespaces of its own: it can change the times, mode, group " +
+		"and extended attributes of every file you own outside its grants, no read-only path is mounted, " +
 		"the config directory included, so a grant that writes it lets the program change it, " +
 		"and, while landlock keeps the approval store, the next start refuses until you approve the change, " +
 		"unless the program put a link to another approved config directory in its place, " +

@@ -3,7 +3,8 @@
 // supervise_linux.go is the parent's side of a start.
 // It starts the confined child in new user, mount, network and PID namespaces.
 // A start that goes on without the namespaces layer keeps the child in the caller's own.
-// It hands the child the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
+// It hands the child the paths to keep writable when it makes every other mount read-only.
+// It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
 // It ends the start when a host process replaces a read-only path or pin.
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -93,6 +96,8 @@ type childSpec struct {
 type mountPlan struct {
 	// WithoutNamespaces is set for a child in no namespaces of its own, which sets up neither lo nor a mount.
 	WithoutNamespaces bool
+	// Clones are the paths the child keeps as writable as they were when it makes every other mount read-only, sorted.
+	Clones []string
 	// PrivateProc is set when the child mounts a new proc instance of its PID namespace over /proc.
 	PrivateProc bool
 	// Pins are the directories the child binds over themselves, outermost first.
@@ -108,6 +113,37 @@ func mountPlanOf(plan tenter.ReadOnlyPlan) mountPlan {
 		readOnly = append(readOnly, mount.Path)
 	}
 	return mountPlan{Pins: plan.Pins, ReadOnly: readOnly}
+}
+
+// clonedGrantPaths answers the paths the child keeps writable, sorted.
+// Each is the path of one of rules that grants a right to change the filesystem, a directory or a regular file.
+// A path beneath another of them is left out.
+// A write to a device, fifo or socket is no write to its mount, so a rule on one needs no clone.
+// A path that cannot be read fails, naming the rule's source.
+func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
+	var paths []string
+	for _, rule := range rules {
+		if rule.Access&landlock.AccessModifying == 0 {
+			continue
+		}
+		info, err := os.Stat(rule.Path)
+		if err != nil {
+			return nil, fmt.Errorf("tenter: find the type of %s, the path of the grant %s: %w", rule.Path, rule.Source, err)
+		}
+		if info.IsDir() || info.Mode().IsRegular() {
+			paths = append(paths, rule.Path)
+		}
+	}
+	slices.Sort(paths)
+	var outermost []string
+	for _, path := range paths {
+		beneath := func(outer string) bool { return path == outer || strings.HasPrefix(path, outer+"/") }
+		// A path sorts after every path above it.
+		if !slices.ContainsFunc(outermost, beneath) {
+			outermost = append(outermost, path)
+		}
+	}
+	return outermost, nil
 }
 
 // childExit is how the child ended: its state, or the error the wait for it answered.
@@ -141,6 +177,13 @@ func startConfined(
 	mounts := mountPlanOf(start.readOnly)
 	mounts.WithoutNamespaces = start.withoutNamespaces
 	mounts.PrivateProc = !start.withoutPrivateProc
+	if !start.withoutNamespaces {
+		clones, err := clonedGrantPaths(start.rules)
+		if err != nil {
+			return exitRefused, err
+		}
+		mounts.Clones = clones
+	}
 	return superviseChild(spec, start.readOnly, mounts, proxy, steps, at)
 }
 

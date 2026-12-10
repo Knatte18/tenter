@@ -25,6 +25,10 @@ const (
 
 	AccessRead     = accessReadFile | accessReadDir
 	AccessReadExec = AccessRead | AccessExecute
+
+	// AccessModifying is every handled right that lets a process change the filesystem:
+	// all but reading, executing, device ioctl and connecting to a unix socket.
+	AccessModifying = HandledAccess &^ (AccessRead | AccessExecute | AccessIoctlDev | AccessResolveUnix)
 )
 
 // Rule is one Landlock path rule of a ruleset.

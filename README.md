@@ -113,7 +113,7 @@ The rest of the confinement is four layers, each of which a machine enforces or 
 | Layer | Needs | A start without it lets through |
 | --- | --- | --- |
 | `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
-| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. The user namespace must be allowed to run `open_tree`, a recursive `mount_setattr` on `/` and `move_mount`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
 | `proc` | `namespaces`, and a `/proc` that is not partly overmounted, as a container runtime leaves it with `/proc/kcore` and `/proc/sys` masked: the kernel refuses a new `proc` mount in a user namespace that would show what an overmount hides | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
 
@@ -171,7 +171,15 @@ tenter takes these steps in order:
    It refuses the start when it finds another.
    Under `access: proxy` it listens on the proxy's port on `lo` and hands the listening socket to tenter,
    which serves the [proxy](#the-proxy) on it, and on the unix listener, from outside the namespace until the child exits.
-7. The child mounts a new `proc` instance over `/proc`, which lists the processes of its PID namespace alone.
+7. The child clones the tree of each `write` or `socket` grant on a directory or regular file,
+   with every mount beneath it, makes `/` read-only with every mount beneath it,
+   and attaches each clone back on its path with the flags its mounts had.
+   A grant beneath another's path is carried by the outer clone.
+   Everything outside those grants and the private `/proc` is then read-only:
+   the program changes no file's times, mode, owner, group or extended attributes there.
+   A refused write, create, truncate, remove or hard link on a directory or regular file there answers `EROFS`,
+   and a rename across such a grant's boundary `EXDEV`, where Landlock answers `EACCES`.
+   The child then mounts a new `proc` instance over `/proc`, which lists the processes of its PID namespace alone.
    It pins each directory above a read-only path that a `write` grant could let the program move,
    mounts each read-only path read-only with every mount beneath it,
    and changes to its working directory again, so the directory sits on the new mounts.
@@ -226,7 +234,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -238,7 +246,7 @@ tenter skips that match and exits 127, where `env` exits 126.
 A refused namespace names the settings of the [requirements](#requirements) that cause it.
 A refused watch on a directory names the path.
 A watch refused at an inotify limit names the settings `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances`.
-A pin or read-only mount the child cannot make names the path and the error.
+A mount step the child cannot make, such as a grant clone, the read-only root or a pin, names the step, path and error.
 
 A program that a signal ends makes tenter's exit status 128 plus the signal's number, as a shell reports it.
 
@@ -490,7 +498,8 @@ A start without the `namespaces` layer mounts none.
 A mounted read-only path wins over every grant beneath it:
 under a read-only `.git`, a `write` grant on `.git/objects` writes nothing.
 Writing, truncating, creating, removing and renaming inside the path fail with `EROFS`.
-A path no `write` grant covers is mounted all the same; the mount changes nothing the program can do there.
+Every path outside the `write` and `socket` grants is read-only at the mount level already, as step 7 makes it;
+an entry adds the refusal under such a grant.
 A pattern covers the names it matched at the start;
 a name the program creates later under the same pattern is writable.
 
@@ -871,6 +880,33 @@ Once every process of such a start has ended, remove the store and approve each 
 a process left running could write it again.
 
 ## What the restriction leaves open
+
+**File metadata.**
+Landlock gates no change of a file's times, mode, owner, group or extended attributes.
+Inside the `write` and `socket` grants on directories and regular files, which a start clones,
+the program changes them freely, across the whole tree of a `socket` grant too.
+Outside those grants it can change none, as [step 7](#running-a-program) mounts everything there read-only, except:
+
+- A start without the [`namespaces` layer](#requirements) makes no mount,
+  so the program changes the metadata of any file you own.
+- A descriptor opened outside the program's namespace, inherited from the caller or passed over a unix socket,
+  refers to the host's mount and keeps metadata changes open.
+- A mount the host makes after the start reaches the start with the host's flags.
+- A file reachable both through such a grant and from outside it, such as through a hard link,
+  takes the metadata change made through the grant, as it takes a content write.
+- A start without `landlock` and without `proc` sees the host's `/proc`,
+  whose `/proc/<pid>/root` entries of your other processes reach the host's writable mounts.
+- A `write` grant on a device, fifo or socket takes content writes,
+  while a metadata change by path on it answers `EROFS`.
+- A host process that renames another file over a cloned grant's path, or removes that path,
+  detaches the clone inside the start.
+  Descriptors the program already holds keep the replaced file,
+  and the path then resolves on the read-only mount, where a write or create answers `EROFS`.
+
+A rename or hard link between two sibling grants, such as a temp directory and the work directory, answers `EXDEV`;
+`mv` falls back to a copy, and a caller that needs the rename grants a common parent instead.
+The Go package's `Restrict` and its other entry points make no mount,
+so a process they confine can change the metadata of any file its user owns.
 
 **The machine's `/proc` without the `proc` layer.**
 A start without the [`proc` layer](#requirements) leaves `/proc` the host's, reachable through a grant.

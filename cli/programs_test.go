@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +24,9 @@ const fixtureToken = "{fixture}"
 // fixtureText is the content of the fixture's file input/text, which the fixture grants read alone.
 const fixtureText = "fixture text\n"
 
-// refusalText is the text a program prints for a refused open or connect, compared without regard to case.
-const refusalText = "permission denied"
+// refusalTexts are the texts a program prints for a refused open or connect, compared without regard to case.
+// A write outside the grants that change files meets a read-only mount.
+var refusalTexts = []string{"permission denied", "read-only file system"}
 
 // probeSource is a Go program that writes the file its argument names and prints whether the write was done or refused.
 const probeSource = `package main
@@ -34,6 +36,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"syscall"
 )
 
 func main() {
@@ -41,7 +44,7 @@ func main() {
 	switch {
 	case err == nil:
 		fmt.Println("write: done")
-	case errors.Is(err, fs.ErrPermission):
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
 		fmt.Println("write: refused")
 	default:
 		fmt.Println(err)
@@ -232,9 +235,10 @@ func TestProgramsReachWhatTheirGrantsAllowAndNothingMore(t *testing.T) {
 			if got.stdout != tt.wantStdout || got.status != tt.wantStatus {
 				t.Errorf("tenter run of %s left %+v; want stdout %q and status %d", tt.program, got, tt.wantStdout, tt.wantStatus)
 			}
-			refused := strings.Contains(strings.ToLower(got.stderr), refusalText)
+			stderr := strings.ToLower(got.stderr)
+			refused := slices.ContainsFunc(refusalTexts, func(text string) bool { return strings.Contains(stderr, text) })
 			if tt.wantRefusal && !refused {
-				t.Errorf("tenter run of %s left stderr %q; want it to report %q", tt.program, got.stderr, refusalText)
+				t.Errorf("tenter run of %s left stderr %q; want it to report one of %q", tt.program, got.stderr, refusalTexts)
 			}
 			if !tt.wantRefusal && got.stderr != "" {
 				t.Errorf("tenter run of %s left stderr %q; want it empty", tt.program, got.stderr)

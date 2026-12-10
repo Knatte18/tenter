@@ -2,8 +2,8 @@
 
 // namespace_linux.go sets up the namespaces the confined child runs in:
 // the bring-up of lo, the interface check and the capability drop before an exec.
-// It makes the read-only mounts, the pins and the private /proc in the child's mount namespace,
-// and words a refusal the namespaces cause.
+// It makes the child's mount namespace read-only outside the clones of the grants that change the filesystem.
+// It also makes the read-only mounts, the pins and the private /proc there, and words a refusal the namespaces cause.
 // It also holds the namespaces probe, which tries those steps in a child of its own.
 
 package cli
@@ -26,8 +26,10 @@ import (
 const loopbackName = "lo"
 
 // runNamespacesProbe runs the namespaces probe's role, in the new namespaces its caller started it in.
-// It brings lo up and mounts the directory of the running binary read-only, then writes the probe's line.
-// It then mounts a private /proc and writes the line of that.
+// It brings lo up, then makes the steps of a start's mounts with two clones, of a directory and of a file:
+// the directory of the running binary and the binary itself.
+// It clones both, makes / read-only and attaches both clones back, then mounts the directory read-only.
+// It then writes the probe's line, mounts a private /proc and writes the line of that.
 // A failed step before the first line is printed at the mount point and answers exitRefused.
 // A refused /proc mount writes its error alone on standard error and answers 0.
 func runNamespacesProbe(at mountPoint) int {
@@ -39,7 +41,11 @@ func runNamespacesProbe(at mountPoint) int {
 	if err != nil {
 		return fail(at, exitRefused, fmt.Errorf("tenter: find the running binary: %w", err))
 	}
-	if err := makeMounts(mountPlan{ReadOnly: []string{filepath.Dir(self)}}); err != nil {
+	dir := filepath.Dir(self)
+	if err := makeRootReadOnlyAroundClones([]string{dir, self}); err != nil {
+		return fail(at, exitRefused, err)
+	}
+	if err := makeMounts(mountPlan{ReadOnly: []string{dir}}); err != nil {
 		return fail(at, exitRefused, err)
 	}
 	fmt.Println(approval.NamespacesProbeLine)
@@ -71,6 +77,40 @@ func readMountPlan() (mountPlan, error) {
 		return mountPlan{}, fmt.Errorf("tenter: read the read-only paths from tenter's parent: %w", err)
 	}
 	return plan, nil
+}
+
+// makeRootReadOnlyAroundClones makes every mount of the calling process's mount namespace read-only but clones.
+// The paths of clones stay as writable as they were.
+// It clones the tree at each of clones with every mount beneath it, then makes / read-only with every mount beneath it.
+// It then attaches each clone back on its own path, in the order of clones.
+// A clone keeps the flags its mounts had, so a mount made read-only before stays so.
+// A path beneath another of clones follows it.
+// The working directory stays on the read-only mount until it is changed again by its path.
+func makeRootReadOnlyAroundClones(clones []string) error {
+	trees := make([]int, 0, len(clones))
+	defer func() {
+		for _, tree := range trees {
+			unix.Close(tree)
+		}
+	}()
+	for _, path := range clones {
+		tree, err := unix.OpenTree(unix.AT_FDCWD, path, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.O_CLOEXEC)
+		if err != nil {
+			return fmt.Errorf("tenter: clone the tree at %s in the program's mount namespace: %w", path, err)
+		}
+		trees = append(trees, tree)
+	}
+	readOnly := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
+	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &readOnly); err != nil {
+		return fmt.Errorf("tenter: mount / read-only in the program's mount namespace: %w", err)
+	}
+	for i, tree := range trees {
+		if err := unix.MoveMount(tree, "", unix.AT_FDCWD, clones[i], unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+			return fmt.Errorf("tenter: attach the clone of %s back in the program's mount namespace: %w",
+				clones[i], err)
+		}
+	}
+	return nil
 }
 
 // makeMounts makes plan's pins and then its read-only mounts in the calling process's mount namespace.

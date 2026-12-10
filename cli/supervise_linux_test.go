@@ -2,7 +2,7 @@
 
 // supervise_linux_test.go covers the start's refusals and endings that need no namespace.
 // These are the approval check, the starts without missing layers and a namespace start the kernel refuses.
-// So is the refusal of a grant on a process's /proc entry.
+// So is the refusal of a grant on a process's /proc entry, and the paths a start keeps writable.
 // They also include a namespace holding more than lo, and the watch events that end a start.
 
 package cli
@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -218,6 +219,42 @@ func TestCheckOnlyLoopbackRefusesANamespaceHoldingMore(t *testing.T) {
 				t.Errorf("checkOnlyLoopback(%q) = %q; want %q", tt.names, got, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestClonedGrantPathsAreTheOutermostDirectoriesAndFilesOfTheGrantsThatChangeFiles(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"tree/nested", "tree-sibling", "read", "sockets"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inTree := writeTestFile(t, dir, "tree/file", "", 0o600)
+	single := writeTestFile(t, dir, "single", "", 0o600)
+	write, socket := tenter.GrantAccess([]string{"write"}), tenter.GrantAccess([]string{"socket"})
+	rules := []tenter.Rule{
+		{Path: filepath.Join(dir, "tree", "nested"), Access: write, Source: "nested", Dir: true},
+		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree", Dir: true},
+		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree-again", Dir: true},
+		{Path: inTree, Access: write, Source: "file-in-tree"},
+		{Path: filepath.Join(dir, "tree-sibling"), Access: write, Source: "sibling", Dir: true},
+		{Path: filepath.Join(dir, "read"), Access: tenter.GrantAccess([]string{"read", "exec", "ioctl", "connect"}),
+			Source: "read", Dir: true},
+		{Path: filepath.Join(dir, "sockets"), Access: socket, Source: "sockets", Dir: true},
+		{Path: single, Access: write, Source: "single"},
+		{Path: "/dev/null", Access: write, Source: "dev-null"},
+	}
+
+	got, err := clonedGrantPaths(rules)
+
+	want := []string{filepath.Join(dir, "single"), filepath.Join(dir, "sockets"), filepath.Join(dir, "tree"),
+		filepath.Join(dir, "tree-sibling")}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("clonedGrantPaths() = %q, %v; want %q", got, err, want)
 	}
 }
 
