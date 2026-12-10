@@ -6,7 +6,7 @@
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
 // It then stays as the PID namespace's init until the program ends.
 
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -26,55 +26,58 @@ import (
 // The new image takes the restricting role and keeps the pid, so the child stays the namespace's init.
 // It inherits the spec and status pipes and starts with no capability on any thread.
 // A failure goes on the status pipe for the parent to print, and runChild answers its status.
-func runChild(args []string) int {
+func runChild(args []string, at mountPoint) int {
 	// The exec runs from this thread, the one whose capabilities decide those of the new image.
 	runtime.LockOSThread()
 	status := os.NewFile(statusDescriptor, "status pipe")
 	if err := bringUpLoopback(); err != nil {
-		return reportFailure(status, exitRefused, namespaceRefusal("bring up lo in the program's network namespace", err))
+		return reportFailure(at, status, exitRefused, namespaceRefusal("bring up lo in the program's network namespace", err))
 	}
 	names, err := interfaceNames()
 	if err != nil {
-		return reportFailure(status, exitRefused, fmt.Errorf("tenter: list the interfaces of the program's network namespace: %w", err))
+		return reportFailure(at, status, exitRefused,
+			fmt.Errorf("tenter: list the interfaces of the program's network namespace: %w", err))
 	}
 	if err := checkOnlyLoopback(names); err != nil {
-		return reportFailure(status, exitRefused, err)
+		return reportFailure(at, status, exitRefused, err)
 	}
 	if len(args) > 0 {
 		if err := passProxyListener(args[0]); err != nil {
-			return reportFailure(status, exitRefused, err)
+			return reportFailure(at, status, exitRefused, err)
 		}
 	}
 	if err := clearCapabilitiesForExec(); err != nil {
-		return reportFailure(status, exitRefused, err)
+		return reportFailure(at, status, exitRefused, err)
 	}
 	// /proc/self/exe runs the image this process runs, even when its file has been replaced since the start.
-	err = syscall.Exec("/proc/self/exe", []string{os.Args[0], childRestrictRole}, os.Environ())
-	return reportFailure(status, exitRefused, fmt.Errorf("tenter: run tenter's own binary again without capabilities: %w", err))
+	err = syscall.Exec("/proc/self/exe", at.roleCommand(childRestrictRole), os.Environ())
+	return reportFailure(at, status, exitRefused,
+		fmt.Errorf("tenter: run tenter's own binary again without capabilities: %w", err))
 }
 
 // runRestrictedChild runs the confined child's second role, restricting itself through steps' restriction.
 // It answers the program's exit status, or 128 plus the number of the signal that ended it.
 // A failure before the program starts goes on the status pipe for the parent to print, with the status it answers.
-func runRestrictedChild(steps confinement) int {
+func runRestrictedChild(steps confinement, at mountPoint) int {
 	status := os.NewFile(statusDescriptor, "status pipe")
 	if _, err := unix.FcntlInt(statusDescriptor, unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
-		return reportFailure(status, exitRefused, fmt.Errorf("tenter: mark the status pipe close-on-exec: %w", err))
+		return reportFailure(at, status, exitRefused, fmt.Errorf("tenter: mark the status pipe close-on-exec: %w", err))
 	}
 	// The child holds the caller's whole environment;
 	// an undumpable process refuses the program its /proc environ and mem files and ptrace.
 	// The program's own exec makes it dumpable again.
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		return reportFailure(status, exitRefused, fmt.Errorf("tenter: make the confined child unreadable to the program: %w", err))
+		return reportFailure(at, status, exitRefused,
+			fmt.Errorf("tenter: make the confined child unreadable to the program: %w", err))
 	}
 	spec, err := readChildSpec()
 	if err != nil {
-		return reportFailure(status, exitRefused, err)
+		return reportFailure(at, status, exitRefused, err)
 	}
 	if err := steps.restrict(spec.Rules, spec.TCPFence, spec.TCPConnectPorts...); err != nil {
-		return reportFailure(status, exitRefused, err)
+		return reportFailure(at, status, exitRefused, err)
 	}
-	return runProgramAsInit(spec, status)
+	return runProgramAsInit(spec, status, at)
 }
 
 // readChildSpec reads the spec the parent writes on the spec pipe, and closes the pipe.
@@ -90,10 +93,10 @@ func readChildSpec() (childSpec, error) {
 
 // reportFailure writes err with exitStatus as a failure report on status, and answers exitStatus.
 // The parent prints the report's line.
-// When the pipe takes no write, as for a child that no parent started, it prints err on standard error itself.
-func reportFailure(status io.Writer, exitStatus int, err error) int {
+// When the pipe takes no write, as for a child that no parent started, it prints err at the mount point itself.
+func reportFailure(at mountPoint, status io.Writer, exitStatus int, err error) int {
 	if _, writeErr := fmt.Fprintf(status, "%s %d %s\n", reportFailed, exitStatus, oneLine(err)); writeErr != nil {
-		return fail(exitStatus, err)
+		return fail(at, exitStatus, err)
 	}
 	return exitStatus
 }
@@ -104,7 +107,7 @@ func reportFailure(status io.Writer, exitStatus int, err error) int {
 // With spec's terminal foreground, the program's group takes the foreground at its start and again at each SIGCONT;
 // continueInBackgroundSignal continues the group without handing it the foreground.
 // It answers the program's exit status, or 128 plus the number of the signal that ended it.
-func runProgramAsInit(spec childSpec, status io.Writer) int {
+func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 	signals := make(chan os.Signal, len(forwardedSignals)+2)
 	signal.Notify(signals, append([]os.Signal{syscall.SIGCHLD, continueInBackgroundSignal}, forwardedSignals...)...)
 	program, err := syscall.ForkExec(spec.Program, spec.Args, &syscall.ProcAttr{
@@ -113,7 +116,7 @@ func runProgramAsInit(spec childSpec, status io.Writer) int {
 		Sys:   &syscall.SysProcAttr{Setpgid: true, Foreground: spec.Foreground, Ctty: unix.Stdin},
 	})
 	if err != nil {
-		return reportFailure(status, programFailureStatus(err), fmt.Errorf("tenter: exec %s: %w", spec.Program, err))
+		return reportFailure(at, status, programFailureStatus(err), fmt.Errorf("tenter: exec %s: %w", spec.Program, err))
 	}
 	// A parent that has died takes no report, and its death ends the child.
 	_, _ = fmt.Fprintln(status, reportStarted)

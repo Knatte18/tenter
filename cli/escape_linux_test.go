@@ -5,7 +5,7 @@
 // It covers hard links, renames, symbolic links and `..` out of a granted tree.
 // It covers terminal injection, a descriptor inherited from the caller, and a setuid program under no_new_privs.
 
-package main
+package cli
 
 import (
 	"bufio"

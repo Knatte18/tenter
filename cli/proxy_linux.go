@@ -4,7 +4,7 @@
 // The child listens on the proxy's port on lo inside its network namespace and passes the socket to the parent.
 // The parent serves it, and the unix listener it bound itself, from outside the namespace until the child exits.
 
-package main
+package cli
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -31,11 +32,18 @@ type proxyPlan struct {
 	routes []tenter.ProxyRoute
 	// unixListener is the listener at network.proxy.unix_socket, or nil without one.
 	unixListener net.Listener
+	// at is where the proxy's failures are printed.
+	at mountPoint
+	// printing is held while a serving goroutine prints, since at's writer may be unsafe for concurrent use.
+	printing sync.Mutex
+	// serving counts the goroutines serving the proxy's listeners.
+	serving sync.WaitGroup
 }
 
 // newProxyPlan answers the plan of policy's proxy as start prepared it, writing its events to start's events file.
 // Under a daily budget its counter spends from start's state file.
-func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart) *proxyPlan {
+// The plan prints its failures at at.
+func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart, at mountPoint) *proxyPlan {
 	events := tenter.NewEventWriter(start.events, time.Now)
 	untrusted := policy.Untrusted
 	enforce := untrusted.Mode == tenter.UntrustedModeEnforce
@@ -53,7 +61,7 @@ func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart) *proxyPlan {
 	}
 	return &proxyPlan{
 		policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events),
-		routes: start.routes, unixListener: start.unixListener,
+		routes: start.routes, unixListener: start.unixListener, at: at,
 	}
 }
 
@@ -90,7 +98,7 @@ func passProxyListener(portText string) error {
 // It serves the listener as plan's proxy, through network, in a goroutine of its own.
 // It serves plan's unix listener, routed by Host, in another.
 // It answers no server and no error when the child ended before it passed the listener; the child's report says why.
-// A listener that stops accepting before the child exits is reported on standard error.
+// A listener that stops accepting before the child exits is reported at plan's mount point.
 func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (*tenter.ProxyServer, error) {
 	listener, err := receiveListener(socket)
 	socket.Close()
@@ -106,9 +114,13 @@ func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (
 		serves = append(serves, func() error { return server.ServeByHost(plan.unixListener) })
 	}
 	for _, serve := range serves {
+		plan.serving.Add(1)
 		go func() {
+			defer plan.serving.Done()
 			if err := serve(); err != nil {
-				fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: %w", err)))
+				plan.printing.Lock()
+				defer plan.printing.Unlock()
+				plan.at.printLine(fmt.Errorf("tenter: %w", err))
 			}
 		}()
 	}
@@ -154,8 +166,9 @@ func receiveListener(socket *os.File) (net.Listener, error) {
 }
 
 // stopProxy shuts server down when the proxy served, and closes plan's unix listener in every case.
+// It waits for the serving goroutines, so none of them prints once it has returned.
 // It gives plan's daily lease back and then writes the end event with status, tenter's exit status.
-// A lease it cannot give back stays counted as spent, and is reported on standard error.
+// A lease it cannot give back stays counted as spent, and is reported at plan's mount point.
 func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
 	if server != nil {
 		server.Shutdown()
@@ -165,8 +178,9 @@ func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
 		// Closing the listener removes its socket file, and a failed close leaves a stale one the next start replaces.
 		_ = plan.unixListener.Close()
 	}
+	plan.serving.Wait()
 	if err := plan.budget.ReturnLease(); err != nil {
-		fmt.Fprintln(os.Stderr, oneLine(fmt.Errorf("tenter: give the unspent daily lease back: %w", err)))
+		plan.at.printLine(fmt.Errorf("tenter: give the unspent daily lease back: %w", err))
 	}
 	// tenter exits with the program's status whether or not the event records it.
 	_ = plan.events.End(status)

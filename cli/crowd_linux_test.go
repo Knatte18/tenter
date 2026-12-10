@@ -3,7 +3,7 @@
 // crowd_linux_test.go starts many restricted programs through tenter run at once.
 // It checks that each stays within its own grants, reaches no other's files and holds no leaked descriptor.
 
-package main
+package cli
 
 import (
 	"bufio"

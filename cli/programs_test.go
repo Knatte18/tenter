@@ -1,7 +1,7 @@
 // programs_test.go runs common programs under tenter run, each with fixture grants of its own.
 // It checks that each program reaches what its grants allow and nothing more.
 
-package main
+package cli
 
 import (
 	"errors"

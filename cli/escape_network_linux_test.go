@@ -5,7 +5,7 @@
 // Through the proxy it covers refused addresses and ports and an upload past the session budget.
 // It also covers a trusted route's refused path and its unreadable credential file.
 
-package main
+package cli
 
 import (
 	"bufio"

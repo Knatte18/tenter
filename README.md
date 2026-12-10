@@ -17,12 +17,13 @@ what the restriction confines and how tenter is tested.
 
 ## Go package
 
-Go code imports tenter as `github.com/Knatte18/tenter/tenter`, the module's one public package.
-Its types are aliases for the implementation's under `internal/`, split by area:
+Go code imports `github.com/Knatte18/tenter/tenter`, the module's public package for checking a policy,
+beside `github.com/Knatte18/tenter/cli`, its public package for [mounting the command](#mounting-the-command).
+The types of `tenter` are aliases for the implementation's under `internal/`, split by area:
 `landlock` checks the kernel and applies the restriction, `grants` loads and resolves a grants file,
 `contract` states a ruleset and a network policy as a plain contract, `proxy` serves the proxy and writes its events,
 and `beneath` opens paths without following links.
-The `tenter` command lives in `cmd/tenter`.
+The `tenter` command's code lives in `cli/` and its `main` in `cmd/tenter`.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, and `CheckEnv` and `CheckNetwork` check sections the caller builds itself.
@@ -32,8 +33,32 @@ such as the grants file and the events file, or must not open at all, such as a 
 `ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
 `Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
-the namespaces come from `tenter run` alone, and starting a confined child from Go is not exported.
+the namespaces come only from a confined child's start,
+a Go host starts one only by executing `cli.Command`, and no lower-level start is exported.
 `ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
+
+### Mounting the command
+
+`cli.Command` answers a fresh `tenter` command, which a host mounts with Cobra's `AddCommand`,
+as lym mounts it as `lym tenter`.
+The command's verbs and roles return a `*cli.ExitError` for every exit status other than 0.
+`cli.ExitStatus` answers the status of an error the command returned,
+and 125 for one that is no `*cli.ExitError`, such as one a host's own code returns
+or one Cobra returns itself, as for a completion request with no argument.
+
+A host must:
+
+- exit with the status of a `*cli.ExitError` from the subtree and print nothing more,
+  in every process the subtree runs in, the hidden roles included;
+- exit only from its own `main`, once the command returns;
+- keep its package initialisers and the `main` code before and after `Execute` out of the tenter subtree,
+  which runs in the role processes before the restriction;
+- keep its `cobra.OnInitialize` and `cobra.OnFinalize` functions out of that subtree too,
+  and under `cobra.EnableTraverseRunHooks` its persistent hooks;
+- hand its arguments to `Execute` unchanged, since a role takes the arguments after its name unparsed;
+- declare root persistent flags that act on their own, such as lym's `--json`, on its own commands instead of its root,
+  or accept what they do in the tenter subtree;
+- for lym, leave `lym tenter` unwrapped by its outermost wrap.
 
 ## Releases
 
@@ -57,6 +82,9 @@ tenter run --grants <file> -- <program> [<args>]
 ```
 
 `--grants` is required: without it tenter starts nothing.
+`--grants=<file>` works too, and `-h` and `--help` print the help.
+A single-dash `-grants` is refused as a flag error.
+`lym tenter run ...`, or any other host's mount, runs the same command with its own path, such as `lym tenter`, in its lines.
 tenter takes these steps in order:
 
 1. It checks that the kernel supports Landlock ABI 9 and that `dev.tty.legacy_tiocsti` reads `0`.
@@ -105,7 +133,8 @@ so the program stays stopped until tenter is killed with SIGKILL.
 
 ### Exit statuses
 
-When tenter itself fails, it prints one line opening `tenter:` on standard error and exits with:
+When tenter itself fails, it prints one line on standard error and exits with the status below.
+The line opens with the command's name: `tenter:` standalone, and the mounted path, such as `lym tenter:`, under a host.
 
 | Status | Failure |
 | --- | --- |

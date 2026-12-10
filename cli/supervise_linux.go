@@ -5,7 +5,7 @@
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -86,7 +86,10 @@ type childExit struct {
 
 // startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
-func startConfined(start preparedStart, program string, command []string, steps confinement) (int, error) {
+// A failure of the proxy that leaves the run going is printed at the mount point.
+func startConfined(
+	start preparedStart, program string, command []string, steps confinement, at mountPoint,
+) (int, error) {
 	network := start.policy.Network
 	spec := childSpec{
 		Rules:           start.rules,
@@ -99,12 +102,13 @@ func startConfined(start preparedStart, program string, command []string, steps 
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil {
-		proxy = newProxyPlan(*network.Proxy, start)
+		proxy = newProxyPlan(*network.Proxy, start, at)
 	}
-	return superviseChild(spec, proxy, steps)
+	return superviseChild(spec, proxy, steps, at)
 }
 
-// superviseChild starts tenter's own binary again as the confined child, through steps' start, and hands it spec.
+// superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
+// The child's command line reaches its role through at's path.
 // With proxy, it writes the start event and receives the proxy's listener from the child.
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
@@ -112,16 +116,14 @@ func startConfined(start preparedStart, program string, command []string, steps 
 // A start the kernel or a security module refuses answers exitRefused, naming the settings that cause it.
 // A failure the child reports answers the status the child chose, with the child's line.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
-func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement) (int, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return exitRefused, fmt.Errorf("tenter: find tenter's own binary: %w", err)
-	}
+func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement, at mountPoint) (int, error) {
 	channels, err := openChildChannels(proxy != nil)
 	if err != nil {
 		return exitRefused, err
 	}
-	child := exec.Command(self, childRole)
+	// /proc/self/exe runs the image this process runs, even when its file has been replaced since the start.
+	child := exec.Command("/proc/self/exe")
+	child.Args = at.roleCommand(childRole)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.ExtraFiles = channels.childEnds
 	child.SysProcAttr = namespaceAttributes()

@@ -1,0 +1,449 @@
+// command.go builds the command tree and prepares a run.
+// Preparing a run covers the usage checks, the host checks, the grants and the files the proxy uses.
+
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Knatte18/tenter/tenter"
+)
+
+// The exit statuses of a failure of tenter's own, as coreutils env uses them.
+const (
+	// exitRefused is the status of a usage error and of a refused kernel or terminal setting.
+	// It is also the status of grants that fail to load or resolve, of a refused namespace and of a refused restriction.
+	// A failed capability drop of the confined child takes it as well.
+	exitRefused = 125
+	// exitCannotRun is the status of a program that exists but cannot be run.
+	exitCannotRun = 126
+	// exitNotFound is the status of a program that does not exist or is not found on PATH.
+	exitNotFound = 127
+)
+
+// exitSignalBase plus the number of the signal that ended a process is the exit status that stands for it, as in a shell.
+const exitSignalBase = 128
+
+// runVerb is the one verb tenter takes.
+const runVerb = "run"
+
+// childRole names the hidden subcommand that makes tenter the confined child that its parent starts.
+// The child runs unprivileged and takes its policy from its parent alone, so a caller that runs it gains nothing.
+const childRole = "__tenter-confined-child"
+
+// childRestrictRole names the hidden subcommand of the confined child once it has run its own binary again.
+// In that role it restricts itself and starts the program, and a caller that runs it gains nothing either.
+const childRestrictRole = "__tenter-confined-restrict"
+
+// legacyTIOCSTIPath is the file the kernel shows its `dev.tty.legacy_tiocsti` setting in.
+const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
+
+// confinement holds the steps of a start that a test replaces to inject a failure or a fake network.
+type confinement struct {
+	// startChild starts the confined child.
+	startChild func(*exec.Cmd) error
+	// restrict restricts the confined child before it starts the program.
+	// It takes the rules, the TCP layer and the ports that layer lets the child connect to.
+	restrict func([]tenter.Rule, tenter.TCPFence, ...uint16) error
+	// proxyNetwork is how the proxy reaches the machine's network.
+	proxyNetwork tenter.ProxyNetwork
+}
+
+// realConfinement is the confinement every start of the command takes.
+var realConfinement = confinement{
+	startChild:   (*exec.Cmd).Start,
+	restrict:     tenter.RestrictWithTCPFence,
+	proxyNetwork: tenter.SystemProxyNetwork(),
+}
+
+// Command answers a fresh `tenter` command, to execute on its own or to add under another command.
+// Its verbs and roles return an *ExitError for every exit status other than 0.
+// Each prints its own line for a failure of its own before it returns one.
+// Its lines go to the executed command's error writer and open with its command path.
+// An error Cobra returns itself, such as that of a completion request with no argument, is no *ExitError.
+// ExitStatus answers 125 for such an error.
+// Under Cobra's default, a persistent hook of a parent command does not run for it or its subcommands;
+// under cobra.EnableTraverseRunHooks it does, so such a host must keep its hooks out of the subtree.
+func Command() *cobra.Command {
+	return newCommand(legacyTIOCSTIPath, realConfinement)
+}
+
+// newCommand answers a fresh `tenter` command whose runs start the program through steps.
+// The runs read the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
+func newCommand(settingPath string, steps confinement) *cobra.Command {
+	root := &cobra.Command{
+		Use:               "tenter",
+		Short:             "Run a program confined to what a grants file lists",
+		Args:              cobra.ArbitraryArgs,
+		SilenceErrors:     true,
+		SilenceUsage:      true,
+		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+		// Under Cobra's default, the root's own hooks keep a parent command's persistent hooks from running for the subtree.
+		PersistentPreRunE:  func(*cobra.Command, []string) error { return nil },
+		PersistentPostRunE: func(*cobra.Command, []string) error { return nil },
+	}
+	run := &cobra.Command{
+		Use:                   runVerb + " --grants <file> -- <program> [<args>]",
+		Short:                 "Run a program confined to what the grants file lists",
+		DisableFlagsInUseLine: true,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+	}
+	grantsPath := run.Flags().String("grants", "", "the grants file listing everything the program may reach")
+	// Every argument from the program's name on is the program's own, a flag included.
+	run.Flags().SetInterspersed(false)
+	run.RunE = func(executed *cobra.Command, args []string) error {
+		at := newMountPoint(root, executed)
+		if err := checkRunArguments(executed.Flags().Changed("grants"), *grantsPath, args); err != nil {
+			return usageError(at, run, err)
+		}
+		return statusError(runTenter(*grantsPath, args, settingPath, steps, at))
+	}
+
+	refuseVerb := func(executed *cobra.Command, verb string) error {
+		return usageError(newMountPoint(root, executed), run, fmt.Errorf("unknown verb %q", verb))
+	}
+	root.RunE = func(executed *cobra.Command, args []string) error {
+		// Cobra leaves a `--` out of args, and one that stands before the verb is itself refused as the verb.
+		if executed.ArgsLenAtDash() == 0 {
+			return refuseVerb(executed, "--")
+		}
+		if len(args) == 0 {
+			return usageError(newMountPoint(root, executed), run, errors.New("no verb given"))
+		}
+		return refuseVerb(executed, args[0])
+	}
+	// Cobra adds a visible `help` verb unless a help command is set, and lists one named `help` even when hidden.
+	help := &cobra.Command{
+		Use:                "__tenter-help",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		RunE: func(executed *cobra.Command, _ []string) error {
+			return refuseVerb(executed, executed.CalledAs())
+		},
+	}
+	root.SetHelpCommand(help)
+	child := &cobra.Command{
+		Use:                childRole,
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		RunE: func(executed *cobra.Command, args []string) error {
+			return statusError(runChild(args, newMountPoint(root, executed)))
+		},
+	}
+	restrictedChild := &cobra.Command{
+		Use:                childRestrictRole,
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		RunE: func(executed *cobra.Command, _ []string) error {
+			return statusError(runRestrictedChild(steps, newMountPoint(root, executed)))
+		},
+	}
+	root.AddCommand(run, help, child, restrictedChild)
+
+	root.SetFlagErrorFunc(func(executed *cobra.Command, err error) error {
+		return usageError(newMountPoint(root, executed), run, err)
+	})
+	// A command without a parent answers Cobra's defaults, which keep a parent command's help out of the subtree.
+	defaults := &cobra.Command{}
+	root.SetHelpFunc(defaults.HelpFunc())
+	root.SetUsageFunc(defaults.UsageFunc())
+	root.SetHelpTemplate(defaults.HelpTemplate())
+	root.SetUsageTemplate(defaults.UsageTemplate())
+	return root
+}
+
+// mountPoint is where an executed command sits and writes.
+type mountPoint struct {
+	// name is the command path of the `tenter` command, which every line opens with.
+	name string
+	// path names the commands from the topmost parent's child down to the `tenter` command, and is empty without a parent.
+	path []string
+	// stderr is the writer every line goes to.
+	stderr io.Writer
+}
+
+// newMountPoint answers the mount point of executed, a command of the tree under root.
+func newMountPoint(root, executed *cobra.Command) mountPoint {
+	var path []string
+	for command := root; command.Parent() != nil; command = command.Parent() {
+		path = append([]string{command.Name()}, path...)
+	}
+	return mountPoint{name: root.CommandPath(), path: path, stderr: executed.ErrOrStderr()}
+}
+
+// roleCommand answers the argument list that runs this binary again in the hidden subcommand role, with args after it.
+// It keeps this process's name as argument 0 and reaches role through the mount point's path.
+func (at mountPoint) roleCommand(role string, args ...string) []string {
+	command := append([]string{os.Args[0]}, at.path...)
+	return append(append(command, role), args...)
+}
+
+// printLine writes err as one line opening with the mount point's name.
+// The name takes the place of the `tenter: ` that err's text may open with.
+func (at mountPoint) printLine(err error) {
+	fmt.Fprintf(at.stderr, "%s: %s\n", at.name, strings.TrimPrefix(oneLine(err), "tenter: "))
+}
+
+// usageError prints err with the usage line of the command run, and answers the error of a usage error's exit status.
+func usageError(at mountPoint, run *cobra.Command, err error) error {
+	at.printLine(fmt.Errorf("%w; usage: %s", err, run.UseLine()))
+	return &ExitError{Status: exitRefused}
+}
+
+// statusError answers nil for the exit status 0, and an *ExitError carrying status otherwise.
+func statusError(status int) error {
+	if status == 0 {
+		return nil
+	}
+	return &ExitError{Status: status}
+}
+
+// checkRunArguments refuses a --grants that is given and names no file, args that name no program, and no --grants.
+func checkRunArguments(grantsGiven bool, grantsPath string, args []string) error {
+	if grantsGiven && grantsPath == "" {
+		return errors.New("--grants names no file")
+	}
+	if len(args) == 0 {
+		return errors.New("no program given")
+	}
+	if !grantsGiven {
+		return errors.New("no grants file given")
+	}
+	return nil
+}
+
+// runTenter runs the program's command line command under the grants file at grantsPath, through the confinement steps.
+// It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
+// It answers the exit status tenter takes: the program's, or that of a failure of tenter's own, which it prints at at.
+func runTenter(grantsPath string, command []string, settingPath string, steps confinement, at mountPoint) int {
+	if err := checkHost(settingPath); err != nil {
+		return fail(at, exitRefused, err)
+	}
+	start, err := prepareStart(grantsPath)
+	if err != nil {
+		return fail(at, exitRefused, err)
+	}
+	program, err := exec.LookPath(command[0])
+	if err != nil {
+		return fail(at, programFailureStatus(err), fmt.Errorf("tenter: %w", err))
+	}
+	status, err := startConfined(start, program, command, steps, at)
+	if err != nil {
+		return fail(at, status, err)
+	}
+	return status
+}
+
+// checkHost refuses a kernel that cannot run the restriction,
+// and a terminal input setting that lets a restricted program type into the caller's terminal.
+// It reads that setting from the file settingPath.
+func checkHost(settingPath string) error {
+	if err := tenter.CheckKernel(tenter.LandlockABI()); err != nil {
+		return err
+	}
+	return tenter.CheckLegacyTIOCSTI(readLegacyTIOCSTI(settingPath))
+}
+
+// readLegacyTIOCSTI answers the trimmed content of the file path, which holds the `dev.tty.legacy_tiocsti` setting.
+// A setting it cannot read answers empty, which the terminal check refuses.
+func readLegacyTIOCSTI(path string) string {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(content))
+}
+
+// preparedStart is a start the parent has checked and prepared: the policy and the Landlock rules of its grants.
+// Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
+type preparedStart struct {
+	policy tenter.Policy
+	rules  []tenter.Rule
+	// events is the proxy's events file, or nil under network.access none.
+	events *os.File
+	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
+	dailyState string
+	// unixListener is the proxy's listener at network.proxy.unix_socket, or nil without one.
+	unixListener net.Listener
+	// routes are the proxy's trusted routes in the order of their names, each with its credential and its token files.
+	routes []tenter.ProxyRoute
+}
+
+// prepareStart prepares the start the grants file at grantsPath allows.
+// Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
+// A grant on one of them then resolves.
+// It then resolves the grants, with `~` standing for the user's home directory.
+// It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
+// It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
+// It refuses one that covers a lock file or a credential file with any access.
+// It then reads each trusted route's credential.
+// The events file stays open until tenter exits,
+// and the files and the socket file stay on disk when a later step refuses the start.
+func prepareStart(grantsPath string) (preparedStart, error) {
+	policy, err := tenter.LoadPolicy(grantsPath)
+	if err != nil {
+		return preparedStart{}, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return preparedStart{}, fmt.Errorf("tenter: find the home directory: %w", err)
+	}
+	places := tenter.GrantPlaces{Home: home}
+	start := preparedStart{policy: policy}
+	proxy := policy.Network.Proxy
+	if proxy != nil {
+		if err := start.openProxyFiles(*proxy, places); err != nil {
+			return preparedStart{}, err
+		}
+	}
+	protected, err := tenter.ProtectedFiles(policy, grantsPath, places)
+	if err != nil {
+		return preparedStart{}, err
+	}
+	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
+	if err != nil {
+		return preparedStart{}, err
+	}
+	if err := tenter.CheckProtectedFiles(resolved, protected); err != nil {
+		return preparedStart{}, err
+	}
+	start.rules = tenter.RulesFromPathGrants(resolved)
+	if proxy != nil {
+		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
+			return preparedStart{}, err
+		}
+	}
+	return start, nil
+}
+
+// openProxyFiles opens and creates the files proxy uses, with `~` standing for the home directory places names.
+// It opens the events file for append, creating it with mode 0600.
+// Under a daily budget it creates the state file and its lock file with mode 0600 where they are missing.
+// With a unix socket it binds the unix listener there.
+func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) error {
+	eventsPath, err := tenter.ExpandGrantPath(proxy.Events, places)
+	if err != nil {
+		return fmt.Errorf("tenter: network.proxy.events %w", err)
+	}
+	if start.events, err = os.OpenFile(eventsPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+		return fmt.Errorf("tenter: open the events file: %w", err)
+	}
+	if daily := proxy.Untrusted.Daily; daily != nil {
+		if start.dailyState, err = tenter.ExpandGrantPath(daily.State, places); err != nil {
+			return fmt.Errorf("tenter: network.proxy.untrusted.daily.state %w", err)
+		}
+		dailyFiles := []struct{ name, path string }{
+			{"the daily state file", start.dailyState}, {"the daily lock file", tenter.DailyLockPath(start.dailyState)},
+		}
+		for _, file := range dailyFiles {
+			if err := createFileIfMissing(file.path); err != nil {
+				return fmt.Errorf("tenter: create %s: %w", file.name, err)
+			}
+		}
+	}
+	if proxy.UnixSocket == "" {
+		return nil
+	}
+	socket, err := tenter.ExpandGrantPath(proxy.UnixSocket, places)
+	if err != nil {
+		return fmt.Errorf("tenter: network.proxy.unix_socket %w", err)
+	}
+	if start.unixListener, err = tenter.ListenProxyUnix(socket); err != nil {
+		return fmt.Errorf("tenter: listen on network.proxy.unix_socket %s: %w", socket, err)
+	}
+	return nil
+}
+
+// trustedRoutes answers proxy's trusted routes in the order of their names, each with the credential its file holds.
+// Each also carries the files of the tokens it accepts, which the proxy reads at each request.
+// The `~` of a credential or token file's path stands for the home directory places names.
+// A token file is handed to the proxy by the path its links resolve to now,
+// so the file the proxy reads is the one the start checked against the grants.
+func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tenter.ProxyRoute, error) {
+	routes := make([]tenter.ProxyRoute, 0, len(proxy.Trusted))
+	for _, name := range slices.Sorted(maps.Keys(proxy.Trusted)) {
+		route := proxy.Trusted[name]
+		file, err := tenter.ExpandGrantPath(route.Credential.File, places)
+		if err != nil {
+			return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file %w", name, err)
+		}
+		credential, err := tenter.ReadCredential(file)
+		if err != nil {
+			return nil, err
+		}
+		accepted := make([]tenter.ProxyTokenSource, 0, len(route.AuthorizationTokens))
+		for i, token := range route.AuthorizationTokens {
+			tokenFile, err := tenter.ExpandGrantPath(token.File, places)
+			if err != nil {
+				return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.authorization_tokens[%d].file %w", name, i, err)
+			}
+			resolvedFile, err := filepath.EvalSymlinks(tokenFile)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"tenter: network.proxy.trusted.%s.authorization_tokens[%d].file: resolve %s: %w", name, i, tokenFile, err)
+			}
+			accepted = append(accepted, tenter.ProxyTokenSource{File: resolvedFile, Field: token.Field})
+		}
+		routes = append(routes, tenter.ProxyRoute{
+			Name: name, Upstream: route.Upstream, CredentialHeader: route.Credential.Header, Credential: credential,
+			Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody, AcceptedTokens: accepted,
+		})
+	}
+	return routes, nil
+}
+
+// createFileIfMissing creates the file at path with mode 0600 when it is missing, and leaves an existing one as it is.
+func createFileIfMissing(path string) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+// programFailureStatus answers the exit status of err, a failure to look up or exec the program:
+// exitNotFound when the program does not exist or is not found on PATH, and exitCannotRun for every other failure.
+func programFailureStatus(err error) int {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return exitNotFound
+	}
+	return exitCannotRun
+}
+
+// fail prints err at the mount point as one line and answers status.
+func fail(at mountPoint, status int, err error) int {
+	at.printLine(err)
+	return status
+}
+
+// oneLine answers the text of err on one line.
+// A multi-line error, such as a YAML decoder's list of errors, has its lines trimmed and joined with spaces.
+func oneLine(err error) string {
+	lines := strings.Split(err.Error(), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSpace(line)
+	}
+	return strings.Join(lines, " ")
+}

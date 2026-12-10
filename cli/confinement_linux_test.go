@@ -6,8 +6,9 @@
 // It covers the proxy's tunnel out of the namespace through its port alone.
 // It covers the unix listener replacing a stale socket.
 // It covers what a socket grant lets a program make, remove, write and read in its directory.
+// It covers the child's roles under a command mounted below another one.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -123,6 +124,70 @@ func TestConfinedProgramRunsAloneOnLoopbackBehindItsTCPFence(t *testing.T) {
 			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", probeGrants(self, tt.localTCP), 0o600)
 			args := append([]string{"run", "--grants", grantsFile, "--"}, tt.command...)
 			if got := runTenterChild(t, os.Environ(), args...); got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunReachesTheHiddenRolesThroughTheMountedPath(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	granted := writeTestFile(t, dir, "granted", "content\n", 0o600)
+	ungranted := writeTestFile(t, dir, "ungranted", "content\n", 0o600)
+	grants := strings.Replace(probeGrants(self, tenter.LocalTCPDeny),
+		"grants:\n", "grants:\n"+pathGrant("granted", granted, "read"), 1)
+	grantsFile := writeTestFile(t, dir, "grants.yaml", grants, 0o600)
+	readBoth := `cat "$1" >/dev/null && echo granted; cat "$2" >/dev/null 2>&1 || echo refused; exit 3`
+	tests := []struct {
+		name    string
+		mounted bool
+		// noSeparator leaves out the `--` before the program's command line.
+		noSeparator bool
+		command     []string
+		want        tenterResult
+	}{
+		{
+			"MountedProgramIsConfinedAndItsStatusReachesTheHost", true, false,
+			[]string{"sh", "-c", readBoth, "sh", granted, ungranted},
+			tenterResult{stdout: "granted\nrefused\n", status: 3},
+		},
+		{
+			"MountedProgramWithoutASeparatorKeepsItsFlagsAndExits0", true, true,
+			[]string{"sh", "-c", `echo "$1"`, "sh", "--grants=x"},
+			tenterResult{stdout: "--grants=x\n"},
+		},
+		{
+			"RoleWithoutAParentPrintsItsOwnLine", false, false,
+			[]string{"env", childEnv + "=1", self, childRestrictRole},
+			tenterResult{stderr: "tenter: mark the status pipe close-on-exec: bad file descriptor\n", status: 125},
+		},
+		{
+			"MountedRoleWithoutAParentPrintsItsOwnLine", true, false,
+			[]string{"env", childEnv + "=1", parentEnv + "=host", self, "tenter", childRestrictRole},
+			tenterResult{stderr: "host tenter: mark the status pipe close-on-exec: bad file descriptor\n", status: 125},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := os.Environ()
+			var args []string
+			if tt.mounted {
+				env = append(env, parentEnv+"=host")
+				args = []string{"tenter"}
+			}
+			args = append(args, "run", "--grants", grantsFile)
+			if !tt.noSeparator {
+				args = append(args, "--")
+			}
+			args = append(args, tt.command...)
+			if got := runTenterChild(t, env, args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 		})

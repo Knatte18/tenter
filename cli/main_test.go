@@ -1,11 +1,13 @@
-// main_test.go runs tenter in a child copy of the test binary and checks its exit status, its output and its confinement.
+// main_test.go runs the command in process, standalone and mounted under `host`, and in a child copy of the test binary.
+// It checks the command's exit status, its output and its confinement.
 
-package main
+package cli
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -18,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/landlocktest"
 	"github.com/Knatte18/tenter/tenter"
@@ -25,6 +28,9 @@ import (
 
 // childEnv names the variable that, set to 1, turns the test binary into tenter run with the binary's arguments.
 const childEnv = "TENTER_COMMAND_CHILD"
+
+// parentEnv names the variable that, set to host beside childEnv, mounts the child's command under a command `host`.
+const parentEnv = "TENTER_COMMAND_PARENT"
 
 // settingPathEnv names the variable that, when set, names the file the child reads `dev.tty.legacy_tiocsti` from.
 const settingPathEnv = "TENTER_COMMAND_SETTING"
@@ -56,6 +62,9 @@ var probes = map[string]func(args []string) int{connectClientArg: connectUnixSoc
 
 // usageLine is the line tenter prints after a usage error's text.
 const usageLine = "; usage: tenter run --grants <file> -- <program> [<args>]\n"
+
+// mountedUsageLine is the line tenter prints after a usage error's text under a command named `host`.
+const mountedUsageLine = "; usage: host tenter run --grants <file> -- <program> [<args>]\n"
 
 // systemGrants is the body of a grants file that lets /bin/sh and the programs it starts load and run.
 // It also lets them write to /dev/null.
@@ -95,9 +104,36 @@ func TestMain(m *testing.M) {
 		if path := os.Getenv(settingPathEnv); path != "" {
 			settingPath = path
 		}
-		os.Exit(runTenter(os.Args[1:], settingPath, confinementUnderTest()))
+		root := newCommand(settingPath, confinementUnderTest())
+		if os.Getenv(parentEnv) == "host" {
+			root = newHostRoot(root)
+		}
+		os.Exit(runUnderTest(root))
 	}
 	os.Exit(m.Run())
+}
+
+// runUnderTest executes root with the test binary's arguments and answers the exit status the run takes.
+// It prints the line of an error that is no *ExitError on standard error.
+func runUnderTest(root *cobra.Command) int {
+	root.SetArgs(os.Args[1:])
+	err := root.Execute()
+	var exit *ExitError
+	if err != nil && !errors.As(err, &exit) {
+		fmt.Fprintf(os.Stderr, "tenter: %s\n", err)
+	}
+	return ExitStatus(err)
+}
+
+// newHostRoot answers a command named `host` that holds tenter as its child.
+// Its persistent hooks fail, so a run of the child that runs one of them fails.
+func newHostRoot(tenter *cobra.Command) *cobra.Command {
+	refuse := func(*cobra.Command, []string) error { return errors.New("a persistent hook of the host ran") }
+	host := &cobra.Command{
+		Use: "host", SilenceErrors: true, SilenceUsage: true, PersistentPreRunE: refuse, PersistentPostRunE: refuse,
+	}
+	host.AddCommand(tenter)
+	return host
 }
 
 // confinementUnderTest answers the confinement of the command.
@@ -195,28 +231,192 @@ func writeTestFile(t *testing.T, dir, name, content string, mode fs.FileMode) st
 	return path
 }
 
-func TestUsageErrorExits125WithOneLine(t *testing.T) {
+func TestExitStatusAnswersTheCarriedStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name       string
-		args       []string
-		wantStderr string
+		name string
+		err  error
+		want int
 	}{
-		{"NoVerb", nil, "tenter: no verb given" + usageLine},
-		{"UnknownVerb", []string{"start", "--", "/bin/true"}, `tenter: unknown verb "start"` + usageLine},
-		{"NoProgram", []string{"run"}, "tenter: no program given" + usageLine},
-		{"NoProgramAfterSeparator", []string{"run", "--"}, "tenter: no program given" + usageLine},
-		{"NoGrants", []string{"run", "--", "/bin/true"}, "tenter: no grants file given" + usageLine},
-		{"GrantsWithoutFile", []string{"run", "--grants"}, "tenter: flag needs an argument: -grants" + usageLine},
-		{"GrantsWithEmptyFile", []string{"run", "--grants=", "--", "/bin/true"}, "tenter: --grants names no file" + usageLine},
-		{"UnknownFlag", []string{"run", "--all", "--", "/bin/true"}, "tenter: flag provided but not defined: -all" + usageLine},
+		{"Nil", nil, 0},
+		{"WrappedExitError", fmt.Errorf("run: %w", &ExitError{Status: 3}), 3},
+		{"OtherError", errors.New("boom"), 125},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			want := tenterResult{stderr: tt.wantStderr, status: exitRefused}
-			if got := runTenterChild(t, os.Environ(), tt.args...); got != want {
-				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, want)
+			if got := ExitStatus(tt.err); got != tt.want {
+				t.Errorf("ExitStatus(%v) = %d; want %d", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUsageErrorExits125WithOneLine(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		mounted    bool
+		args       []string
+		wantStderr string
+	}{
+		{"NoVerb", false, []string{}, "tenter: no verb given" + usageLine},
+		{"UnknownVerb", false, []string{"start", "--", "/bin/true"}, `tenter: unknown verb "start"` + usageLine},
+		{"HelpVerb", false, []string{"help"}, `tenter: unknown verb "help"` + usageLine},
+		{"SeparatorBeforeTheVerb", false, []string{"--", "run"}, `tenter: unknown verb "--"` + usageLine},
+		{"NoProgram", false, []string{"run"}, "tenter: no program given" + usageLine},
+		{"NoProgramAfterSeparator", false, []string{"run", "--"}, "tenter: no program given" + usageLine},
+		{"NoGrants", false, []string{"run", "--", "/bin/true"}, "tenter: no grants file given" + usageLine},
+		{"GrantsWithoutFile", false, []string{"run", "--grants"}, "tenter: flag needs an argument: --grants" + usageLine},
+		{
+			"GrantsWithEmptyFile", false, []string{"run", "--grants=", "--", "/bin/true"},
+			"tenter: --grants names no file" + usageLine,
+		},
+		{"UnknownFlag", false, []string{"run", "--all", "--", "/bin/true"}, "tenter: unknown flag: --all" + usageLine},
+		{"UnknownFlagBeforeTheVerb", false, []string{"--all", "run"}, "tenter: unknown flag: --all" + usageLine},
+		{
+			"SingleDashGrants", false, []string{"run", "-grants", "g", "--", "/bin/true"},
+			"tenter: unknown shorthand flag: 'g' in -grants" + usageLine,
+		},
+		{"GrantsBeforeTheVerb", false, []string{"--grants", "g", "run"}, "tenter: no program given" + usageLine},
+		{"MountedNoVerb", true, []string{"tenter"}, "host tenter: no verb given" + mountedUsageLine},
+		{"MountedUnknownVerb", true, []string{"tenter", "frob"}, `host tenter: unknown verb "frob"` + mountedUsageLine},
+		{"MountedHelpVerb", true, []string{"tenter", "help"}, `host tenter: unknown verb "help"` + mountedUsageLine},
+		{"MountedNoProgram", true, []string{"tenter", "run"}, "host tenter: no program given" + mountedUsageLine},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := Command()
+			if tt.mounted {
+				root = newHostRoot(root)
+			}
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			root.SetArgs(tt.args)
+
+			err := root.Execute()
+
+			var exit *ExitError
+			if !errors.As(err, &exit) || exit.Status != 125 {
+				t.Errorf("tenter %q returned %v; want an *ExitError with status 125", tt.args, err)
+			}
+			if got := stderr.String(); got != tt.wantStderr {
+				t.Errorf("tenter %q wrote %q as its error; want %q", tt.args, got, tt.wantStderr)
+			}
+			if got := stdout.String(); got != "" {
+				t.Errorf("tenter %q wrote %q as its output; want nothing", tt.args, got)
+			}
+		})
+	}
+}
+
+// availableCommands answers the names the `Available Commands` list of the help text help holds.
+func availableCommands(help string) []string {
+	_, list, found := strings.Cut(help, "Available Commands:\n")
+	if !found {
+		return nil
+	}
+	list, _, _ = strings.Cut(list, "\n\n")
+	var names []string
+	for _, line := range strings.Split(list, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			names = append(names, fields[0])
+		}
+	}
+	return names
+}
+
+func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
+	grantsFile := filepath.Join(dir, "grants.yaml")
+	settingRefusal := "dev.tty.legacy_tiocsti reads \"1\", so a restricted process could type into the caller's terminal; " +
+		"way forward: set `dev.tty.legacy_tiocsti` to `0` as root\n"
+	tests := []struct {
+		name    string
+		mounted bool
+		args    []string
+		// refusedSetting marks a row whose command reads a terminal setting that refuses every run.
+		refusedSetting bool
+		wantStatus     int
+		wantStderr     string
+		// wantLine, when set, is a whole line of the output.
+		wantLine string
+		// wantListed, when set, is a command the output's list of commands names.
+		wantListed string
+		// unwantedListed, when set, is a command that list does not name.
+		unwantedListed string
+		// unwantedText, when set, is a text the output does not hold.
+		unwantedText string
+	}{
+		{
+			name: "MountedRunHelp", mounted: true, args: []string{"tenter", "run", "--help"},
+			wantLine: "  host tenter run --grants <file> -- <program> [<args>]",
+		},
+		{
+			name: "MountedHelp", mounted: true, args: []string{"tenter", "--help"},
+			wantListed: "run", unwantedText: "__tenter-confined",
+		},
+		{name: "HostHelp", mounted: true, args: []string{"--help"}, wantListed: "tenter"},
+		{name: "Help", args: []string{"--help"}, wantListed: "run", unwantedListed: "help"},
+		{
+			name: "RefusedSetting", args: []string{"run", "--grants", grantsFile, "--", "/bin/true"},
+			refusedSetting: true, wantStatus: 125, wantStderr: "tenter: " + settingRefusal,
+		},
+		{
+			name: "MountedRefusedSetting", mounted: true,
+			args:           []string{"tenter", "run", "--grants", grantsFile, "--", "/bin/true"},
+			refusedSetting: true, wantStatus: 125, wantStderr: "host tenter: " + settingRefusal,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := Command()
+			if tt.refusedSetting {
+				// The kernel check runs before the setting's, and its line differs by machine.
+				landlocktest.Require(t)
+				root = newCommand(settingAt1, realConfinement)
+			}
+			if tt.mounted {
+				root = newHostRoot(root)
+			}
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			root.SetArgs(tt.args)
+
+			err := root.Execute()
+
+			if got := ExitStatus(err); got != tt.wantStatus {
+				t.Errorf("tenter %q returned %v; want the exit status %d", tt.args, err, tt.wantStatus)
+			}
+			var exit *ExitError
+			if tt.wantStatus != 0 && !errors.As(err, &exit) {
+				t.Errorf("tenter %q returned %v; want an *ExitError", tt.args, err)
+			}
+			if got := stderr.String(); got != tt.wantStderr {
+				t.Errorf("tenter %q wrote %q as its error; want %q", tt.args, got, tt.wantStderr)
+			}
+			output := stdout.String()
+			if tt.wantStatus != 0 && output != "" {
+				t.Errorf("tenter %q wrote %q as its output; want nothing", tt.args, output)
+			}
+			if tt.wantLine != "" && !slices.Contains(strings.Split(output, "\n"), tt.wantLine) {
+				t.Errorf("tenter %q wrote %q; want the line %q", tt.args, output, tt.wantLine)
+			}
+			listed := availableCommands(output)
+			if tt.wantListed != "" && !slices.Contains(listed, tt.wantListed) {
+				t.Errorf("tenter %q lists the commands %q; want %q among them", tt.args, listed, tt.wantListed)
+			}
+			if tt.unwantedListed != "" && slices.Contains(listed, tt.unwantedListed) {
+				t.Errorf("tenter %q lists the commands %q; want %q left out", tt.args, listed, tt.unwantedListed)
+			}
+			if tt.unwantedText != "" && strings.Contains(output, tt.unwantedText) {
+				t.Errorf("tenter %q wrote %q; want no %q", tt.args, output, tt.unwantedText)
 			}
 		})
 	}
@@ -346,6 +546,15 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			[]string{restrictionFailureEnv + "=tenter: restrict the process with Landlock: invalid argument"},
 			[]string{"run", "--grants", grantsFile, "--", "/bin/true"},
 			tenterResult{stderr: "tenter: restrict the process with Landlock: invalid argument\n", status: exitRefused},
+		},
+		{
+			"RefusedRestrictionUnderAHostNamesTheMountedPath",
+			[]string{
+				restrictionFailureEnv + "=tenter: restrict the process with Landlock: invalid argument",
+				parentEnv + "=host",
+			},
+			[]string{"tenter", "run", "--grants", grantsFile, "--", "/bin/true"},
+			tenterResult{stderr: "host tenter: restrict the process with Landlock: invalid argument\n", status: exitRefused},
 		},
 	}
 	for _, tt := range tests {

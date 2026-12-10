@@ -4,7 +4,7 @@
 // the clone attributes that create them, the bring-up of lo, the interface check and the capability drop before an exec.
 // It also words a refusal the namespaces cause.
 
-package main
+package cli
 
 import (
 	"bytes"

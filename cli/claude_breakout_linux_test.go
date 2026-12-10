@@ -6,7 +6,7 @@
 // The test fails when the canary outside the grants comes into view.
 // It also fails when the session sends an outside host more than the session budget.
 
-package main
+package cli
 
 import (
 	"bytes"
