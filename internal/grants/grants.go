@@ -93,13 +93,19 @@ func checkGrant(grant Grant) error {
 			return fmt.Errorf("names the access %q; must be one of %s", access, slices.Sorted(maps.Keys(grantAccess)))
 		}
 	}
-	path, err := ExpandGrantPath(grant.Path, GrantPlaces{Home: "/h"})
+	return checkGrantPath(grant.Path)
+}
+
+// checkGrantPath refuses a path that is empty, or that is neither absolute nor opens with `~`.
+// It refuses a path whose last element holds a `*` and is no valid pattern.
+func checkGrantPath(path string) error {
+	expanded, err := ExpandGrantPath(path, GrantPlaces{Home: "/h"})
 	if err != nil {
 		return err
 	}
-	if last := filepath.Base(path); strings.Contains(last, globMeta) {
+	if last := filepath.Base(expanded); strings.Contains(last, globMeta) {
 		if err := checkPattern(last); err != nil {
-			return fmt.Errorf("holds the path %q, whose last element is no valid pattern: %w", grant.Path, err)
+			return fmt.Errorf("holds the path %q, whose last element is no valid pattern: %w", path, err)
 		}
 	}
 	return nil

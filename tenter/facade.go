@@ -33,8 +33,26 @@ type GrantPlaces = grants.GrantPlaces
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
 type PathGrant = grants.PathGrant
 
-// Policy is a checked grants file: its grants by name, and the environment and network its program gets.
+// Policy is a checked grants file: its grants and read-only paths by name.
+// It also holds the environment and network its program gets.
 type Policy = grants.Policy
+
+// ReadOnlyPath is an entry of a grants file's read_only section: a path that stays read-only inside a start.
+// It stays read-only even where a write grant covers it, and its missing value says what a path matching nothing does.
+// A read-only path holds only for a start through `tenter run`, which mounts it read-only.
+type ReadOnlyPath = grants.ReadOnlyPath
+
+// ReadOnlyMount is a read-only path resolved on the machine.
+// It holds the entry's name and the resolved path a start mounts read-only.
+type ReadOnlyMount = grants.ReadOnlyMount
+
+// SkippedReadOnlyPath is a read-only path under MissingSkip that matched no existing path, so nothing keeps it read-only.
+type SkippedReadOnlyPath = grants.SkippedReadOnlyPath
+
+// ReadOnlyPlan is what a start mounts to keep its read-only paths in place.
+// It holds the read-only mounts and the pins on the directories above them that a write grant could let the program move.
+// It also holds the skipped entries.
+type ReadOnlyPlan = grants.ReadOnlyPlan
 
 // EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller.
 type EnvPolicy = grants.EnvPolicy
@@ -152,6 +170,10 @@ const (
 	UntrustedModeLog = grants.UntrustedModeLog
 	// UntrustedModeEnforce is the untrusted mode that refuses the bytes, tunnels and host names that would pass a budget.
 	UntrustedModeEnforce = grants.UntrustedModeEnforce
+	// MissingRefuse is the read-only path's missing that refuses a start whose path matches no existing path.
+	MissingRefuse = grants.MissingRefuse
+	// MissingSkip is the read-only path's missing that starts without a path that matches no existing path.
+	MissingSkip = grants.MissingSkip
 	// DailyLeaseBytes is the size of the lease a start reserves from the day's daily_bytes budget at a time.
 	// Under enforce a lease is never more than the day's remainder.
 	DailyLeaseBytes = proxy.DailyLeaseBytes
@@ -209,6 +231,7 @@ func RestrictWithTCPFence(rules []Rule, tcp TCPFence, connectPorts ...uint16) er
 // It refuses a file holding more than one YAML document.
 // It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
 // It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
+// It refuses a read-only path that is not valid, naming the entry.
 // It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
 func LoadPolicy(path string) (Policy, error) {
 	return grants.LoadPolicy(path)
@@ -285,8 +308,30 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
 // It fails for a file whose path does not resolve.
+// It takes no read-only path, so a read-only path over a file lifts none of its refusals;
+// a process that Restrict restricts gets no read-only mount.
 func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 	return grants.CheckProtectedFiles(resolved, files)
+}
+
+// CheckProtectedFilesUnderReadOnlyPaths refuses what CheckProtectedFiles refuses, for a start that mounts mounts.
+// It lifts the write and removal refusal for a file that lies at or beneath a mount once its links are resolved.
+// The refusal stays when a link on the file's path lies in a directory a write grant covers.
+// The refusal stays for a file whose AnyAccess or RenamedByTenter is set, such as a lock file or the daily state file.
+// It holds only for a start that mounts mounts before the program starts, as `tenter run` does.
+func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []ProtectedFile, mounts []ReadOnlyMount) error {
+	return grants.CheckProtectedFilesUnderReadOnlyPaths(resolved, files, mounts)
+}
+
+// ResolveReadOnlyPaths resolves a policy's read-only paths on this machine against resolved, its resolved grants.
+// It takes the entries in the order of their names, with places for the `~` of a path.
+// A path whose last element holds a `*` stands for every path it matches; a name created later is not covered.
+// A path that matches no existing path refuses under MissingRefuse, and is skipped under MissingSkip.
+// The mount sits on the path with every symbolic link resolved.
+// It refuses a path that passes through a link lying in a directory a write grant covers.
+// Each directory above a mount that lies in a directory a write grant covers is a pin.
+func ResolveReadOnlyPaths(readOnly map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
+	return grants.ResolveReadOnlyPaths(readOnly, places, resolved)
 }
 
 // NewProxyServer answers a proxy that serves listener by config once its Serve method is called.
@@ -388,6 +433,7 @@ func GrantAccess(names []string) uint64 {
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds only for a program `tenter run` starts, which runs in a network namespace of its own;
 // a process that Restrict or RestrictWithTCPFence restricts gets no such namespace.
+// It reads the rules alone, so a path under a read-only path of a start shows under Write when a rule grants write there.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy CheckNetwork refuses.
 func ContractOf(rules []Rule, network NetworkPolicy) Contract {

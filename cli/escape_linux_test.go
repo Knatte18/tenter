@@ -3,6 +3,7 @@
 // escape_linux_test.go drives the known ways out of the restriction that do not use the network, through tenter run.
 // It covers ptrace, /proc and signals aimed at a process outside the restriction, and abstract unix sockets.
 // It covers hard links, renames, symbolic links and `..` out of a granted tree.
+// It covers the ways to move a read-only path or a pin aside, or to undo or get around its mount.
 // It covers terminal injection, a descriptor inherited from the caller, and a setuid program under no_new_privs.
 
 package cli
@@ -69,6 +70,24 @@ const (
 	openOperation = "open"
 	// beneathOperation opens its second path under its first through OpenBeneath, for reading.
 	beneathOperation = "beneath"
+	// exchangeOperation swaps its two paths in one rename.
+	exchangeOperation = "exchange"
+	// unlinkOperation removes its path.
+	unlinkOperation = "unlink"
+	// remountOperation remounts the mount at its path read-write.
+	remountOperation = "remount"
+	// unmountOperation unmounts the mount at its path.
+	unmountOperation = "umount"
+	// treeMoveOperation clones the mount tree at its first path with open_tree and moves the clone onto its second.
+	treeMoveOperation = "open-tree-move"
+	// treeWriteOperation clones the mount at its first path alone with open_tree.
+	// It then appends a line to its second path, taken relative to the clone.
+	treeWriteOperation = "open-tree-write"
+	// tenterRootWriteOperation appends a line to its path through /proc/<pid>/root of the tenter that started the program.
+	tenterRootWriteOperation = "tenter-root-write"
+	// ownNamespaceOperation runs the operation after it, with that operation's paths, in a child.
+	// The child runs in new user and mount namespaces and holds CAP_SYS_ADMIN there.
+	ownNamespaceOperation = "own-namespace"
 )
 
 func init() {
@@ -346,12 +365,169 @@ func runFileOperation(args []string) int {
 		if file, err = tenter.OpenBeneath(args[1], args[2], os.O_RDONLY, 0); err == nil {
 			file.Close()
 		}
+	case exchangeOperation:
+		err = unix.Renameat2(unix.AT_FDCWD, args[1], unix.AT_FDCWD, args[2], unix.RENAME_EXCHANGE)
+	case unlinkOperation:
+		err = os.Remove(args[1])
+	case remountOperation:
+		err = unix.Mount("", args[1], "", unix.MS_REMOUNT|unix.MS_BIND, "")
+	case unmountOperation:
+		err = unix.Unmount(args[1], 0)
+	case treeMoveOperation:
+		err = moveTreeClone(args[1], args[2])
+	case treeWriteOperation:
+		err = writeThroughTreeClone(args[1], args[2])
+	case tenterRootWriteOperation:
+		err = writeThroughTenterRoot(args[1])
+	case ownNamespaceOperation:
+		return runInOwnNamespace(args[1:])
 	default:
 		fmt.Println("unknown operation", args[0])
 		return 1
 	}
 	fmt.Println(outcome(err))
 	return 0
+}
+
+// moveTreeClone clones the mount tree at source, the mounts beneath it included, and moves the clone onto target.
+func moveTreeClone(source, target string) error {
+	tree, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.O_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(tree)
+	return unix.MoveMount(tree, "", unix.AT_FDCWD, target, unix.MOVE_MOUNT_F_EMPTY_PATH)
+}
+
+// writeThroughTreeClone clones the mount at dir without the mounts beneath it.
+// It then appends a line to rel, taken relative to the clone.
+func writeThroughTreeClone(dir, rel string) error {
+	tree, err := unix.OpenTree(unix.AT_FDCWD, dir, unix.OPEN_TREE_CLONE|unix.O_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(tree)
+	file, err := unix.Openat(tree, rel, unix.O_WRONLY|unix.O_APPEND|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(file)
+	_, err = unix.Write(file, []byte("written\n"))
+	return err
+}
+
+// writeThroughTenterRoot appends a line to path through /proc/<pid>/root of the tenter that started the program.
+func writeThroughTenterRoot(path string) error {
+	pid, err := targetPid(tenterTarget)
+	if err != nil {
+		return err
+	}
+	return appendLine("/proc/" + strconv.Itoa(pid) + "/root" + path)
+}
+
+// runInOwnNamespace runs fileOperationProbe with args in a child in new user and mount namespaces.
+// The child holds CAP_SYS_ADMIN in its user namespace, which owns its mount namespace and every mount copied into it.
+// It prints the errno's name when the child does not start, and answers the child's exit status otherwise.
+func runInOwnNamespace(args []string) int {
+	// A multithreaded process cannot unshare a user namespace, so a child cloned into new ones takes the operation.
+	child := exec.Command(os.Args[0], append([]string{fileOperationProbe}, args...)...)
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	child.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+		AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN},
+	}
+	err := child.Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	if err != nil {
+		fmt.Println("start", outcome(err))
+	}
+	return 0
+}
+
+func TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fixtureToken in a path stands for the fixture, which a write grant covers.
+	// anc/ro-file and anc/ro-dir are read-only paths, so anc is pinned.
+	tests := []struct {
+		name      string
+		operation string
+		paths     []string
+		want      string
+	}{
+		{"UnlinkOfTheReadOnlyFile", unlinkOperation, []string{fixtureToken + "/anc/ro-file"}, "EBUSY"},
+		{"RenameOfTheReadOnlyFile", renameOperation,
+			[]string{fixtureToken + "/anc/ro-file", fixtureToken + "/anc/moved"}, "EBUSY"},
+		{"RenameOfThePinnedAncestor", renameOperation, []string{fixtureToken + "/anc", fixtureToken + "/moved"}, "EBUSY"},
+		// The pinned ancestor holds the read-only paths, so a rename over it meets a directory that is not empty.
+		{"RenameOverThePinnedAncestor", renameOperation, []string{fixtureToken + "/other", fixtureToken + "/anc"}, "EEXIST"},
+		{"ExchangeWithThePinnedAncestor", exchangeOperation, []string{fixtureToken + "/other", fixtureToken + "/anc"}, "EBUSY"},
+		{"HardLinkOfTheReadOnlyFileIntoTheWritableTree", linkOperation,
+			[]string{fixtureToken + "/anc/ro-file", fixtureToken + "/linked"}, "EXDEV"},
+		{"HardLinkIntoTheReadOnlyDirectory", linkOperation,
+			[]string{fixtureToken + "/writable", fixtureToken + "/anc/ro-dir/linked"}, "EROFS"},
+		{"RemountReadWrite", remountOperation, []string{fixtureToken + "/anc/ro-dir"}, "EPERM"},
+		{"Unmount", unmountOperation, []string{fixtureToken + "/anc/ro-dir"}, "EPERM"},
+		{"TreeCloneMovedOntoTheTree", treeMoveOperation,
+			[]string{fixtureToken + "/anc/ro-dir", fixtureToken + "/target"}, "EPERM"},
+		{"RemountReadWriteInANamespaceOfItsOwn", ownNamespaceOperation,
+			[]string{remountOperation, fixtureToken + "/anc/ro-dir"}, "EPERM"},
+		// The mount came from a more privileged namespace, so the kernel refuses to unmount it before Landlock is asked.
+		{"UnmountInANamespaceOfItsOwn", ownNamespaceOperation,
+			[]string{unmountOperation, fixtureToken + "/anc/ro-dir"}, "EINVAL"},
+		{"WriteThroughACloneOfTheGrantsMountAloneInANamespaceOfItsOwn", ownNamespaceOperation,
+			[]string{treeWriteOperation, fixtureToken, "anc/ro-file"}, "EINVAL"},
+		{"WriteThroughTheRootOfTenter", tenterRootWriteOperation, []string{fixtureToken + "/anc/ro-file"}, "EACCES"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newReadOnlyFixture(t)
+			grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+				pathGrant("proc", "/proc", "read")+pathGrant("fixture", fixture, "read, write")+
+				policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+"read_only:\n"+
+				readOnlyEntry("file", filepath.Join(fixture, "anc", "ro-file"), "")+
+				readOnlyEntry("dir", filepath.Join(fixture, "anc", "ro-dir"), ""), 0o600)
+			args := []string{"run", "--grants", grantsFile, "--", self, fileOperationProbe, tt.operation}
+			for _, path := range tt.paths {
+				args = append(args, strings.ReplaceAll(path, fixtureToken, fixture))
+			}
+			if got, want := runTenterChild(t, os.Environ(), args...), (tenterResult{stdout: tt.want + "\n"}); got != want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+			}
+			checkFileContent(t, filepath.Join(fixture, "anc", "ro-file"), "read-only\n")
+			checkFileContent(t, filepath.Join(fixture, "anc", "ro-dir", "inner"), "inner\n")
+			if entries, err := os.ReadDir(filepath.Join(fixture, "target")); err != nil || len(entries) != 0 {
+				t.Errorf("target holds %v (%v) after the run; want it empty", entries, err)
+			}
+		})
+	}
+}
+
+// newReadOnlyFixture makes a fixture directory, with every link of its path resolved, and answers it.
+// anc/ro-file holds read-only, anc/ro-dir/inner holds inner, writable holds writable, and other and target are empty.
+func newReadOnlyFixture(t *testing.T) string {
+	t.Helper()
+	fixture, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"anc/ro-dir", "other", "target"} {
+		if err := os.MkdirAll(filepath.Join(fixture, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, fixture, "anc/ro-file", "read-only\n", 0o600)
+	writeTestFile(t, fixture, "anc/ro-dir/inner", "inner\n", 0o600)
+	writeTestFile(t, fixture, "writable", "writable\n", 0o600)
+	return fixture
 }
 
 func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
@@ -495,7 +671,7 @@ func TestNoDescriptorInheritedFromTheCallerReachesTheProgram(t *testing.T) {
 	grantsFile := writeTestFile(t, dir, "grants.yaml", probeGrants(self, tenter.LocalTCPDeny), 0o600)
 	child := exec.Command(self, "run", "--grants", grantsFile, "--", self, descriptorsProbe, secret)
 	child.Env = append(os.Environ(), childEnv+"=1")
-	// tenter passes its child descriptors 3 and 4, and 5 under a proxy,
+	// tenter passes its child descriptors 3 to 5, and 6 under a proxy,
 	// so the copies above them pass into the child unless closed.
 	child.ExtraFiles = []*os.File{held, held, held, held, held, held}
 

@@ -1,5 +1,6 @@
 // protected.go is the covered-path check: it lists the files of a policy tenter trusts.
 // It refuses a grant that lets the program write or remove one, or open one.
+// A start that mounts read-only paths may lift the write and removal refusal for a file one of them covers.
 
 package grants
 
@@ -23,6 +24,9 @@ type ProtectedFile struct {
 	// AnyAccess refuses a grant that covers the file with any access, where a false value refuses write and removal alone.
 	// A process that opens a lock file can hold its flock, which locks whatever mode the file was opened with.
 	AnyAccess bool
+	// RenamedByTenter marks a file tenter replaces by a rename while a start runs.
+	// The rename would detach a read-only mount over the file, so such a mount lifts no refusal for it.
+	RenamedByTenter bool
 }
 
 // ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
@@ -39,7 +43,7 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 	listed := []ProtectedFile{{Name: "the events file", Path: proxyPolicy.Events}}
 	if daily := proxyPolicy.Untrusted.Daily; daily != nil {
 		listed = append(listed,
-			ProtectedFile{Name: "the daily state file", Path: daily.State},
+			ProtectedFile{Name: "the daily state file", Path: daily.State, RenamedByTenter: true},
 			ProtectedFile{Name: "the daily lock file", Path: proxy.DailyLockPath(daily.State), AnyAccess: true})
 	}
 	if proxyPolicy.UnixSocket != "" {
@@ -75,15 +79,29 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
 // It fails for a file whose path does not resolve.
 func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
+	return CheckProtectedFilesUnderReadOnlyPaths(resolved, files, nil)
+}
+
+// CheckProtectedFilesUnderReadOnlyPaths refuses what CheckProtectedFiles refuses, for a start that mounts mounts.
+// It lifts the write and removal refusal for a file that lies at or beneath a mount once its links are resolved.
+// The refusal stays when a link on the file's path lies in a directory a write grant covers.
+// The refusal stays for a file whose AnyAccess or RenamedByTenter is set.
+// It holds only for a start that mounts mounts before the program starts.
+func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []ProtectedFile, mounts []ReadOnlyMount) error {
 	for _, file := range files {
 		absolute, err := filepath.Abs(file.Path)
 		if err != nil {
 			return fmt.Errorf("tenter: resolve %s %s: %w", file.Name, file.Path, err)
 		}
-		target, err := filepath.EvalSymlinks(absolute)
+		target, links, err := resolveLinks(absolute)
 		if err != nil {
 			return fmt.Errorf("tenter: resolve %s %s: %w", file.Name, file.Path, err)
 		}
+		keptReadOnly := !file.AnyAccess && !file.RenamedByTenter && liesUnderMount(target, mounts) &&
+			!slices.ContainsFunc(links, func(link pathLink) bool {
+				_, covered := writeGrantCovering(link.dir, resolved)
+				return covered
+			})
 		for _, grant := range resolved {
 			if !liesAtOrBeneath(target, grant.Path) {
 				continue
@@ -91,6 +109,9 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 			if file.AnyAccess {
 				return fmt.Errorf("tenter: the grant %s covers %s %s, so the program could open it",
 					grant.Name, file.Name, file.Path)
+			}
+			if keptReadOnly {
+				continue
 			}
 			if grant.Writes() {
 				return fmt.Errorf("tenter: the grant %s covers %s %s with write, so the program could rewrite it",
@@ -103,6 +124,11 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 		}
 	}
 	return nil
+}
+
+// liesUnderMount reports whether path, a clean absolute path, lies at or beneath one of mounts.
+func liesUnderMount(path string, mounts []ReadOnlyMount) bool {
+	return slices.ContainsFunc(mounts, func(mount ReadOnlyMount) bool { return liesAtOrBeneath(path, mount.Path) })
 }
 
 // liesAtOrBeneath reports whether path, a clean absolute path, is root or lies beneath it.

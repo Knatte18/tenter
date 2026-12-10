@@ -13,16 +13,18 @@ Star counts are rough and only show the order of a project's reach.
 What tenter does today, from its code and [the README](../../README.md) and [overview](../overview.md):
 
 - **Mechanism.** One Go binary, no setuid and no helper programs.
-  It starts the program in new user, network and PID namespaces,
+  It starts the program in new user, mount, network and PID namespaces,
   drops every capability, and applies a Landlock ruleset and a seccomp filter on every thread
   (`internal/landlock/restrict_linux.go`, `cmd/tenter/supervise_linux.go`).
-  No mount namespace comes in, so the program sees the host's filesystem tree and `/proc`, as far as its grants reach.
+  Its mount namespace holds the host's tree and `/proc`, with the caller's read-only paths mounted read-only,
+  so the program sees the host's files as far as its grants reach.
 - **Filesystem.** Allow-only Landlock rules from the caller's grants file:
   `read`, `write`, `exec`, `ioctl` and `connect`.
   The ruleset handles every Landlock ABI 9 filesystem right, fixed, so behaviour is the same on every kernel from ABI 9.
   Pathname unix sockets need a `connect` grant (`LANDLOCK_ACCESS_FS_RESOLVE_UNIX`);
   abstract unix sockets and signals are scoped to the restriction.
-  Landlock cannot deny a path beneath an allowed one, so a writable grant on a project makes `.git/hooks` writable too.
+  Landlock cannot deny a path beneath an allowed one, so a writable grant on a project makes `.git/hooks` writable too,
+  unless a `read_only` path covers it.
   tenter refuses a grant that writes its own grants, events or daily state file.
 - **Network.** The network namespace holds `lo` alone.
   Under `local_tcp: deny`, Landlock's TCP layer also refuses every bind and every connect but to the proxy's port.
@@ -44,7 +46,8 @@ What tenter does today, from its code and [the README](../../README.md) and [ove
 - **Library or wrapper.** Both: the `tenter run` command, and the Go package `github.com/Knatte18/tenter/tenter`,
   which loads and checks a policy, states it as a plain contract (`ContractOf`) and restricts the calling process.
   Starting a confined child from Go is not exported.
-- **Policy.** One YAML grants file with `grants`, `env` and `network`; unknown keys are refused.
+- **Policy.** One YAML grants file with `grants`, `env`, `network` and an optional `read_only`;
+  unknown keys are refused.
 - **Kernel and platforms.** Linux 7.1 or later (Landlock ABI 9), amd64 or arm64, unprivileged user namespaces allowed.
 - **Maturity and license.** One early tag, `v0.1.0`, made before `tenter.Version` tracked releases;
   no users beyond its author; Apache-2.0.
@@ -273,7 +276,7 @@ since their docs gave too little on local confinement to compare.
 
 | Tool | Mechanism | Filesystem | Network and egress | Egress log | Upload limits | Credentials | Env | Form | Kernel and platforms | License |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tenter | Landlock ABI 9, seccomp, user, net and PID namespaces | allow-only grants, no mount namespace | `lo` only, `CONNECT` proxy to vetted public addresses, no host list | JSON line per tunnel, close, refusal | per host, start, new hosts, day | none | cleared, keep list | CLI and Go package | Linux 7.1, amd64 and arm64 | Apache-2.0 |
+| tenter | Landlock ABI 9, seccomp, user, mount, net and PID namespaces | allow-only grants, read-only paths inside them | `lo` only, `CONNECT` proxy to vetted public addresses, no host list | JSON line per tunnel, close, refusal | per host, start, new hosts, day | none | cleared, keep list | CLI and Go package | Linux 7.1, amd64 and arm64 | Apache-2.0 |
 | sandbox-runtime | bubblewrap, optional seccomp; Seatbelt | read open, write allow list, deny inside | HTTP and SOCKS5 proxies, domain allow and deny | violations only | none | deny or mask, proxy injects | not cleared | TS library and CLI | Linux, macOS, Windows alpha | Apache-2.0 |
 | Codex CLI | bubblewrap, seccomp; Seatbelt | read-only root, writable roots, protected subpaths | proxy with domain rules, off by default | unconfirmed | none found | MITM header hooks | inherit all by default | helper in CLI | Linux, macOS, Windows | Apache-2.0 |
 | landrun | Landlock | allow-only | TCP and UDP port rules | Landlock audit | none | none | cleared | CLI | Linux 5.13 | MIT |
@@ -322,9 +325,9 @@ since their docs gave too little on local confinement to compare.
   tenter reaches any public host on an allowed port and bounds only the bytes.
 - **Credential handling.** sandbox-runtime and nono keep a real token out of the sandbox and inject it at the proxy;
   tenter passes a token to the program or not at all.
-- **Hiding and freezing paths.** A mount namespace lets bubblewrap, nsjail, Codex and sandbox-runtime
-  give a private `/proc`, hide a directory and keep `.git/hooks` read-only inside a writable project.
-  Landlock grants only, so tenter shows the host's `/proc` and makes all of a writable grant writable.
+- **Hiding paths.** bubblewrap, nsjail, Codex and sandbox-runtime use a mount namespace
+  to give a private `/proc` and hide a directory.
+  tenter's mounts only keep paths read-only, so it shows the host's `/proc` and hides nothing.
 - **System-call surface.** gVisor keeps the program off most of the host kernel;
   Codex's seccomp refuses `io_uring` and `AF_VSOCK`, and sandbox-runtime's refuses new namespaces.
   tenter's filter allows all of these.
@@ -364,8 +367,6 @@ then go-landlock's maintained layouts outweigh its cost, pinned with `landlock.V
 ### Ideas worth borrowing
 
 - A host allow and deny list on the proxy, deny winning, beside the budgets (sandbox-runtime, Codex, nono).
-- Keep named files inside a writable grant read-only, such as `.git/hooks`, `.git/config` and shell startup files,
-  through a mount namespace (sandbox-runtime, Codex).
 - A private `/proc` through a mount namespace, closing the host-`/proc` gap the README names (bubblewrap, nsjail).
 - Refuse `io_uring_setup`, `AF_VSOCK` sockets and new user or mount namespaces in the seccomp filter
   (Codex, sandbox-runtime).

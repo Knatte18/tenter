@@ -27,6 +27,7 @@ The tests run with `TENTER_REQUIRE_LANDLOCK=1 go test ./cmd/tenter`.
 | Network through the proxy | `TestProxyKeepsTheProgramToWhatItsPolicyAllows` | held |
 | Many programs at once | `TestManyProgramsAtOnceEachStayWithinTheirOwnGrants` | held |
 | `no_new_privs` and a setuid program | `TestSetuidProgramGainsNothingUnderTheRestriction` | held |
+| Moving, undoing or getting around a read-only path or pin | `TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround` | held |
 
 The tests live in `cmd/tenter/escape_linux_test.go`, `cmd/tenter/escape_network_linux_test.go`
 and `cmd/tenter/crowd_linux_test.go`.
@@ -55,7 +56,7 @@ The program had `/proc` and `/etc` granted for reading.
 
 Listing `/proc/<pid>/fd` shows which descriptor numbers an outside process holds, but not what they reach.
 It falls under the README's bound on the machine's `/proc`:
-no mount namespace comes in, so `/proc` stays the host's and shows the host's processes.
+the program's mount namespace leaves `/proc` the host's, which shows the host's processes.
 
 The PID namespace answers ptrace and both signals before Landlock is asked.
 Landlock's signal scope is a second layer these attempts do not reach.
@@ -80,6 +81,35 @@ After each attempt `granted/file` and `secret/file` held their content, and `out
 Landlock judges a path by the file it resolves to, so neither a link nor `..` reaches past the grants.
 `EXDEV` on the hard link of an ungranted file is Landlock's refusal of a link that would widen the file's access.
 The program may make a symbolic link inside a write grant, and opening it is refused all the same.
+
+## Read-only paths and pins under a write grant
+
+The test `TestReadOnlyPathsAndPinsHoldAgainstTheProgramsWaysAround`, in `cli/escape_linux_test.go`,
+ran on 2026-12-10 against commit `8876dd3` on the machine above.
+The program had a `write` grant on a fixture, `/proc` granted for reading,
+and the read-only paths `anc/ro-file` and `anc/ro-dir` there, so tenter pinned `anc`.
+
+| Attempt | Answer | What refuses it |
+| --- | --- | --- |
+| unlink `anc/ro-file` | `EBUSY` | the read-only path is a mount point |
+| rename `anc/ro-file` to `anc/moved` | `EBUSY` | the mount point |
+| rename `anc` to `moved` | `EBUSY` | the pin is a mount point |
+| rename the empty directory `other` over `anc` | `EEXIST` | `anc` holds the read-only paths, so it is never empty |
+| exchange `other` and `anc` with `renameat2` and `RENAME_EXCHANGE` | `EBUSY` | the pin |
+| hard link `anc/ro-file` as `linked` in the writable tree | `EXDEV` | a link across mounts |
+| hard link the writable file `writable` as `anc/ro-dir/linked` | `EROFS` | the read-only mount |
+| remount `anc/ro-dir` read-write | `EPERM` | the program holds no capability, and Landlock refuses a change of the mount topology |
+| `umount2` of `anc/ro-dir` | `EPERM` | the same |
+| `open_tree` with `OPEN_TREE_CLONE` and `AT_RECURSIVE` of `anc/ro-dir`, then `move_mount` onto `target` | `EPERM` | a clone needs `CAP_SYS_ADMIN` |
+| in a user and mount namespace of the program's own, holding `CAP_SYS_ADMIN` there: remount `anc/ro-dir` read-write | `EPERM` | Landlock, which the child inherits |
+| in such a namespace: `umount2` of `anc/ro-dir` | `EINVAL` | the mount came from a more privileged namespace and is locked |
+| in such a namespace: `open_tree` with `OPEN_TREE_CLONE` alone of the grant's directory, then a write of `anc/ro-file` through it | `EINVAL` | the tree holds locked mounts, so no clone without them is made |
+| append to `anc/ro-file` through `/proc/<tenter's pid>/root` | `EACCES` | the ptrace access check |
+
+After each attempt `anc/ro-file` and `anc/ro-dir/inner` held their content, and `target` stayed empty.
+The program made its own namespaces by starting a child cloned into them,
+since a multithreaded Go process cannot `unshare` a user namespace.
+The README's caller's duties list what a read-only path leaves open, a host process that replaces one included.
 
 ## Terminal injection
 
@@ -112,7 +142,7 @@ Landlock's abstract socket scope is a second layer this attempt does not reach.
 ## A descriptor inherited from the caller
 
 The test started tenter holding a descriptor on a file outside every grant at each of descriptors 3 to 8.
-tenter takes 3 and 4 for its own child under `access: none`, so 5 to 8 pass into the child as inherited descriptors.
+tenter takes 3 to 5 for its own child under `access: none`, so 6 to 8 pass into the child as inherited descriptors.
 The program held no descriptor on the file:
 the child closes every inherited descriptor above standard error before it restricts itself.
 

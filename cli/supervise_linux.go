@@ -1,9 +1,11 @@
 //go:build linux
 
 // supervise_linux.go is the parent's side of a start.
-// It starts the confined child in new user, network and PID namespaces and hands it the checked policy.
+// It starts the confined child in new user, mount, network and PID namespaces.
+// It hands the child the read-only paths and pins to mount, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
+// It ends the start when a host process replaces a read-only path or pin.
 
 package cli
 
@@ -31,9 +33,11 @@ const (
 	specDescriptor = 3
 	// statusDescriptor is the write end of the pipe the child reports on.
 	statusDescriptor = 4
+	// mountsDescriptor is the read end of the pipe the parent writes the child's mount plan to.
+	mountsDescriptor = 5
 	// listenerDescriptor is the child's end of the socket pair it passes the proxy's listener on.
 	// The child inherits it under network.access proxy alone.
-	listenerDescriptor = 5
+	listenerDescriptor = 6
 )
 
 // The reports the child writes on the status pipe, one line each.
@@ -78,6 +82,23 @@ type childSpec struct {
 	Foreground bool
 }
 
+// mountPlan is what the parent hands the child's first role to make in the program's mount namespace.
+type mountPlan struct {
+	// Pins are the directories the child binds over themselves, outermost first.
+	Pins []string
+	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
+	ReadOnly []string
+}
+
+// mountPlanOf answers the mount plan of plan: its pins and the paths of its mounts.
+func mountPlanOf(plan tenter.ReadOnlyPlan) mountPlan {
+	readOnly := make([]string, 0, len(plan.Mounts))
+	for _, mount := range plan.Mounts {
+		readOnly = append(readOnly, mount.Path)
+	}
+	return mountPlan{Pins: plan.Pins, ReadOnly: readOnly}
+}
+
 // childExit is how the child ended: its state, or the error the wait for it answered.
 type childExit struct {
 	state *os.ProcessState
@@ -104,19 +125,30 @@ func startConfined(
 	if network.Proxy != nil {
 		proxy = newProxyPlan(*network.Proxy, start, at)
 	}
-	return superviseChild(spec, proxy, steps, at)
+	return superviseChild(spec, start.readOnly, proxy, steps, at)
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
 // The child's command line reaches its role through at's path.
+// Before the start it watches the directories of readOnly's mounts and pins.
+// A watch the kernel refuses answers exitRefused.
+// It hands the child readOnly's pins and mounts to make before the child restricts itself.
 // With proxy, it writes the start event and receives the proxy's listener from the child.
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
 // A start the kernel or a security module refuses answers exitRefused, naming the settings that cause it.
 // A failure the child reports answers the status the child chose, with the child's line.
+// A host process that replaces a read-only path or pin kills the child and answers exitRefused, naming the path.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
-func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement, at mountPoint) (int, error) {
+func superviseChild(
+	spec childSpec, readOnly tenter.ReadOnlyPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+) (int, error) {
+	watch, err := watchReadOnlyPaths(readOnly)
+	if err != nil {
+		return exitRefused, err
+	}
+	defer watch.close()
 	channels, err := openChildChannels(proxy != nil)
 	if err != nil {
 		return exitRefused, err
@@ -146,14 +178,17 @@ func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement, at moun
 		if proxy != nil {
 			stopProxy(nil, proxy, exitRefused)
 		}
-		return exitRefused, namespaceRefusal("start the confined child in new user, network and PID namespaces", err)
+		return exitRefused, namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", err)
 	}
 	if spec.Foreground {
 		// The program's group holds the terminal's foreground from its start.
 		// tenter, in a background group then, takes the foreground back and writes its line without being stopped.
 		signal.Ignore(syscall.SIGTTOU)
 	}
-	// A child that ends before it reads the spec reports its own end, so a failed write needs no report of its own.
+	// A child that ends before it reads the mount plan or the spec reports its own end,
+	// so a failed write needs no report of its own.
+	_ = json.NewEncoder(channels.mounts).Encode(mountPlanOf(readOnly))
+	channels.mounts.Close()
 	_ = json.NewEncoder(channels.spec).Encode(spec)
 	channels.spec.Close()
 	var server *tenter.ProxyServer
@@ -167,7 +202,8 @@ func superviseChild(spec childSpec, proxy *proxyPlan, steps confinement, at moun
 			return exitRefused, err
 		}
 	}
-	status, err := relayUntilChildExits(child.Process, spec.Foreground, readReports(channels.status), signals, exited)
+	status, err := relayUntilChildExits(
+		child.Process, spec.Foreground, readReports(channels.status), signals, watch, exited)
 	if proxy != nil {
 		stopProxy(server, proxy, status)
 	}
@@ -180,6 +216,8 @@ type childChannels struct {
 	spec *os.File
 	// status is the read end of the pipe the child reports on.
 	status *os.File
+	// mounts is the write end of the pipe the parent writes the child's mount plan to.
+	mounts *os.File
 	// listener is the parent's end of the socket pair the child passes the proxy's listener on, or nil without a proxy.
 	listener *os.File
 	// childEnds are the child's ends, which it inherits from specDescriptor on, in that order.
@@ -198,7 +236,17 @@ func openChildChannels(withProxy bool) (childChannels, error) {
 		specWriter.Close()
 		return childChannels{}, fmt.Errorf("tenter: make the pipe from the confined child: %w", err)
 	}
-	channels := childChannels{spec: specWriter, status: statusReader, childEnds: []*os.File{specReader, statusWriter}}
+	mountsReader, mountsWriter, err := os.Pipe()
+	if err != nil {
+		for _, end := range []*os.File{specReader, specWriter, statusReader, statusWriter} {
+			end.Close()
+		}
+		return childChannels{}, fmt.Errorf("tenter: make the mounts pipe to the confined child: %w", err)
+	}
+	channels := childChannels{
+		spec: specWriter, status: statusReader, mounts: mountsWriter,
+		childEnds: []*os.File{specReader, statusWriter, mountsReader},
+	}
 	if !withProxy {
 		return channels, nil
 	}
@@ -225,6 +273,7 @@ func (channels childChannels) closeChildEnds() {
 func (channels childChannels) closeParentEnds() {
 	channels.spec.Close()
 	channels.status.Close()
+	channels.mounts.Close()
 	if channels.listener != nil {
 		channels.listener.Close()
 	}
@@ -254,12 +303,19 @@ func startAndWait(child *exec.Cmd, start func(*exec.Cmd) error, started chan<- e
 // A stop report, when foreground holds, stops tenter with the program.
 // It first takes the terminal's foreground back when the program was last continued with it.
 // A failure report makes its status and line the answer.
+// An error of watch, a host replace of a read-only path or pin, kills the child.
+// That error, with exitRefused, is then the answer, over a failure report and the child's exit status.
+// So is the error of a replace made before the child's end that arrives only after it.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func relayUntilChildExits(
-	child *os.Process, foreground bool, reports <-chan string, signals <-chan os.Signal, exited <-chan childExit,
+	child *os.Process, foreground bool, reports <-chan string, signals <-chan os.Signal,
+	watch *replaceWatch, exited <-chan childExit,
 ) (int, error) {
+	replaced := watch.replacements()
 	var failureStatus int
 	var failure error
+	// replacement is the error of a host replace, kept apart so that no failure report overwrites it.
+	var replacement error
 	var ended *childExit
 	// The program's group takes the foreground at its start when tenter holds it.
 	programInForeground := foreground
@@ -311,12 +367,24 @@ func relayUntilChildExits(
 					stopWithProgram(programInForeground)
 				}
 			}
+		case err := <-replaced:
+			// The child is the PID namespace's init, so its death ends every process of the program.
+			_ = child.Kill()
+			replacement = err
+			replaced = nil
 		case exit := <-exited:
 			ended = &exit
 		}
 	}
 	if programInForeground {
 		takeTerminalForeground()
+	}
+	// A replace made as the child exited may not have reached the loop.
+	if replacement == nil {
+		replacement = watch.lastReplacement()
+	}
+	if replacement != nil {
+		return exitRefused, replacement
 	}
 	if failure != nil {
 		return failureStatus, failure

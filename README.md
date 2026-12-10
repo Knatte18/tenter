@@ -1,6 +1,6 @@
 # tenter
 
-tenter confines a process tree on Linux with Landlock, in user, network and PID namespaces of its own.
+tenter confines a process tree on Linux with Landlock, in user, mount, network and PID namespaces of its own.
 It starts the program it was given under a ruleset built from the caller's list of grants,
 with the environment variables the caller keeps and the network the caller allows,
 so the program and every process it starts stay inside what the grants allow.
@@ -30,12 +30,19 @@ A Go caller can check a policy before it starts tenter:
 `ProtectedFiles` lists the files of a policy the program must not write or remove,
 such as the grants file and the events file, or must not open at all, such as a lock file or a credential file;
 `CheckProtectedFiles` refuses a grant that reaches one.
+`ResolveReadOnlyPaths` resolves a policy's [read-only paths](#read_only) into the mounts and pins a start makes,
+and `CheckProtectedFilesUnderReadOnlyPaths` is the protected-file check of a start that mounts them:
+a read-only path over a write-protected file lifts its `write` and `socket` refusal.
+That check holds only for a start that mounts the paths, as `tenter run` does;
+`CheckProtectedFiles` takes no read-only path and lifts no refusal.
 `ReadCredential` reads a trusted route's credential file as tenter does.
 `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](#budgets).
-`Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network:
-the namespaces come only from a confined child's start,
+`Restrict` and `RestrictWithTCPFence` restrict the calling process, but neither confines the network
+and neither keeps a read-only path read-only:
+the namespaces and the mounts come only from a confined child's start,
 a Go host starts one only by executing `cli.Command`, and no lower-level start is exported.
 `ContractOf` states the network reach of the policy it is given, which holds only for a start through `tenter run`.
+It reads the rules alone, so it lists a path under a read-only path under `Write` when a rule grants write there.
 
 ### Mounting the command
 
@@ -74,6 +81,7 @@ The commit after it sets the next `-dev` version.
 - The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0`.
 - Unprivileged user namespaces allowed: `kernel.unprivileged_userns_clone` at `1` where the kernel has it,
   `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`.
+- Mount namespaces allowed: `user.max_mnt_namespaces` above `0`.
 
 ## Running a program
 
@@ -93,19 +101,26 @@ tenter takes these steps in order:
    Under `network.access: proxy` it opens the events file, creating it with mode 0600 when it is missing.
    Under a daily budget it also creates the state file and its lock file `<state>.lock` with mode 0600 where missing.
    With `proxy.unix_socket` set it binds the [unix listener](#trusted-routes) there.
-3. It resolves the grants on the machine, with `~` standing for the home directory `$HOME` names,
+3. It resolves the grants and the [read-only paths](#read_only) on the machine,
+   with `~` standing for the home directory `$HOME` names,
    so a grant on a file or socket step 2 created resolves.
+   It prints one line for each read-only path `missing: skip` skips.
    It refuses a grant that covers the grants file, the events file, the daily state file or a route's token file
-   with `write` or `socket`,
+   with `write` or `socket`, unless a read-only path covers the file,
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
    It then reads each trusted route's credential file.
 4. It looks the program up on `PATH`.
-5. It starts itself again as a child in new user, network and PID namespaces, and stays as the child's parent.
+5. It watches the directory of each read-only path and pin,
+   then starts itself again as a child in new user, mount, network and PID namespaces, and stays as the child's parent.
 6. The child brings up `lo`, the one interface its network namespace holds.
    It refuses the start when it finds another.
    Under `access: proxy` it listens on the proxy's port on `lo` and hands the listening socket to tenter,
    which serves the [proxy](#the-proxy) on it, and on the unix listener, from outside the namespace until the child exits.
-7. The child drops every capability, on every thread, by running its own binary again,
+7. The child pins each directory above a read-only path that a `write` grant could let the program move,
+   mounts each read-only path read-only with every mount beneath it,
+   and changes to its working directory again, so the directory sits on the new mounts.
+   It holds `CAP_SYS_ADMIN` in its own user namespace for these mounts alone.
+   It then drops every capability, on every thread, by running its own binary again,
    and restricts itself to the grants:
    it closes every descriptor it inherited above standard error,
    applies the Landlock ruleset with the TCP layer the `network` section asks for and installs a seccomp filter.
@@ -117,6 +132,14 @@ No process can lift it.
 When the program ends, the kernel ends every process left in its namespace,
 a process that left the program's group or session included;
 when tenter itself is killed, its child dies with it, and the namespace's processes with the child.
+The mounts and pins live in the program's mount namespace and propagate to no other,
+so the host's mount table holds none of them, during the start or after it.
+
+A host process that replaces, removes or renames a read-only path or a pin while the start runs,
+as a host `git config` renames over `.git/config` or an editor saves by rename,
+detaches its mount inside the start, and the program then sees the new entry under its grants.
+tenter's watch sees it, kills the program's namespace and exits 125 with one line naming the path.
+A watch that loses events ends the start the same way, its line listing every read-only path and pin.
 
 tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SIGCONT and SIGTSTP
 to the program's process group, and sends the program no other signal.
@@ -138,7 +161,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket`, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a failed capability drop, or a refused restriction |
+| 125 | a usage error such as a missing `--grants`, a refused kernel, a refused terminal setting, a bad grants file, no home directory, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -146,13 +169,17 @@ These follow coreutils `env`, but for a bare name whose only match on `PATH` is 
 tenter skips that match and exits 127, where `env` exits 126.
 
 A refused namespace names the settings of the [requirements](#requirements) that cause it.
+A refused watch on a directory names the path.
+A watch refused at an inotify limit names the settings `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances`.
+A pin or read-only mount the child cannot make names the path and the error.
 
 A program that a signal ends makes tenter's exit status 128 plus the signal's number, as a shell reports it.
 
 ## Grants file
 
-A grants file is YAML with three top-level keys, each required:
+A grants file is YAML with three required top-level keys:
 `grants`, mapping each grant's name to the grant; `env`, the environment the program keeps; and `network`.
+A fourth, [`read_only`](#read_only), is optional.
 
 ```yaml
 grants:
@@ -192,6 +219,54 @@ a program outside every `exec` grant does not start.
     no regular file, directory, symlink, fifo or device is created, and no file is read or written.
     Add `connect` to also connect to the sockets.
     On a single file `socket` grants nothing.
+
+### `read_only`
+
+`read_only` maps a name to a path that stays read-only inside the start,
+even where a `write` grant covers the tree around it:
+
+```yaml
+read_only:
+  git-hooks:
+    path: ~/src/project/.git/hooks
+  envrc:
+    path: ~/src/project/.envrc
+    missing: skip
+```
+
+- `path` takes the forms a grant's `path` takes:
+  absolute or opening with `~`, with a `*` in its last element matching files.
+- `missing` is `refuse`, the default, or `skip`.
+  Under `refuse` a path that does not exist, or a pattern that matches nothing, refuses the start with 125.
+  Under `skip` tenter prints one line opening `tenter:` that names the entry and the path, and starts without it;
+  the path then stays as writable as the grants make it.
+
+An entry grants nothing: the program reaches the path only through a grant that covers it.
+tenter mounts each path read-only in the program's mount namespace, with every mount beneath it,
+so a read-only path wins over every grant beneath it:
+under a read-only `.git`, a `write` grant on `.git/objects` writes nothing.
+Writing, truncating, creating, removing and renaming inside the path fail with `EROFS`.
+A path no `write` grant covers is mounted all the same; the mount changes nothing the program can do there.
+A pattern covers the names it matched at the start;
+a name the program creates later under the same pattern is writable.
+
+The mount sits on the path with its links resolved.
+tenter refuses the start with 125, naming the entry and the link,
+when a link on the way to the path lies in a directory a `write` grant covers:
+the program could replace that link and leave the mount behind on its old target.
+A directory a `write` grant covers is the grant's path, with its links resolved, or a directory beneath it.
+
+Each directory above a read-only path that lies in a directory a `write` grant covers is pinned: bound over itself.
+A pinned directory cannot be removed or renamed from inside the start, and nothing can be renamed over it,
+so the program cannot move `.git` aside and make a new `.git` with hooks of its own.
+Its contents stay as writable as the grants make them.
+The program can no longer remove a pinned directory such as `<common dir>/worktrees/<name>`,
+which `git worktree prune` would remove.
+A rename or hard link across a pin's or a read-only path's boundary fails with `EXDEV`.
+
+tenter checks each path once, at the start.
+[Keeping git's hooks and config read-only](#keeping-gits-hooks-and-config-read-only) names the paths to list for git,
+and [the caller's duties](#the-callers-duties) what a read-only path leaves open.
 
 ### `env`
 
@@ -465,6 +540,8 @@ an `allow` pattern that is not a method, one space and a path opening with `/`, 
 It refuses `authorization_tokens` on a route without `Authorization` under `headers`
 or with `Authorization` as `credential.header`,
 an entry without `file` or with a `file` neither absolute nor opening with `~`, and a `field` holding an empty member name.
+It refuses a `read_only` entry with an empty name, a key other than `path` and `missing`, no `path`,
+a `path` a grant's `path` may not hold, or a `missing` other than `refuse` or `skip`, naming the entry.
 
 It refuses with 125 a start where a grant covers the grants file, the events file, the daily state file
 or a route's token file with `write` or `socket`:
@@ -473,16 +550,36 @@ and a directory above it for `socket`.
 The program could otherwise widen its next start's policy, erase its record or its spending, or plant a token;
 `socket` lets it remove the file.
 A grant that only reads such a file is allowed.
+A [read-only path](#read_only) over the grants file, the events file or a token file
+lifts the `write` and `socket` refusal, since the program writes and removes nothing under it.
+The refusal stays when a link on the file's path lies in a directory a `write` grant covers,
+and when `missing: skip` skipped the path.
+tenter appends to the events file through the descriptor it opened at the start,
+so a read-only path over it never stops tenter.
+The daily state file stays refused: tenter replaces it by rename at every budget update, which would end the start.
+After a start that a host replace ended, check the grants file and the token files before the next start:
+a host process that replaced one by rename let the program write the new file before the start ended,
+and the proxy reads a token file at each request.
+Take nothing in the events file at its path as that start's record:
+a replaced events file holds what the program wrote and none of the start's events.
 It refuses a grant that covers the daily lock file `<state>.lock`, the unix socket's lock file `<unix_socket>.lock`
 or a trusted route's credential file with any access.
 A process that opens a lock file can hold its `flock` forever, whatever mode it opened it with,
 and stall every start under the key or on the socket's path;
 a process that reads a credential file holds the credential.
+A read-only path over such a file lifts none of this:
+a read-only open still holds a `flock` and still reads a credential.
+
+It refuses with 125 a start whose watch on the read-only paths and pins the kernel refuses.
+The line names the path when the refused watch is a directory's,
+and `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances` at an inotify limit.
+A start also ends with 125 when a host process replaces, removes or renames a read-only path or pin,
+or the watch loses events, with one line naming the path, or every read-only path and pin.
 
 ## What the restriction leaves open
 
 **The machine's `/proc`.**
-No mount namespace comes in, so `/proc`, reachable through a grant, stays the host's.
+The program's mount namespace leaves `/proc` the host's, reachable through a grant.
 `/proc/self` names the calling process, but a pid from `getpid` or `$$` names another process's entry there,
 and a tool that lists `/proc`, such as `ps`, shows the host's pids.
 
@@ -519,7 +616,32 @@ tenter confines the program's files, environment and network; these stay the cal
 - Writing inside and running outside.
   A file the program writes under a granted path, such as `.git/config`, `.git/hooks`, `.envrc`,
   an editor's tasks or a Makefile, runs unconfined once a process on the host acts on it.
-  Run git on the host with hooks off and `core.hooksPath` pinned.
+  List such files under [`read_only`](#read_only), so they stay read-only inside the start;
+  [Keeping git's hooks and config read-only](#keeping-gits-hooks-and-config-read-only) names git's.
+- What a read-only path leaves open:
+  - a hard link made before the start, or a host bind mount, that shows a read-only file under another path a grant covers;
+  - what the program planted before this start, such as a hook an earlier start without the entry wrote;
+  - a path `missing: skip` skipped, and a name a pattern did not match at the start;
+  - a name that does not exist at the start and that a host program reads once it appears,
+    such as git's `commondir` in a git directory;
+  - a `commondir` the program creates in a submodule's git directory it can write,
+    which `GIT_COMMON_DIR` does not override;
+  - a worktree added after the start, with its `commondir`, `config.worktree` and `modules`,
+    and a submodule added after the start, with its `hooks` and `config`;
+  - another start, confined or not, that writes the same tree: the mounts and pins bind this start alone;
+  - a write in the moment between a host replace and tenter ending the start,
+    or for as long as tenter stays stopped with the program, a stop the program can cause itself,
+    such as by sending `SIGSTOP` to its own process.
+- Not replacing a read-only path from the host while a start runs.
+  Each replace ends the start with 125:
+  a host `git config` that rewrites a read-only `config`, a tool that re-renders a read-only file by rename,
+  and `git worktree remove`, `git worktree prune` or `git config --worktree`
+  in another worktree whose paths the start names.
+  After such an end, check every path the line names:
+  the program may have written the new entry before the start ended.
+  While tenter stays stopped with the program, its watch acts on nothing and the proxy serves nothing,
+  and a process the program moved out of its process group runs on;
+  a stopped start the caller did not stop is a further reason to replace no read-only path until the start ends.
 - Which start gets which policy.
   tenter knows none of the caller's roles; the caller hands each start the file it should get.
 - What `env.keep` passes on, since a kept token goes to the program with its value.
@@ -539,6 +661,53 @@ tenter confines the program's files, environment and network; these stay the cal
 - Checking each client against its route.
   The routes are tested with a Go client: check Claude Code with an `http://` `ANTHROPIC_BASE_URL`,
   and gh over its `http_unix_socket`, before relying on them.
+
+### Keeping git's hooks and config read-only
+
+tenter knows no program, git included.
+At git 2.53, a caller keeps git's hooks and config read-only by listing these paths under `read_only`:
+
+- In a repository's own worktree: `.git/hooks`, `.git/config`,
+  and `.git/config.worktree` where `extensions.worktreeConfig` is set.
+- In a linked worktree: the worktree's `.git` file, `<common dir>/hooks`, `<common dir>/config`,
+  `<common dir>/worktrees/<name>/commondir`,
+  and `<common dir>/worktrees/<name>/config.worktree` where `extensions.worktreeConfig` is set.
+  Objects, refs, the index and `HEAD` stay writable.
+- In a repository with submodules: the `hooks` and `config` of each submodule's git directory `<git dir>/modules/<sub>`,
+  and of `modules/<sub>` beneath it for a nested submodule, and the submodule's `.git` file in its worktree.
+  Host git runs and reads them, such as `post-checkout` in `git submodule update`.
+  `<git dir>` is `.git` in a repository's own worktree and `<common dir>/worktrees/<name>` in a linked worktree,
+  since each worktree keeps its own `modules`.
+
+A `write` grant on the common directory also reaches the git state of the repository's other worktrees,
+which host git reads when it runs there, so list that state too:
+
+- For the main worktree, when the start works in a linked one:
+  `<common dir>/config.worktree` where `extensions.worktreeConfig` is set,
+  and `<common dir>/modules/<sub>/hooks` and `config` for each of its submodules.
+- For each other linked worktree: `<common dir>/worktrees/<other>/commondir`,
+  its `config.worktree` where `extensions.worktreeConfig` is set,
+  and `<common dir>/worktrees/<other>/modules/<sub>/hooks` and `config`.
+
+A `config.worktree` overrides `config`, so a `core.hooksPath` the program writes there
+points host git in that worktree at hooks of the program's, and `GIT_COMMON_DIR` does not stop it.
+Where the extension is set and a worktree's `config.worktree` does not exist, create it empty before the start:
+`missing: skip` would leave the name writable, and `missing: refuse` refuses the start.
+A pattern takes `*` in its last element alone, so no path covers `<common dir>/worktrees/*/commondir`;
+list each other worktree by itself, from a listing of `<common dir>/worktrees/`.
+
+The `.git` file and a `commondir` file name where git finds the common directory,
+so a program that writes either points git at hooks it wrote.
+git reads `commondir` in any git directory where it exists,
+the common directory and a repository's own `.git` included,
+and no mount keeps a name from appearing that does not exist at the start.
+Run git on the host with `GIT_COMMON_DIR` set, which git takes over a `commondir` file.
+git clears `GIT_COMMON_DIR` for a submodule's git process,
+so that does not cover a `commondir` the program creates in a submodule's git directory.
+Where the program must not plant hooks in a submodule, list that submodule's whole git directory under `read_only`;
+the program then cannot commit, fetch or check out in that submodule either.
+Resolve `<common dir>` with `git rev-parse --git-common-dir` on the host,
+and a submodule's git directory with `git rev-parse --git-path modules/<sub>` in the worktree that holds it.
 
 ## License
 

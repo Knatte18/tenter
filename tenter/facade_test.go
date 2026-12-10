@@ -23,6 +23,8 @@ var (
 	_ = tenter.LocalTCPAllow
 	_ = tenter.UntrustedModeLog
 	_ = tenter.UntrustedModeEnforce
+	_ = tenter.MissingRefuse
+	_ = tenter.MissingSkip
 	_ = tenter.DailyLeaseBytes
 	_ = tenter.MaxGuardedBodyBytes
 	_ = tenter.ErrDailyBudgetSpent
@@ -35,6 +37,8 @@ var (
 	_ = tenter.ProgramEnvironment
 	_ = tenter.ProtectedFiles
 	_ = tenter.CheckProtectedFiles
+	_ = tenter.CheckProtectedFilesUnderReadOnlyPaths
+	_ = tenter.ResolveReadOnlyPaths
 	_ = tenter.NewProxyServer
 	_ = tenter.ListenProxyUnix
 	_ = tenter.ProxyUnixLockPath
@@ -75,6 +79,10 @@ var (
 	_ tenter.GrantPlaces
 	_ tenter.PathGrant
 	_ tenter.Policy
+	_ tenter.ReadOnlyPath
+	_ tenter.ReadOnlyMount
+	_ tenter.SkippedReadOnlyPath
+	_ tenter.ReadOnlyPlan
 	_ tenter.EnvPolicy
 	_ tenter.NetworkPolicy
 	_ tenter.ProxyPolicy

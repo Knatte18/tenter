@@ -1,5 +1,5 @@
 // Package cli holds the start sequence of `tenter run` and exports the `tenter` command as [Command].
-// The command runs a program confined with Landlock, in user, network and PID namespaces of its own.
+// The command runs a program confined with Landlock, in user, mount, network and PID namespaces of its own.
 //
 // Usage:
 //
@@ -9,19 +9,23 @@
 // It loads the grants file, which lists everything the program may reach, the environment it keeps and its network.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
-// It resolves the grants.
+// It resolves the grants and the read-only paths, and prints a line for each read-only path it skips.
 // It refuses one that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
+// A read-only path over the grants file, the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It reads each trusted route's credential and looks the program up on PATH.
-// It then starts itself again as a child in new user, network and PID namespaces, whose network holds lo alone.
+// It watches the directories of the read-only paths and the pins above them.
+// It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the namespace until the child exits.
-// The child restricts itself to the rules the grants give and starts the program with the environment the file gives.
+// The child pins the directories above the read-only paths and mounts the read-only paths read-only.
+// It restricts itself to the rules the grants give and starts the program with the environment the file gives.
+// A host process that replaces a read-only path or pin ends the start.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
-// Its exit status is 125 for a usage error or a refused start.
+// Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
 // It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.
 //

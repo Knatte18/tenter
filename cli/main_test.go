@@ -60,6 +60,10 @@ const proxyPort = 3128
 // The body takes the arguments after the name; a file only one platform compiles adds its own probes.
 var probes = map[string]func(args []string) int{connectClientArg: connectUnixSocket}
 
+// runWrapper, when set, runs the command root in place of runUnderTest when the child copy's verb is run.
+// It answers the exit status the copy takes; a file only one platform compiles sets it.
+var runWrapper func(root *cobra.Command) int
+
 // usageLine is the line tenter prints after a usage error's text.
 const usageLine = "; usage: tenter run --grants <file> -- <program> [<args>]\n"
 
@@ -107,6 +111,9 @@ func TestMain(m *testing.M) {
 		root := newCommand(settingPath, confinementUnderTest())
 		if os.Getenv(parentEnv) == "host" {
 			root = newHostRoot(root)
+		}
+		if runWrapper != nil && len(os.Args) > 1 && os.Args[1] == runVerb {
+			os.Exit(runWrapper(root))
 		}
 		os.Exit(runUnderTest(root))
 	}
@@ -219,6 +226,16 @@ func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
 func requireRestriction(t *testing.T) {
 	t.Helper()
 	landlocktest.Require(t, tenter.CheckLegacyTIOCSTI(readLegacyTIOCSTI(legacyTIOCSTIPath)))
+}
+
+// readOnlyEntry answers the lines of the entry name of a grants file's read_only section, naming path.
+// A missing other than empty adds the entry's missing key with that value.
+func readOnlyEntry(name, path, missing string) string {
+	entry := "  " + name + ":\n    path: " + path + "\n"
+	if missing != "" {
+		entry += "    missing: " + missing + "\n"
+	}
+	return entry
 }
 
 // writeTestFile writes content to the file name in dir with mode and answers its path.
@@ -562,6 +579,72 @@ func TestRunFailureExitsWithItsStatusAndOneLine(t *testing.T) {
 			t.Parallel()
 			if got := runTenterChild(t, append(os.Environ(), tt.env...), tt.args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(dir, "tree")
+	target := filepath.Join(tree, "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// link lies in tree, which the grant tree covers with write.
+	link := filepath.Join(tree, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	absent := filepath.Join(dir, "absent")
+	grantsWith := func(name, readOnly string) string {
+		return writeTestFile(t, dir, name, systemGrants+pathGrant("tree", tree, "read, write")+
+			policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnly, 0o600)
+	}
+	tests := []struct {
+		name       string
+		grantsFile string
+		want       tenterResult
+	}{
+		{
+			"MissingPathUnderRefuseExits125NamingTheEntry",
+			grantsWith("refuse.yaml", readOnlyEntry("absent", absent, "")),
+			tenterResult{
+				stderr: "tenter: the read-only path absent names " + absent +
+					", which matches no existing path; set missing: skip on the entry to start without it\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"PathThroughALinkInAWriteCoveredDirectoryExits125NamingTheLink",
+			grantsWith("link.yaml", readOnlyEntry("linked", link, "")),
+			tenterResult{
+				stderr: "tenter: the read-only path linked reaches " + link + " through the link " + link +
+					", which lies in a directory the grant tree covers with write; " +
+					"the program could replace the link and leave the mount on its old target\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"MissingPathUnderSkipStartsWithOneLine",
+			grantsWith("skip.yaml", readOnlyEntry("absent", absent, "skip")),
+			tenterResult{
+				stderr: "tenter: the read-only path absent names " + absent +
+					", which matches no existing path; it is skipped, and nothing keeps it read-only\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			args := []string{"run", "--grants", tt.grantsFile, "--", "/bin/true"}
+			if got := runTenterChild(t, os.Environ(), args...); got != tt.want {
+				t.Errorf("tenter %q left %+v; want %+v", args, got, tt.want)
 			}
 		})
 	}

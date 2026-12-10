@@ -1,7 +1,9 @@
 //go:build linux
 
-// child_linux.go is the confined child: tenter started again by its parent in new user, network and PID namespaces.
-// In its first role it brings lo up, clears its capabilities and runs its own binary again.
+// child_linux.go is the confined child: tenter started again by its parent in new namespaces.
+// Its user, mount, network and PID namespaces are its own.
+// In its first role it brings lo up and makes the read-only mounts and pins.
+// It then clears its capabilities and runs its own binary again.
 // Under network.access proxy it first passes the proxy's listener to its parent.
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
 // It then stays as the PID namespace's init until the program ends.
@@ -21,8 +23,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// runChild runs the confined child's first role: it sets up the namespace and runs tenter's own binary again.
+// runChild runs the confined child's first role: it sets up the namespaces and runs tenter's own binary again.
 // With args naming the proxy's port, it listens on that port on lo and passes the listener to its parent.
+// It reads the pins and read-only paths from its parent and mounts them before it clears its capabilities.
 // The new image takes the restricting role and keeps the pid, so the child stays the namespace's init.
 // It inherits the spec and status pipes and starts with no capability on any thread.
 // A failure goes on the status pipe for the parent to print, and runChild answers its status.
@@ -45,6 +48,13 @@ func runChild(args []string, at mountPoint) int {
 		if err := passProxyListener(args[0]); err != nil {
 			return reportFailure(at, status, exitRefused, err)
 		}
+	}
+	plan, err := readMountPlan()
+	if err != nil {
+		return reportFailure(at, status, exitRefused, err)
+	}
+	if err := makeMounts(plan); err != nil {
+		return reportFailure(at, status, exitRefused, err)
 	}
 	if err := clearCapabilitiesForExec(); err != nil {
 		return reportFailure(at, status, exitRefused, err)

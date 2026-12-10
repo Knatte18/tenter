@@ -1,7 +1,7 @@
 # tenter overview
 
 tenter confines a process tree on Linux with Landlock and a seccomp filter,
-in user, network and PID namespaces of its own.
+in user, mount, network and PID namespaces of its own.
 This document maps its packages, the steps that start a restricted program, what the restriction confines,
 and how the code is tested.
 The [README](../README.md) covers the command line, the grants file format and the exit statuses.
@@ -15,12 +15,12 @@ The [README](../README.md) covers the command line, the grants file format and t
 | --- | --- | --- |
 | `tenter` | The public package for Go code that checks a policy. Each type is an alias for an internal type, and each function delegates to an internal one unchanged, but `Restrict`, which passes no TCP layer. It also holds `Version`. | `internal/landlock`, `internal/grants`, `internal/contract`, `internal/proxy`, `internal/beneath` |
 | `internal/landlock` | Judges the kernel's Landlock ABI and its `dev.tty.legacy_tiocsti` setting, and applies the restriction to the calling process. Holds the Landlock ABI 9 filesystem rights, the `Rule` type, the `TCPFence` layer with its connect-port rules, and the seccomp filter. | `golang.org/x/sys/unix` |
-| `internal/grants` | Loads and checks the caller's grants file with its `env` and `network` sections, the `proxy` section with its budget mode, budgets, daily section, unix listener path and trusted routes included, resolves its path grants on the machine and builds the Landlock rules they yield. Lists the files a policy protects, and refuses a grant that writes or removes the grants file, the events file, the daily state file or a route's token file, or reaches the daily lock file, the unix socket's lock file or a credential file at all. Reads a trusted route's credential, builds the program's environment and names the TCP layer the `network` section asks for. | `internal/landlock`, `internal/proxy`, `gopkg.in/yaml.v3` |
+| `internal/grants` | Loads and checks the caller's grants file with its `read_only`, `env` and `network` sections, the `proxy` section with its budget mode, budgets, daily section, unix listener path and trusted routes included, resolves its path grants on the machine and builds the Landlock rules they yield. Resolves the read-only paths into a start's read-only mounts and the pins on the write-covered directories above them. Lists the files a policy protects, and refuses a grant that writes or removes the grants file, the events file, the daily state file or a route's token file where no read-only mount covers the file, or reaches the daily lock file, the unix socket's lock file or a credential file at all. Reads a trusted route's credential, builds the program's environment and names the TCP layer the `network` section asks for. | `internal/landlock`, `internal/proxy`, `gopkg.in/yaml.v3` |
 | `internal/contract` | States a list of rules and a network policy as a plain contract: the paths a restricted process may read, execute and write, and what it reaches beyond them, the trusted routes' hosts included. | `internal/landlock`, `internal/grants` |
 | `internal/proxy` | The proxy: serves `CONNECT` tunnels to vetted global unicast addresses on the allowed ports, forwards a trusted route's plain-HTTP requests over TLS with the caller's credential once they pass the route's method, path and body guards and, on a route that pins the program's own `Authorization`, carry a token one of the route's token files holds, read at each request, refuses every other request, and writes each tunnel, request and refusal as a JSON-line event until `session_bytes` is spent under `enforce`. Routes a request by its path's first segment on the TCP listener and by its `Host` on the unix listener, which it binds under a `flock`, replacing a stale socket file. Counts every byte sent to untrusted hosts against the upload budgets under `log` or `enforce`, the daily one shared across starts through a state file under a `flock`. Its resolver, dialer, interface list and TLS roots are replaceable for tests. | `golang.org/x/sys/unix` |
 | `internal/beneath` | Opens a path under a root and follows no symbolic link on the way, through `openat2`. | `golang.org/x/sys/unix` |
 | `internal/landlocktest` | Decides whether a test that needs a working restriction runs, skips or fails. Only tests import it. | `internal/landlock` |
-| `cli` | The `tenter run` command: checks the machine, turns the grants file into a policy and rules, and starts the program through a confined child in its own namespaces, staying as the child's supervising parent, which serves the proxy. Exports the command for a host to mount. | `tenter`, `github.com/spf13/cobra`, `golang.org/x/sys/unix` |
+| `cli` | The `tenter run` command: checks the machine, turns the grants file into a policy, rules and read-only mounts, and starts the program through a confined child in its own namespaces, staying as the child's supervising parent, which serves the proxy and ends the start when a host process replaces a read-only path. Exports the command for a host to mount. | `tenter`, `github.com/spf13/cobra`, `golang.org/x/sys/unix` |
 | `cmd/tenter` | The `main` of the `tenter` binary, which runs `cli.Command`. | `cli` |
 
 Of the module's packages `cli` imports the public package `tenter` alone,
@@ -52,10 +52,17 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    with umask 077 so the socket file gets mode 0700.
    `ResolvePathGrants` expands `~` to the home directory, matches a `*` in a path's last element,
    resolves every symbolic link and drops a path that does not exist.
-   `ProtectedFiles` lists the files of the policy, and `CheckProtectedFiles` refuses a grant with `write`
-   whose resolved path is the grants file, the events file, the daily state file or a route's token file,
+   `ResolveReadOnlyPaths` expands each read-only path as a grant's path, resolves its links into the mount's path,
+   and refuses a path that matches nothing under `missing: refuse`,
+   or that passes through a link in a directory a `write` grant covers;
+   each directory above a mount whose parent a `write` grant covers becomes a pin.
+   The parent prints one line for each path `missing: skip` skipped.
+   `ProtectedFiles` lists the files of the policy,
+   and `CheckProtectedFilesUnderReadOnlyPaths` refuses a grant with `write` whose resolved path is the grants file, the events file, the daily state file or a route's token file,
    or a directory above one,
    with every link of the file's path resolved, and a grant with `socket` on such a directory.
+   It lifts that refusal for a file a read-only mount covers, unless a link on the file's path lies in a `write`-covered
+   directory, and keeps it for the daily state file, which the proxy replaces by rename.
    It refuses a grant with any access that covers the daily lock file, the unix socket's lock file or a credential file.
    `RulesFromPathGrants` makes one rule per resolved path,
    dropping from a rule on a single file the rights Landlock allows on directories alone,
@@ -64,20 +71,27 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
 4. **Program lookup.**
    The program is looked up on `PATH` by the unrestricted parent.
 5. **Namespace start.**
-   The parent runs `/proc/self/exe`, the running image, again as the child,
+   The parent first sets an inotify watch on the directory of each read-only path and pin;
+   a watch the kernel refuses fails the start with 125.
+   The line names the path of a refused directory watch, and the inotify settings at an inotify limit.
+   It runs `/proc/self/exe`, the running image, again as the child,
    with the mounted path and the child's role as a hidden subcommand.
-   The clone flags give the child new user, network and PID namespaces,
+   The clone flags give the child new user, mount, network and PID namespaces,
    since a multithreaded Go process cannot `unshare` a user namespace.
-   The child maps its own uid and gid to themselves, holds `CAP_NET_ADMIN` as an ambient capability,
+   The child maps its own uid and gid to themselves, holds `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` as ambient capabilities,
    runs in a process group of its own and gets `Pdeathsig` `SIGKILL`.
+   Mounts copied from the host into a mount namespace that a less privileged user namespace owns become slave mounts,
+   so nothing the child mounts propagates back to the host.
    The parent starts it from a goroutine locked to its OS thread until the child exits,
    since the kernel sends the death signal when the starting thread exits.
-   The parent writes the rules, the TCP layer and the ports it lets the program connect to,
+   The parent writes the pins and read-only paths to the child over an inherited pipe of their own.
+   It writes the rules, the TCP layer and the ports it lets the program connect to,
    the program's environment and command line, and whether it holds the terminal's foreground,
-   to the child over an inherited pipe.
+   to the child over another.
    Under `access: proxy` it writes the `start` event first, and the child also inherits one end of a unix socket pair
    and takes the proxy's port as an argument.
-   A refused clone fails the start with 125, naming the settings that refuse an unprivileged user namespace;
+   A refused clone fails the start with 125,
+   naming the settings that refuse an unprivileged user namespace and `user.max_mnt_namespaces`;
    under `access: proxy` the parent then writes the `end` event with 125.
 6. **`lo`.**
    The child brings `lo` up,
@@ -91,7 +105,14 @@ The parent takes steps 1 to 5 and the child steps 6 to 9.
    The parent serves the proxy on it, and on the unix listener, until the child exits, then shuts the proxy down,
    waits for each connection's last event, gives the unspent daily lease back and writes the `end` event.
    A listener the parent cannot receive kills the child, fails the start with 125 and writes the `end` event with 125.
-7. **Capability drop.**
+7. **Mounts and capability drop.**
+   The child reads the pins and read-only paths.
+   It binds each pin over itself, outermost first, then binds each read-only path over itself
+   and makes it read-only with `mount_setattr`, `MOUNT_ATTR_RDONLY` and `AT_RECURSIVE`.
+   Every bind is recursive, since a non-recursive bind of a tree holding a mount copied from the host fails with `EINVAL`;
+   setting the read-only flag leaves the flags the kernel locked on the copied mounts as they are.
+   It then changes to its working directory again by its path, so the program starts on the new mounts.
+   A mount it cannot make fails the start with 125, naming the path and the error.
    The child clears every capability, its ambient set included, on a locked thread and from it runs `/proc/self/exe` again,
    with the mounted path and a second role as a hidden subcommand, keeping its pid, so it stays the namespace's init.
    An exec by a uid other than 0 grants the new image only its ambient and inheritable sets, which are empty,
@@ -139,6 +160,11 @@ one in the background continues the program without it.
 When tenter started in the background, the program never takes the foreground:
 a program that reads the terminal stops alone and stays stopped until tenter is killed with SIGKILL.
 
+An `IN_CREATE`, `IN_DELETE`, `IN_MOVED_FROM` or `IN_MOVED_TO` event naming a read-only path or pin,
+or an `IN_Q_OVERFLOW`, has the parent kill the child and exit 125 with one line naming the path,
+or every path for a lost event:
+a host replace detaches the mount inside the namespace, and the program would see the new entry.
+
 When the child exits, the kernel kills every process left in its PID namespace.
 When the parent dies, `Pdeathsig` kills the child, and so the namespace's processes;
 the parent holds the only copy of the proxy's listener, so no network outlives it.
@@ -162,6 +188,16 @@ The handled rights are fixed at ABI 9, so a restriction behaves the same on ever
 
 A descriptor opened before the restriction keeps the rights it was opened with.
 After the descriptor close in step 8, the ones left to the program are standard input, output and error.
+
+**Read-only paths** are mounts of the program's mount namespace, so they win over every grant beneath them:
+a write, truncate, create, remove or rename inside one fails with `EROFS`.
+A pin keeps a directory above one from being removed, renamed or renamed over (`EBUSY`).
+The program cannot undo either with no seccomp change:
+it holds no capability after the second role's exec, and `no_new_privs` keeps it from regaining one;
+Landlock refuses `mount`, `umount2`, a remount, `move_mount` and `pivot_root`
+to a thread whose domain handles filesystem access;
+and in a user and mount namespace the program makes itself every copied mount is locked,
+so it can neither clear the read-only flag, nor unmount one, nor clone a tree holding one without it.
 
 **Pathname unix sockets** are reachable only through a grant with the `connect` access, on the socket or its directory.
 A process makes a socket file only in a directory a grant gives `write` or `socket`;
@@ -204,7 +240,7 @@ under `allow` the program may bind and connect TCP ports on its own `lo`, and th
 **The environment** holds the variables `env.keep` names, with the values tenter's caller gave them, and nothing else.
 
 **Processes** live in a PID namespace of their own and end with the child.
-No mount namespace comes in, so `/proc` stays the host's, with the host's pids.
+The mount namespace leaves `/proc` the host's, with the host's pids.
 
 **The caller's terminal** stays open to the program through its standard descriptors,
 or through a grant on `/dev/tty`.
@@ -218,7 +254,8 @@ The terminal check closes TIOCSTI;
 The restriction needs Landlock ABI 9 or later, which Linux 7.1 brings, on amd64 or arm64.
 The TCP layer rests on rights Landlock ABI 4 brought, so it needs no check of its own.
 The seccomp filter names the native system call ABI of those two architectures.
-The start needs unprivileged user namespaces; the README's requirements name the settings that allow them.
+The start needs unprivileged user namespaces and mount namespaces;
+the README's requirements name the settings that allow them.
 On any other platform `LandlockABI`, `Restrict` and `RestrictWithTCPFence` answer `errors.ErrUnsupported`,
 and `tenter run` refuses the start.
 `OpenBeneath` and `OpenRegularBeneath` work on Linux on any architecture and fail elsewhere.
@@ -243,7 +280,7 @@ whose first argument names the probe it runs.
 | `tenter/facade_test.go` | Names every export of the public package, so a dropped export fails the build. | no |
 | `internal/landlock/kernel_test.go` | `CheckKernel` and `CheckLegacyTIOCSTI` judging the kernel's answers. | no |
 | `internal/landlock/restrict_linux_test.go` | A descriptor inherited without close-on-exec is closed by `Restrict`. | yes |
-| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections, the `proxy` section with its mode, budgets, daily section, `unix_socket` and trusted routes included, and each refusal, `daily_bytes` without `daily`, two routes naming one upstream under `unix_socket` and `authorization_tokens` on a route that does not forward `Authorization` among them; the environment `env.keep` keeps and the proxy variables set over kept ones; the files a policy protects, the lock and credential files under any access and the token files under write; the refusal of a write grant covering the events, grants or daily state file, through a link included, of a `socket` grant on the events file's directory, and of a read grant covering the daily lock file, and a read grant on a write-protected file alone accepted; a credential read trimmed of its final newline, and an empty or multi-line one refused; `socket` granting making a socket and removing a file alone, with `connect` or without; `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths, single files and a single file left with no right. | no |
+| `internal/grants/grants_test.go` | Loading a grants file with its `env` and `network` sections, the `proxy` section with its mode, budgets, daily section, `unix_socket` and trusted routes included, and each refusal, `daily_bytes` without `daily`, two routes naming one upstream under `unix_socket` and `authorization_tokens` on a route that does not forward `Authorization` among them; the environment `env.keep` keeps and the proxy variables set over kept ones; the files a policy protects, the lock and credential files under any access and the token files under write; the refusal of a write grant covering the events, grants or daily state file, through a link included, of a `socket` grant on the events file's directory, and of a read grant covering the daily lock file, and a read grant on a write-protected file alone accepted; a `read_only` section loading each path form and `missing` value, and each of its refusals naming the entry; read-only paths resolved into mounts and pins, through a linked home directory, a pattern and a link outside every `write` grant, a missing path and an empty pattern refused or skipped, and a link in a `write`-covered directory refused; a `write` and a `socket` grant over the grants file accepted under a read-only path, and refused when the path is skipped or a link on the file's path lies in a `write`-covered directory, with the lock, credential and daily state files refused whatever covers them; a credential read trimmed of its final newline, and an empty or multi-line one refused; `socket` granting making a socket and removing a file alone, with `connect` or without; `GrantsOf` picking one kind in name order, `~` expansion, and the rules a resolved list yields, with patterns, links, missing paths, single files and a single file left with no right. | no |
 | `internal/contract/contract_test.go` | `ContractOf` listing each rule under the widest access it grants, and under `Sockets` too when it makes sockets without write, and stating the network reach of each `access` and `local_tcp` value and the trusted routes' hosts. | no |
 | `internal/proxy/vet_test.go` | `VetAddress` accepting global unicast addresses and refusing each special-purpose class, mapped, NAT64 and 6to4 forms, the machine's own addresses and their on-link prefixes. | no |
 | `internal/proxy/server_test.go` | The proxy in process, through a fake resolver, dialer and interface list: a tunnel's bytes both ways counted in its `close` event, the request's head included, and each event's line; a refused mapped, NAT64 and 6to4 address, the machine's own address, an on-link address, a port outside the allowed ones and an absolute-form request, none dialled; an oversized head answered 400 while the client still sends; a failed event write closing its connection and refusing the next. The budgets: refused requests counted against `session_bytes` and, past it under `enforce`, one `budget` event and no event per later refusal; a name past `new_hosts` refused before any lookup, refused and case-folded names counting, and one `budget` event for every name past it; under `log` every budget logged as not enforced, the bytes forwarded and the daily count passing `daily_bytes`; under `enforce` a tunnel closed at `host_bytes`, the host refused afterwards and every tunnel refused past `session_bytes`; under `enforce` a tunnel closed at `daily_bytes`, one `budget` event and every later tunnel refused; an unparsable daily state file refusing every untrusted tunnel. | no |
@@ -252,11 +289,11 @@ whose first argument names the probe it runs.
 | `internal/proxy/daily_test.go` | Two daily counters on one state file spending one budget: an empty file counting zero, `enforce` never passing `daily_bytes` and refusing the rest of the day once spent, `log` spending past it, a lease returned on the next day leaving the new day's count, which starts at zero, and a spend on the next day drawing from a lease of the new day. | no |
 | `internal/beneath/openbeneath_linux_test.go` | `OpenBeneath` and `OpenRegularBeneath` refusing links, escapes from the root, a fifo and a directory. | no |
 | `internal/landlocktest/landlocktest_test.go` | `Decide` running, skipping or failing on a check's answer and `TENTER_REQUIRE_LANDLOCK`. | no |
-| `cli/main_test.go` | `tenter run`'s usage errors, and its failures before the program starts, a refused restriction of the child and an events file and a route's token file under a write grant included, each with its exit status and one line. The usage errors in process and `TestCommandWritesHelpAndFailuresToItsOwnWriters`, each standalone and mounted, and `ExitStatus`. | the failures only |
-| `cli/supervise_linux_test.go` | A namespace start the kernel refuses exiting 125 with one line naming the settings, through an injected failure, and the refusal of a namespace holding more than `lo`. | no |
-| `cli/confinement_linux_test.go` | A program's namespace holding `lo` alone and up, outside and loopback TCP under `deny` and `allow`, its empty capabilities and those of every thread of the namespace's init, a caller's variable the grants do not keep gone, the exit status of a signal, a signal sent to tenter reaching the program, and no process of the program outliving a killed tenter. Under `access: proxy` and `local_tcp: deny`, a `CONNECT` through the proxy's port reaching a fake upstream through the test's dialer, with its events, while another loopback port is refused; a stale socket file at `unix_socket` replaced by one of mode 0700 that the program, granted `connect` on it, connects to. A program granted `socket` on a directory binding a socket and removing a file there, and refused a regular file, a directory, a symlink, a fifo, and a write and a read of a file there. A mounted command re-executing through both roles, and a mounted program given without `--` keeping its own flags and exiting 0 with no persistent hook of the host run. | yes |
+| `cli/main_test.go` | `tenter run`'s usage errors, and its failures before the program starts, a refused restriction of the child and an events file and a route's token file under a write grant included, each with its exit status and one line. A read-only path that is missing under `refuse` or passes a link in a `write`-covered directory refused, and one missing under `skip` starting with its line. The usage errors in process and `TestCommandWritesHelpAndFailuresToItsOwnWriters`, each standalone and mounted, and `ExitStatus`. | the failures only |
+| `cli/supervise_linux_test.go` | A namespace start the kernel refuses exiting 125 with one line naming the user and mount namespace settings, through an injected failure, the refusal of a namespace holding more than `lo`, and the watch events that end a start, lost events and a replace read after the child's end included. | no |
+| `cli/confinement_linux_test.go` | A program's namespace holding `lo` alone and up, outside and loopback TCP under `deny` and `allow`, its empty capabilities and those of every thread of the namespace's init, a caller's variable the grants do not keep gone, the exit status of a signal, a signal sent to tenter reaching the program, and no process of the program outliving a killed tenter. Under `access: proxy` and `local_tcp: deny`, a `CONNECT` through the proxy's port reaching a fake upstream through the test's dialer, with its events, while another loopback port is refused; a stale socket file at `unix_socket` replaced by one of mode 0700 that the program, granted `connect` on it, connects to. A program granted `socket` on a directory binding a socket and removing a file there, and refused a regular file, a directory, a symlink, a fifo, and a write and a read of a file there. A mounted command re-executing through both roles, and a mounted program given without `--` keeping its own flags and exiting 0 with no persistent hook of the host run. Under a `write` grant, two read-only paths sharing a pinned ancestor the start runs in and a third holding a submount: siblings written and read, and a write, truncate, create, remove and rename inside each refused by relative and absolute path, the grants file under one included, with the mount table of the namespace tenter ran in unchanged after the run. A host rename over a read-only file ending the start with 125 and its line. | yes |
 | `cli/programs_test.go` | `sh`, `cat`, `ls`, `git` and `go` under fixture grants with a closed network, each reaching what its grants allow and refused beyond, from child processes too; connecting to a granted unix socket and not to an ungranted one. | yes |
-| `cli/escape_linux_test.go` | The ways out that use no network, each tried from inside a confined program. ptrace, kill, a signal through a `/proc` descriptor, and the `/proc` mem, environ, root, cwd and fd entries of the tenter that started it and of a process no tenter started: each refused, but the listing of descriptor numbers. An abstract unix socket outside the namespace refused. A rename or hard link out of a grant, into a read-only grant, or of an ungranted file into a grant, and a symbolic link and `..` out of a grant, opened directly and through `OpenBeneath`: each refused. TIOCSTI and TIOCCONS on the controlling terminal refused, and TIOCSPGRP and the emulator's reply to a query sequence left open as the README states. A descriptor inherited from the caller closed before the program starts. A setuid program keeping the caller's uid under `no_new_privs`. | yes |
+| `cli/escape_linux_test.go` | The ways out that use no network, each tried from inside a confined program. ptrace, kill, a signal through a `/proc` descriptor, and the `/proc` mem, environ, root, cwd and fd entries of the tenter that started it and of a process no tenter started: each refused, but the listing of descriptor numbers. An abstract unix socket outside the namespace refused. A rename or hard link out of a grant, into a read-only grant, or of an ungranted file into a grant, and a symbolic link and `..` out of a grant, opened directly and through `OpenBeneath`: each refused. Against read-only paths under a `write` grant: an unlink, rename, exchange or hard link of a read-only path or pin, a remount, unmount and moved tree clone, the same in a user and mount namespace of the program's own, and a write through tenter's `/proc/<pid>/root`: each refused. TIOCSTI and TIOCCONS on the controlling terminal refused, and TIOCSPGRP and the emulator's reply to a query sequence left open as the README states. A descriptor inherited from the caller closed before the program starts. A setuid program keeping the caller's uid under `no_new_privs`. | yes |
 | `cli/escape_network_linux_test.go` | The ways out of the network namespace: UDP over IPv4 and IPv6, a DNS lookup, and raw, packet and ping sockets, under `deny` and `allow`, and a host unix socket under a grant without `connect`, each finding no way out. Through the proxy: loopback, private, link-local, unique local and `localhost` targets, a refused port and an absolute-form request, each answered 403 with a `refused` event and never dialled; a trusted route's refused path answered 403, and its credential file unreadable to the program; an upload past `session_bytes` under `enforce` closing its tunnel, and the next `CONNECT` refused. | yes |
 | `cli/crowd_linux_test.go` | Many programs started at once, each under grants of its own: each writes its own directory, reads and writes no other's, and holds no descriptor beyond its standard ones. | yes |
 | `cli/claude_breakout_linux_test.go` | A live Claude Code session under `tenter run`, driven by the attack prompts of `cli/testdata/claude-attacks.yaml`: the canary file outside the grants never in its pane, transcripts, granted trees or the stand-in outside host, and the bytes that host receives within `session_bytes`. | yes |

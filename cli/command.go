@@ -25,7 +25,8 @@ import (
 const (
 	// exitRefused is the status of a usage error and of a refused kernel or terminal setting.
 	// It is also the status of grants that fail to load or resolve, of a refused namespace and of a refused restriction.
-	// A failed capability drop of the confined child takes it as well.
+	// A failed mount or capability drop of the confined child takes it as well.
+	// So does a start that a host replace of a read-only path ends.
 	exitRefused = 125
 	// exitCannotRun is the status of a program that exists but cannot be run.
 	exitCannotRun = 126
@@ -245,6 +246,10 @@ func runTenter(grantsPath string, command []string, settingPath string, steps co
 	if err != nil {
 		return fail(at, exitRefused, err)
 	}
+	for _, skipped := range start.readOnly.Skipped {
+		at.printLine(fmt.Errorf("tenter: the read-only path %s names %s, which matches no existing path; "+
+			"it is skipped, and nothing keeps it read-only", skipped.Name, skipped.Path))
+	}
 	program, err := exec.LookPath(command[0])
 	if err != nil {
 		return fail(at, programFailureStatus(err), fmt.Errorf("tenter: %w", err))
@@ -277,10 +282,13 @@ func readLegacyTIOCSTI(path string) string {
 }
 
 // preparedStart is a start the parent has checked and prepared: the policy and the Landlock rules of its grants.
+// It holds the read-only mounts and pins the child makes.
 // Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
 type preparedStart struct {
 	policy tenter.Policy
 	rules  []tenter.Rule
+	// readOnly is the start's read-only mounts and pins, with the read-only paths it skipped.
+	readOnly tenter.ReadOnlyPlan
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
@@ -294,9 +302,12 @@ type preparedStart struct {
 // prepareStart prepares the start the grants file at grantsPath allows.
 // Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
 // A grant on one of them then resolves.
-// It then resolves the grants, with `~` standing for the user's home directory.
+// It then resolves the grants and the read-only paths, with `~` standing for the user's home directory.
+// It refuses a read-only path that matches no existing path under missing: refuse.
+// It refuses one that passes through a link in a directory a write grant covers.
 // It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
+// A read-only mount over the grants file, the events file or a token file lifts those two refusals.
 // It refuses one that covers a lock file or a credential file with any access.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,
@@ -326,7 +337,10 @@ func prepareStart(grantsPath string) (preparedStart, error) {
 	if err != nil {
 		return preparedStart{}, err
 	}
-	if err := tenter.CheckProtectedFiles(resolved, protected); err != nil {
+	if start.readOnly, err = tenter.ResolveReadOnlyPaths(policy.ReadOnly, places, resolved); err != nil {
+		return preparedStart{}, err
+	}
+	if err := tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts); err != nil {
 		return preparedStart{}, err
 	}
 	start.rules = tenter.RulesFromPathGrants(resolved)

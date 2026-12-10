@@ -2,12 +2,13 @@
 
 // namespace_linux.go sets up the namespaces the confined child runs in:
 // the clone attributes that create them, the bring-up of lo, the interface check and the capability drop before an exec.
-// It also words a refusal the namespaces cause.
+// It makes the read-only mounts and pins in the child's mount namespace, and words a refusal the namespaces cause.
 
 package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -19,18 +20,61 @@ import (
 // loopbackName is the name of the loopback interface, the one interface a new network namespace holds.
 const loopbackName = "lo"
 
-// namespaceAttributes answers the attributes that start the confined child in new user, network and PID namespaces.
-// The child maps its own user and group to themselves and holds CAP_NET_ADMIN as an ambient capability, to bring lo up.
+// namespaceAttributes answers the attributes that start the confined child in new namespaces.
+// Its user, mount, network and PID namespaces are its own.
+// The child maps its own user and group to themselves.
+// It holds CAP_NET_ADMIN as an ambient capability, to bring lo up, and CAP_SYS_ADMIN, to mount in its mount namespace.
 // It dies with SIGKILL when the thread that started it exits, and runs in a process group of its own.
 func namespaceAttributes() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{
-		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNET | syscall.CLONE_NEWPID,
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET | syscall.CLONE_NEWPID,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getgid(), HostID: os.Getgid(), Size: 1}},
-		AmbientCaps: []uintptr{unix.CAP_NET_ADMIN},
+		AmbientCaps: []uintptr{unix.CAP_NET_ADMIN, unix.CAP_SYS_ADMIN},
 		Pdeathsig:   syscall.SIGKILL,
 		Setpgid:     true,
 	}
+}
+
+// readMountPlan reads the plan the parent writes on the mounts pipe, and closes the pipe.
+func readMountPlan() (mountPlan, error) {
+	pipe := os.NewFile(mountsDescriptor, "mounts pipe")
+	defer pipe.Close()
+	var plan mountPlan
+	if err := json.NewDecoder(pipe).Decode(&plan); err != nil {
+		return mountPlan{}, fmt.Errorf("tenter: read the read-only paths from tenter's parent: %w", err)
+	}
+	return plan, nil
+}
+
+// makeMounts makes plan's pins and then its read-only mounts in the calling process's mount namespace.
+// A pin binds a directory over itself, so no process of the namespace can rename it, remove it or rename over it.
+// A read-only mount binds a path over itself and makes it read-only with every mount beneath it.
+// Every bind takes the mounts beneath its path along, since a bind of a tree holding a mount copied from the host must.
+// It then changes the working directory again by its path, so the directory sits on the new mounts.
+func makeMounts(plan mountPlan) error {
+	for _, pin := range plan.Pins {
+		if err := unix.Mount(pin, pin, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("tenter: pin the directory %s in the program's mount namespace: %w", pin, err)
+		}
+	}
+	readOnly := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
+	for _, path := range plan.ReadOnly {
+		if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("tenter: mount %s read-only in the program's mount namespace: %w", path, err)
+		}
+		if err := unix.MountSetattr(unix.AT_FDCWD, path, unix.AT_RECURSIVE, &readOnly); err != nil {
+			return fmt.Errorf("tenter: mount %s read-only in the program's mount namespace: %w", path, err)
+		}
+	}
+	dir, err := unix.Getwd()
+	if err != nil {
+		return fmt.Errorf("tenter: find the working directory in the program's mount namespace: %w", err)
+	}
+	if err := unix.Chdir(dir); err != nil {
+		return fmt.Errorf("tenter: change to the working directory %s in the program's mount namespace: %w", dir, err)
+	}
+	return nil
 }
 
 // bringUpLoopback sets the loopback interface of the calling process's network namespace up.
@@ -120,9 +164,11 @@ func clearCapabilitiesForExec() error {
 }
 
 // namespaceRefusal answers the failure err of step, a step of the start that the program's namespaces decide.
-// It names the settings by which the kernel or a security module refuses an unprivileged user namespace.
+// It names the settings by which the kernel or a security module refuses an unprivileged user namespace,
+// and the setting that bounds mount namespaces.
 func namespaceRefusal(step string, err error) error {
 	return fmt.Errorf("tenter: %s: %w; the kernel or a security module refuses the program's namespaces; "+
 		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, "+
-		"`user.max_user_namespaces` and `kernel.apparmor_restrict_unprivileged_userns`", step, err)
+		"`user.max_user_namespaces` and `kernel.apparmor_restrict_unprivileged_userns`, "+
+		"and mount namespaces through `user.max_mnt_namespaces`", step, err)
 }

@@ -7,11 +7,14 @@
 // It covers the unix listener replacing a stale socket.
 // It covers what a socket grant lets a program make, remove, write and read in its directory.
 // It covers the child's roles under a command mounted below another one.
+// It covers read-only paths inside a write grant, a submount beneath one included,
+// and the end of a start whose read-only path a host process replaces.
 
 package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,10 +32,15 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/tenter"
 )
+
+// submountEnv names the variable that, when set, names the directory a child copy mounts a tmpfs at before its run.
+// The test starts that copy in user and mount namespaces of its own, which the tmpfs stays in.
+const submountEnv = "TENTER_COMMAND_SUBMOUNT"
 
 // The probes the test binary runs as the confined program, each named by the binary's first argument.
 const (
@@ -58,6 +66,9 @@ const (
 	// It then makes each other kind of file there, and writes and reads a file there.
 	// It prints each operation with done or the errno's name.
 	socketDirectoryProbe = "probe-socket-directory"
+	// readOnlyProbe runs the file operations its arguments name, in pairs of an operation and a path.
+	// It prints each operation and path with done or the errno's name.
+	readOnlyProbe = "probe-read-only"
 )
 
 // confinedDeadline bounds a probe's connect and a test's read of a confined program's output.
@@ -76,6 +87,238 @@ func init() {
 	probes[tunnelProbe] = tunnelThroughProxy
 	probes[unixSocketProbe] = statAndConnectUnixSocket
 	probes[socketDirectoryProbe] = exerciseSocketDirectory
+	probes[readOnlyProbe] = exerciseReadOnlyPaths
+	if submount := os.Getenv(submountEnv); submount != "" {
+		runWrapper = func(root *cobra.Command) int { return runOverASubmount(root, submount) }
+	}
+}
+
+func TestReadOnlyPathsStayReadOnlyInsideAWriteGrant(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ro-file and ro-dir share anc, which the start pins and starts in.
+	// The start runs in a namespace where a tmpfs, holding the file inner, sits at mounted/sub.
+	anc := filepath.Join(tree, "anc")
+	roDir, submount := filepath.Join(anc, "ro-dir"), filepath.Join(tree, "mounted", "sub")
+	for _, dir := range []string{roDir, submount} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roFile := writeTestFile(t, anc, "ro-file", "read-only\n", 0o600)
+	writeTestFile(t, roDir, "inner", "inner\n", 0o600)
+	// The grants file lies under the write grant, and the read-only path ro-dir covers it.
+	grantsFile := writeTestFile(t, roDir, "grants.yaml", systemGrants+pathGrant("probe", self, "exec")+
+		pathGrant("tree", tree, "read, write")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+
+		"read_only:\n"+readOnlyEntry("file", roFile, "")+readOnlyEntry("dir", roDir, "")+
+		readOnlyEntry("mounted", filepath.Join(tree, "mounted"), ""), 0o600)
+	operations := []struct{ operation, path, want string }{
+		{"create", "sibling", "done"},
+		{"write", "sibling", "done"},
+		{"read", "sibling", "done"},
+		{"read", "ro-file", "done"},
+		{"write", "ro-file", "EROFS"},
+		{"write", roFile, "EROFS"},
+		{"truncate", "ro-file", "EROFS"},
+		{"truncate", roFile, "EROFS"},
+		{"create", "ro-dir/new", "EROFS"},
+		{"create", filepath.Join(roDir, "new"), "EROFS"},
+		{"unlink", "ro-dir/inner", "EROFS"},
+		{"unlink", filepath.Join(roDir, "inner"), "EROFS"},
+		{"rename", "ro-dir/inner", "EROFS"},
+		{"rename", filepath.Join(roDir, "inner"), "EROFS"},
+		{"write", grantsFile, "EROFS"},
+		{"write", "../mounted/sub/inner", "EROFS"},
+		{"write", filepath.Join(submount, "inner"), "EROFS"},
+		{"create", filepath.Join(submount, "new"), "EROFS"},
+		{"unlink", filepath.Join(submount, "inner"), "EROFS"},
+		{"rename", filepath.Join(submount, "inner"), "EROFS"},
+	}
+	args := []string{"run", "--grants", grantsFile, "--", self, readOnlyProbe}
+	var want strings.Builder
+	for _, operation := range operations {
+		args = append(args, operation.operation, operation.path)
+		fmt.Fprintf(&want, "%s %s: %s\n", operation.operation, operation.path, operation.want)
+	}
+
+	got := runTenterInOuterNamespace(t, anc, append(os.Environ(), submountEnv+"="+submount), args...)
+
+	// The copy that ran tenter prints its namespace's mount table on standard error when the start left a mount in it.
+	if want := (tenterResult{stdout: want.String()}); got != want {
+		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+	}
+	checkFileContent(t, roFile, "read-only\n")
+	checkFileContent(t, filepath.Join(roDir, "inner"), "inner\n")
+	checkFileContent(t, filepath.Join(anc, "sibling"), "written\n")
+	if _, err := os.Lstat(filepath.Join(roDir, "new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ro-dir/new exists after the run (%v); want it absent", err)
+	}
+}
+
+// runTenterInOuterNamespace runs tenter with args in a child copy of the test binary, in dir, and answers what it left.
+// The copy runs in new user and mount namespaces, holding CAP_SYS_ADMIN there, with the environment env and childEnv set.
+func runTenterInOuterNamespace(t *testing.T, dir string, env []string, args ...string) tenterResult {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, args...)
+	child.Dir = dir
+	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
+	child.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getgid(), HostID: os.Getgid(), Size: 1}},
+		AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN},
+	}
+	var stdout, stderr bytes.Buffer
+	child.Stdout, child.Stderr = &stdout, &stderr
+	var exitErr *exec.ExitError
+	if err := child.Run(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatalf("run tenter %q in namespaces of its own: %v", args, err)
+	}
+	return tenterResult{stdout: stdout.String(), stderr: stderr.String(), status: child.ProcessState.ExitCode()}
+}
+
+// runOverASubmount mounts a tmpfs at submount holding the file inner, then runs root as runUnderTest does.
+// It runs in the user and mount namespaces the test started its copy in.
+// tenter's start therefore finds the tmpfs as a mount from a more privileged namespace.
+// Once root returns, it prints the namespace's mount table on standard error when the run changed it.
+func runOverASubmount(root *cobra.Command, submount string) int {
+	if err := unix.Mount("tmpfs", submount, "tmpfs", 0, "mode=0700"); err != nil {
+		fmt.Fprintf(os.Stderr, "mount a tmpfs at %s: %v\n", submount, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(submount, "inner"), []byte("inner\n"), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	before, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	status := runUnderTest(root)
+	after, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if !bytes.Equal(before, after) {
+		fmt.Fprintf(os.Stderr, "the run changed the mount table to:\n%s", after)
+	}
+	return status
+}
+
+// exerciseReadOnlyPaths runs each operation args names, in pairs of an operation and a path.
+// It prints one line for each: the operation, the path, and done or the errno's name.
+// read reads the file, write appends a line to it, truncate empties it, create makes it new and unlink removes it.
+// rename renames it to its path with .moved added.
+func exerciseReadOnlyPaths(args []string) int {
+	for i := 0; i+1 < len(args); i += 2 {
+		operation, path := args[i], args[i+1]
+		var err error
+		switch operation {
+		case "read":
+			_, err = os.ReadFile(path)
+		case "write":
+			err = appendLine(path)
+		case "truncate":
+			err = os.Truncate(path, 0)
+		case "create":
+			var file *os.File
+			if file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+				err = file.Close()
+			}
+		case "unlink":
+			err = os.Remove(path)
+		case "rename":
+			err = os.Rename(path, path+".moved")
+		default:
+			fmt.Println("unknown operation", operation)
+			return 1
+		}
+		fmt.Printf("%s %s: %s\n", operation, path, outcome(err))
+	}
+	return 0
+}
+
+// appendLine appends the line written to the file at path.
+func appendLine(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString("written\n"); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+func TestHostRenameOverAReadOnlyFileEndsTheStart(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roFile := writeTestFile(t, tree, "ro-file", "read-only\n", 0o600)
+	grantsFile := writeTestFile(t, t.TempDir(), "grants.yaml", systemGrants+pathGrant("tree", tree, "read, write")+
+		policySections(tenter.LocalTCPDeny, "PATH")+"read_only:\n"+readOnlyEntry("file", roFile, ""), 0o600)
+	child := exec.Command(self, "run", "--grants", grantsFile, "--", "sh", "-c", "echo ready; while :; do sleep 1; done")
+	child.Env = append(os.Environ(), childEnv+"=1")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	var stderr bytes.Buffer
+	child.Stdout, child.Stderr = writer, &stderr
+	err = child.Start()
+	writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A start the replace does not end is killed at the deadline, and fails on its exit status.
+	stopAtDeadline := time.AfterFunc(confinedDeadline, func() { _ = child.Process.Kill() })
+	t.Cleanup(func() { stopAtDeadline.Stop() })
+	if err := reader.SetReadDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		t.Fatal(err)
+	}
+	readReady(t, bufio.NewReader(reader))
+
+	replacement := writeTestFile(t, tree, "ro-file.new", "replaced\n", 0o600)
+	if err := os.Rename(replacement, roFile); err != nil {
+		t.Fatal(err)
+	}
+
+	var exitErr *exec.ExitError
+	if err := child.Wait(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatal(err)
+	}
+	want := tenterResult{
+		stderr: "tenter: a process outside the start replaced, removed or renamed " + roFile +
+			", a read-only path or pin, so its mount no longer holds; the start is ended; " +
+			"check the entry at " + roFile + ", which the program may have written\n",
+		status: exitRefused,
+	}
+	if got := (tenterResult{stderr: stderr.String(), status: child.ProcessState.ExitCode()}); got != want {
+		t.Errorf("tenter after a host rename over its read-only file left %+v; want %+v", got, want)
+	}
 }
 
 // probeGrants answers a grants file that runs the test binary self as a probe and lets it read /proc.
