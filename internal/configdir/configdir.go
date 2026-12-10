@@ -65,24 +65,33 @@ func StartRoot(workDir string) (string, error) {
 	}
 }
 
-// Find finds the config directory from workDir, the absolute working directory, and reads its files.
+// Locate answers the path of the config directory for workDir, the absolute working directory, and its start root.
 // variable is the value of TENTER_CONFIG_DIR; set and not empty, it names the directory.
 // Otherwise the directory is `_tenter` in the start root of workDir.
-// It refuses a variable that is no absolute path.
+// It refuses a variable that is no absolute path, and looks at nothing in the directory.
+func Locate(workDir, variable string) (dir, startRoot string, err error) {
+	startRoot, err = StartRoot(workDir)
+	if err != nil {
+		return "", "", err
+	}
+	if variable == "" {
+		return filepath.Join(startRoot, DirName), startRoot, nil
+	}
+	if !filepath.IsAbs(variable) {
+		return "", "", fmt.Errorf("tenter: %s is %q, which is no absolute path", Variable, variable)
+	}
+	return filepath.Clean(variable), startRoot, nil
+}
+
+// Find finds the config directory from workDir, the absolute working directory, and reads its files.
+// It takes the directory Locate answers for workDir and variable, the value of TENTER_CONFIG_DIR.
 // It refuses a directory that does not exist or holds no grants file.
 // That refusal names the path it looked at, the variable and `tenter init`.
 // It refuses a directory holding any entry other than a regular file, such as a subdirectory or a symbolic link.
 func Find(workDir, variable string) (Directory, error) {
-	startRoot, err := StartRoot(workDir)
+	dir, startRoot, err := Locate(workDir, variable)
 	if err != nil {
 		return Directory{}, err
-	}
-	dir := filepath.Join(startRoot, DirName)
-	if variable != "" {
-		if !filepath.IsAbs(variable) {
-			return Directory{}, fmt.Errorf("tenter: %s is %q, which is no absolute path", Variable, variable)
-		}
-		dir = filepath.Clean(variable)
 	}
 	info, err := os.Stat(dir)
 	switch {

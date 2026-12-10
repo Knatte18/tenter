@@ -12,7 +12,8 @@ It reaches the caller's trusted hosts only through routes that add TLS and the c
 and let through only the methods, paths, headers and bodies the caller allows.
 
 The grants file in the caller's [config directory](#config-directory) is the only source of what a program may reach:
-tenter ships no grant list of its own and allows nothing the file does not list.
+tenter allows nothing the file does not list.
+[`tenter init`](#writing-a-config-directory) writes one from a template.
 
 [docs/overview.md](docs/overview.md) maps the packages, the steps that start a restricted program,
 what the restriction confines and how tenter is tested.
@@ -26,6 +27,8 @@ The types of `tenter` are aliases for the implementation's under `internal/`, sp
 `contract` states a ruleset and a network policy as a plain contract, `proxy` serves the proxy and writes its events,
 and `beneath` opens paths without following links.
 The `tenter` command's code lives in `cli/` and its `main` in `cmd/tenter`.
+`github.com/Knatte18/tenter/templates` carries the [templates](#templates) `tenter init` writes:
+`Names` lists them, and `Lookup` answers a template's bytes by its name.
 
 A Go caller can check a policy before it starts tenter:
 `LoadPolicy` loads and checks a grants file, `ParsePolicy` checks the content of one the caller has read,
@@ -37,11 +40,13 @@ a value for an undeclared placeholder fails with an error that matches `ErrUndec
 and the default `PlaceholderDefaultStartRoot`.
 `ExpandEnvSet` expands the `~/` opening of a policy's [`env.set`](#env) values.
 `ProtectedFiles` lists the files of a policy the program must not write or remove,
-such as the grants file and the events file, or must not open at all, such as a lock file or a credential file;
+such as the events file, or must not open at all, such as a lock file or a credential file;
 `CheckProtectedFiles` refuses a grant that reaches one.
 `ResolveReadOnlyPaths` resolves a policy's [read-only paths](#read_only) into the mounts and pins a start makes,
 and `CheckProtectedFilesUnderReadOnlyPaths` is the protected-file check of a start that mounts them:
 a read-only path over a write-protected file lifts its `write` and `socket` refusal.
+The grants file is no protected file: `tenter run` keeps the [config directory](#config-directory) read-only by a mount
+and binds it by its approval.
 That check holds only for a start that mounts the paths, as `tenter run` does;
 `CheckProtectedFiles` takes no read-only path and lifts no refusal.
 `ApprovalStorePath` answers the [approval store](#the-approval-store)'s directory,
@@ -108,7 +113,7 @@ The rest of the confinement is four layers, each of which a machine enforces or 
 | Layer | Needs | A start without it lets through |
 | --- | --- | --- |
 | `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
-| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | No read-only path is mounted. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
 | `proc` | `namespaces`, and a `/proc` that is not partly overmounted, as a container runtime leaves it with `/proc/kcore` and `/proc/sys` masked: the kernel refuses a new `proc` mount in a user namespace that would show what an overmount hides | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
 
@@ -150,8 +155,9 @@ tenter takes these steps in order:
 3. It resolves the grants and the [read-only paths](#read_only) on the machine,
    with `~` standing for the home directory `$HOME` names and a placeholder for its value,
    so a grant on a file or socket step 2 created resolves.
+   The config directory is one more read-only path, whatever the grants say.
    It prints one line for each read-only path `missing: skip` skips.
-   It refuses a grant that covers the grants file, the events file, the daily state file or a route's token file
+   It refuses a grant that covers the events file, the daily state file or a route's token file
    with `write` or `socket`, unless a read-only path covers the file,
    and one that covers the daily lock file, the unix socket's lock file or a credential file with any access.
    It refuses a `write` or `socket` grant that covers the [approval store](#the-approval-store) or lies inside it.
@@ -171,13 +177,14 @@ tenter takes these steps in order:
    and changes to its working directory again, so the directory sits on the new mounts.
    It holds `CAP_SYS_ADMIN` in its own user namespace for these mounts alone.
    It then drops every capability, on every thread, by running its own binary again,
-   and restricts itself to the grants:
+   and restricts itself to the grants and to reading the config directory and the approval store:
    it closes every descriptor it inherited above standard error,
    applies the Landlock ruleset with the TCP layer the `network` section asks for and installs a seccomp filter.
 8. The child starts the program with the environment the `env` section keeps,
    and stays as the PID namespace's first process until the program ends.
 
-Without `namespaces`, step 3 resolves no read-only path and no read-only path lifts a refusal,
+Without `namespaces`, step 3 resolves the config directory's entry alone, for the refusal of a link,
+no read-only path lifts a refusal,
 step 5 starts the child in the caller's namespaces, the child skips `lo` and the mounts,
 and it listens on the proxy's port on the host's `127.0.0.1`.
 Without `landlock`, step 7 applies no ruleset and installs the seccomp filter alone.
@@ -219,8 +226,9 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a grant that covers the grants file, the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, or a start that a host replace of a read-only path or pin ended |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
+| 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
 | 127 | a program that does not exist, or a bare name with no executable match on `PATH` |
 
@@ -249,6 +257,91 @@ A subdirectory, a symbolic link or another entry that is no regular file refuses
 tenter reads each file once, at the start.
 A missing directory or grants file refuses the start with a line that names the path it looked at,
 `TENTER_CONFIG_DIR` and `tenter init`.
+
+Inside a start the config directory is readable and read-only.
+With `namespaces`, tenter mounts it read-only as a [`read_only`](#read_only) entry named `tenter-config`
+with `missing: refuse`, whatever the grants say;
+a grants file that names an entry `tenter-config` refuses the start, with `namespaces` or without.
+So does a directory whose path holds `${` or has a `*` in its last element,
+and one reached through a link that lies in a directory a `write` grant covers,
+since the program could point the link at another approved directory.
+Every start's rules let the program read the directory and the [approval store](#the-approval-store).
+A `write` grant over the directory, such as a template's on its work directory, therefore writes nothing in it,
+and a `tenter run` nested in the program reads both.
+Without `namespaces` nothing is mounted, and the directory stays as writable as the grants leave it;
+a change the program makes there changes the directory's files, so the next start refuses until you approve it,
+as long as `landlock` keeps the store out of the program's reach.
+A program that can write the directory's parent can instead put a link to another approved directory in its place,
+and the next start follows it unless that directory's grants write the link's directory.
+
+git inside tenter cannot write `_tenter/` either.
+A `git checkout` that changes `_tenter/` prints `unable to unlink old`, exits 0, switches the branch
+and leaves the directory's old content in the work tree, which `git status` shows modified;
+a later `git commit -a` inside tenter commits that old content onto the new branch.
+Change the directory in this order: edit it outside tenter, commit it, run `tenter approve`, then start tenter again.
+
+## Writing a config directory
+
+```sh
+tenter init [--template <name or file>]
+```
+
+`tenter init` writes a grants file from a template into the [config directory](#config-directory) a start would find,
+the one `TENTER_CONFIG_DIR` names included, and creates that directory when it is missing.
+`--template` takes the name of a template tenter carries, `minimal` by default,
+or a path holding a `/` to a file of your own.
+It writes the template's bytes unchanged and fills no path:
+the templates name the work directory through the placeholder `workdir`, which a start fills with its start root,
+so a committed `_tenter/` holds on every clone.
+It refuses with 125, writing nothing, when the directory already holds `grants.yaml`,
+and when the template does not load as a grants file.
+It prints the file it wrote and the order that follows:
+edit the file, commit it, run [`tenter approve`](#approving-a-config-directory), then `tenter run`.
+The file it writes is not approved, so no start runs on it before `tenter approve`.
+
+### Templates
+
+The templates live in `templates/`, each a commented grants file that the binary embeds.
+Each declares `workdir` as `kind: dir` with `default: start-root`,
+grants the system directories for executing and reading, `${workdir}` for writing and `/dev/null`,
+and keeps `PATH`, `HOME`, `TERM` and `LANG`.
+Each lists `${workdir}/.git/hooks` and `${workdir}/.git/config` under `read_only` with `missing: skip`;
+[the templates' git entries](#the-templates-git-entries) says what they leave open.
+
+| Template | For | Adds |
+| --- | --- | --- |
+| `minimal` | any program, with no network | nothing more: `network.access: none` |
+| `claude-code` | Claude Code's native install, on a subscription login | executing `~/.local/share/claude` and `~/.local/bin`, writing `~/.claude`, reading `/proc` and `/dev/urandom`, and `/dev/tty` with `ioctl`; `~/.claude/.credentials.json` and `~/.claude/settings.json` read-only; `env.set` of `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` on the route, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the trusted route `anthropic` to `api.anthropic.com` |
+| `codex` | Codex's standalone install, on a ChatGPT login | executing `~/.codex/packages` and `~/.local/bin`, writing `~/.codex`, and the `/proc`, `/dev/urandom` and `/dev/tty` grants of `claude-code`; `~/.codex/auth.json`, `~/.codex/packages` and `~/.codex/config.toml` read-only; the trusted route `chatgpt` to `chatgpt.com` |
+
+`claude-code` and `codex` reach the network through the proxy on port 3128,
+and keep its events and daily state under `~/.local/state/tenter/`, which none of their grants covers.
+Their untrusted mode is `log` with every budget set: watch the events, set the figures, then switch to `enforce`.
+Neither uses an API key.
+Each route has no `credential` and forwards the program's own `Authorization`,
+pinned by `authorization_tokens` to the access token of the program's login file, which stays read-only.
+A session therefore lasts until that token expires:
+the program then refreshes it in memory, and the route refuses the new token, which the file does not hold,
+or it sends the expired one, which the upstream refuses.
+Refresh the login by running the program once outside tenter, then restart the confined program.
+That run outside tenter runs what a confined session could write under `~/.claude` or `~/.codex`,
+such as hooks and scripts there, as [the caller's duties](#the-callers-duties) say.
+Without the `namespaces` layer no read-only path is mounted, so both refuse to start:
+their `write` grant covers the login file the route pins.
+
+Start Codex with its model requests on the route and its own sandbox off,
+since that sandbox cannot start inside tenter:
+
+```sh
+tenter run -- codex --sandbox danger-full-access -c openai_base_url=http://127.0.0.1:3128/chatgpt/backend-api/codex
+```
+
+Codex opens its model requests on a websocket first, which the route refuses with 403.
+It retries the handshake `stream_max_retries` times, 5 by default,
+and then sends the session's model requests over HTTP, so a session's first model request waits through those retries.
+Codex's other ChatGPT calls, which `chatgpt_base_url` steers, stay untrusted tunnels to `chatgpt.com`
+under the untrusted budgets.
+Each template's comments state the rest.
 
 ## Approving a config directory
 
@@ -552,7 +645,8 @@ Before it forwards a request it:
 
 1. collapses each run of slashes in the path to one,
    and refuses an encoded slash or dot, a `.` or `..` segment and a malformed escape;
-2. refuses with 403 a request carrying an `Upgrade` header, before it forwards anything;
+2. refuses with 403 a request asking for a protocol upgrade, such as a websocket, by an `Upgrade` header,
+   before it forwards anything;
 3. refuses a method and path no `allow` pattern matches;
 4. with `authorization_tokens` set, refuses a request whose `Authorization` carries no token of the listed files;
 5. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
@@ -719,21 +813,23 @@ an entry without `file` or with a `file` neither absolute nor opening with `~`, 
 It refuses a `read_only` entry with an empty name, a key other than `path` and `missing`, no `path`,
 a `path` a grant's `path` may not hold, or a `missing` other than `refuse` or `skip`, naming the entry.
 
-It refuses with 125 a start where a grant covers the grants file, the events file, the daily state file
+It refuses with 125 a start where a grant covers the events file, the daily state file
 or a route's token file with `write` or `socket`:
 the grant's path, with every link resolved, is the file or a directory above it for `write`,
 and a directory above it for `socket`.
-The program could otherwise widen its next start's policy, erase its record or its spending, or plant a token;
+The program could otherwise erase its record or its spending, or plant a token;
 `socket` lets it remove the file.
 A grant that only reads such a file is allowed.
-A [read-only path](#read_only) over the grants file, the events file or a token file
+The grants file is not among these files: the [config directory](#config-directory) is read-only inside a start,
+and a change to it refuses the next start until it is approved.
+A [read-only path](#read_only) over the events file or a token file
 lifts the `write` and `socket` refusal, since the program writes and removes nothing under it.
 The refusal stays when a link on the file's path lies in a directory a `write` grant covers,
 and when `missing: skip` skipped the path.
 tenter appends to the events file through the descriptor it opened at the start,
 so a read-only path over it never stops tenter.
 The daily state file stays refused: tenter replaces it by rename at every budget update, which would end the start.
-After a start that a host replace ended, check the grants file and the token files before the next start:
+After a start that a host replace ended, check the token files before the next start:
 a host process that replaced one by rename let the program write the new file before the start ended,
 and the proxy reads a token file at each request.
 Take nothing in the events file at its path as that start's record:
@@ -760,6 +856,9 @@ A start joins it to the protected paths:
 a `write` or `socket` grant that covers the store or lies at or inside it refuses the start with 125,
 whether or not the store exists yet.
 The program could otherwise rewrite an approval.
+Every start's rules let the program read the store, so a confined program reads every entry:
+the approved copies, reports and directory paths of every config directory approved on the machine.
+A config directory's files are therefore readable to every program tenter confines on that machine.
 
 [`tenter approve`](#approving-a-config-directory) writes the store.
 Every start checks the store before it parses the grants file.
@@ -844,7 +943,7 @@ these stay the caller's to close:
   tenter knows none of the caller's roles; the caller hands each start the file it should get.
 - What `env.keep` passes on, since a kept token goes to the program with its value.
 - Watching the events file, since tenter sends no alert.
-- No hard link or bind mount that shows the grants file, the events file, the daily state or lock file,
+- No hard link or bind mount that shows the events file, the daily state or lock file,
   the unix socket's lock file, a credential file or a token file under another path inside a granted directory.
 - Pinning every route that forwards the program's own `Authorization` with `authorization_tokens`.
 - Setting each budget the caller wants bounded, since an unset budget bounds nothing.
@@ -908,6 +1007,34 @@ Where the program must not plant hooks in a submodule, list that submodule's who
 the program then cannot commit, fetch or check out in that submodule either.
 Resolve `<common dir>` with `git rev-parse --git-common-dir` on the host,
 and a submodule's git directory with `git rev-parse --git-path modules/<sub>` in the worktree that holds it.
+
+### The templates' git entries
+
+The [templates](#templates)' entries on `.git/hooks` and `.git/config` stop a rewrite of those two paths only.
+The rest of the work directory stays writable under its `write` grant,
+so the program can still point git at config and hooks it wrote:
+it can create `.git/commondir` naming a directory it wrote,
+and in a linked worktree it can rewrite the `gitdir:` line of the `.git` file.
+git run outside tenter in the work directory after a start therefore runs what the program left in `.git`.
+
+An entry on the whole `${workdir}/.git` in place of the two
+closes the routes through the work directory's own `.git` only,
+at the cost of every git command inside tenter that writes the repository, such as commit, fetch and checkout.
+It leaves open:
+
+- the `.git` file of a populated submodule, which the program can rewrite
+  and which `git status` at the root of the work directory follows,
+  running a `core.fsmonitor` command the program planted;
+- a `.git` in any subdirectory, which git run in that subdirectory follows;
+- under `missing: skip`, a `.git` the program creates where none was at the start.
+
+Under that entry with `missing: refuse`, commit outside tenter only at the root of a work directory
+that holds no populated submodule;
+in any other work directory a start has written, run no git outside tenter.
+In a linked worktree `.git` is a file, so the templates' two entries skip;
+the common directory's hooks and config and its `worktrees/<name>/` lie outside the work directory,
+and stay safe only while no write grant covers them.
+A submodule's `.git/modules/*/config` is not covered.
 
 ## License
 

@@ -39,6 +39,8 @@ const (
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
+	// It is the status of every refusal of init as well.
+	// init refuses an unknown template, one that does not load, an existing grants file and a failed write.
 	exitRefused = 125
 	// exitCannotRun is the status of a program that exists but cannot be run.
 	exitCannotRun = 126
@@ -170,14 +172,22 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 	}
-	approve.Args = func(executed *cobra.Command, args []string) error {
-		if err := cobra.NoArgs(executed, args); err != nil {
-			return usageError(newMountPoint(root, executed), approve, err)
-		}
-		return nil
-	}
+	approve.Args = noArguments(root, approve)
 	approve.RunE = func(executed *cobra.Command, _ []string) error {
 		return statusError(runApprove(settingPath, steps, newMountPoint(root, executed)))
+	}
+	initCommand := &cobra.Command{
+		Use:                   initVerb + " [--template <name or file>]",
+		Short:                 "Write a grants file from a template into the config directory",
+		DisableFlagsInUseLine: true,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+	}
+	template := initCommand.Flags().String("template", defaultTemplate,
+		"the name of a template tenter carries, or a path holding / to a file")
+	initCommand.Args = noArguments(root, initCommand)
+	initCommand.RunE = func(executed *cobra.Command, _ []string) error {
+		return statusError(runInit(*template, newMountPoint(root, executed), executed.OutOrStdout()))
 	}
 
 	refuseVerb := func(executed *cobra.Command, verb string) error {
@@ -241,14 +251,14 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			},
 		}
 	}
-	root.AddCommand(run, approve, help, child, restrictedChild,
+	root.AddCommand(run, approve, initCommand, help, child, restrictedChild,
 		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
 		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 
 	root.SetFlagErrorFunc(func(executed *cobra.Command, err error) error {
 		verb := run
-		if executed == approve {
-			verb = approve
+		if executed == approve || executed == initCommand {
+			verb = executed
 		}
 		return usageError(newMountPoint(root, executed), verb, err)
 	})
@@ -259,6 +269,17 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 	root.SetHelpTemplate(defaults.HelpTemplate())
 	root.SetUsageTemplate(defaults.UsageTemplate())
 	return root
+}
+
+// noArguments answers the argument check of verb, a verb of the tree under root that takes no argument.
+// An argument is a usage error.
+func noArguments(root, verb *cobra.Command) cobra.PositionalArgs {
+	return func(executed *cobra.Command, args []string) error {
+		if err := cobra.NoArgs(executed, args); err != nil {
+			return usageError(newMountPoint(root, executed), verb, err)
+		}
+		return nil
+	}
 }
 
 // mountPoint is where an executed command sits and writes.
@@ -477,14 +498,19 @@ type preparedStart struct {
 // A grant on one of them then resolves.
 // It then resolves the grants and the read-only paths.
 // In their paths `~` stands for the home directory, and a placeholder for its value.
+// With namespaces the config directory is a read-only path too, whatever the grants say.
+// With or without them it refuses a grants file's own read-only path of the name that entry takes.
+// It likewise refuses a config directory whose path holds `${` or has a `*` in its last element.
+// It refuses one reached through a link in a directory a write grant covers.
 // It refuses a read-only path that matches no existing path under missing: refuse.
 // It refuses one that passes through a link in a directory a write grant covers.
-// It refuses a grant that lets the program write or remove the grants file, the events file or the state file.
+// It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
-// A read-only mount over the grants file, the events file or a token file lifts those two refusals.
-// Without namespaces nothing can be mounted: it resolves no read-only path, and none lifts a refusal.
+// A read-only mount over the events file or a token file lifts those two refusals.
+// Without namespaces nothing can be mounted: it resolves none of the file's read-only paths, and none lifts a refusal.
 // It refuses one that covers a lock file or a credential file with any access.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
+// The rules let the program read the config directory and the approval store beside what the grants give.
 // It then reads each trusted route's credential.
 // The events file stays open until tenter exits,
 // and the files and the socket file stay on disk when a later step refuses the start.
@@ -508,9 +534,7 @@ func prepareStart(
 			return preparedStart{}, err
 		}
 	}
-	// The check takes the path the directory was found at, links included.
-	// A read-only mount then lifts no refusal where a link on that path lies in a write-covered directory.
-	protected, err := tenter.ProtectedFiles(policy, filepath.Join(config.Named, configdir.GrantsFileName), places)
+	protected, err := tenter.ProtectedFiles(policy, places)
 	if err != nil {
 		return preparedStart{}, err
 	}
@@ -518,12 +542,22 @@ func prepareStart(
 	if err != nil {
 		return preparedStart{}, err
 	}
+	if err := checkConfigDirectoryEntry(policy.ReadOnly, config.Named); err != nil {
+		return preparedStart{}, err
+	}
+	// The entry takes the path the directory was found at, so that resolving it meets every link on the way.
 	if namespaces {
-		if start.readOnly, err = tenter.ResolveReadOnlyPaths(policy.ReadOnly, places, resolved); err != nil {
+		readOnly := withConfigDirectory(policy.ReadOnly, config.Named)
+		if start.readOnly, err = tenter.ResolveReadOnlyPaths(readOnly, places, resolved); err != nil {
 			return preparedStart{}, err
 		}
 		err = tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts)
 	} else {
+		// Nothing is mounted, and the resolution serves for its refusal of a link the program could replace.
+		// Such a link would lead the next start to another approved directory.
+		if _, err := tenter.ResolveReadOnlyPaths(withConfigDirectory(nil, config.Named), places, resolved); err != nil {
+			return preparedStart{}, err
+		}
 		err = tenter.CheckProtectedFiles(resolved, protected)
 	}
 	if err != nil {
@@ -536,13 +570,49 @@ func prepareStart(
 	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
 		return preparedStart{}, err
 	}
-	start.rules = tenter.RulesFromPathGrants(resolved)
+	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
+	start.rules = append(tenter.RulesFromPathGrants(resolved),
+		readRule(config.Path, "the config directory"), readRule(store, "the approval store"))
 	if proxy != nil {
 		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
 			return preparedStart{}, err
 		}
 	}
 	return start, nil
+}
+
+// configDirectoryEntry names the read-only path a start adds for its config directory.
+const configDirectoryEntry = "tenter-config"
+
+// checkConfigDirectoryEntry refuses what keeps dir, the config directory, from being a read-only path of its own.
+// It refuses readOnly, the grants file's read-only paths, holding an entry named configDirectoryEntry.
+// It refuses a dir a read-only path would not take literally: one holding `${`, or a `*` in its last element.
+func checkConfigDirectoryEntry(readOnly map[string]tenter.ReadOnlyPath, dir string) error {
+	if _, taken := readOnly[configDirectoryEntry]; taken {
+		return fmt.Errorf("tenter: the grants file names a read-only path %s, the name of the entry tenter adds "+
+			"for the config directory; give the entry another name", configDirectoryEntry)
+	}
+	if strings.Contains(dir, "${") || strings.Contains(filepath.Base(dir), "*") {
+		return fmt.Errorf("tenter: the config directory %s holds ${, or * in its last element, "+
+			"which a read-only path cannot name; move it, or name another with %s", dir, configdir.Variable)
+	}
+	return nil
+}
+
+// withConfigDirectory answers readOnly with the entry configDirectoryEntry, which keeps dir read-only.
+// The entry takes missing: refuse.
+func withConfigDirectory(readOnly map[string]tenter.ReadOnlyPath, dir string) map[string]tenter.ReadOnlyPath {
+	with := maps.Clone(readOnly)
+	if with == nil {
+		with = map[string]tenter.ReadOnlyPath{}
+	}
+	with[configDirectoryEntry] = tenter.ReadOnlyPath{Path: dir, Missing: tenter.MissingRefuse}
+	return with
+}
+
+// readRule answers the Landlock rule that lets a process read the directory dir, labelled source.
+func readRule(dir, source string) tenter.Rule {
+	return tenter.Rule{Path: dir, Access: tenter.GrantAccess([]string{"read"}), Source: source, Dir: true}
 }
 
 // approvalStore answers the approval store's directory: approvalStoreForTests when set.

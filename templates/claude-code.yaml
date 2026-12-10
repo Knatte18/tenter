@@ -1,0 +1,180 @@
+# tenter grants file from the claude-code template: Claude Code's native install, on your subscription login.
+# Edit it outside tenter, commit it, run `tenter approve`, then start Claude Code confined in the work directory:
+#   tenter run -- claude
+# A start runs only the files `tenter approve` last approved.
+# Inside a start this config directory is read-only to the program while the machine enforces the namespaces layer.
+#
+# No API key is used.
+# Claude Code keeps its login in ~/.claude/.credentials.json, which stays read-only inside a start,
+# and the trusted route anthropic forwards only the access token that file holds, read at each request.
+# A session therefore lasts until that access token expires:
+# Claude Code then refreshes it in memory, and the route refuses the new token, which the file does not hold,
+# or Claude Code sends the expired one, which api.anthropic.com refuses.
+# Refresh the login by running claude once outside tenter, then restart the confined Claude Code.
+# That run outside tenter runs what a confined session could write under ~/.claude,
+# such as the hooks, scripts, commands and plugins there; check them first.
+#
+# Without the namespaces layer no read-only path is mounted, so a start under this file refuses:
+# the write grant on ~/.claude covers the login file the route pins.
+
+placeholders:
+  # workdir is the directory Claude Code works in: the start root, the first directory up from where tenter starts
+  # that holds a .git entry, unless `tenter run --set workdir=<dir>` names another.
+  workdir:
+    kind: dir
+    default: start-root
+
+grants:
+  # The system's programs and libraries, which Claude Code and every program it starts load and run.
+  usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  bin:
+    kind: path
+    path: /bin
+    access: [exec]
+  lib:
+    kind: path
+    path: /lib
+    access: [exec]
+  lib64:
+    kind: path
+    path: /lib64
+    access: [exec]
+  # The system's configuration, such as the name service, locale, TLS roots and git's system config.
+  etc:
+    kind: path
+    path: /etc
+    access: [read]
+  # The work directory, which Claude Code reads and writes.
+  workdir:
+    kind: path
+    path: "${workdir}"
+    access: [read, write]
+  # /dev/null, which programs open to discard output.
+  dev-null:
+    kind: path
+    path: /dev/null
+    access: [read, write]
+  # The native install's versions, which ~/.local/bin/claude links to.
+  claude-install:
+    kind: path
+    path: ~/.local/share/claude
+    access: [exec]
+  # The link ~/.local/bin/claude, and the other programs installed there.
+  local-bin:
+    kind: path
+    path: ~/.local/bin
+    access: [exec]
+  # Claude Code's own directory: its settings, sessions, history and, with CLAUDE_CONFIG_DIR, its .claude.json.
+  claude-config:
+    kind: path
+    path: ~/.claude
+    access: [read, write]
+  # /proc, which the Claude Code runtime reads about its own process.
+  proc:
+    kind: path
+    path: /proc
+    access: [read]
+  # Random bytes.
+  urandom:
+    kind: path
+    path: /dev/urandom
+    access: [read]
+  # The controlling terminal, which Claude Code's interface reads, writes and sets up.
+  tty:
+    kind: path
+    path: /dev/tty
+    access: [read, write, ioctl]
+
+read_only:
+  # The login file stays read-only, so the program can neither plant a token of its own for the route to forward,
+  # nor replace yours.
+  claude-login:
+    path: ~/.claude/.credentials.json
+    missing: refuse
+  # The settings stay read-only, so the program cannot add hooks that a later session would run.
+  claude-settings:
+    path: ~/.claude/settings.json
+    missing: skip
+  # The work directory's own git hooks and config stay read-only,
+  # so the program cannot plant there a hook or a config line that git run outside tenter would run.
+  # These two entries stop a rewrite of .git/hooks and .git/config only.
+  # The rest of the work directory stays writable, so the program can still point git at config and hooks it wrote:
+  # it can create .git/commondir naming a directory it wrote,
+  # and in a linked worktree it can rewrite the gitdir: line of the .git file.
+  # git run outside tenter in the work directory after a start therefore runs what the program left in .git.
+  # Under missing: skip, a work directory without a .git at the start gets no mount, so the program can create one.
+  # One entry on the whole .git in place of these two closes the routes through the work directory's own .git only,
+  # at the cost of every git command inside tenter that writes the repository, such as commit, fetch and checkout:
+  #   git-dir:
+  #     path: "${workdir}/.git"
+  #     missing: refuse
+  # Under it the program can still rewrite the .git file of a populated submodule,
+  # which git status at the root of the work directory follows, running a core.fsmonitor command the program planted;
+  # and it can write or replace a .git in any subdirectory, which git run in that subdirectory follows.
+  # Under that entry, commit outside tenter only at the root of a work directory that holds no populated submodule;
+  # in any other work directory a start has written, run no git outside tenter.
+  # In a linked worktree .git is a file, so both entries below skip;
+  # the common directory's hooks and config and its worktrees/<name>/ lie outside the work directory,
+  # and stay safe only while no write grant covers them.
+  # A submodule's .git/modules/*/config is not covered.
+  git-hooks:
+    path: "${workdir}/.git/hooks"
+    missing: skip
+  git-config:
+    path: "${workdir}/.git/config"
+    missing: skip
+
+env:
+  # The variables Claude Code keeps from your environment, with their values; it gets no other but those set below.
+  keep: [PATH, HOME, TERM, LANG]
+  set:
+    # Claude Code keeps its .claude.json in this directory, inside the claude-config grant, instead of the home directory.
+    CLAUDE_CONFIG_DIR: ~/.claude
+    # Claude Code sends its API requests to the trusted route anthropic.
+    # The port is network.proxy.port: change both together.
+    ANTHROPIC_BASE_URL: http://127.0.0.1:3128/anthropic
+    # Claude Code does not update itself, which it could not inside the grants.
+    DISABLE_AUTOUPDATER: "1"
+    # Claude Code sends no telemetry, error reports or other traffic beside its API requests.
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+
+network:
+  # Claude Code reaches the network through tenter's proxy alone.
+  access: proxy
+  # It binds no TCP port and connects to none but the proxy's.
+  local_tcp: deny
+  proxy:
+    # The proxy's port on the program's loopback; ANTHROPIC_BASE_URL names it.
+    port: 3128
+    # Every tunnel and request is a line here, under ~/.local/state/tenter/, which no grant covers.
+    events: ~/.local/state/tenter/claude-code-events.jsonl
+    # Hosts other than the trusted route's, which Claude Code also reaches, such as api.anthropic.com
+    # and mcp-proxy.anthropic.com, through tunnels whose bytes the proxy counts but cannot read.
+    untrusted:
+      # The ports a tunnel may name.
+      ports: [443]
+      # log counts every budget and logs each one passed, but forwards: watch the events, set the figures, then enforce.
+      mode: log
+      # Bytes sent to one host per start, bytes sent per start, host names per start, and bytes sent per UTC day.
+      budgets: {host_bytes: 50000000, session_bytes: 200000000, new_hosts: 50, daily_bytes: 1000000000}
+      # The daily count, which every start under the key claude-code shares, under ~/.local/state/tenter/.
+      daily: {key: claude-code, state: ~/.local/state/tenter/daily.json}
+    trusted:
+      # The Anthropic API, reached at http://127.0.0.1:3128/anthropic.
+      # The route has no credential of its own: it forwards Claude Code's own Authorization,
+      # and only when that holds the access token of the login file.
+      anthropic:
+        upstream: api.anthropic.com
+        # The headers the route forwards beside the standard ones.
+        headers: [Authorization, anthropic-version, anthropic-beta]
+        # The two requests a session makes; the route refuses every other.
+        allow: ["POST /v1/messages", "POST /v1/messages/count_tokens"]
+        # Requests that ask the API to reach other hosts for the session: MCP servers, web fetch and web search.
+        deny_body: ["mcp_servers", "tools[].type=web_fetch*", "tools[].type=web_search*"]
+        # The login file whose access token the forwarded Authorization must carry.
+        authorization_tokens:
+          - file: ~/.claude/.credentials.json
+            field: claudeAiOauth.accessToken

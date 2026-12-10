@@ -755,10 +755,10 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	events, grantsFile := filepath.Join(state, "events.jsonl"), filepath.Join(state, "grants.yaml")
+	events, subEvents := filepath.Join(state, "events.jsonl"), filepath.Join(sub, "events.jsonl")
 	daily, dailyLock := filepath.Join(state, "daily.json"), filepath.Join(state, "daily.json.lock")
-	credential, subGrantsFile := filepath.Join(state, "credential"), filepath.Join(sub, "grants.yaml")
-	for _, file := range []string{events, grantsFile, daily, dailyLock, credential, subGrantsFile} {
+	credential := filepath.Join(state, "credential")
+	for _, file := range []string{events, subEvents, daily, dailyLock, credential} {
 		if err := os.WriteFile(file, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -785,11 +785,11 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 			grants.ProtectedFile{Name: "the events file", Path: events}, nil,
 			"tenter: the grant g covers the events file " + events + " with write, so the program could rewrite it"},
 		{"WriteGrantThroughALinkIsRefused", pathGrant(link, "read", "write"),
-			grants.ProtectedFile{Name: "the grants file", Path: grantsFile}, nil,
-			"tenter: the grant g covers the grants file " + grantsFile + " with write, so the program could rewrite it"},
+			grants.ProtectedFile{Name: "the events file", Path: events}, nil,
+			"tenter: the grant g covers the events file " + events + " with write, so the program could rewrite it"},
 		{"FileNamedThroughALinkIsRefused", pathGrant(state, "write"),
-			grants.ProtectedFile{Name: "the grants file", Path: filepath.Join(link, "grants.yaml")}, nil,
-			"tenter: the grant g covers the grants file " + filepath.Join(link, "grants.yaml") +
+			grants.ProtectedFile{Name: "the events file", Path: filepath.Join(link, "events.jsonl")}, nil,
+			"tenter: the grant g covers the events file " + filepath.Join(link, "events.jsonl") +
 				" with write, so the program could rewrite it"},
 		{"WriteGrantOnTheDailyStateFileIsRefused", pathGrant(daily, "write"),
 			grants.ProtectedFile{Name: "the daily state file", Path: daily}, nil,
@@ -804,19 +804,19 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 			grants.ProtectedFile{Name: "the events file", Path: events}, nil, ""},
 		{"WriteGrantOnADirectorySharingTheNamesOpeningIsAccepted", pathGrant(sibling, "write"),
 			grants.ProtectedFile{Name: "the events file", Path: events}, nil, ""},
-		{"WriteGrantOverTheGrantsFileIsAcceptedUnderAReadOnlyPath", pathGrant(state, "write"),
-			grants.ProtectedFile{Name: "the grants file", Path: grantsFile}, readOnlyState, ""},
-		{"SocketGrantOverTheGrantsFileIsAcceptedUnderAReadOnlyPathOnTheFile", pathGrant(state, "socket"),
-			grants.ProtectedFile{Name: "the grants file", Path: grantsFile},
-			map[string]grants.ReadOnlyPath{"grants-file": {Path: grantsFile}}, ""},
+		{"WriteGrantOverTheEventsFileIsAcceptedUnderAReadOnlyPath", pathGrant(state, "write"),
+			grants.ProtectedFile{Name: "the events file", Path: events}, readOnlyState, ""},
+		{"SocketGrantOverTheEventsFileIsAcceptedUnderAReadOnlyPathOnTheFile", pathGrant(state, "socket"),
+			grants.ProtectedFile{Name: "the events file", Path: events},
+			map[string]grants.ReadOnlyPath{"events-file": {Path: events}}, ""},
 		{"WriteGrantIsRefusedUnderASkippedReadOnlyPath", pathGrant(state, "write"),
-			grants.ProtectedFile{Name: "the grants file", Path: grantsFile},
+			grants.ProtectedFile{Name: "the events file", Path: events},
 			map[string]grants.ReadOnlyPath{"absent": {Path: filepath.Join(state, "absent"), Missing: "skip"}},
-			"tenter: the grant g covers the grants file " + grantsFile + " with write, so the program could rewrite it"},
+			"tenter: the grant g covers the events file " + events + " with write, so the program could rewrite it"},
 		{"WriteGrantIsRefusedWhenALinkOnTheFilesPathLiesInAWriteCoveredDirectory", pathGrant(state, "write"),
-			grants.ProtectedFile{Name: "the grants file", Path: filepath.Join(innerLink, "grants.yaml")},
+			grants.ProtectedFile{Name: "the events file", Path: filepath.Join(innerLink, "events.jsonl")},
 			map[string]grants.ReadOnlyPath{"sub": {Path: sub}},
-			"tenter: the grant g covers the grants file " + filepath.Join(innerLink, "grants.yaml") +
+			"tenter: the grant g covers the events file " + filepath.Join(innerLink, "events.jsonl") +
 				" with write, so the program could rewrite it"},
 		{"ReadGrantOnTheLockFileIsRefusedUnderAReadOnlyPath", pathGrant(state, "read"),
 			grants.ProtectedFile{Name: "the daily lock file", Path: dailyLock, AnyAccess: true}, readOnlyState,
@@ -881,10 +881,8 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 		policy grants.Policy
 		want   []grants.ProtectedFile
 	}{
-		{"WithoutAProxyTheGrantsFileAlone", grants.Policy{Network: grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}},
-			[]grants.ProtectedFile{{Name: "the grants file", Path: "/srv/grants.yaml"}}},
+		{"WithoutAProxyNone", grants.Policy{Network: grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}}, nil},
 		{"AProxyAddsItsFilesWithTheLockAndCredentialFilesUnderAnyAccessAndTheTokenFilesUnderWrite", policy, []grants.ProtectedFile{
-			{Name: "the grants file", Path: "/srv/grants.yaml"},
 			{Name: "the events file", Path: "/home/u/state/events.jsonl"},
 			{Name: "the daily state file", Path: "/home/u/state/daily.json", RenamedByTenter: true},
 			{Name: "the daily lock file", Path: "/home/u/state/daily.json.lock", AnyAccess: true},
@@ -899,7 +897,7 @@ func TestProtectedFilesListsEveryFileOfAPolicyAGrantMustNotReach(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := grants.ProtectedFiles(tt.policy, "/srv/grants.yaml", grants.GrantPlaces{Home: "/home/u"})
+			got, err := grants.ProtectedFiles(tt.policy, grants.GrantPlaces{Home: "/home/u"})
 			if err != nil {
 				t.Fatalf("ProtectedFiles() error = %v; want nil", err)
 			}
@@ -978,7 +976,7 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 			grants.ReadOnlyPlan{},
 			"tenter: the read-only path linked reaches " + filepath.Join(homeLink, "proj", "inner-link", "config") +
 				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write; " +
-				"the program could replace the link and leave the mount on its old target"},
+				"the program could replace the link and point the path elsewhere"},
 		{"AMissingPathIsRefusedUnderRefuse",
 			map[string]grants.ReadOnlyPath{"absent": {Path: "~/proj/absent"}},
 			grants.ReadOnlyPlan{},

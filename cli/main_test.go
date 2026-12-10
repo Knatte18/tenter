@@ -687,18 +687,23 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 		"  repo:\n    kind: path\n    path: '${repo}'\n    access: [read, write]\n"+sections)
 	// The row that names store checks the approval there.
 	approveConfigDir(t, store, repoOverStore, "", everyLayerMissing())
-	// linkedConfig is a link, in a write-granted directory, to a config directory a read-only path covers.
+	entryNamedLikeTheConfigDirectory := writeConfigDir(t, systemGrants+sections+
+		"read_only:\n"+readOnlyEntry(configDirectoryEntry, dir, ""))
+	// linkedConfig is a link, in a write-granted directory, to an approved config directory.
 	linkedParent := filepath.Join(dir, "linked")
 	linkedTarget, linkedConfig := filepath.Join(linkedParent, "cfg"), filepath.Join(linkedParent, "_tenter")
 	if err := os.MkdirAll(linkedTarget, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, linkedTarget, configdir.GrantsFileName, systemGrants+pathGrant("linked", linkedParent, "read, write")+
-		sections+"read_only:\n"+readOnlyEntry("cfg", linkedTarget, ""), 0o600)
+	writeTestFile(t, linkedTarget, configdir.GrantsFileName,
+		systemGrants+pathGrant("linked", linkedParent, "read, write")+sections, 0o600)
 	approveConfigDir(t, approvalStoreForTests, linkedTarget, "", everyLayerMissing())
 	if err := os.Symlink(linkedTarget, linkedConfig); err != nil {
 		t.Fatal(err)
 	}
+	linkedRefusal := "tenter: the read-only path tenter-config reaches " + linkedConfig + " through the link " +
+		linkedConfig + ", which lies in a directory the grant linked covers with write; " +
+		"the program could replace the link and point the path elsewhere\n"
 	envSet := writeConfigDir(t, systemGrants+"env:\n  keep: [PATH]\n  set: {GIVEN: ~/given, LITERAL: a~/b}\n"+
 		"network:\n  access: none\n  local_tcp: deny\n")
 	absent := filepath.Join(dir, "absent")
@@ -791,13 +796,30 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			},
 		},
 		{
+			"ReadOnlyPathNamedLikeTheConfigDirectorysEntryExits125",
+			nil,
+			entryNamedLikeTheConfigDirectory,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grants file names a read-only path tenter-config, " +
+					"the name of the entry tenter adds for the config directory; give the entry another name\n",
+				status: exitRefused,
+			},
+		},
+		{
 			"ConfigDirectoryThroughALinkInAWriteGrantedDirectoryExits125",
 			nil,
 			linkedConfig,
 			[]string{"run", "--", "/bin/true"},
+			tenterResult{stderr: linkedRefusal, status: exitRefused},
+		},
+		{
+			"ConfigDirectoryThroughALinkInAWriteGrantedDirectoryExits125WithoutNamespaces",
+			[]string{reportEnv + "=" + approval.LayerNamespaces},
+			linkedConfig,
+			[]string{"run", "--", "/bin/true"},
 			tenterResult{
-				stderr: "tenter: the grant linked covers the grants file " + filepath.Join(linkedConfig, "grants.yaml") +
-					" with write, so the program could rewrite it\n",
+				stderr: "tenter: not enforced: namespaces (injected)\n" + linkedRefusal,
 				status: exitRefused,
 			},
 		},
@@ -933,7 +955,7 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 			tenterResult{
 				stderr: "tenter: the read-only path linked reaches " + link + " through the link " + link +
 					", which lies in a directory the grant tree covers with write; " +
-					"the program could replace the link and leave the mount on its old target\n",
+					"the program could replace the link and point the path elsewhere\n",
 				status: exitRefused,
 			},
 		},

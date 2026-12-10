@@ -395,14 +395,15 @@ func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) 
 	return grants.ProgramEnvironment(environ, env, network)
 }
 
-// ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
+// ProtectedFiles answers the files of policy that a grant must not reach, none without a proxy.
 // The `~` of a path stands for the home directory places names.
-// The program must not write or remove the grants file, the events file or the daily state file.
+// The program must not write or remove the events file or the daily state file.
 // It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 // A route without a credential has no credential file.
-func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
-	return grants.ProtectedFiles(policy, grantsPath, places)
+// The grants file is not among them: `tenter run` keeps the config directory read-only by a mount and an approval.
+func ProtectedFiles(policy Policy, places GrantPlaces) ([]ProtectedFile, error) {
+	return grants.ProtectedFiles(policy, places)
 }
 
 // CheckProtectedFiles refuses a resolved grant that covers one of files with write.

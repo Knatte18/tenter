@@ -39,17 +39,16 @@ type ProtectedFile struct {
 	RenamedByTenter bool
 }
 
-// ProtectedFiles answers the files of policy, loaded from the grants file at grantsPath, that a grant must not reach.
+// ProtectedFiles answers the files of policy that a grant must not reach, none without a proxy.
 // The `~` of a path stands for the home directory places names.
-// The program must not write or remove the grants file, the events file or the daily state file.
+// The program must not write or remove the events file or the daily state file.
 // It must not write or remove a file holding a token a trusted route accepts either.
 // It must not open the daily lock file, the unix socket's lock file or a trusted route's credential file at all.
 // A route without a credential has no credential file.
-func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]ProtectedFile, error) {
-	files := []ProtectedFile{{Name: "the grants file", Path: grantsPath}}
+func ProtectedFiles(policy Policy, places GrantPlaces) ([]ProtectedFile, error) {
 	proxyPolicy := policy.Network.Proxy
 	if proxyPolicy == nil {
-		return files, nil
+		return nil, nil
 	}
 	listed := []ProtectedFile{{Name: "the events file", Path: proxyPolicy.Events}}
 	if daily := proxyPolicy.Untrusted.Daily; daily != nil {
@@ -73,6 +72,7 @@ func ProtectedFiles(policy Policy, grantsPath string, places GrantPlaces) ([]Pro
 			listed = append(listed, ProtectedFile{Name: "a token file of the trusted route " + name, Path: token.File})
 		}
 	}
+	files := make([]ProtectedFile, 0, len(listed))
 	for _, file := range listed {
 		expanded, err := ExpandGrantPath(file.Path, places)
 		if err != nil {

@@ -1,0 +1,86 @@
+# tenter grants file from the minimal template: the system's programs in one work directory, with no network.
+# Edit it outside tenter, commit it, run `tenter approve`, then start a program confined in the work directory:
+#   tenter run -- sh
+# A start runs only the files `tenter approve` last approved.
+# Inside a start this config directory is read-only to the program while the machine enforces the namespaces layer.
+
+placeholders:
+  # workdir is the directory the program works in: the start root, the first directory up from where tenter starts
+  # that holds a .git entry, unless `tenter run --set workdir=<dir>` names another.
+  workdir:
+    kind: dir
+    default: start-root
+
+grants:
+  # The system's programs and libraries, which the program and every program it starts load and run.
+  usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  bin:
+    kind: path
+    path: /bin
+    access: [exec]
+  lib:
+    kind: path
+    path: /lib
+    access: [exec]
+  lib64:
+    kind: path
+    path: /lib64
+    access: [exec]
+  # The system's configuration, such as the name service, locale and git's system config.
+  etc:
+    kind: path
+    path: /etc
+    access: [read]
+  # The work directory, which the program reads and writes.
+  workdir:
+    kind: path
+    path: "${workdir}"
+    access: [read, write]
+  # /dev/null, which programs open to discard output.
+  dev-null:
+    kind: path
+    path: /dev/null
+    access: [read, write]
+
+read_only:
+  # The work directory's own git hooks and config stay read-only,
+  # so the program cannot plant there a hook or a config line that git run outside tenter would run.
+  # These two entries stop a rewrite of .git/hooks and .git/config only.
+  # The rest of the work directory stays writable, so the program can still point git at config and hooks it wrote:
+  # it can create .git/commondir naming a directory it wrote,
+  # and in a linked worktree it can rewrite the gitdir: line of the .git file.
+  # git run outside tenter in the work directory after a start therefore runs what the program left in .git.
+  # Under missing: skip, a work directory without a .git at the start gets no mount, so the program can create one.
+  # One entry on the whole .git in place of these two closes the routes through the work directory's own .git only,
+  # at the cost of every git command inside tenter that writes the repository, such as commit, fetch and checkout:
+  #   git-dir:
+  #     path: "${workdir}/.git"
+  #     missing: refuse
+  # Under it the program can still rewrite the .git file of a populated submodule,
+  # which git status at the root of the work directory follows, running a core.fsmonitor command the program planted;
+  # and it can write or replace a .git in any subdirectory, which git run in that subdirectory follows.
+  # Under that entry, commit outside tenter only at the root of a work directory that holds no populated submodule;
+  # in any other work directory a start has written, run no git outside tenter.
+  # In a linked worktree .git is a file, so both entries below skip;
+  # the common directory's hooks and config and its worktrees/<name>/ lie outside the work directory,
+  # and stay safe only while no write grant covers them.
+  # A submodule's .git/modules/*/config is not covered.
+  git-hooks:
+    path: "${workdir}/.git/hooks"
+    missing: skip
+  git-config:
+    path: "${workdir}/.git/config"
+    missing: skip
+
+env:
+  # The variables the program keeps from your environment, with their values; it gets no other.
+  keep: [PATH, HOME, TERM, LANG]
+
+network:
+  # No network: the program reaches no host, the machine's own services on loopback included.
+  access: none
+  # The program binds no TCP port and connects to none.
+  local_tcp: deny

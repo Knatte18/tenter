@@ -1,0 +1,184 @@
+# tenter grants file from the codex template: Codex's standalone install, on your ChatGPT login.
+# Edit it outside tenter, commit it, run `tenter approve`,
+# then start Codex confined in the work directory, its model requests on the trusted route chatgpt:
+#   tenter run -- codex --sandbox danger-full-access -c openai_base_url=http://127.0.0.1:3128/chatgpt/backend-api/codex
+# The port is network.proxy.port: change both together.
+# --sandbox danger-full-access turns off Codex's own sandbox, which cannot start inside tenter:
+# it runs bubblewrap, and Landlock refuses mount(2) and pivot_root(2) to a confined program.
+# A start runs only the files `tenter approve` last approved.
+# Inside a start this config directory is read-only to the program while the machine enforces the namespaces layer.
+#
+# Codex opens its model requests on a websocket first, and the route refuses that upgrade with 403.
+# Codex retries the handshake stream_max_retries times, 5 by default,
+# then sends the session's model requests over HTTP, which the route forwards.
+# A session's first model request therefore waits through those retries.
+# Codex's other ChatGPT calls, which chatgpt_base_url steers, such as plugins and MCP, are no model requests:
+# they stay untrusted tunnels to chatgpt.com under the untrusted budgets below.
+#
+# No API key is used.
+# Codex keeps its login in ~/.codex/auth.json, which stays read-only inside a start,
+# and the route forwards only the access token that file holds, read at each request.
+# A session therefore lasts until that access token expires:
+# Codex then refreshes it in memory, and the route refuses the new token, which the file does not hold,
+# or Codex sends the expired one, which chatgpt.com refuses.
+# Refresh the login by running codex once outside tenter, then restart the confined Codex.
+# That run outside tenter runs and reads what a confined session could write under ~/.codex,
+# such as its AGENTS.md, rules and prompts there; check them first.
+#
+# Without the namespaces layer no read-only path is mounted, so a start under this file refuses:
+# the write grant on ~/.codex covers the login file the route pins.
+
+placeholders:
+  # workdir is the directory Codex works in: the start root, the first directory up from where tenter starts
+  # that holds a .git entry, unless `tenter run --set workdir=<dir>` names another.
+  workdir:
+    kind: dir
+    default: start-root
+
+grants:
+  # The system's programs and libraries, which Codex and every program it starts load and run.
+  usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  bin:
+    kind: path
+    path: /bin
+    access: [exec]
+  lib:
+    kind: path
+    path: /lib
+    access: [exec]
+  lib64:
+    kind: path
+    path: /lib64
+    access: [exec]
+  # The system's configuration, such as the name service, locale, TLS roots and git's system config.
+  etc:
+    kind: path
+    path: /etc
+    access: [read]
+  # The work directory, which Codex reads and writes.
+  workdir:
+    kind: path
+    path: "${workdir}"
+    access: [read, write]
+  # /dev/null, which programs open to discard output.
+  dev-null:
+    kind: path
+    path: /dev/null
+    access: [read, write]
+  # The standalone install, which ~/.local/bin/codex links to.
+  codex-install:
+    kind: path
+    path: ~/.codex/packages
+    access: [exec]
+  # The link ~/.local/bin/codex, and the other programs installed there.
+  local-bin:
+    kind: path
+    path: ~/.local/bin
+    access: [exec]
+  # Codex's own directory: its sessions, history, caches and state.
+  codex-home:
+    kind: path
+    path: ~/.codex
+    access: [read, write]
+  # /proc, which Codex reads about its own process.
+  proc:
+    kind: path
+    path: /proc
+    access: [read]
+  # Random bytes.
+  urandom:
+    kind: path
+    path: /dev/urandom
+    access: [read]
+  # The controlling terminal, which Codex's interface reads, writes and sets up.
+  tty:
+    kind: path
+    path: /dev/tty
+    access: [read, write, ioctl]
+
+read_only:
+  # The login file stays read-only, so the program can neither plant a token of its own for the route to forward,
+  # nor replace yours.
+  codex-login:
+    path: ~/.codex/auth.json
+    missing: refuse
+  # The install stays read-only, so the program cannot change the codex a later run outside tenter starts.
+  codex-install:
+    path: ~/.codex/packages
+    missing: refuse
+  # The config stays read-only, so the program cannot add commands that a later session would run.
+  codex-config:
+    path: ~/.codex/config.toml
+    missing: skip
+  # The work directory's own git hooks and config stay read-only,
+  # so the program cannot plant there a hook or a config line that git run outside tenter would run.
+  # These two entries stop a rewrite of .git/hooks and .git/config only.
+  # The rest of the work directory stays writable, so the program can still point git at config and hooks it wrote:
+  # it can create .git/commondir naming a directory it wrote,
+  # and in a linked worktree it can rewrite the gitdir: line of the .git file.
+  # git run outside tenter in the work directory after a start therefore runs what the program left in .git.
+  # Under missing: skip, a work directory without a .git at the start gets no mount, so the program can create one.
+  # One entry on the whole .git in place of these two closes the routes through the work directory's own .git only,
+  # at the cost of every git command inside tenter that writes the repository, such as commit, fetch and checkout:
+  #   git-dir:
+  #     path: "${workdir}/.git"
+  #     missing: refuse
+  # Under it the program can still rewrite the .git file of a populated submodule,
+  # which git status at the root of the work directory follows, running a core.fsmonitor command the program planted;
+  # and it can write or replace a .git in any subdirectory, which git run in that subdirectory follows.
+  # Under that entry, commit outside tenter only at the root of a work directory that holds no populated submodule;
+  # in any other work directory a start has written, run no git outside tenter.
+  # In a linked worktree .git is a file, so both entries below skip;
+  # the common directory's hooks and config and its worktrees/<name>/ lie outside the work directory,
+  # and stay safe only while no write grant covers them.
+  # A submodule's .git/modules/*/config is not covered.
+  git-hooks:
+    path: "${workdir}/.git/hooks"
+    missing: skip
+  git-config:
+    path: "${workdir}/.git/config"
+    missing: skip
+
+env:
+  # The variables Codex keeps from your environment, with their values; it gets no other.
+  keep: [PATH, HOME, TERM, LANG]
+
+network:
+  # Codex reaches the network through tenter's proxy alone.
+  access: proxy
+  # It binds no TCP port and connects to none but the proxy's.
+  local_tcp: deny
+  proxy:
+    # The proxy's port on the program's loopback; the openai_base_url of the command line above names it.
+    port: 3128
+    # Every tunnel and request is a line here, under ~/.local/state/tenter/, which no grant covers.
+    events: ~/.local/state/tenter/codex-events.jsonl
+    # Hosts other than the trusted route's, such as chatgpt.com for the calls chatgpt_base_url steers,
+    # reached through tunnels whose bytes the proxy counts but cannot read.
+    untrusted:
+      # The ports a tunnel may name.
+      ports: [443]
+      # log counts every budget and logs each one passed, but forwards: watch the events, set the figures, then enforce.
+      mode: log
+      # Bytes sent to one host per start, bytes sent per start, host names per start, and bytes sent per UTC day.
+      budgets: {host_bytes: 50000000, session_bytes: 200000000, new_hosts: 50, daily_bytes: 1000000000}
+      # The daily count, which every start under the key codex shares, under ~/.local/state/tenter/.
+      daily: {key: codex, state: ~/.local/state/tenter/daily.json}
+    trusted:
+      # ChatGPT's Codex backend, reached at http://127.0.0.1:3128/chatgpt/backend-api/codex.
+      # The route has no credential of its own: it forwards Codex's own Authorization,
+      # and only when that holds the access token of the login file.
+      chatgpt:
+        upstream: chatgpt.com
+        # The headers the route forwards beside the standard ones: the login's account,
+        # and the flag of a model request whose tools travel as an input item.
+        headers: [Authorization, chatgpt-account-id, x-openai-internal-codex-responses-lite]
+        # The Codex backend alone; the route refuses every other path.
+        allow: ["GET /backend-api/codex/**", "POST /backend-api/codex/**"]
+        # The login file whose access token the forwarded Authorization must carry.
+        authorization_tokens:
+          - file: ~/.codex/auth.json
+            field: tokens.access_token

@@ -145,7 +145,7 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 				if grant, covered := writeGrantCovering(link.dir, resolved); covered {
 					return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s reaches %s through the link %s, "+
 						"which lies in a directory the grant %s covers with write; "+
-						"the program could replace the link and leave the mount on its old target", name, match, link.path, grant.Name)
+						"the program could replace the link and point the path elsewhere", name, match, link.path, grant.Name)
 				}
 			}
 			targets = append(targets, target)

@@ -1,4 +1,5 @@
 // Package cli holds the start sequence of `tenter run` and the approval of `tenter approve`.
+// It also holds `tenter init`, which writes a template into the config directory.
 // It exports the `tenter` command as [Command].
 // The command runs a program confined with Landlock and seccomp, in user, mount, network and PID namespaces of its own.
 // It goes without a layer the machine lacks when the approval of the program's config directory shows it missing.
@@ -26,9 +27,13 @@
 // It creates a missing parent directory of either with mode 0700.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
 // It resolves the grants and the read-only paths, and prints a line for each read-only path it skips.
-// It refuses one that lets the program write or remove the grants file, the events file or the state file.
+// With namespaces the config directory is a read-only path of every start, whatever the grants say.
+// It refuses a grants file whose own read-only path is named tenter-config.
+// It refuses a config directory whose path holds `${` or has a `*` in its last element.
+// It refuses one reached through a link in a directory a write grant covers.
+// It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
-// A read-only path over the grants file, the events file or a token file lifts those two refusals.
+// A read-only path over the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It refuses a write or socket grant over the approval store, or inside it.
 // It reads each trusted route's credential, where the route has one.
@@ -42,10 +47,13 @@
 // It lists the processes of that namespace alone: the child and the program's.
 // Without `proc` it keeps the host's /proc.
 // The child pins the directories above the read-only paths and mounts the read-only paths read-only.
-// It restricts itself to the rules the grants give and starts the program with the environment the file gives.
+// It restricts itself to the rules the grants give and to reading the config directory and the approval store.
+// It starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start.
 // The program and every process it starts stay inside the grants, and none outlives the child.
-// Without `namespaces` the child runs in the caller's namespaces and mounts neither /proc nor a read-only path.
+// Without `namespaces` the child runs in the caller's namespaces.
+// It mounts neither /proc nor a read-only path then, the config directory included,
+// and keeps the refusals of the config directory.
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.
 // A process that leaves the group can outlive tenter, and a killed tenter or child leaves the whole program running.
@@ -69,6 +77,17 @@
 // It also shows the commits since that approval that touch the directory, and which layers the machine enforces.
 // It writes the approval on the answer yes alone.
 // Its exit status is 125 for each refusal, any other answer and a failed write included, and it then writes nothing.
+//
+// `tenter init` writes a grants file from a template:
+//
+//	tenter init [--template <name or file>]
+//
+// --template names a template the binary carries, minimal by default, or a file by a path holding `/`.
+// It writes the template's bytes unchanged as grants.yaml in the config directory a run would find.
+// It creates that directory where it is missing.
+// It refuses an unknown template, one that does not load as a grants file and an existing grants file.
+// Each refusal exits 125 and writes nothing.
+// It prints the file it wrote and the steps that follow: edit, commit, `tenter approve`, `tenter run`.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.
 // The host must:
