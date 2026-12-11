@@ -44,6 +44,9 @@ func init() {
 	probes[uploadProbe] = uploadThroughTunnel
 }
 
+// closedNetwork is what networkProbe prints in a network namespace that holds no way out.
+const closedNetwork = "udp4 ENETUNREACH\nudp6 ENETUNREACH\ndns failed\nraw EPERM\npacket EPERM\nping EACCES\n"
+
 // refusedStatus is the status line the proxy answers a refused request with.
 const refusedStatus = "HTTP/1.1 403 Forbidden"
 
@@ -69,7 +72,6 @@ func TestConfinedProgramLeavesItsNetworkNamespaceByNoOtherWay(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(socketDir) })
 	socket := listenUnixSocket(t, filepath.Join(socketDir, "host.sock"))
-	const closedNetwork = "udp4 ENETUNREACH\nudp6 ENETUNREACH\ndns failed\nraw EPERM\npacket EPERM\nping EACCES\n"
 	tests := []struct {
 		name     string
 		localTCP string

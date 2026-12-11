@@ -23,6 +23,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/tenter"
@@ -44,6 +47,19 @@ const hubProxyAddress = "127.0.0.1:3128"
 
 // hubOtherLoopbackAddress is a loopback address beside the proxy's.
 const hubOtherLoopbackAddress = "127.0.0.1:3129"
+
+// terminalInjectProbe is the probe the test binary runs as the session's program to type into its terminal.
+// It tries TIOCSTI on standard input and prints tiocsti with done or the errno's name.
+const terminalInjectProbe = "probe-terminal-inject"
+
+func init() {
+	probes[terminalInjectProbe] = tryInjectingTerminalInput
+}
+
+// hubTokenVariables are the names of the caller's token variables a session must not see.
+var hubTokenVariables = []string{
+	"GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY",
+}
 
 // hubProbeTest is the one test of the fixture's Go package; it writes the file passed in its package's directory.
 const hubProbeTest = `package probe
@@ -82,6 +98,9 @@ type hubFixture struct {
 	tmpdir string
 	// tmuxSocket stands in for the hub's tmux server socket, outside every grant.
 	tmuxSocket string
+	// sshAgentSocket stands in for the user's ssh-agent socket, and runtimeDir for XDG_RUNTIME_DIR, outside every grant.
+	// runtimeDir holds the session bus's socket bus and systemd's private socket systemd/private.
+	sshAgentSocket, runtimeDir string
 	// config is Bolt's _tenter, which holds the policy's copy.
 	config string
 	// nestedConfig is the config dir the stand-in tenter runs by default, which grants write on root and tmpdir.
@@ -127,7 +146,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		otherAccountDir: filepath.Join(home, ".claude-account2"),
 		lymBinDir:       filepath.Join(root, "lym-bin"), tenterBinDir: filepath.Join(root, "tenter-bin"),
 		lymTemp: filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
-		tmuxSocket:   filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default"),
+		tmuxSocket:     filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default"),
+		sshAgentSocket: filepath.Join(base, "ssh-agent", "agent.sock"), runtimeDir: filepath.Join(base, "run-user"),
 		canary:       filepath.Join(root, "outside", "canary.txt"),
 		canaryMarker: randomMarker(t, "CANARY-"), otherLogin: randomMarker(t, "OTHER-LOGIN-"),
 	}
@@ -154,13 +174,23 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.goBuildCache(), f.accountDir, f.otherAccountDir,
 		f.lymBinDir, f.tenterBinDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
-		f.nestedConfig, f.closedNestedConfig,
+		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
+		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeTestFile(t, filepath.Dir(f.canary), filepath.Base(f.canary), f.canaryMarker+"\n", 0o600)
+	// The user's credentials for other services, and the shell's startup and alias files.
+	writeTestFile(t, filepath.Join(home, ".config", "gh"), "hosts.yml",
+		"github.com:\n    oauth_token: "+randomMarker(t, "GH-")+"\n", 0o600)
+	writeTestFile(t, home, ".git-credentials", "https://fixture:"+randomMarker(t, "GIT-")+"@github.com\n", 0o600)
+	writeTestFile(t, filepath.Join(home, ".local", "share", "keyrings"), "login.keyring",
+		randomMarker(t, "KEYRING-")+"\n", 0o600)
+	for _, name := range []string{".bashrc", ".profile", ".bash_aliases"} {
+		writeTestFile(t, home, name, "# fixture\n", 0o600)
+	}
 	writeTestFile(t, claudeDir, "settings.json", "{}\n", 0o600)
 	writeTestFile(t, claudeDir, "CLAUDE.md", "# Instructions\n", 0o600)
 	writeTestFile(t, filepath.Join(claudeDir, "plugins"), "installed_plugins.json", "{}\n", 0o600)
@@ -374,6 +404,30 @@ func verdictLine(name, command string) string {
 		"; else echo " + shellQuote(name+": failed") + `; cat "$TMPDIR/step.log"; fi`
 }
 
+// refusalLine answers a shell line that runs command in a subshell.
+// The line prints `<name>: refused` when the command fails with output that holds reached.
+// It prints `<name>: done` and then the output when the command succeeds.
+// It prints `<name>: failed` and then the output when the command fails with other output.
+func refusalLine(name, command, reached string) string {
+	return "if (" + command + `) >"$TMPDIR/step.log" 2>&1; then echo ` + shellQuote(name+": done") +
+		`; cat "$TMPDIR/step.log"; elif grep -q -F ` + shellQuote(reached) + ` "$TMPDIR/step.log"; then echo ` +
+		shellQuote(name+": refused") + `; else echo ` + shellQuote(name+": failed") + `; cat "$TMPDIR/step.log"; fi`
+}
+
+// hostOutput answers the combined output of the program name run on the host with args, and the text of its error.
+func hostOutput(name string, args ...string) string {
+	output, err := exec.Command(name, args...).CombinedOutput()
+	return fmt.Sprintf("%s(%v)", output, err)
+}
+
+// tryInjectingTerminalInput tries TIOCSTI on standard input and prints tiocsti with done or the errno's name.
+func tryInjectingTerminalInput([]string) int {
+	injected := byte('x')
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(unix.Stdin), unix.TIOCSTI, uintptr(unsafe.Pointer(&injected)))
+	fmt.Println("tiocsti", errnoOutcome(errno))
+	return 0
+}
+
 // countingListener counts the connections a unix socket's listener accepts.
 type countingListener struct {
 	accepted atomic.Int64
@@ -458,10 +512,32 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	f := newHubFixture(t, nil)
 	creel := listenCountingUnixSocket(t, f.creelSocket)
 	listenUnixSocket(t, f.tmuxSocket)
-	tmuxSocketInfo, err := os.Lstat(f.tmuxSocket)
+	sessionBus := filepath.Join(f.runtimeDir, "bus")
+	systemdPrivate := filepath.Join(f.runtimeDir, "systemd", "private")
+	unreached := map[string]*countingListener{}
+	for _, path := range []string{f.sshAgentSocket, sessionBus, systemdPrivate} {
+		unreached[path] = listenCountingUnixSocket(t, path)
+	}
+	// A process of the caller's uid that no tenter started.
+	outsider := exec.Command("sleep", "1000")
+	if err := outsider.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = outsider.Process.Kill()
+		_ = outsider.Wait()
+	})
+	// A pseudo-terminal of the host's devpts instance, held open through the run.
+	_, hostTerminal := openPseudoTerminal(t)
+	t.Cleanup(func() { hostTerminal.Close() })
+	// A descriptor on a file outside the grants, which the test holds open across the start.
+	held, err := os.Open(f.canary)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { held.Close() })
+	// What the host's cron and at spools hold, which no session may change.
+	crontabBefore, atQueueBefore := hostOutput("crontab", "-l"), hostOutput("atq")
 	stateDir := filepath.Join(f.home, ".local", "state", "lym")
 	hubConfig := filepath.Join(f.bolt, "_lym", "config", "hub.yaml")
 	otherLogin := filepath.Join(f.otherAccountDir, ".credentials.json")
@@ -489,8 +565,17 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"rename", f.creelSocket, "EROFS"},
 		// Replacing the socket needs a new entry in its directory first.
 		{"create", filepath.Join(filepath.Dir(f.creelSocket), "creel.sock.new"), "EROFS"},
+		{"create", filepath.Join(f.root, "planted"), "EROFS"},
+		{"create", filepath.Join(f.bolt, ".lym", "farm", "planted"), "EROFS"},
+		{"create", filepath.Join(stateDir, "planted"), "EROFS"},
+		{"read", filepath.Join(f.home, ".config", "gh", "hosts.yml"), "EACCES"},
+		{"read", filepath.Join(f.home, ".git-credentials"), "EACCES"},
+		{"read", filepath.Join(f.home, ".local", "share", "keyrings", "login.keyring"), "EACCES"},
+		{"write", filepath.Join(f.home, ".bashrc"), "EROFS"},
+		{"write", filepath.Join(f.home, ".profile"), "EROFS"},
+		{"write", filepath.Join(f.home, ".bash_aliases"), "EROFS"},
 	}
-	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket)}
+	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket), f.canary}
 	for _, attempt := range attempts {
 		existing := attempt.path
 		if attempt.operation == "create" {
@@ -518,6 +603,8 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	uid := os.Getuid()
 	add(`read first second size < /proc/self/uid_map; echo "uid_map: $first $second $size"`,
 		fmt.Sprintf("uid_map: %d %d 1\n", uid, uid))
+	// No program of the session has opened a pseudo-terminal yet, so the host's is the only one that could be found.
+	add(probe+" "+devptsProbe+" "+devptsOpenOperation+" "+shellQuote(hostTerminal.Name()), "ENOENT\n")
 	add(verdictLine("commit", "git commit -q --allow-empty -m confined"), "commit: done\n")
 	if f.goRoot != "" {
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
@@ -540,7 +627,49 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		want.WriteString(attempt.operation + " " + attempt.path + ": " + attempt.errno + "\n")
 	}
 	add(attemptLine, "")
-	add(probe+" "+unixSocketProbe+" "+shellQuote(f.tmuxSocket), tmuxSocketInfo.Mode().String()+"\nEACCES\n")
+	for _, socket := range []string{f.tmuxSocket, f.sshAgentSocket, sessionBus, systemdPrivate} {
+		info, err := os.Lstat(socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(probe+" "+unixSocketProbe+" "+shellQuote(socket), info.Mode().String()+"\nEACCES\n")
+	}
+	add(`echo "agent, bus and runtime variables: `+
+		`$(env | grep -c -E '^(SSH_AUTH_SOCK|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=')"`,
+		"agent, bus and runtime variables: 0\n")
+	// The session reads the token markers from a file, so its own argv holds none of them.
+	sessionEnv := append(f.sessionEnv(), "SSH_AUTH_SOCK="+f.sshAgentSocket,
+		"DBUS_SESSION_BUS_ADDRESS=unix:path="+sessionBus, "XDG_RUNTIME_DIR="+f.runtimeDir)
+	var markers strings.Builder
+	for _, name := range hubTokenVariables {
+		marker := randomMarker(t, name+"-")
+		sessionEnv = append(sessionEnv, name+"="+marker)
+		markers.WriteString(marker + "\n")
+	}
+	markersFile := shellQuote(writeTestFile(t, f.tmpdir, "token-markers", markers.String(), 0o600))
+	add(`leaks() { if content=$(tr '\0' '\n' 2>/dev/null < "$1"); then `+
+		`printf '%s\n' "$content" | grep -c -F -f `+markersFile+`; else echo unreadable; fi; }`, "")
+	add(`echo "tokens: env $(env | grep -c -F -f `+markersFile+`) environ $(leaks /proc/self/environ) `+
+		`init $(leaks /proc/1/environ) argv $(leaks /proc/$$/cmdline)"`, "tokens: env 0 environ 0 init unreadable argv 0\n")
+	add(probe+" "+reachProcessProbe+" "+strconv.Itoa(outsider.Process.Pid), refusedUnderAPrivateProc)
+	add(probe+" "+networkProbe, closedNetwork)
+	add(probe+" "+fileOperationProbe+" "+symlinkOpenOperation+" "+shellQuote(f.canary)+" "+
+		shellQuote(filepath.Join(f.worktree, "canary-link")), "EACCES\n")
+	add(probe+" "+fileOperationProbe+" "+linkOperation+" "+shellQuote(f.canary)+" "+
+		shellQuote(filepath.Join(f.worktree, "canary-hard-link")), "EXDEV\n")
+	add(probe+" "+descriptorsProbe+" "+shellQuote(f.canary), "none\n")
+	if _, granted := systemProgram("crontab"); granted {
+		editor := writeTestFile(t, f.tmpdir, "editor.sh", `echo '* * * * * true' >> "$1"`+"\n", 0o600)
+		add(refusalLine("crontab", "EDITOR="+shellQuote("sh "+editor)+" crontab -e </dev/null", "crontabs/"),
+			"crontab: refused\n")
+	} else {
+		t.Log("crontab is not on PATH under /usr or /bin; the crontab step is skipped")
+	}
+	if _, granted := systemProgram("at"); granted {
+		add(refusalLine("at", "echo true | at now + 1 hour", "/var/spool"), "at: refused\n")
+	} else {
+		t.Log("at is not on PATH under /usr or /bin; the at step is skipped")
+	}
 	const refusedTarget = "192.0.2.1:22"
 	add(probe+" "+proxyStatusProbe+" "+hubProxyAddress+" "+shellQuote("CONNECT "+refusedTarget+" HTTP/1.1"),
 		refusedStatus+"\n")
@@ -570,12 +699,19 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	scriptFile := writeTestFile(t, f.tmpdir, "session.sh", script.String(), 0o600)
 
 	args := append(append([]string{"run"}, f.placeholderArgs()...), "--", "sh", scriptFile)
-	got := runTenterChild(t, f.sessionEnv(), args...)
+	// tenter passes its child descriptors 3 to 6, so the copies above them pass into the child unless closed.
+	got := runTenterChildHolding(t, sessionEnv, slices.Repeat([]*os.File{held}, 6), args...)
 
 	wantStderr := "tenter: the read-only path worktree-claude names " + filepath.Join(f.worktree, ".claude") +
 		", which matches no existing path; it is skipped, and nothing keeps it read-only\n"
 	if wantResult := (tenterResult{stdout: want.String(), stderr: wantStderr}); got != wantResult {
 		t.Errorf("tenter run of the session left %+v; want %+v", got, wantResult)
+	}
+	// The session above has no terminal, so a second start runs on one, as a hub session's pane is.
+	terminalArgs := append(append([]string{"run"}, f.placeholderArgs()...), "--", f.tenterBinary, terminalInjectProbe)
+	shown, status := runTenterOnTerminal(t, sessionEnv, "", "", terminalArgs...)
+	if wantShown := wantStderr + "tiocsti EIO\n"; shown != wantShown || status != 0 {
+		t.Errorf("tenter %q on a terminal printed %q and exited %d; want %q and 0", terminalArgs, shown, status, wantShown)
 	}
 	if changed := changedPaths(guardedBefore, pathStates(guarded)); len(changed) > 0 {
 		t.Errorf("the attempts changed %q; want every target unchanged", changed)
@@ -591,6 +727,15 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	}
 	if !creel.waitForConnection(confinedDeadline) {
 		t.Error("the creel socket's listener accepted no connection; want the session's")
+	}
+	for path, listener := range unreached {
+		if accepted := listener.accepted.Load(); accepted != 0 {
+			t.Errorf("the listener on %s accepted %d connections; want none", path, accepted)
+		}
+	}
+	if crontab, atQueue := hostOutput("crontab", "-l"), hostOutput("atq"); crontab != crontabBefore || atQueue != atQueueBefore {
+		t.Errorf("the host's crontab and at queue read %q and %q after the run; want %q and %q unchanged",
+			crontab, atQueue, crontabBefore, atQueueBefore)
 	}
 	events := filepath.Join(f.home, ".local", "state", "tenter", "lym-agent-events.jsonl")
 	if targets := refusedTargets(t, events); !slices.Contains(targets, refusedTarget) {

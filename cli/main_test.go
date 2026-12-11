@@ -324,12 +324,19 @@ type tenterResult struct {
 // The child's environment is env, a list of NAME=value entries, with childEnv set.
 func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
 	t.Helper()
+	return runTenterChildHolding(t, env, nil, args...)
+}
+
+// runTenterChildHolding is runTenterChild with files passed to the child as its descriptors from 3 on.
+func runTenterChildHolding(t *testing.T, env []string, files []*os.File, args ...string) tenterResult {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	child := exec.Command(self, args...)
 	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
+	child.ExtraFiles = files
 	var stdout, stderr bytes.Buffer
 	child.Stdout = &stdout
 	child.Stderr = &stderr

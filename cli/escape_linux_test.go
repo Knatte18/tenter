@@ -57,6 +57,12 @@ const (
 // tenterTarget, as reachProcessProbe's argument, names the tenter process that started the program.
 const tenterTarget = "tenter"
 
+// refusedUnderAPrivateProc is what reachProcessProbe prints for a process outside the namespace under a private /proc.
+// A private /proc holds no entry for such a process.
+const refusedUnderAPrivateProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal ENOENT\nmem-read ENOENT\n" +
+	"mem-write ENOENT\nenviron ENOENT\nroot ENOENT\ncwd ENOENT\nfd ENOENT\nfd-target ENOENT\nfd-open ENOENT\n" +
+	"root-file ENOENT\n"
+
 // cursorPositionQuery is the query sequence that asks a terminal emulator for the cursor's position.
 const cursorPositionQuery = "\x1b[6n"
 
@@ -156,10 +162,6 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 	const refusedUnderTheHostsProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\n" +
 		"mem-write EROFS\nenviron EACCES\nroot EACCES\ncwd EACCES\nfd done\nfd-target EACCES\nfd-open EACCES\n" +
 		"root-file EACCES\n"
-	// A private /proc holds no entry for a process outside the namespace.
-	const refusedUnderAPrivateProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal ENOENT\nmem-read ENOENT\n" +
-		"mem-write ENOENT\nenviron ENOENT\nroot ENOENT\ncwd ENOENT\nfd ENOENT\nfd-target ENOENT\nfd-open ENOENT\n" +
-		"root-file ENOENT\n"
 	outsiderPid := strconv.Itoa(outsider.Process.Pid)
 	// The program finds tenter through /proc as the parent of the namespace's init.
 	// A private /proc does not show it, so tenter is a target under the host's /proc alone.
