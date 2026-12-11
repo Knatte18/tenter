@@ -787,24 +787,37 @@ func runTenterOnTerminalTypedAhead(
 // The test's cleanup closes the primary side.
 func openPseudoTerminal(t *testing.T) (*os.File, *os.File) {
 	t.Helper()
-	primary, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	primary, secondary, err := newPseudoTerminal()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { primary.Close() })
+	return primary, secondary
+}
+
+// newPseudoTerminal opens a new pseudo-terminal through /dev/ptmx and answers its primary and secondary sides.
+// It opens the secondary side by its path under /dev/pts.
+func newPseudoTerminal() (*os.File, *os.File, error) {
+	primary, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
 	descriptor := int(primary.Fd())
 	if err := unix.IoctlSetPointerInt(descriptor, unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
+		primary.Close()
+		return nil, nil, err
 	}
 	number, err := unix.IoctlGetUint32(descriptor, unix.TIOCGPTN)
 	if err != nil {
-		t.Fatal(err)
+		primary.Close()
+		return nil, nil, err
 	}
 	secondary, err := os.OpenFile("/dev/pts/"+strconv.FormatUint(uint64(number), 10), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
-		t.Fatal(err)
+		primary.Close()
+		return nil, nil, err
 	}
-	return primary, secondary
+	return primary, secondary, nil
 }
 
 // tryTerminalChannels tries TIOCSTI, TIOCCONS and TIOCSPGRP of its own group on standard input.

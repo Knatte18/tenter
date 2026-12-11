@@ -23,6 +23,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/approval"
 	"github.com/Knatte18/tenter/internal/configdir"
+	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -35,6 +36,7 @@ const (
 	// So is that of a refused placeholder value and of grants that fail to load or resolve,
 	// and that of a refused namespace and a refused restriction.
 	// So is that of a grant on a process's /proc entry that the program's private /proc does not hold.
+	// So is that of a grant on one entry under /dev/pts, and of a grant reaching /dev/pts without namespaces.
 	// A failed mount or capability drop of the confined child takes it as well.
 	// So does a start that a host replace of a read-only path ends, or a forbidden path that appears.
 	// So does a start whose end check renames a forbidden path aside, or cannot check or rename one.
@@ -566,6 +568,8 @@ type preparedStart struct {
 // It refuses one that covers a lock file or a credential file with any access.
 // A nested start creates none of those files, and checks only those that exist.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
+// It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
+// A start without namespaces that is not nested refuses a grant that reaches /dev/pts.
 // The rules let the program read the config directory and the approval store beside what the grants give.
 // It then reads each trusted route's credential, unless the start is nested.
 // The events file stays open until tenter exits,
@@ -639,6 +643,15 @@ func prepareStart(
 	}
 	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
 		return preparedStart{}, err
+	}
+	if err := grants.CheckDevptsEntries(policy.Grants, places, resolved); err != nil {
+		return preparedStart{}, err
+	}
+	// A nested start's /dev/pts is the outer start's.
+	if layout == layoutWithoutNamespaces {
+		if err := tenter.CheckDevptsWithoutNamespaces(resolved); err != nil {
+			return preparedStart{}, err
+		}
 	}
 	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
 	start.rules = append(tenter.RulesFromPathGrants(resolved),

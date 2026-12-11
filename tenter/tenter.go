@@ -14,6 +14,7 @@
 // ProtectedFiles lists the files a policy protects.
 // CheckProtectedFiles refuses a grant that lets the program write or remove one, or open a lock or credential file.
 // CheckApprovalStore refuses a write or socket grant over or inside the approval store ApprovalStorePath names.
+// CheckDevptsWithoutNamespaces refuses a grant that reaches /dev/pts, for a process restricted without namespaces.
 // ReadCredential reads a trusted route's credential.
 // Restrict applies the rules, with a seccomp filter, to the calling process and every process it starts;
 // RestrictWithTCPFence adds Landlock's TCP layer.

@@ -2,6 +2,7 @@
 // It also covers the expansion of a grant's path, the filling of placeholders and the rules a resolved list yields.
 // It covers the files a policy protects, the refusal of a grant that reaches one, and the read of a credential.
 // It covers the refusal of a grant that writes over or inside the approval store.
+// It covers whether a grant reaches /dev/pts, and the refusal of a grant on one entry under it.
 // It covers the read-only paths' resolution into a start's mounts and pins, and the refusals a mount lifts.
 
 package grants_test
@@ -813,6 +814,94 @@ func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T
 			}
 			if got := errorText(grants.CheckApprovalStore(resolved, tt.store)); got != tt.wantErr {
 				t.Errorf("CheckApprovalStore() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestReachesDevptsDecidesByThePathAndTheRightsToOpenAFile(t *testing.T) {
+	t.Parallel()
+	link := filepath.Join(t.TempDir(), "terminals")
+	if err := os.Symlink("/dev/pts", link); err != nil {
+		t.Fatal(err)
+	}
+	// A grant's path carries every link resolved, as its resolution leaves it.
+	linked, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": pathGrant(link, "read")}, grants.GrantPlaces{})
+	if err != nil || len(linked) != 1 {
+		t.Fatalf("ResolvePathGrants of a link to /dev/pts = %v, %v; want one grant", linked, err)
+	}
+	tests := []struct {
+		name   string
+		path   string
+		access []string
+		want   bool
+	}{
+		{"ReadOnDevptsReaches", "/dev/pts", []string{"read"}, true},
+		{"ExecOnDevptsReaches", "/dev/pts", []string{"exec"}, true},
+		{"WriteOnDevptsReaches", "/dev/pts", []string{"write"}, true},
+		{"IoctlOnDevptsReaches", "/dev/pts", []string{"ioctl"}, true},
+		{"ReadBeneathDevptsReaches", "/dev/pts/7", []string{"read"}, true},
+		{"ExecBeneathDevptsReaches", "/dev/pts/7", []string{"exec"}, true},
+		{"WriteBeneathDevptsReaches", "/dev/pts/7", []string{"write"}, true},
+		{"IoctlBeneathDevptsReaches", "/dev/pts/7", []string{"ioctl"}, true},
+		{"ReadAboveDevptsReaches", "/dev", []string{"read"}, true},
+		{"ExecAboveDevptsReaches", "/", []string{"exec"}, true},
+		{"WriteAboveDevptsReaches", "/dev", []string{"write"}, true},
+		{"IoctlAboveDevptsReaches", "/dev", []string{"ioctl"}, true},
+		{"LinkResolvingToDevptsReaches", linked[0].Path, []string{"read"}, true},
+		{"ConnectAloneOnDevptsDoesNotReach", "/dev/pts", []string{"connect"}, false},
+		{"SocketAloneAboveDevptsDoesNotReach", "/dev", []string{"socket"}, false},
+		{"DevPtmxDoesNotReach", "/dev/ptmx", []string{"read", "write", "ioctl"}, false},
+		{"DevptsMultiplexerDoesNotReach", "/dev/pts/ptmx", []string{"read", "write", "ioctl"}, false},
+		{"SiblingOfDevptsDoesNotReach", "/dev/null", []string{"read", "write"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := grants.ReachesDevpts(tt.path, grants.GrantAccess(tt.access))
+			if got != tt.want || err != nil {
+				t.Errorf("ReachesDevpts(%q, %v) = %t, %v; want %t", tt.path, tt.access, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckDevptsEntriesRefusesAGrantOnOneEntryUnderDevpts(t *testing.T) {
+	t.Parallel()
+	refusal := func(relation, path string) string {
+		return "tenter: the grant g " + relation + " " + path + ", one entry under /dev/pts, " +
+			"which names a pseudo-terminal by a number the host reuses; way forward: drop the grant"
+	}
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	tests := []struct {
+		name string
+		path string
+		// resolved stands in for the grant's resolution on the machine when not nil.
+		resolved []grants.PathGrant
+		wantErr  string
+	}{
+		{"EntryNoPseudoTerminalHoldsIsRefused", "/dev/pts/99999", nil, refusal("names", "/dev/pts/99999")},
+		{"PatternUnderDevptsIsRefused", "/dev/pts/*", nil, refusal("names", "/dev/pts/*")},
+		{"PathResolvingBeneathDevptsIsRefused", stdin,
+			[]grants.PathGrant{{Name: "g", Path: "/dev/pts/7", Named: stdin, Access: grants.GrantAccess([]string{"read"})}},
+			refusal("resolves to", "/dev/pts/7")},
+		{"DevptsItselfIsAccepted", "/dev/pts", nil, ""},
+		{"DevptsMultiplexerIsAccepted", "/dev/pts/ptmx", nil, ""},
+		{"DevPtmxIsAccepted", "/dev/ptmx", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			grantList := map[string]grants.Grant{"g": pathGrant(tt.path, "read")}
+			resolved := tt.resolved
+			if resolved == nil {
+				var err error
+				if resolved, err = grants.ResolvePathGrants(grantList, grants.GrantPlaces{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := errorText(grants.CheckDevptsEntries(grantList, grants.GrantPlaces{}, resolved)); got != tt.wantErr {
+				t.Errorf("CheckDevptsEntries() = %q; want %q", got, tt.wantErr)
 			}
 		})
 	}

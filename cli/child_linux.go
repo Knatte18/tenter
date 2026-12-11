@@ -4,6 +4,7 @@
 // Its user, mount, network and PID namespaces are its own, unless the start goes on without the namespaces layer.
 // In its first role it brings lo up and makes every mount read-only but the clones of the grants that change files.
 // It then mounts a private /proc and makes the read-only mounts and pins.
+// Where a grant reaches /dev/pts it then mounts a private devpts instance there and at /dev/ptmx.
 // It does none of them without namespaces.
 // It then clears its capabilities and runs its own binary again.
 // Under network.access proxy it first passes the proxy's listener to its parent.
@@ -52,6 +53,7 @@ func runConfinementProbe(at mountPoint) int {
 // It reads the mount plan from its parent before it clears its capabilities.
 // It makes every mount read-only but the plan's clones and mounts the plan's private /proc.
 // It then makes its pins and read-only mounts.
+// With the plan's private devpts it then mounts a new devpts instance on /dev/pts and binds its ptmx over /dev/ptmx.
 // A plan without namespaces has it leave lo, the interfaces and the mounts alone.
 // The new image takes the restricting role and keeps the pid,
 // so a child in a PID namespace of its own stays the namespace's init.
@@ -97,6 +99,12 @@ func runChild(args []string, at mountPoint) int {
 		}
 		if err := makeMounts(plan); err != nil {
 			return reportFailure(at, status, exitRefused, err)
+		}
+		// The devpts mounts follow every other, so no bind of an ancestor such as /dev covers them.
+		if plan.PrivateDevpts {
+			if err := mountPrivateDevpts(); err != nil {
+				return reportFailure(at, status, exitRefused, err)
+			}
 		}
 	}
 	if err := clearCapabilitiesForExec(); err != nil {

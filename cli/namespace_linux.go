@@ -3,8 +3,10 @@
 // namespace_linux.go sets up the namespaces the confined child runs in:
 // the bring-up of lo, the interface check and the capability drop before an exec.
 // It makes the child's mount namespace read-only outside the clones of the grants that change the filesystem.
-// It also makes the read-only mounts, the pins and the private /proc there, and words a refusal the namespaces cause.
-// It also holds the namespaces probe, which tries those steps in a child of its own.
+// It also makes the read-only mounts, the pins, the private /proc and the private devpts instance there.
+// It words a refusal the namespaces cause.
+// It also holds the namespaces probe, run in a child of its own.
+// The probe tries the bring-up of lo, the read-only root, a read-only mount and the private /proc.
 
 package cli
 
@@ -66,6 +68,23 @@ func mountPrivateProc() error {
 		return fmt.Errorf("tenter: mount a private /proc in the program's mount namespace: %w", err)
 	}
 	return nil
+}
+
+// mountPrivateDevpts mounts a new devpts instance on /dev/pts in the calling process's mount namespace,
+// and binds that instance's ptmx over /dev/ptmx.
+// The instance holds only the pseudo-terminals opened through its own ptmx, which every uid may open.
+// A new pseudo-terminal keeps the kernel's default mode 0600, so no other uid opens it.
+// It then changes the working directory again by its path, so a directory under /dev/pts sits on the new instance.
+func mountPrivateDevpts() error {
+	err := unix.Mount("devpts", "/dev/pts", "devpts", unix.MS_NOSUID|unix.MS_NOEXEC, "newinstance,ptmxmode=0666")
+	if err != nil {
+		return fmt.Errorf("tenter: mount a private devpts instance on /dev/pts in the program's mount namespace: %w", err)
+	}
+	if err := unix.Mount("/dev/pts/ptmx", "/dev/ptmx", "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("tenter: bind the private devpts instance's /dev/pts/ptmx over /dev/ptmx "+
+			"in the program's mount namespace: %w", err)
+	}
+	return changeToWorkingDirectoryAgain()
 }
 
 // readMountPlan reads the plan the parent writes on the mounts pipe, and closes the pipe.
@@ -133,6 +152,11 @@ func makeMounts(plan mountPlan) error {
 			return fmt.Errorf("tenter: mount %s read-only in the program's mount namespace: %w", path, err)
 		}
 	}
+	return changeToWorkingDirectoryAgain()
+}
+
+// changeToWorkingDirectoryAgain changes the working directory again by its path, so it sits on the mounts made since.
+func changeToWorkingDirectoryAgain() error {
 	dir, err := unix.Getwd()
 	if err != nil {
 		return fmt.Errorf("tenter: find the working directory in the program's mount namespace: %w", err)

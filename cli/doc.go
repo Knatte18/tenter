@@ -45,6 +45,9 @@
 // A read-only path over the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It refuses a write or socket grant over the approval store, or inside it.
+// It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
+// A start without `namespaces` that is not nested refuses a grant that reaches /dev/pts.
+// Such a grant lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
 // It reads each trusted route's credential, where the route has one.
 // Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
 // It looks the program up on PATH.
@@ -60,6 +63,8 @@
 // Without `proc` it keeps the host's /proc.
 // The child pins the directories above the read-only paths and each forbidden element's nearest existing ancestor.
 // It mounts the read-only paths read-only.
+// Under `landlock`, where a grant reaches /dev/pts, it then mounts a new devpts instance there.
+// It binds that instance's ptmx over /dev/ptmx, so the program reaches only the pseudo-terminals it opens itself.
 // It restricts itself to the rules the grants give and to reading the config directory and the approval store.
 // It starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
@@ -83,6 +88,7 @@
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.
+// So is a start refused for a grant on /dev/pts, and one whose private devpts mount fails.
 // A --set for a placeholder the grants file does not declare is a usage error.
 // It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.

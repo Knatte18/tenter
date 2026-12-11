@@ -5,6 +5,7 @@
 // A start that goes on without the namespaces layer keeps the child in the caller's own.
 // It hands the child the paths to keep writable when it makes every other mount read-only.
 // It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
+// It tells it whether to mount a private devpts instance.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
@@ -31,6 +32,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -114,6 +116,8 @@ type mountPlan struct {
 	Pins []string
 	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
 	ReadOnly []string
+	// PrivateDevpts is set when the child mounts a new devpts instance on /dev/pts and binds its ptmx over /dev/ptmx.
+	PrivateDevpts bool
 }
 
 // mountPlanOf answers the mount plan of plan: its pins and the paths of its mounts.
@@ -156,6 +160,19 @@ func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 	return outermost, nil
 }
 
+// rulesReachDevpts reports whether one of rules reaches /dev/pts.
+// A rule reaches it when its path lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
+// A rule on /dev/pts/ptmx does not.
+func rulesReachDevpts(rules []tenter.Rule) (bool, error) {
+	for _, rule := range rules {
+		reaches, err := grants.ReachesDevpts(rule.Path, rule.Access)
+		if err != nil || reaches {
+			return reaches, err
+		}
+	}
+	return false, nil
+}
+
 // childExit is how the child ended: its state, or the error the wait for it answered.
 type childExit struct {
 	state *os.ProcessState
@@ -166,6 +183,7 @@ type childExit struct {
 // It answers the exit status tenter takes, with the error to print when the start failed.
 // A failure of the proxy that leaves the run going is printed at the mount point.
 // A nested start serves no proxy: its program reaches the outer start's.
+// With namespaces and Landlock it has the child mount a private devpts instance when a rule reaches /dev/pts.
 func startConfined(
 	start preparedStart, program string, command []string, steps confinement, at mountPoint,
 ) (int, error) {
@@ -195,6 +213,12 @@ func startConfined(
 			return exitRefused, err
 		}
 		mounts.Clones = clones
+		// Without Landlock the program reaches every pseudo-terminal of the user, as it reaches every other file.
+		if !start.withoutLandlock {
+			if mounts.PrivateDevpts, err = rulesReachDevpts(start.rules); err != nil {
+				return exitRefused, err
+			}
+		}
 	}
 	return superviseChild(spec, start.readOnly, mounts, proxy, steps, at)
 }

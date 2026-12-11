@@ -6,7 +6,7 @@ package landlock
 const (
 	AccessExecute    uint64 = 1 << 0
 	AccessWriteFile  uint64 = 1 << 1
-	accessReadFile   uint64 = 1 << 2
+	AccessReadFile   uint64 = 1 << 2
 	accessReadDir    uint64 = 1 << 3
 	AccessRemoveFile uint64 = 1 << 5
 	AccessMakeSocket uint64 = 1 << 9
@@ -21,9 +21,9 @@ const (
 	HandledAccess uint64 = 1<<17 - 1
 
 	// AccessDirectoryOnly is every right that Landlock refuses on a rule whose path is not a directory.
-	AccessDirectoryOnly uint64 = (1<<14 - 1) &^ (AccessExecute | AccessWriteFile | accessReadFile)
+	AccessDirectoryOnly uint64 = (1<<14 - 1) &^ (AccessExecute | AccessWriteFile | AccessReadFile)
 
-	AccessRead     = accessReadFile | accessReadDir
+	AccessRead     = AccessReadFile | accessReadDir
 	AccessReadExec = AccessRead | AccessExecute
 
 	// AccessModifying is every handled right that lets a process change the filesystem:

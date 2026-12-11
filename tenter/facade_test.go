@@ -36,6 +36,7 @@ var (
 	_ = tenter.ExpandEnvSet
 	_ = tenter.ApprovalStorePath
 	_ = tenter.CheckApprovalStore
+	_ = tenter.CheckDevptsWithoutNamespaces
 	_ = tenter.ErrUndeclaredPlaceholder
 	_ = tenter.Confined
 	_ = tenter.CheckApproval

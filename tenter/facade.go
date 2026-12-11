@@ -347,6 +347,16 @@ func CheckApprovalStore(resolved []PathGrant, store string) error {
 	return grants.CheckApprovalStore(resolved, store)
 }
 
+// CheckDevptsWithoutNamespaces refuses a resolved grant that reaches /dev/pts, for a process without namespaces.
+// A grant reaches it when its path lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
+// /dev/pts is compared with its own links resolved.
+// A grant on /dev/pts/ptmx does not reach it.
+// Without a mount namespace no private devpts instance can be shown,
+// and a rule on /dev/pts or above it covers every pseudo-terminal of the user.
+func CheckDevptsWithoutNamespaces(resolved []PathGrant) error {
+	return grants.CheckDevptsWithoutNamespaces(resolved)
+}
+
 // LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.
 // It refuses every file LoadPolicy refuses.
 func LoadGrants(path string) (map[string]Grant, error) {

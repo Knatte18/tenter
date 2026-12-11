@@ -51,6 +51,8 @@ That check holds only for a start that mounts the paths, as `tenter run` does;
 `CheckProtectedFiles` takes no read-only path and lifts no refusal.
 `ApprovalStorePath` answers the [approval store](#the-approval-store)'s directory,
 and `CheckApprovalStore` refuses a resolved grant with `write` or `socket` over it or inside it.
+`CheckDevptsWithoutNamespaces` refuses a resolved grant that reaches `/dev/pts`.
+It is for a process restricted without namespaces, where no private devpts instance can be shown.
 `CheckApproval` answers the approval check a start from a working directory makes, and writes nothing:
 its refusal matches `ErrNotApproved` for a config not approved,
 and `ErrLayerDropped` for a layer enforced at the approval and missing now.
@@ -251,7 +253,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -288,6 +290,8 @@ tenter decides this before the approval check, and a nested start:
 - resolves no `read_only` entry, and still refuses a config directory reached through a link
   in a directory a `write` grant covers, and a grant over a protected file that exists;
 - refuses a `write` or `socket` grant over or inside the [approval store](#the-approval-store) with 125, as every start does;
+- refuses a grant on one entry under `/dev/pts` with 125, as every start does,
+  and keeps a grant that reaches `/dev/pts`, since its `/dev/pts` is the outer start's;
 - opens and creates no events, daily state or lock file, binds no unix listener and reads no credential file;
 - skips the refusal of a grant on another process's `/proc` entry, since its `/proc` is the outer start's,
   which holds an entry for every process of the outer start;
@@ -1076,6 +1080,20 @@ while its machine-wide files, such as `/proc/meminfo`, stay readable through a g
 The program holds it on its standard descriptors, or opens it through a grant on `/dev/tty`.
 Such a grant's `ioctl` access reaches every terminal ioctl.
 Landlock gates no ioctl on a descriptor opened before the restriction, and the seccomp filter allows ioctl.
+
+A grant reaches the user's other pseudo-terminals when its path lies at, beneath or above `/dev/pts`
+and it gives `read`, `exec`, `write` or `ioctl`, as one on `/dev` or `/` does.
+A start with the `namespaces` and `landlock` layers whose grants reach `/dev/pts`
+shows a private devpts instance there and at `/dev/ptmx`,
+so the program reaches only the pseudo-terminals it opens itself, and its own terminal.
+A name lookup of its own terminal, such as `ttyname` or `tty`, then finds none under `/dev/pts`.
+A start without `landlock` mounts no such instance,
+and its program reaches every pseudo-terminal as it reaches every other file.
+The start without `namespaces` refuses a grant that reaches `/dev/pts` with exit status 125,
+since it can show no private instance;
+a grant on `/dev/ptmx`, `/dev/tty` or `/dev/null` is not refused.
+Every start refuses a grant on one entry under `/dev/pts`, other than `/dev/pts/ptmx`, with exit status 125,
+since the entry names a pseudo-terminal by a number the host reuses.
 
 The `terminal` layer closes one use of that channel: TIOCSTI,
 which pushes input into the caller's shell to run unconfined once tenter exits.
