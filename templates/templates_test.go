@@ -116,6 +116,10 @@ func TestEachTemplateLoadsWithWorkdirFilledAndCarriesItsRouteReadOnlyPathsAndEnv
 			if diff := cmp.Diff(tt.wantReadOnly, policy.ReadOnly); diff != "" {
 				t.Errorf("the read_only section mismatch (-want +got):\n%s", diff)
 			}
+			wantGitCheck := map[string]grants.GitCheckEntry{"workdir": {Path: "${workdir}"}}
+			if diff := cmp.Diff(wantGitCheck, policy.GitCheck); diff != "" {
+				t.Errorf("the git_check section mismatch (-want +got):\n%s", diff)
+			}
 			if diff := cmp.Diff(tt.wantEnvSet, policy.Env.Set); diff != "" {
 				t.Errorf("env.set mismatch (-want +got):\n%s", diff)
 			}

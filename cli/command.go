@@ -40,6 +40,8 @@ const (
 	// A failed mount or capability drop of the confined child takes it as well.
 	// So does a start that a host replace of a read-only path ends, or a forbidden path that appears.
 	// So does a start whose end check renames a forbidden path aside, or cannot check or rename one.
+	// So does a refused git_check entry, and a git check that cannot record its trees before the program starts.
+	// So does a git check that renames a path aside once the start has ended, or cannot settle one.
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
@@ -517,6 +519,7 @@ func notEnforcedLine(missing []approval.Layer, store string) error {
 
 // preparedStart is a start the parent has checked and prepared: the policy and the Landlock rules of its grants.
 // It holds the read-only mounts and pins the child makes, and the layers the start goes on without.
+// It also holds the start's resolved grants and the trees its git check walks.
 // Under network.access proxy it also holds the events file, open for append, and what the proxy serves.
 type preparedStart struct {
 	// policy is the grants file's policy, its env.set values expanded under the home directory.
@@ -524,6 +527,10 @@ type preparedStart struct {
 	rules  []tenter.Rule
 	// readOnly is the start's read-only mounts and pins, with the read-only paths it skipped.
 	readOnly tenter.ReadOnlyPlan
+	// resolved are the start's resolved grants, by which the git check tells what the program can write.
+	resolved []tenter.PathGrant
+	// gitCheck are the trees of the grants file's git_check entries in the order of their names, or nil without one.
+	gitCheck []tenter.GitCheckTree
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
@@ -561,6 +568,8 @@ type preparedStart struct {
 // It refuses a read-only path that matches no existing path under missing: refuse.
 // One missing under missing: forbid yields the element the start keeps from appearing.
 // It refuses one that passes through a link in a directory a write grant covers.
+// It resolves the git_check entries, refusing one whose path does not exist or is no directory.
+// It refuses one whose path passes through a link in a directory a write grant covers.
 // It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only mount over the events file or a token file lifts those two refusals.
@@ -635,6 +644,10 @@ func prepareStart(
 		err = tenter.CheckProtectedFiles(resolved, protected)
 	}
 	if err != nil {
+		return preparedStart{}, err
+	}
+	start.resolved = resolved
+	if start.gitCheck, err = tenter.ResolveGitCheckTrees(policy.GitCheck, places, resolved); err != nil {
 		return preparedStart{}, err
 	}
 	store, err := approvalStore()

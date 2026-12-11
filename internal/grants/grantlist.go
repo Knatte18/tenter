@@ -1,5 +1,5 @@
 // grantlist.go loads the caller's grants file, the one source of what a restriction allows:
-// its grant list, its read-only paths, and its env and network sections.
+// its grant list, its read-only paths, its git_check trees, and its env and network sections.
 
 package grants
 
@@ -23,11 +23,13 @@ type policyFile struct {
 	Grants       map[string]Grant       `yaml:"grants"`
 	// ReadOnly holds each read-only path's entry undecoded, so a refusal of its keys can name the entry.
 	ReadOnly map[string]yaml.Node `yaml:"read_only"`
+	// GitCheck holds each git_check entry undecoded, so a refusal of its keys can name the entry.
+	GitCheck map[string]yaml.Node `yaml:"git_check"`
 	Env      *EnvPolicy           `yaml:"env"`
 	Network  *NetworkPolicy       `yaml:"network"`
 }
 
-// Policy is a checked grants file: its grants, read-only paths and placeholders by name.
+// Policy is a checked grants file: its grants, read-only paths, git_check trees and placeholders by name.
 // It also holds the environment and network its program gets.
 type Policy struct {
 	// Required makes a start refuse when a layer of the confinement is missing on the machine.
@@ -38,6 +40,8 @@ type Policy struct {
 	Grants map[string]Grant
 	// ReadOnly maps each read-only path's name to its entry, and is nil for a file without one.
 	ReadOnly map[string]ReadOnlyPath
+	// GitCheck maps each git_check entry's name to the entry, and is nil for a file without one.
+	GitCheck map[string]GitCheckEntry
 	// Env is the file's env section.
 	Env EnvPolicy
 	// Network is the file's network section.
@@ -60,14 +64,17 @@ func LoadPolicy(path string) (Policy, error) {
 // ParsePolicy answers the checked policy of data, the content of the grants file at path, which names it in a refusal.
 // It refuses data that is not valid YAML, and data holding more than one YAML document.
 // It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
-// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path or a token file's path.
+// It refuses a `${` anywhere but at the opening of a path of a grant, read-only path, git_check entry or token file.
 // It refuses one in a key too.
 // It refuses a placeholder whose name, kind or default is not valid, naming it.
 // It refuses a file that holds no grant, and a grant the grant check refuses, naming the grant.
-// A grant's path may open with a declared placeholder alone, and so may a read-only path's and a token file's.
+// A grant's path may open with a declared placeholder alone.
+// So may the path of a read-only path, a git_check entry and a token file.
 // It refuses a read-only path with an empty name, and one with another key than path, missing and type, naming the entry.
 // It refuses a read-only path without a path, or with a path a grant's path may not hold.
 // It refuses one with another missing value or a type other than file, and missing: forbid on a path holding a `*`.
+// It refuses a git_check entry with an empty name, another key than path or no path, naming the entry.
+// It refuses one whose path a grant's path may not hold, or that holds a `*`.
 // It refuses a file without an env or a network section, and a section the env or network check refuses.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	file, err := decodePolicyFile(data)
@@ -102,6 +109,20 @@ func ParsePolicy(path string, data []byte) (Policy, error) {
 		}
 		readOnly[name] = entry
 	}
+	var gitCheck map[string]GitCheckEntry
+	for _, name := range slices.Sorted(maps.Keys(file.GitCheck)) {
+		if name == "" {
+			return Policy{}, fmt.Errorf("tenter: the grants file %s names a git_check entry with an empty name", path)
+		}
+		entry, err := decodeGitCheckEntry(file.GitCheck[name], file.Placeholders)
+		if err != nil {
+			return Policy{}, fmt.Errorf("tenter: the git_check entry %s in %s %w", name, path, err)
+		}
+		if gitCheck == nil {
+			gitCheck = map[string]GitCheckEntry{}
+		}
+		gitCheck[name] = entry
+	}
 	if file.Env == nil {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s holds no env section", path)
 	}
@@ -116,7 +137,7 @@ func ParsePolicy(path string, data []byte) (Policy, error) {
 	}
 	return Policy{
 		Required: file.Required, Placeholders: file.Placeholders, Grants: file.Grants, ReadOnly: readOnly,
-		Env: *file.Env, Network: *file.Network,
+		GitCheck: gitCheck, Env: *file.Env, Network: *file.Network,
 	}, nil
 }
 

@@ -65,6 +65,9 @@ var (
 	_ = tenter.DailyLockPath
 	_ = tenter.GrantsOf
 	_ = tenter.ResolvePathGrants
+	_ = tenter.ResolveGitCheckTrees
+	_ = tenter.SnapshotGitPlaces
+	_ = tenter.CheckGitPlaces
 	_ = tenter.RulesFromPathGrants
 	_ = tenter.ExpandGrantPath
 	_ = tenter.GrantAccess
@@ -97,6 +100,10 @@ var (
 	_ tenter.PathGrant
 	_ tenter.Policy
 	_ tenter.ReadOnlyPath
+	_ tenter.GitCheckEntry
+	_ tenter.GitCheckTree
+	_ tenter.GitRecord
+	_ tenter.GitFinding
 	_ tenter.ReadOnlyMount
 	_ tenter.SkippedReadOnlyPath
 	_ tenter.ForbiddenPath

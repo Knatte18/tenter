@@ -1,5 +1,6 @@
 // Package grants loads the caller's grants file, the one source of what a restriction allows.
 // The file lists the path grants and the paths that stay read-only inside a start.
+// Its git_check section names the trees whose git places a start checks.
 // It declares placeholders, which only such a path or a trusted route's token file may open with.
 // Each start fills a placeholder with a checked value.
 // It lists the environment variables the program keeps, by exact name or by prefix, or is given,
@@ -12,6 +13,8 @@
 // The package resolves the path grants on the machine and builds the Landlock rules they yield.
 // It resolves the read-only paths into the read-only mounts of a start and the pins on the directories above them.
 // It also resolves those under missing: forbid that do not exist into the elements a start keeps from appearing.
+// It resolves the git_check entries into the directories a start checks.
+// It also tells whether a start can write a path: under a write grant and under none of its read-only mounts.
 // It lists the files tenter trusts and refuses a grant that lets the program write or remove one.
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.

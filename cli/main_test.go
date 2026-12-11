@@ -741,6 +741,12 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	envSet := writeConfigDir(t, systemGrants+"env:\n  keep: [PATH]\n  set: {GIVEN: ~/given, LITERAL: a~/b}\n"+
 		"network:\n  access: none\n  local_tcp: deny\n")
 	absent := filepath.Join(dir, "absent")
+	gitCheckOnAMissingPath := writeConfigDir(t, systemGrants+sections+"git_check:\n  work:\n    path: "+absent+"\n")
+	plantDir := filepath.Join(dir, "plant")
+	if err := os.Mkdir(plantDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	withoutGitCheck := writeConfigDir(t, systemGrants+pathGrant("plant", plantDir, "read, write")+sections)
 	tests := []struct {
 		name string
 		env  []string
@@ -881,6 +887,24 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			config,
 			[]string{"run"},
 			tenterResult{status: 1},
+		},
+		{
+			"GitCheckEntryOnAMissingPathExits125NamingTheEntry",
+			nil,
+			gitCheckOnAMissingPath,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git_check entry work names " + absent +
+					", which does not exist; a git_check entry names an existing directory\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"GrantsFileWithoutGitCheckKeepsTheProgramsStatusAfterAGitDirectoryAppears",
+			nil,
+			withoutGitCheck,
+			[]string{"run", "--", "/bin/sh", "-c", `mkdir -p "$0/repo/.git" && exit 3`, plantDir},
+			tenterResult{status: 3},
 		},
 		{
 			"BareNameNotOnPathExits127",

@@ -4,6 +4,8 @@
 // A host process that replaces, removes or renames one of them detaches its mount, so the watch ends the start.
 // It also watches the directories where a forbidden element would appear, and ends the start when one does.
 // Once the start has ended, it renames aside each forbidden element that exists.
+// It also renames aside each path the git check finds, relative to its directory opened without following a link.
+// It words the git check's lines.
 
 package cli
 
@@ -280,10 +282,7 @@ func renameForbiddenAside(forbidden []tenter.ForbiddenPath) []error {
 // It renames with RENAME_NOREPLACE, draws new digits while the new name exists, and answers the new path.
 func renameWithRandomSuffix(path string) (string, error) {
 	for {
-		random := make([]byte, 8)
-		// crypto/rand's Read never fails.
-		_, _ = rand.Read(random)
-		aside := path + forbiddenSuffix + hex.EncodeToString(random)
+		aside := asideName(path)
 		err := unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, aside, unix.RENAME_NOREPLACE)
 		if errors.Is(err, unix.EEXIST) {
 			continue
@@ -293,4 +292,75 @@ func renameWithRandomSuffix(path string) (string, error) {
 		}
 		return aside, nil
 	}
+}
+
+// renameAsideBeneath renames path to its name followed by forbiddenSuffix and 16 random hex digits, in its directory.
+// It opens that directory one name at a time from `/`, following no symbolic link, and renames relative to it.
+// So a link on the way fails the rename instead of leading it into another tree.
+// It renames with RENAME_NOREPLACE, draws new digits while the new name exists, and answers the new path.
+func renameAsideBeneath(path string) (string, error) {
+	dir, err := openDirectoryFollowingNoLink(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	defer unix.Close(dir)
+	name := filepath.Base(path)
+	for {
+		aside := asideName(name)
+		err := unix.Renameat2(dir, name, dir, aside, unix.RENAME_NOREPLACE)
+		if errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(filepath.Dir(path), aside), nil
+	}
+}
+
+// openDirectoryFollowingNoLink opens dir, a clean absolute path, as an O_PATH descriptor, one name at a time from `/`.
+// A name on the way that is a symbolic link or no directory fails the open.
+func openDirectoryFollowingNoLink(dir string) (int, error) {
+	descriptor, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("open /: %w", err)
+	}
+	for _, name := range strings.Split(dir, "/") {
+		if name == "" {
+			continue
+		}
+		next, err := unix.Openat(descriptor, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(descriptor)
+		if err != nil {
+			return -1, fmt.Errorf("open %s without following a link: %w", dir, err)
+		}
+		descriptor = next
+	}
+	return descriptor, nil
+}
+
+// asideName answers name followed by forbiddenSuffix and 16 random hex digits.
+func asideName(name string) string {
+	random := make([]byte, 8)
+	// crypto/rand's Read never fails.
+	_, _ = rand.Read(random)
+	return name + forbiddenSuffix + hex.EncodeToString(random)
+}
+
+// gitCheckLines answers a line for each of findings, the git check's.
+// The line of a path renamed aside names the entry and both names.
+// The line of a path the check could not settle names the entry, the path and the failure, and says to run no git there.
+func gitCheckLines(findings []tenter.GitFinding) []error {
+	lines := make([]error, 0, len(findings))
+	for _, found := range findings {
+		if found.Err != nil {
+			lines = append(lines, fmt.Errorf("tenter: the git check %s could not settle %s: %w; "+
+				"run no git where it leads until you have checked it", found.Entry, found.Path, found.Err))
+			continue
+		}
+		lines = append(lines, fmt.Errorf("tenter: the git check %s found %s new or changed since the start; "+
+			"it is renamed to %s; check what it holds before you run git where it leads",
+			found.Entry, found.Path, found.Aside))
+	}
+	return lines
 }

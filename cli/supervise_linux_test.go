@@ -184,7 +184,7 @@ func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	command := Command()
 	command.SetErr(&stderr)
 	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
-	status, err := superviseChild(spec, tenter.ReadOnlyPlan{}, mountPlan{}, nil, refused, newMountPoint(command, command))
+	status, err := superviseChild(spec, preparedStart{}, mountPlan{}, nil, refused, newMountPoint(command, command))
 	const want = "tenter: start the confined child in new user, mount, network and PID namespaces: operation not permitted; " +
 		"the kernel or a security module refuses the program's namespaces; " +
 		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, " +

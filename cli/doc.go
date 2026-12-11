@@ -50,7 +50,10 @@
 // Such a grant lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
 // It reads each trusted route's credential, where the route has one.
 // Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
+// It resolves the git_check entries, refusing one whose path does not exist or is no directory.
+// It refuses one whose path passes through a link in a directory a write grant covers.
 // It looks the program up on PATH.
+// Before it starts the child, it records the git places of each git_check tree, and refuses where it cannot list one.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
@@ -69,6 +72,8 @@
 // It starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
 // Once the start has ended, tenter renames aside each forbidden element that exists, with a line for each.
+// It then walks each git_check tree again, and renames aside each git place and redirect path the program changed.
+// It prints a line for each of them too.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // Without `namespaces` the child runs in the caller's namespaces.
 // It makes no mount read-only and mounts neither /proc nor a read-only path then, the config directory included,
@@ -85,6 +90,8 @@
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
 // It is 125 as well for a start a forbidden element ends, and for one after which a forbidden element is renamed aside.
 // So is a start after which a forbidden element cannot be checked or renamed.
+// So is a start whose git_check entry is refused, or whose git check cannot record a tree.
+// So is one after which the git check renames a path aside, or cannot settle one.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.

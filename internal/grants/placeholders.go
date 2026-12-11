@@ -35,7 +35,8 @@ const PlaceholderDefaultStartRoot = "start-root"
 const placeholderOpening = "${"
 
 // placeholderPlaces names the places a placeholder may stand, for a refusal to end with.
-const placeholderPlaces = "a placeholder may open the path of a grant, a read-only path or an authorization_tokens file alone"
+const placeholderPlaces = "a placeholder may open the path of a grant, a read-only path, a git_check entry " +
+	"or an authorization_tokens file alone"
 
 // placeholderNamePattern is what a placeholder's name must match.
 var placeholderNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -44,7 +45,7 @@ var placeholderNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var ErrUndeclaredPlaceholder = errors.New("which the grants file does not declare under placeholders")
 
 // Placeholder is an entry of a grants file's placeholders section: a name a path may open with as `${<name>}`.
-// Only a grant's or a read-only path's path, or a trusted route's token file, may name it,
+// Only the path of a grant, a read-only path or a git_check entry, or a trusted route's token file, may name it,
 // and each start fills it with a value of its kind.
 type Placeholder struct {
 	// Kind is PlaceholderKindDir or PlaceholderKindFile.
@@ -101,7 +102,8 @@ func isDotElement(element string) bool {
 	return element == "." || element == ".."
 }
 
-// checkPlaceholderPlaces refuses data, a grants file, holding `${` anywhere but in the path of a grant or read-only path.
+// checkPlaceholderPlaces refuses data, a grants file, holding `${` anywhere but in an entry's path.
+// The entries are those of the grants, read_only and git_check sections.
 // The file of a trusted route's authorization_tokens entry may hold one as well.
 // A key holding `${` is refused too.
 // It refuses data whose aliases are recursive or excessive.
@@ -164,7 +166,8 @@ func checkPlaceholderPlacesIn(node *yaml.Node, keys []string) error {
 			}
 		}
 	case yaml.ScalarNode:
-		pathOfAnEntry := len(keys) == 3 && (keys[0] == "grants" || keys[0] == "read_only") && keys[2] == "path"
+		pathOfAnEntry := len(keys) == 3 && slices.Contains([]string{"grants", "read_only", "git_check"}, keys[0]) &&
+			keys[2] == "path"
 		if strings.Contains(node.Value, placeholderOpening) && !pathOfAnEntry && !isTokenFileKey(keys) {
 			return fmt.Errorf("sets %s to %q, where no placeholder may stand; %s",
 				strings.ReplaceAll(strings.Join(keys, "."), ".[", "["), node.Value, placeholderPlaces)

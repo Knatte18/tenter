@@ -11,6 +11,9 @@
 // FillPlaceholders gives the file's placeholders their values for one start.
 // KeptEnvironment, ExpandEnvSet and ProgramEnvironment build the environment a program gets.
 // ResolvePathGrants resolves the grants on the machine, and RulesFromPathGrants turns them into Landlock rules.
+// ResolveGitCheckTrees resolves the file's git_check entries into the trees a start checks.
+// SnapshotGitPlaces records those trees' git places before a start.
+// CheckGitPlaces renames aside what the program wrote or changed there after it.
 // ProtectedFiles lists the files a policy protects.
 // CheckProtectedFiles refuses a grant that lets the program write or remove one, or open a lock or credential file.
 // CheckApprovalStore refuses a write or socket grant over or inside the approval store ApprovalStorePath names.

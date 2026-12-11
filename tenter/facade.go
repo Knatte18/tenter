@@ -15,6 +15,7 @@ import (
 	"github.com/Knatte18/tenter/internal/beneath"
 	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/internal/contract"
+	"github.com/Knatte18/tenter/internal/gitcheck"
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/internal/proxy"
@@ -35,13 +36,14 @@ type Grant = grants.Grant
 type GrantPlaces = grants.GrantPlaces
 
 // Placeholder is a grants file's declaration of a placeholder: its kind, and whether the start root fills it by default.
-// A grant's or read-only path's path, or a trusted route's token file, may open with it as `${<name>}`.
+// The path of a grant, a read-only path or a git_check entry, or a trusted route's token file, may open with it.
 type Placeholder = grants.Placeholder
 
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
 type PathGrant = grants.PathGrant
 
-// Policy is a checked grants file: its grants, read-only paths and placeholders by name, and its required key.
+// Policy is a checked grants file: its grants, read-only paths, git_check entries and placeholders by name.
+// It also holds its required key.
 // It also holds the environment and network its program gets.
 type Policy = grants.Policy
 
@@ -67,6 +69,19 @@ type ForbiddenPath = grants.ForbiddenPath
 // It holds the read-only mounts and the pins on the directories above them that a write grant could let the program move.
 // It also holds the skipped entries, and the forbidden elements with their nearest existing ancestors among the pins.
 type ReadOnlyPlan = grants.ReadOnlyPlan
+
+// GitCheckEntry is an entry of a grants file's git_check section: a tree whose git places `tenter run` checks.
+type GitCheckEntry = grants.GitCheckEntry
+
+// GitCheckTree is a git_check entry resolved on the machine: the entry's name and its directory, every link resolved.
+type GitCheckTree = grants.GitCheckTree
+
+// GitRecord is what SnapshotGitPlaces recorded of a start's git_check trees, for CheckGitPlaces to compare with.
+type GitRecord = gitcheck.Record
+
+// GitFinding is a path CheckGitPlaces renamed aside or could not settle.
+// It names the entry, the path, and the path's new name or the failure.
+type GitFinding = gitcheck.Finding
 
 // EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller,
 // and the variables it is given with their values.
@@ -307,10 +322,10 @@ func LoadPolicy(path string) (Policy, error) {
 // ParsePolicy answers the checked policy of data, the content of the grants file at path, which names it in a refusal.
 // It refuses data that is not valid YAML, and data holding more than one YAML document.
 // It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
-// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path or a token file's path.
+// It refuses a `${` anywhere but at the opening of a path of a grant, read-only path, git_check entry or token file.
 // It refuses one in a key too, and a placeholder declaration that is not valid.
 // It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
-// It refuses a read-only path that is not valid, naming the entry.
+// It refuses a read-only path or a git_check entry that is not valid, naming the entry.
 // It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	return grants.ParsePolicy(path, data)
@@ -465,6 +480,32 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 // Each directory above a mount, or above a forbidden element's ancestor, that lies in such a directory is a pin.
 func ResolveReadOnlyPaths(readOnly map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
 	return grants.ResolveReadOnlyPaths(readOnly, places, resolved)
+}
+
+// ResolveGitCheckTrees resolves a policy's git_check entries on this machine against resolved, its resolved grants.
+// It answers one tree per entry in the order of their names, with places for the `~` of a path.
+// It refuses a path that does not exist, and one that is no directory.
+// It refuses one that passes through a link lying in a directory a write grant covers.
+// Each refusal names the entry.
+func ResolveGitCheckTrees(entries map[string]GitCheckEntry, places GrantPlaces, resolved []PathGrant) ([]GitCheckTree, error) {
+	return grants.ResolveGitCheckTrees(entries, places, resolved)
+}
+
+// SnapshotGitPlaces walks trees before a start's program starts and records their git places.
+// It records each .git entry and bare layout, the git directories they name and each one's redirect paths.
+// resolved and mounts are the start's resolved grants and read-only mounts.
+// It records a path only where the start can write it.
+// It fails at a directory it cannot list or a path it cannot read, naming the entry.
+func SnapshotGitPlaces(trees []GitCheckTree, resolved []PathGrant, mounts []ReadOnlyMount) (*GitRecord, error) {
+	return gitcheck.Snapshot(trees, resolved, mounts)
+}
+
+// CheckGitPlaces walks record's trees again once the start has ended and compares them with record.
+// It then renames aside, through rename, each place and redirect path the start can write that is new or changed.
+// rename renames a path aside in its directory and answers the new path.
+// It answers a finding for each path renamed, and for each it could not read or rename.
+func CheckGitPlaces(record *GitRecord, rename func(path string) (string, error)) []GitFinding {
+	return gitcheck.Check(record, rename)
 }
 
 // NewProxyServer answers a proxy that serves listener by config once its Serve method is called.

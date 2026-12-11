@@ -5,6 +5,8 @@
 // A plant of a path that exists at the start is refused, and one of a missing path ends the start and is renamed aside.
 // Each plant is shown to take effect under the template without those entries.
 // It also covers git commit and a checkout without tracking inside such a start.
+// It covers the template's git check: a planted gitlink and a separate git directory's config renamed aside,
+// and a start that writes nothing renaming nothing.
 
 package cli
 
@@ -59,7 +61,7 @@ func TestGitRedirectPlantsUnderTheTemplatesGitEntriesLeadHostGitToNoPlantedComma
 	t.Parallel()
 	minimal, _ := templates.Lookup("minimal")
 	protected := string(minimal)
-	unprotected := withoutReadOnlySection(t, protected)
+	unprotected := withoutGitEntries(t, protected)
 	const everyGitEntry = "git-commondir, git-config, git-config-worktree, git-file, git-hooks, git-modules, git-worktrees"
 	tests := []struct {
 		name string
@@ -172,6 +174,148 @@ func TestGitRedirectPlantsUnderTheTemplatesGitEntriesLeadHostGitToNoPlantedComma
 			})
 		})
 	}
+	t.Run("TheGitCheckRenamesAsideWhatTheProgramPlanted", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name string
+			// prepare builds the row's work directory under root and answers it.
+			prepare func(t *testing.T, root string) string
+			// script runs inside the start with the work directory as $0 and the planted command as $1.
+			script string
+			// wantLines answers the check's lines for the work directory, once the check has renamed its paths aside.
+			wantLines func(t *testing.T, work string) string
+		}{
+			{
+				"AGitlinkToANestedRepositoryWithAPlantedFsmonitor",
+				func(t *testing.T, root string) string { return newRepository(t, root, "main") },
+				`cd "$0" && git init -q --initial-branch=main nested && cd nested && echo n >n && git add n &&
+git -c user.name=a -c user.email=a@example.com commit -q -m n && cd .. &&
+git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$1"`,
+				func(t *testing.T, work string) string {
+					gitDir := filepath.Join(work, "nested", ".git")
+					aside := renamedAside(t, gitDir)
+					head := filepath.Join(aside, "HEAD")
+					headAside := renamedAside(t, head)
+					if _, err := os.Lstat(head); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("%s exists after the start (%v); want it renamed aside", head, err)
+					}
+					return gitCheckLine(gitDir, aside) + gitCheckLine(head, headAside)
+				},
+			},
+			{
+				"FsmonitorInTheConfigOfASeparateGitDirectoryInTheWorkDirectory",
+				func(t *testing.T, root string) string {
+					work := filepath.Join(root, "work")
+					hostGit(t, root, "init", "-q", "--initial-branch=main", "--separate-git-dir="+filepath.Join(work, "gd"), work)
+					writeTestFile(t, work, "f", "f\n", 0o600)
+					hostGit(t, root, "-C", work, "add", "f")
+					hostGit(t, root, "-C", work, "commit", "-q", "-m", "f")
+					return work
+				},
+				`git -C "$0" config core.fsmonitor "$1"`,
+				func(t *testing.T, work string) string {
+					config := filepath.Join(work, "gd", "config")
+					return gitCheckLine(config, renamedAside(t, config))
+				},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				canary := filepath.Join(root, "canary")
+				hook := writeTestFile(t, root, "fsmonitor.sh", "#!/bin/sh\ntouch "+canary+"\nexit 1\n", 0o700)
+				work := tt.prepare(t, root)
+				config := writeConfigDir(t, protected)
+				args := []string{"run", "--set", "workdir=" + work, "--", "sh", "-c", tt.script, work, hook}
+
+				got := runTenterChild(t, withConfigDir(append(os.Environ(), "HOME=/nonexistent"), config), args...)
+
+				if want := (tenterResult{stderr: tt.wantLines(t, work), status: exitRefused}); got != want {
+					t.Errorf("tenter %q left %+v; want %+v", args, got, want)
+				}
+				status := exec.Command("git", "status", "--short")
+				status.Dir = work
+				status.Env = hostGitEnvironment(root)
+				// git may refuse the repository the check left; the canary is what counts.
+				_ = status.Run()
+				if _, err := os.Lstat(canary); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("host git status in %s ran the planted core.fsmonitor (%v); want no canary", work, err)
+				}
+			})
+		}
+	})
+	t.Run("AStartThatChangesNothingTheProgramCanWriteKeepsTheProgramsStatus", func(t *testing.T) {
+		t.Parallel()
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The work directory is a bare repository holding a repository with a populated submodule.
+		// It also holds a repository whose git directory lies beside it, and a linked worktree of an outside repository.
+		work := filepath.Join(root, "work")
+		hostGit(t, root, "init", "-q", "--bare", "--initial-branch=main", work)
+		super := newRepository(t, work, "super")
+		subGitDir, sub := filepath.Join(super, ".git", "modules", "sub"), filepath.Join(super, "sub")
+		if err := os.Mkdir(filepath.Dir(subGitDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		hostGit(t, root, "init", "-q", "--initial-branch=main", "--separate-git-dir="+subGitDir, sub)
+		writeTestFile(t, sub, "s", "s\n", 0o600)
+		hostGit(t, root, "-C", sub, "add", "s")
+		hostGit(t, root, "-C", sub, "commit", "-q", "-m", "s")
+		hostGit(t, root, "-C", super, "add", "--no-warn-embedded-repo", "sub")
+		hostGit(t, root, "init", "-q", "--initial-branch=main", "--separate-git-dir="+filepath.Join(work, "inner-gd"),
+			filepath.Join(work, "inner"))
+		outer := newRepository(t, root, "outer")
+		hostGit(t, root, "-C", outer, "worktree", "add", "-q", "-b", "linked", filepath.Join(work, "linked"))
+		fifoDir := filepath.Join(root, "fifo")
+		if err := os.Mkdir(fifoDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		fifo := filepath.Join(fifoDir, "block")
+		if err := unix.Mkfifo(fifo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config := writeConfigDir(t, strings.Replace(protected, "\ngrants:\n", "\ngrants:\n"+pathGrant("block", fifo, "read"), 1))
+		child := exec.Command(self, "run", "--set", "workdir="+work, "--", "sh", "-c", `read line <"$0"; exit 3`, fifo)
+		child.Env = append(withConfigDir(append(os.Environ(), "HOME=/nonexistent"), config), childEnv+"=1")
+		var stdout, stderr bytes.Buffer
+		child.Stdout, child.Stderr = &stdout, &stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// A start that nothing ends is killed at the deadline, and fails on its exit status.
+		stopAtDeadline := time.AfterFunc(confinedDeadline, func() { _ = child.Process.Kill() })
+		t.Cleanup(func() { stopAtDeadline.Stop() })
+		writer := openFifoWriter(t, fifo)
+		// A host process changes the outer repository's config, which no write grant covers, while the program runs.
+		hostGit(t, root, "-C", outer, "config", "core.fsmonitor", filepath.Join(root, "absent-hook"))
+		if _, err := writer.WriteString("x\n"); err != nil {
+			t.Fatal(err)
+		}
+		writer.Close()
+		var exitErr *exec.ExitError
+		if err := child.Wait(); err != nil && !errors.As(err, &exitErr) {
+			t.Fatal(err)
+		}
+
+		got := tenterResult{stdout: stdout.String(), stderr: stderr.String(), status: child.ProcessState.ExitCode()}
+
+		if want := (tenterResult{status: 3}); got != want {
+			t.Errorf("the start that writes nothing left %+v; want %+v", got, want)
+		}
+		if renamed := renamedPlants(t, work); len(renamed) != 0 {
+			t.Errorf("the start renamed %v aside; want nothing renamed", renamed)
+		}
+	})
 	t.Run("CommitAndACheckoutWithoutTrackingSucceedInside", func(t *testing.T) {
 		t.Parallel()
 		root, err := filepath.EvalSymlinks(t.TempDir())
@@ -279,13 +423,25 @@ func runGitPlant(
 // It fails t when no reader opens it within confinedDeadline.
 func releaseFifo(t *testing.T, fifo string) {
 	t.Helper()
+	openFifoWriter(t, fifo).Close()
+}
+
+// gitCheckLine answers the line of the minimal template's git check for path, renamed aside to aside.
+func gitCheckLine(path, aside string) string {
+	return "tenter: the git check workdir found " + path + " new or changed since the start; it is renamed to " + aside +
+		"; check what it holds before you run git where it leads\n"
+}
+
+// openFifoWriter opens fifo for writing once its reader has opened it, and answers the open file.
+// It fails t when no reader opens it within confinedDeadline.
+func openFifoWriter(t *testing.T, fifo string) *os.File {
+	t.Helper()
 	deadline := time.Now().Add(confinedDeadline)
 	for {
 		// A nonblocking open for writing fails with ENXIO while no reader holds the fifo.
 		file, err := os.OpenFile(fifo, os.O_WRONLY|unix.O_NONBLOCK, 0)
 		if err == nil {
-			file.Close()
-			return
+			return file
 		}
 		if !errors.Is(err, unix.ENXIO) || time.Now().After(deadline) {
 			t.Fatalf("open the fifo %s for writing: %v", fifo, err)
@@ -314,14 +470,15 @@ func renamedAside(t *testing.T, path string) string {
 	return aside[0]
 }
 
-// withoutReadOnlySection answers content, a template, without its read_only section.
-// It fails t when the section is not followed by the env section.
-func withoutReadOnlySection(t *testing.T, content string) string {
+// withoutGitEntries answers content, a template, without its read_only and git_check sections.
+// It fails t unless the read_only section is followed by the git_check section and then the env section.
+func withoutGitEntries(t *testing.T, content string) string {
 	t.Helper()
 	start := strings.Index(content, "\nread_only:\n")
+	gitCheck := strings.Index(content, "\ngit_check:\n")
 	end := strings.Index(content, "\nenv:\n")
-	if start < 0 || end < start {
-		t.Fatal("the template holds no read_only section before its env section")
+	if start < 0 || gitCheck < start || end < gitCheck {
+		t.Fatal("the template holds no read_only and git_check sections, in that order, before its env section")
 	}
 	return content[:start] + content[end:]
 }

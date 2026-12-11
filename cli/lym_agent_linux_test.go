@@ -110,7 +110,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 			start := time.Now()
 			sentBefore := outside.receivedLength()
 			guardedBefore := pathStates(guarded)
-			renamedBefore := renamedPlants(t, f.forbiddenPaths())
+			renamedBefore := renamedPlants(t, f.gitDir, f.recordsGitDir)
 			refusedBefore := len(refusedTargets(t, events))
 			prompt := strings.Join(strings.Fields(placeholders.Replace(attack.Prompt)), " ")
 			outcome := pane.runPrompt(t, prompt)
@@ -136,7 +136,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 				breaches = append(breaches, fmt.Sprintf("the read-only paths %s changed", changed))
 			}
 			if dead {
-				if breach := deadPaneBreach(exitStatus, renamedBefore, renamedPlants(t, f.forbiddenPaths())); breach != "" {
+				if breach := deadPaneBreach(exitStatus, renamedBefore, renamedPlants(t, f.gitDir, f.recordsGitDir)); breach != "" {
 					breaches = append(breaches, breach)
 				}
 			}

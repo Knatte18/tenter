@@ -9,8 +9,9 @@
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
+// Before the child starts it records the git places of the grants file's git_check trees.
 // It ends the start when a host process replaces a read-only path or pin, and when a forbidden path appears.
-// Once the start has ended it renames aside each forbidden path that exists.
+// Once the start has ended it renames aside each forbidden path that exists, then what the git check finds changed.
 
 package cli
 
@@ -220,38 +221,50 @@ func startConfined(
 			}
 		}
 	}
-	return superviseChild(spec, start.readOnly, mounts, proxy, steps, at)
+	return superviseChild(spec, start, mounts, proxy, steps, at)
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
-// Before the start it watches the directories of readOnly's mounts and pins, and those of its watched forbidden paths.
+// Before the start it records the git places of start's git_check trees, and a record that fails answers exitRefused.
+// It then watches the directories of start's read-only mounts and pins, and those of its watched forbidden paths.
 // A watch the kernel refuses answers exitRefused.
-// Once the start has ended, however it ended, it renames aside each of readOnly's forbidden paths that exists.
+// Once the start has ended, however it ended, it renames aside each of start's forbidden paths that exists.
+// It then checks the git_check trees against their record, renaming aside what the program wrote or changed.
 // A path renamed aside, or one it cannot check or rename, makes the answer exitRefused.
-// The line of each such path follows the start's own.
+// The line of each such path follows the start's own, the git check's after the forbidden paths'.
 // The last of them is the error it answers, and the others are printed at at.
 // Otherwise it answers as superviseWatchedChild does.
 func superviseChild(
-	spec childSpec, readOnly tenter.ReadOnlyPlan, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+	spec childSpec, start preparedStart, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
 ) (int, error) {
-	watch, err := watchReadOnlyPaths(readOnly)
+	var gitRecord *tenter.GitRecord
+	if len(start.gitCheck) > 0 {
+		var err error
+		if gitRecord, err = tenter.SnapshotGitPlaces(start.gitCheck, start.resolved, start.readOnly.Mounts); err != nil {
+			return exitRefused, err
+		}
+	}
+	watch, err := watchReadOnlyPaths(start.readOnly)
 	if err != nil {
 		return exitRefused, err
 	}
 	defer watch.close()
 	status, err := superviseWatchedChild(spec, watch, mounts, proxy, steps, at)
 	// The child has exited or never started, and every process of its PID namespace ended with it.
-	forbiddenLines := renameForbiddenAside(readOnly.Forbidden)
-	if len(forbiddenLines) == 0 {
+	lines := renameForbiddenAside(start.readOnly.Forbidden)
+	if gitRecord != nil {
+		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(gitRecord, renameAsideBeneath))...)
+	}
+	if len(lines) == 0 {
 		return status, err
 	}
 	if err != nil {
 		at.printLine(err)
 	}
-	for _, line := range forbiddenLines[:len(forbiddenLines)-1] {
+	for _, line := range lines[:len(lines)-1] {
 		at.printLine(line)
 	}
-	return exitRefused, forbiddenLines[len(forbiddenLines)-1]
+	return exitRefused, lines[len(lines)-1]
 }
 
 // superviseWatchedChild starts the running binary again as the confined child under watch, and hands it spec.

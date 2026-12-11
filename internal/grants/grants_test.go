@@ -4,6 +4,7 @@
 // It covers the refusal of a grant that writes over or inside the approval store.
 // It covers whether a grant reaches /dev/pts, and the refusal of a grant on one entry under it.
 // It covers the read-only paths' resolution into a start's mounts and pins, and the refusals a mount lifts.
+// It covers the git_check entries' resolution into the directories a start checks.
 
 package grants_test
 
@@ -261,6 +262,20 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("AGitCheckSectionLoadsAnAbsolutePathAndOneOpeningWithAPlaceholder", func(t *testing.T) {
+		t.Parallel()
+		path := writeGrantsFile(t, "placeholders:\n  workdir: {kind: dir, default: start-root}\n"+oneGrant+
+			"git_check:\n  workdir:\n    path: '${workdir}'\n  srv:\n    path: /srv/x\n"+envSection+networkSection)
+		got, err := grants.LoadPolicy(path)
+		if err != nil {
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
+		}
+		want := map[string]grants.GitCheckEntry{"workdir": {Path: "${workdir}"}, "srv": {Path: "/srv/x"}}
+		if diff := cmp.Diff(want, got.GitCheck); diff != "" {
+			t.Errorf("LoadPolicy().GitCheck mismatch (-want +got):\n%s", diff)
+		}
+	})
+
 	t.Run("APatternWithAStarInACharacterClassLoads", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, "grants:\n  keys:\n    kind: path\n    path: '/srv/id*[*[]'\n    access: [read]\n"+
@@ -328,6 +343,22 @@ func TestLoadPolicy(t *testing.T) {
 				"which holds a *; forbid keeps one literal path from appearing"},
 			{"ReadOnlyPathWithAnUnknownType", oneGrant + "read_only:\n  hooks:\n    path: /srv/x\n    type: dir\n" + sections,
 				"", `tenter: the read-only path hooks in {file} sets type to "dir"; must be file`},
+			{"GitCheckEntryWithAnEmptyName", oneGrant + "git_check:\n  '':\n    path: /srv/x\n" + sections, "",
+				"tenter: the grants file {file} names a git_check entry with an empty name"},
+			{"GitCheckEntryWithAnUnknownKey", oneGrant + "git_check:\n  work:\n    path: /srv/x\n    missing: skip\n" + sections,
+				"", `tenter: the git_check entry work in {file} holds the key "missing"; an entry takes the keys [path] alone`},
+			{"GitCheckEntryThatIsNoMapping", oneGrant + "git_check:\n  work: /srv/x\n" + sections, "",
+				"tenter: the git_check entry work in {file} is no mapping; an entry takes the keys [path]"},
+			{"GitCheckEntryWithoutAPath", oneGrant + "git_check:\n  work: {}\n" + sections, "",
+				"tenter: the git_check entry work in {file} sets no path"},
+			{"GitCheckEntryRelative", oneGrant + "git_check:\n  work:\n    path: srv/x\n" + sections, "",
+				`tenter: the git_check entry work in {file} holds the path "srv/x", which is neither absolute nor opens with ~`},
+			{"GitCheckEntryWithAStar", oneGrant + "git_check:\n  work:\n    path: '/srv/*'\n" + sections, "",
+				`tenter: the git_check entry work in {file} holds the path "/srv/*", which holds a *; ` +
+					"a git_check entry names one directory"},
+			{"GitCheckEntryWithAnUndeclaredPlaceholder", oneGrant + "git_check:\n  work:\n    path: '${workdir}'\n" + sections,
+				"", `tenter: the git_check entry work in {file} holds the path "${workdir}", ` +
+					"whose placeholder ${workdir} the grants file does not declare under placeholders"},
 			{"MissingEnv", oneGrant + networkSection, "", "tenter: the grants file {file} holds no env section"},
 			{"NullEnv", oneGrant + "env:\n" + networkSection, "", "tenter: the grants file {file} holds no env section"},
 			{"KeptNameHoldingEquals", oneGrant + "env:\n  keep: [A=B]\n" + networkSection, "",
@@ -1248,6 +1279,71 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("ResolveReadOnlyPaths() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestResolveGitCheckTreesAnswersEachDirectoryResolvedOrRefusesNamingTheEntry(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, outside := filepath.Join(base, "work"), filepath.Join(base, "outside")
+	tree := filepath.Join(work, "tree")
+	for _, made := range []string{tree, outside} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(work, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// inner lies in the write-covered work directory, and outsideLink in a directory no write grant covers.
+	inner, outsideLink := filepath.Join(work, "inner"), filepath.Join(outside, "link")
+	for link, target := range map[string]string{inner: tree, outsideLink: tree} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	places := grants.GrantPlaces{Home: "/home/u", Placeholders: map[string]string{"workdir": work}}
+	resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"work": pathGrant(work, "read", "write")}, places)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		entries map[string]grants.GitCheckEntry
+		want    []grants.GitCheckTree
+		wantErr string
+	}{
+		{"APlaceholderPathAndALinkOutsideEveryWriteGrantResolveInNameOrder",
+			map[string]grants.GitCheckEntry{"workdir": {Path: "${workdir}"}, "linked": {Path: outsideLink}},
+			[]grants.GitCheckTree{{Name: "linked", Path: tree}, {Name: "workdir", Path: work}}, ""},
+		{"AMissingPathIsRefused",
+			map[string]grants.GitCheckEntry{"absent": {Path: "${workdir}/absent"}}, nil,
+			"tenter: the git_check entry absent names " + filepath.Join(work, "absent") +
+				", which does not exist; a git_check entry names an existing directory"},
+		{"AFileIsRefused",
+			map[string]grants.GitCheckEntry{"file": {Path: file}}, nil,
+			"tenter: the git_check entry file names " + file + ", which is no directory"},
+		{"ALinkInAWriteCoveredDirectoryIsRefused",
+			map[string]grants.GitCheckEntry{"inner": {Path: inner}}, nil,
+			"tenter: the git_check entry inner reaches " + inner + " through the link " + inner +
+				", which lies in a directory the grant work covers with write; " +
+				"the program could replace the link and point the check at another tree"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := grants.ResolveGitCheckTrees(tt.entries, places, resolved)
+			if errorText(err) != tt.wantErr {
+				t.Fatalf("ResolveGitCheckTrees() error = %q; want %q", errorText(err), tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("ResolveGitCheckTrees() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
