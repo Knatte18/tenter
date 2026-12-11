@@ -14,6 +14,8 @@
 // ResolveGitCheckTrees resolves the file's git_check entries into the trees a start checks.
 // SnapshotGitPlaces records those trees' git places before a start.
 // CheckGitPlaces renames aside what the program wrote or changed there after it.
+// JudgeGitPlaces judges the trees whole for a caller that freezes starts.
+// LocateGitRepository finds a directory's repository, and ReadGitIndexGitlinks reads an index's gitlinks.
 // JudgeGitChange judges one change to those trees.
 // WalkWatchedGitDirectory walks one directory with its watches armed.
 // Both serve a watcher that renames what the program made while it runs:

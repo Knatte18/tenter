@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -58,12 +59,21 @@ type watcherCommand struct {
 }
 
 // watcherMessage is one message from the watcher to the parent, written as one JSON line.
-// It is the ready message, a failure before ready, one line, or the findings of one judgment.
+// It is the ready message, a failure before ready, one line, the findings of one judgment, or a step of the hold service.
 type watcherMessage struct {
 	Ready    bool          `json:",omitempty"`
 	Failure  string        `json:",omitempty"`
 	Line     string        `json:",omitempty"`
 	Findings []findingWire `json:",omitempty"`
+	// Held reports a hold accepted, and Released a hold refused or released.
+	Held     bool `json:",omitempty"`
+	Released bool `json:",omitempty"`
+	// Record is the encoded record the watcher hands tenter at the last release of a hold.
+	Record []byte `json:",omitempty"`
+	// PassedOver are the paths the watcher's re-record passed over.
+	PassedOver []string `json:",omitempty"`
+	// StopAnswer answers a last stop: stopAnswerEnding or stopAnswerHeld.
+	StopAnswer string `json:",omitempty"`
 }
 
 // findingWire is the encoding of a tenter.GitFinding; Err is empty for a finding that renamed its path.
@@ -79,10 +89,13 @@ type findingWire struct {
 
 // messageOfReport answers the message that carries report.
 func messageOfReport(report gitWatchReport) watcherMessage {
-	if report.line != nil {
-		return watcherMessage{Line: report.line.Error()}
+	message := watcherMessage{
+		Held: report.held, Released: report.released, Record: report.record, PassedOver: report.passedOver,
+		StopAnswer: report.stopAnswer,
 	}
-	findings := make([]findingWire, 0, len(report.findings))
+	if report.line != nil {
+		message.Line = report.line.Error()
+	}
 	for _, found := range report.findings {
 		wire := findingWire{
 			Entry: found.Entry, Path: found.Path, Aside: found.Aside, Gitlinks: found.Gitlinks, Places: found.Places,
@@ -93,17 +106,20 @@ func messageOfReport(report gitWatchReport) watcherMessage {
 		if found.Cause != nil {
 			wire.Cause = found.Cause.Error()
 		}
-		findings = append(findings, wire)
+		message.Findings = append(message.Findings, wire)
 	}
-	return watcherMessage{Findings: findings}
+	return message
 }
 
 // reportOfMessage answers the report that message carries.
 func reportOfMessage(message watcherMessage) gitWatchReport {
-	if message.Line != "" {
-		return gitWatchReport{line: errors.New(message.Line)}
+	report := gitWatchReport{
+		held: message.Held, released: message.Released, record: message.Record, passedOver: message.PassedOver,
+		stopAnswer: message.StopAnswer,
 	}
-	findings := make([]tenter.GitFinding, 0, len(message.Findings))
+	if message.Line != "" {
+		report.line = errors.New(message.Line)
+	}
 	for _, wire := range message.Findings {
 		found := tenter.GitFinding{
 			Entry: wire.Entry, Path: wire.Path, Aside: wire.Aside, Gitlinks: wire.Gitlinks, Places: wire.Places,
@@ -114,9 +130,9 @@ func reportOfMessage(message watcherMessage) gitWatchReport {
 		if wire.Cause != "" {
 			found.Cause = errors.New(wire.Cause)
 		}
-		findings = append(findings, found)
+		report.findings = append(report.findings, found)
 	}
-	return gitWatchReport{findings: findings}
+	return report
 }
 
 // writeJSONLine writes value to out as one JSON line.
@@ -207,9 +223,11 @@ func startGitWatcher(
 	return &gitWatcher{
 		reports:  reports,
 		stop:     func() { _ = writeJSONLine(channel, watcherCommand{Kind: commandStop}) },
+		lastStop: func() { _ = writeJSONLine(channel, watcherCommand{Kind: commandLastStop}) },
 		kill:     func() { _ = process.Kill() },
 		stopWait: gitWatcherStopWait,
 		entries:  entries,
+		pid:      process.Pid,
 	}, nil
 }
 
@@ -319,40 +337,80 @@ func runGitWatcher(at mountPoint) int {
 	var stopOnce sync.Once
 	stopLoop := func() { stopOnce.Do(func() { close(stop) }) }
 	messages := newOutbox(channel)
+	// A cgroup the kill leaves populated is tenter's to report, since it kills the cgroup again once the child exits.
+	// A kill that fails before it acts is reported here, so that tenter ends the start another way.
+	endStart := func() {
+		if err := cgroup.Kill(handoff.Cgroup); cgroupKillFailed(handoff.Cgroup, err) {
+			messages.send(messageOfReport(gitWatchReport{line: fmt.Errorf(
+				"tenter: the git check's watcher could not kill the start's cgroup %s: %w", handoff.Cgroup, err)}))
+		}
+	}
+	state := newHoldState()
+	addWatch := gitAddWatch(watcherEventsDescriptor, unix.InotifyAddWatch)
 	watch := gitWatch{
 		record:    record,
 		entries:   handoff.Entries,
 		appearing: handoff.Appearing,
-		addWatch:  gitAddWatch(watcherEventsDescriptor, unix.InotifyAddWatch),
+		addWatch:  addWatch,
 		rename:    renameAsideBeneath,
-		// A cgroup the kill leaves populated is tenter's to report, since it kills the cgroup again once the child exits.
-		// A kill that fails before it acts is reported here, so that tenter ends the start another way.
-		end: func() {
-			if err := cgroup.Kill(handoff.Cgroup); cgroupKillFailed(handoff.Cgroup, err) {
-				messages.send(messageOfReport(gitWatchReport{line: fmt.Errorf(
-					"tenter: the git check's watcher could not kill the start's cgroup %s: %w", handoff.Cgroup, err)}))
-			}
-		},
-		report: func(report gitWatchReport) { messages.send(messageOfReport(report)) },
+		end:       endStart,
+		report:    func(report gitWatchReport) { messages.send(messageOfReport(report)) },
+		holds:     state,
 	}
 	if err := watch.arm(); err != nil {
 		return refuse(err)
 	}
+	listener, err := listenForHolds(handoff.Cgroup)
+	if err != nil {
+		return refuse(err)
+	}
+	// Closing the listener removes the socket file.
+	defer listener.Close()
+	drains := make(chan chan struct{})
+	state.redirects = record.RedirectPaths()
+	server := &holdServer{
+		state:            state,
+		record:           record,
+		cgroup:           handoff.Cgroup,
+		registrationFile: filepath.Join(registrationDirectoryPath(), filepath.Base(handoff.Cgroup)+".json"),
+		addWatch:         addWatch,
+		rename:           renameAsideBeneath,
+		messages:         messages,
+		end:              endStart,
+		drains:           drains,
+		stop:             stop,
+	}
+	go server.serve(listener)
 	if err := writeJSONLine(channel, watcherMessage{Ready: true}); err != nil {
 		return exitRefused
 	}
+	// The reader goes on after a stop, since the last stop follows it; only a failed read of a command ends it.
 	go func() {
 		for {
 			command, err := readWatcherCommand(incoming)
 			// A closed end of the parent sends no stop.
-			if err != nil || command.Kind == commandStop {
+			if err != nil {
 				stopLoop()
 				return
+			}
+			switch command.Kind {
+			case commandStop:
+				if firstStopDelayForTests > 0 {
+					time.AfterFunc(firstStopDelayForTests, stopLoop)
+				} else {
+					stopLoop()
+				}
+			case commandLastStop:
+				messages.send(watcherMessage{StopAnswer: state.answerLastStop()})
 			}
 		}
 	}()
 	events := os.NewFile(watcherEventsDescriptor, "git check events")
-	watch.run(readGitEvents(events, stop))
+	watch.run(readGitEvents(events, stop, drains))
+	// A reader that ended on a failed read leaves stop open, and a last release then waits for it in drain for ever.
+	stopLoop()
+	// The watcher takes holds until none is live, the hold service is idle and the last release is reported.
+	state.waitUntilEnding()
 	messages.close()
 	return 0
 }

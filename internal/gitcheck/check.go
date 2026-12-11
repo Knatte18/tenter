@@ -106,6 +106,18 @@ type checker struct {
 // Renaming a .git directory also renames the HEAD inside it aside, with a finding of its own.
 // The findings follow the order of their paths; a path that cannot be read or renamed is a finding that renames nothing.
 func Check(record *Record, handed []string, rename Rename) []Finding {
+	return record.judgeAll().renameAside(handed, rename)
+}
+
+// Judge judges record's trees as Check does, with the same walk and judging, and renames nothing.
+// It answers a Judgment whose Rename passes over every name in the record's handed names and records each new name there.
+// So it reads every recorded file again, and judges each recorded index and each unwatched place as Check does.
+func Judge(record *Record) Judgment {
+	return Judgment{checker: record.judgeAll()}
+}
+
+// judgeAll walks record's trees again and judges everything Check judges, and answers the checker holding the result.
+func (record *Record) judgeAll() *checker {
 	c := newChecker(record)
 	for _, tree := range record.trees {
 		c.walk(tree)
@@ -117,7 +129,7 @@ func Check(record *Record, handed []string, rename Rename) []Finding {
 		c.judgeRedirectPaths(gitDir)
 		c.judgeIndex(gitDir)
 	}
-	return c.renameAside(handed, rename)
+	return c
 }
 
 // judgeIndex judges the index of gitDir, where gitDir is the own git directory of a place with a work tree.

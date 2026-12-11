@@ -570,6 +570,30 @@ func JudgeGitChange(record *GitRecord, change GitChange, addWatch GitAddWatch) (
 	return gitcheck.JudgeChange(record, change, addWatch)
 }
 
+// JudgeGitPlaces judges record's trees as CheckGitPlaces judges them, and renames nothing.
+// It answers the judgment, whose Rename renames what it found and records the new names in the record.
+// It exists for a watcher that freezes a start and checks it before a caller's command runs.
+func JudgeGitPlaces(record *GitRecord) GitJudgment {
+	return gitcheck.Judge(record)
+}
+
+// GitRepository is the repository a directory lies in: its work tree, git directory and common directory.
+type GitRepository = gitcheck.Repository
+
+// LocateGitRepository finds the repository dir lies in without running git.
+// It answers the zero GitRepository where none does.
+// It exists for a verb that matches starts against the repository a command runs in.
+func LocateGitRepository(dir string) (GitRepository, error) {
+	return gitcheck.Locate(dir)
+}
+
+// ReadGitIndexGitlinks answers the paths of the gitlink entries of the index at path, and none for a missing index.
+// It fails at an index the git check refuses.
+// It exists for a verb that matches starts against the nested repositories an index names.
+func ReadGitIndexGitlinks(path string) ([]string, error) {
+	return gitcheck.ReadIndexGitlinks(path)
+}
+
 // WalkWatchedGitDirectory walks dir as the snapshot walks, arming each directory through addWatch before it lists it.
 // It judges each place and recorded git directory it finds as JudgeGitChange does, and renames nothing.
 // It answers the judgment so far with any failure of addWatch other than a path gone or no longer a directory.

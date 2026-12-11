@@ -904,6 +904,62 @@ func TestCheckCgroupGrantsRefusesAnyGrantOnTheOwnCgroupAndWriteNearACgroupMount(
 	}
 }
 
+func TestCheckRegistrationGrantsRefusesAnyGrantOverOrInsideTheRegistrationDirectory(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(base, "run", "tenter")
+	sibling := filepath.Join(base, "run", "other")
+	for _, made := range []string{directory, sibling} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registered := filepath.Join(directory, "tenter-0123.sock")
+	if err := os.WriteFile(registered, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	grantLink, directoryLink := filepath.Join(base, "grant-link"), filepath.Join(base, "directory-link")
+	for _, link := range []string{grantLink, directoryLink} {
+		if err := os.Symlink(directory, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unmade := filepath.Join(base, "unmade", "tenter")
+	refusal := func(name, registration string) string {
+		return "tenter: the grant " + name + " lies at, above or below the registration directory " + registration +
+			", so the program could reach the freeze sockets of every git_check start; " +
+			"way forward: drop or narrow the grant, or drop git_check"
+	}
+	tests := []struct {
+		name      string
+		grant     grants.Grant
+		directory string
+		wantErr   string
+	}{
+		{"ReadOnTheDirectoryIsRefused", pathGrant(directory, "read"), directory, refusal("g", directory)},
+		{"ExecInsideTheDirectoryIsRefused", pathGrant(registered, "exec"), directory, refusal("g", directory)},
+		{"WriteOnASiblingIsAccepted", pathGrant(sibling, "write"), directory, ""},
+		{"ReadThroughALinkToTheDirectoryIsRefused", pathGrant(grantLink, "read"), directoryLink,
+			refusal("g", directoryLink)},
+		{"ReadAboveADirectoryNotYetMadeIsRefused", pathGrant(base, "read"), unmade, refusal("g", unmade)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant}, grants.GrantPlaces{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := errorText(grants.CheckRegistrationGrants(resolved, tt.directory)); got != tt.wantErr {
+				t.Errorf("CheckRegistrationGrants() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestReachesDevptsDecidesByThePathAndTheRightsToOpenAFile(t *testing.T) {
 	t.Parallel()
 	link := filepath.Join(t.TempDir(), "terminals")

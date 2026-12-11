@@ -28,6 +28,11 @@ type finding struct {
 	Gitlinks, Places        []string
 }
 
+// refusedPath is a gitcheck.Refused as a row states it.
+type refusedPath struct {
+	Path, Line string
+}
+
 // runGit runs git with args in dir, with none of the machine's configuration.
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -229,6 +234,13 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		want []finding
 		// after checks the tree and outside after the check, where set.
 		after func(t *testing.T, root, outside string)
+		// judge makes the row call Judge and its Rename in place of Check.
+		judge bool
+		// hold changes the tree as a caller's command does during a hold, and is followed by Rerecord.
+		// The check after it gets each refused path in handed.
+		hold func(t *testing.T, root, outside string)
+		// wantRefused are the paths Rerecord refused, with {root} standing for root in a path and a line.
+		wantRefused []refusedPath
 	}{
 		{
 			name: "AStartThatChangesNothingTheProgramCanWriteRenamesNothing",
@@ -804,6 +816,42 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			want:         []finding{{Path: "d/l", Aside: "d/l.aside"}},
 		},
 		{
+			name:  "AFreezeCheckRenamesAPlantAsTheCheckDoes",
+			judge: true,
+			change: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "new"))
+			},
+			want: []finding{
+				{Path: "new/.git", Aside: "new/.git.aside"},
+				{Path: "new/.git.aside/HEAD", Aside: "new/.git.aside/HEAD.aside"},
+			},
+		},
+		{
+			name:  "AConfigTheCallerWritesDuringAHoldIsTakenIntoTheRecord",
+			build: func(t *testing.T, root, _ string) { makeRepository(t, filepath.Join(root, "nested")) },
+			hold: func(t *testing.T, root, _ string) {
+				writeFile(t, filepath.Join(root, "nested", ".git", "config"), "[core]\n\tfsmonitor = /tmp/x\n")
+			},
+		},
+		{
+			name:     "ASplitIndexWrittenDuringAHoldIsRefusedAndTheRestTakenIntoTheRecord",
+			needsGit: true,
+			build: func(t *testing.T, root, _ string) {
+				makeGitRepository(t, filepath.Join(root, "one"))
+				makeGitRepository(t, filepath.Join(root, "two"))
+			},
+			hold: func(t *testing.T, root, _ string) {
+				runGit(t, filepath.Join(root, "one"), "update-index", "--split-index")
+				writeFile(t, filepath.Join(root, "two", ".git", "config"), "[core]\n\tfsmonitor = /tmp/x\n")
+			},
+			wantRefused: []refusedPath{{
+				Path: "{root}/one/.git/index",
+				Line: "tenter: the git check tree cannot read the index {root}/one/.git/index, " +
+					"which holds the split-index extension link; " +
+					"way forward: run `git update-index --no-split-index` in its repository, or name a narrower git_check path",
+			}},
+		},
+		{
 			name:     "ASplitIndexRefusesTheStart",
 			needsGit: true,
 			build: func(t *testing.T, root, _ string) {
@@ -1067,6 +1115,27 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			if err := record.UnmarshalBinary(encoded); err != nil {
 				t.Fatal(err)
 			}
+			var handed []string
+			if tt.handed != nil {
+				handed = tt.handed(root)
+			}
+			if tt.hold != nil {
+				tt.hold(t, root, outside)
+				refused, err := record.Rerecord(watches.add)
+				if err != nil {
+					t.Fatalf("Rerecord() error = %v; want none", err)
+				}
+				var gotRefused []refusedPath
+				for _, found := range refused {
+					gotRefused = append(gotRefused, refusedPath{
+						Path: strings.ReplaceAll(found.Path, root, "{root}"), Line: strings.ReplaceAll(found.Line, root, "{root}"),
+					})
+					handed = append(handed, found.Path)
+				}
+				if diff := cmp.Diff(tt.wantRefused, gotRefused); diff != "" {
+					t.Errorf("Rerecord() refused mismatch (-want +got):\n%s", diff)
+				}
+			}
 			if tt.change != nil {
 				tt.change(t, root, outside)
 			}
@@ -1080,12 +1149,13 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				}
 				return rename(treePath, path)
 			}
-			var handed []string
-			if tt.handed != nil {
-				handed = tt.handed(root)
-			}
 
-			findings := gitcheck.Check(record, handed, checkedRename)
+			var findings []gitcheck.Finding
+			if tt.judge {
+				findings = gitcheck.Judge(record).Rename(checkedRename)
+			} else {
+				findings = gitcheck.Check(record, handed, checkedRename)
+			}
 
 			var got []finding
 			for _, found := range findings {
@@ -1138,6 +1208,74 @@ func restorePermissions(t *testing.T, base string) {
 	})
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+func TestLocateAnswersTheWorkTreeGitDirectoryAndCommonDirectoryWithoutRunningGit(t *testing.T) {
+	rows := []struct {
+		name  string
+		build func(t *testing.T, root, outside string)
+		from  string
+		want  func(root, outside string) gitcheck.Repository
+	}{
+		{
+			name:  "a directory below a work tree whose .git is a directory",
+			build: func(t *testing.T, root, _ string) { makeRepository(t, filepath.Join(root, "work")) },
+			from:  "{root}/work/a/b",
+			want: func(root, _ string) gitcheck.Repository {
+				return gitcheck.Repository{
+					WorkTree:  filepath.Join(root, "work"),
+					GitDir:    filepath.Join(root, "work", ".git"),
+					CommonDir: filepath.Join(root, "work", ".git"),
+				}
+			},
+		},
+		{
+			name: "a linked worktree whose git directory names a commondir",
+			build: func(t *testing.T, root, outside string) {
+				makeLinkedGitDir(t, root, outside)
+				makeGitDir(t, filepath.Join(outside, "common"))
+				writeFile(t, filepath.Join(outside, "gd", "commondir"), filepath.Join(outside, "common")+"\n")
+			},
+			from: "{root}/sub",
+			want: func(root, outside string) gitcheck.Repository {
+				return gitcheck.Repository{
+					WorkTree:  filepath.Join(root, "sub"),
+					GitDir:    filepath.Join(root, "ext"),
+					CommonDir: filepath.Join(outside, "common"),
+				}
+			},
+		},
+		{
+			name:  "a bare layout entered directly",
+			build: func(t *testing.T, root, _ string) { makeGitDir(t, filepath.Join(root, "bare.git")) },
+			from:  "{root}/bare.git",
+			want: func(root, _ string) gitcheck.Repository {
+				return gitcheck.Repository{
+					GitDir:    filepath.Join(root, "bare.git"),
+					CommonDir: filepath.Join(root, "bare.git"),
+				}
+			},
+		},
+		{
+			name:  "a directory in no repository",
+			build: func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "plain", "f"), "f\n") },
+			from:  "{root}/plain",
+			want:  func(_, _ string) gitcheck.Repository { return gitcheck.Repository{} },
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			row.build(t, root, outside)
+			got, err := gitcheck.Locate(strings.ReplaceAll(row.from, "{root}", root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(row.want(root, outside), got); diff != "" {
+				t.Errorf("repository mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

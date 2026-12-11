@@ -1,4 +1,4 @@
-// Package cli holds the start sequence of `tenter run` and the approval of `tenter approve`.
+// Package cli holds the start sequence of `tenter run`, the freeze of `tenter freeze` and `tenter approve`'s approval.
 // It also holds `tenter init`, which writes a template into the config directory.
 // It exports the `tenter` command as [Command].
 // The command runs a program confined with Landlock and seccomp, in user, mount, network and PID namespaces of its own.
@@ -73,8 +73,10 @@
 // and the directory of each forbidden element that a write or socket grant covers.
 // Under a git_check entry it also creates the start's cgroup below tenter's own.
 // It then starts the git check's watcher, a process of its own, before the child.
+// It registers the start in a directory under the user's runtime directory, the registration file locked until the check.
 // The watcher judges each git place and redirect path the program writes or changes during the start.
 // On a finding it kills the start's cgroup and only then renames what it found.
+// It judges no event while a hold of `tenter freeze` is live or its hold service still works on the record.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under a git_check entry clone3 starts the child inside the start's cgroup,
 // so every process of the program is born there, and the child's seccomp filter refuses io_uring_setup.
@@ -94,7 +96,10 @@
 // A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
 // Under a git_check entry every end of the start kills its cgroup.
 // Once the start has ended, tenter kills that cgroup and waits up to 2 seconds for it to empty, and then for the watcher.
-// A cgroup still holding a process then leaves the start unsettled, with a line, and stays; otherwise it is removed.
+// The wait for the watcher counts only time in which no hold is live, and a last stop follows it.
+// Only a watcher that answers neither the stop nor the last stop is killed.
+// A cgroup still holding a process then leaves the start unsettled, with a line, and stays.
+// Otherwise the cgroup's directory is removed once the watcher has ended.
 // tenter then renames aside each forbidden element that exists, with a line for each.
 // It then walks each git_check tree again, and renames aside each git place and redirect path the program changed.
 // It reads each recorded index again, and renames the git place a gitlink entry the index gained leads to.
@@ -128,6 +133,7 @@
 // So is a watch refused at an inotify limit before or during the start, and a lost event of the watch.
 // So is a watcher that stopped during the start and one that failed to start.
 // So is a git_check start refused for its cgroup or a grant that reaches one, and one its cgroup's kill left unsettled.
+// So is one whose registration directory or file cannot be made, and one with a grant over the registration directory.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a start with a git_check section without `landlock`.
@@ -158,6 +164,15 @@
 // It refuses an unknown template, one that does not load as a grants file and an existing grants file.
 // Each refusal exits 125 and writes nothing.
 // It prints the file it wrote and the steps that follow: edit, commit, `tenter approve`, `tenter run`.
+//
+// `tenter freeze` runs a command with every registered git_check start that can write what it reads frozen and checked:
+//
+//	tenter freeze [-C <dir>] [--] <command> [<args>]
+//
+// It holds each matching start frozen and runs the command in <dir> outside every start.
+// It releases the holds when the command exits.
+// Its exit status is 125 for each refusal, which runs no command, 127 and 126 as for `run`, else the command's.
+// It is 128 plus the signal's number for a command a signal ends.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.
 // The host must:

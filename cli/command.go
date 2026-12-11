@@ -48,6 +48,11 @@ const (
 	// So does a git_check start that is nested, or whose cgroup tenter cannot find, create or start the child in.
 	// So does one with a grant on tenter's own cgroup or a write grant near a cgroup v2 mount.
 	// So does one whose cgroup still holds a process after its kill, or cannot be removed.
+	// So does one whose registration directory or file cannot be made, and one with a grant over the registration directory.
+	// The freeze verb takes it for each refusal.
+	// Such a refusal is a matching start orphaned or unsettled, or one whose registration lock stays held.
+	// It is also a hold refused for its timeout, a git lock file or a path the freeze check cannot settle.
+	// It is also a command cgroup it cannot make or start the command in, or a directory or repository it cannot read.
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
@@ -65,6 +70,9 @@ const exitSignalBase = 128
 
 // runVerb is the verb that runs a program confined.
 const runVerb = "run"
+
+// freezeVerb is the verb that runs a command with every start that can write what it reads frozen and checked.
+const freezeVerb = "freeze"
 
 // childRole names the hidden subcommand that makes tenter the confined child that its parent starts.
 // The child runs unprivileged and takes its policy from its parent alone, so a caller that runs it gains nothing.
@@ -146,6 +154,17 @@ const (
 // approvalStoreForTests, when not empty, is the approval store's directory in place of the one under the user's home.
 // Only test code sets it.
 var approvalStoreForTests string
+
+// holdTimeout is the most a hold takes, from the write to cgroup.freeze until the start is frozen and checked.
+var holdTimeout = 10 * time.Second
+
+// holdCheckDelayForTests is how long a hold waits, once the start is frozen, before the freeze check runs.
+// Only test code sets it.
+var holdCheckDelayForTests time.Duration
+
+// firstStopDelayForTests is how long the watcher waits before it handles the first stop of the program's end.
+// Only test code sets it.
+var firstStopDelayForTests time.Duration
 
 // Option sets how the command [Command] answers behaves.
 type Option func(*options)
@@ -243,6 +262,32 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		return statusError(runInit(*template, newMountPoint(root, executed), executed.OutOrStdout()))
 	}
 
+	freeze := &cobra.Command{
+		Use:                   freezeVerb + " [-C <dir>] [--] <command> [<args>]",
+		Short:                 "Run a command with every start that can write what it reads frozen and checked",
+		DisableFlagsInUseLine: true,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+	}
+	freezeDirectory := freeze.Flags().StringP("directory", "C", "", "the directory the command runs in, the working directory by default")
+	// Every argument from the command's name on is the command's own, a flag included.
+	freeze.Flags().SetInterspersed(false)
+	freeze.RunE = func(executed *cobra.Command, args []string) error {
+		at := newMountPoint(root, executed)
+		if len(args) == 0 {
+			return usageError(at, freeze, errors.New("no command given"))
+		}
+		dir := *freezeDirectory
+		if dir == "" {
+			workDir, err := os.Getwd()
+			if err != nil {
+				return statusError(fail(at, exitRefused, fmt.Errorf("tenter: find the working directory: %w", err)))
+			}
+			dir = workDir
+		}
+		return statusError(runFreeze(dir, args, at))
+	}
+
 	refuseVerb := func(executed *cobra.Command, verb string) error {
 		return usageError(newMountPoint(root, executed), run, fmt.Errorf("unknown verb %q", verb))
 	}
@@ -315,13 +360,13 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			},
 		}
 	}
-	root.AddCommand(run, approve, initCommand, help, child, restrictedChild, gitWatcherVerb,
+	root.AddCommand(run, approve, initCommand, freeze, help, child, restrictedChild, gitWatcherVerb,
 		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
 		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 
 	root.SetFlagErrorFunc(func(executed *cobra.Command, err error) error {
 		verb := run
-		if executed == approve || executed == initCommand {
+		if executed == approve || executed == initCommand || executed == freeze {
 			verb = executed
 		}
 		return usageError(newMountPoint(root, executed), verb, err)
@@ -582,6 +627,9 @@ type preparedStart struct {
 	// cgroupParent is the directory of tenter's own cgroup, below which a git_check start makes its cgroup.
 	// It is empty without a git_check entry.
 	cgroupParent string
+	// registrations is the directory a git_check start registers in, which no grant may reach.
+	// It is empty without a git_check entry.
+	registrations string
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
@@ -624,6 +672,8 @@ type preparedStart struct {
 // With a git_check entry it finds tenter's own cgroup, below which the start makes its cgroup.
 // It then refuses a nested start.
 // It then refuses a grant with any access at or below that cgroup, or with write at, above or below a cgroup v2 mount.
+// It then makes the registration directory, refusing one that is not the user's with mode 0700.
+// It refuses a grant with any access at, above or below that directory.
 // It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only mount over the events file or a token file lifts those two refusals.
@@ -706,6 +756,12 @@ func prepareStart(
 	}
 	if len(start.gitCheck) > 0 {
 		if start.cgroupParent, err = checkGitCheckCgroup(resolved, start.nested); err != nil {
+			return preparedStart{}, err
+		}
+		if start.registrations, err = registrationDirectory(); err != nil {
+			return preparedStart{}, err
+		}
+		if err := grants.CheckRegistrationGrants(resolved, start.registrations); err != nil {
 			return preparedStart{}, err
 		}
 	}

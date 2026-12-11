@@ -79,6 +79,15 @@
 // or the index where the place cannot be renamed and the start can write the index.
 // One finding names every gitlink entry that has an index renamed.
 // It passes over a path at or below a name the caller hands it, except the HEAD directly inside a renamed .git directory.
+// Judge judges the record as Check does and renames nothing, for a freeze check;
+// its Judgment's Rename passes over the names the record already holds as handed and adds each new one.
+// Rerecord takes the record's trees again as the snapshot takes them, after a caller's command changed them.
+// It answers each path the snapshot would refuse, an unreadable directory, a link and an index among them, and goes on,
+// and the paths it answers join the record's handed names, so no later judgment renames them.
+// Locate finds the repository a directory lies in.
+// ReadIndexGitlinks reads an index's gitlink paths.
+// Both work without git.
+// A record's GitDirectories and RedirectPaths answer the git directories and redirect paths it holds.
 // The rename is the caller's, so the package itself renames nothing.
 // It passes the rename the path of the entry's tree beside each path to rename.
 // It reads nothing through git, and runs no git.

@@ -22,6 +22,11 @@ func runGitWatcher(at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)
 }
 
+// runFreeze refuses with exitRefused, since the starts it freezes run on Linux alone.
+func runFreeze(_ string, _ []string, at mountPoint) int {
+	return fail(at, exitRefused, errNoNamespaces)
+}
+
 // runChild refuses with exitRefused, since tenter starts a confined program on Linux alone.
 func runChild(_ []string, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)

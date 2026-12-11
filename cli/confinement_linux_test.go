@@ -998,7 +998,7 @@ func startTenterChild(t *testing.T, env []string, args ...string) (*exec.Cmd, *b
 }
 
 // readReady fails t unless the next line on output is ready.
-func readReady(t *testing.T, output *bufio.Reader) {
+func readReady(t testing.TB, output *bufio.Reader) {
 	t.Helper()
 	if line, err := output.ReadString('\n'); line != "ready\n" {
 		t.Fatalf("the confined program printed %q (%v); want ready", line, err)

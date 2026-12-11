@@ -793,9 +793,9 @@ func runGitWatchRow(t *testing.T, row gitWatchRow) {
 		if row.change != nil {
 			row.change(t, layout)
 		}
-		queued := make(chan []byte, 8)
+		queued := make(chan gitEventBatch, 8)
 		for _, event := range row.fakeEvents(layout) {
-			queued <- event
+			queued <- gitEventBatch{events: event}
 		}
 		close(queued)
 		go func() {
@@ -806,7 +806,7 @@ func runGitWatchRow(t *testing.T, row gitWatchRow) {
 		if row.changeBeforeLoop {
 			row.change(t, layout)
 		}
-		events := readGitEvents(file, stop)
+		events := readGitEvents(file, stop, nil)
 		go func() {
 			defer close(done)
 			watch.run(events)

@@ -464,10 +464,25 @@ func gitCheckLines(findings []tenter.GitFinding) []error {
 	return lines
 }
 
-// gitWatchReport is what one judgment of the git watch found: its findings, or one line.
+// gitWatchReport is what the git watcher reported: the findings of a judgment or a line, or a step of the hold service.
 type gitWatchReport struct {
 	findings []tenter.GitFinding
 	line     error
+	// held reports a hold accepted, and released a hold refused or released.
+	held, released bool
+	// record is the encoded record the watcher hands tenter at the last release of a hold, or nil.
+	record []byte
+	// passedOver are the paths the watcher's re-record passed over.
+	passedOver []string
+	// stopAnswer is the watcher's answer to a last stop: stopAnswerEnding or stopAnswerHeld.
+	stopAnswer string
+}
+
+// gitEventBatch is the bytes of one read of the watch's inotify descriptor, stamped with the drains answered before it.
+type gitEventBatch struct {
+	events []byte
+	// drains counts the drains of the descriptor the reader had answered when it read the bytes.
+	drains uint64
 }
 
 // gitWatch is the loop that judges, as they happen, the changes to a start's git_check trees, and renames what it finds.
@@ -485,6 +500,8 @@ type gitWatch struct {
 	end func()
 	// report takes each judgment's findings or line, in the order they were found.
 	report func(gitWatchReport)
+	// holds is the hold service's state, or nil for a watch no hold ever reaches.
+	holds *holdState
 }
 
 // arm watches the directory of each of appearing for names, and answers the first refusal.
@@ -504,7 +521,10 @@ func (watch gitWatch) arm() error {
 // Any finding ends the start before it is renamed, one that renames nothing included.
 // A walk's refused watch ends the start too, with a line.
 // end is called once, at the first cause; a later finding is renamed once judged.
-func (watch gitWatch) run(events <-chan []byte) {
+// It judges each batch while holding the hold lock.
+// It drops a batch while the hold service is busy, and one read before a drain the hold service asked for.
+// The caller's changes are the hold service's to take.
+func (watch gitWatch) run(events <-chan gitEventBatch) {
 	// The kernel answers a directory already armed with its descriptor, which says where a forbidden element would appear.
 	forbidden := map[int32]map[string]bool{}
 	for _, element := range watch.appearing {
@@ -530,7 +550,7 @@ func (watch gitWatch) run(events <-chan []byte) {
 			watch.report(gitWatchReport{findings: judgment.Rename(watch.rename)})
 		}
 	}
-	for batch := range events {
+	judgeBatch := func(batch []byte) {
 		for len(batch) >= unix.SizeofInotifyEvent {
 			var descriptor int32
 			var mask uint32
@@ -561,6 +581,25 @@ func (watch gitWatch) run(events <-chan []byte) {
 			}
 		}
 	}
+	for batch := range events {
+		watch.judgeUnlessHeld(batch, judgeBatch)
+	}
+}
+
+// judgeUnlessHeld has judge judge batch's bytes under the hold lock.
+// It does not when the hold service is busy or the batch is stale.
+// A watch without a hold state judges every batch.
+func (watch gitWatch) judgeUnlessHeld(batch gitEventBatch, judge func([]byte)) {
+	if watch.holds == nil {
+		judge(batch.events)
+		return
+	}
+	watch.holds.mutex.Lock()
+	defer watch.holds.mutex.Unlock()
+	if watch.holds.busy() || batch.drains < watch.holds.drainsAsked {
+		return
+	}
+	judge(batch.events)
 }
 
 // gitAddWatch answers the AddWatch of the inotify descriptor, which adds each watch through add.
@@ -590,50 +629,90 @@ func gitAddWatch(descriptor int, add func(fd int, path string, mask uint32) (int
 }
 
 // readGitEvents sends the bytes of each read of file, an inotify descriptor, until stop closes.
+// Each batch is stamped with the count of drains the goroutine has answered.
 // It then reads every event still queued, sends them, and closes the channel.
-func readGitEvents(file *os.File, stop <-chan struct{}) <-chan []byte {
-	events := make(chan []byte)
+// It owns every read of file.
+// Each request received on drains has it fail its blocked read with a past deadline, as stop does.
+// It then reads and drops every event still queued, clears the deadline and answers the request by closing it.
+// With stop closed after that, it goes on as after a failed read, since the clear may have erased the deadline stop set.
+// It answers every request it has taken before it ends, and takes none once it has ended.
+func readGitEvents(file *os.File, stop <-chan struct{}, drains <-chan chan struct{}) <-chan gitEventBatch {
+	events := make(chan gitEventBatch)
 	go func() {
 		defer close(events)
-		finished := make(chan struct{})
-		defer close(finished)
-		go func() {
-			select {
-			case <-stop:
-				// A deadline in the past fails the blocked read.
-				_ = file.SetReadDeadline(time.Unix(1, 0))
-			case <-finished:
-			}
-		}()
-		for {
-			buffer := make([]byte, watchBufferSize)
-			count, err := file.Read(buffer)
-			if err != nil {
-				break
-			}
-			events <- buffer[:count]
+		type read struct {
+			bytes []byte
+			err   error
 		}
-		connection, err := file.SyscallConn()
-		if err != nil {
-			return
-		}
-		var queued [][]byte
-		// Control runs whatever the read deadline, and a read of the nonblocking descriptor fails once no event is left.
-		_ = connection.Control(func(descriptor uintptr) {
-			for {
+		reads := make(chan read)
+		startRead := func() {
+			go func() {
 				buffer := make([]byte, watchBufferSize)
-				count, err := unix.Read(int(descriptor), buffer)
-				if err != nil {
-					return
+				count, err := file.Read(buffer)
+				reads <- read{bytes: buffer[:count], err: err}
+			}()
+		}
+		// A deadline in the past fails the blocked read.
+		failRead := func() { _ = file.SetReadDeadline(time.Unix(1, 0)) }
+		var answered uint64
+		startRead()
+	reading:
+		for {
+			select {
+			case result := <-reads:
+				if result.err != nil {
+					break reading
 				}
-				queued = append(queued, buffer[:count])
+				events <- gitEventBatch{events: result.bytes, drains: answered}
+				startRead()
+			case request := <-drains:
+				failRead()
+				// What the blocked read returned came before the drain, so it is dropped with the queued events.
+				<-reads
+				readQueuedEvents(file)
+				_ = file.SetReadDeadline(time.Time{})
+				answered++
+				close(request)
+				select {
+				case <-stop:
+					break reading
+				default:
+				}
+				startRead()
+			case <-stop:
+				failRead()
+				if result := <-reads; result.err == nil {
+					events <- gitEventBatch{events: result.bytes, drains: answered}
+				}
+				break reading
 			}
-		})
-		for _, batch := range queued {
-			events <- batch
+		}
+		for _, batch := range readQueuedEvents(file) {
+			events <- gitEventBatch{events: batch, drains: answered}
 		}
 	}()
 	return events
+}
+
+// readQueuedEvents reads every event still queued on file, an inotify descriptor, and answers the bytes of each read.
+func readQueuedEvents(file *os.File) [][]byte {
+	connection, err := file.SyscallConn()
+	if err != nil {
+		return nil
+	}
+	var queued [][]byte
+	// Control runs whatever the read deadline, and a read of the nonblocking descriptor fails once no event is left.
+	_ = connection.Control(func(descriptor uintptr) {
+		for {
+			buffer := make([]byte, watchBufferSize)
+			count, err := unix.Read(int(descriptor), buffer)
+			if err != nil {
+				return
+			}
+			queued = append(queued, buffer[:count])
+		}
+	})
+	return queued
 }
 
 // gitWatchStoppedLine answers the line of a git watch that stopped during the start, which names the git_check entries.

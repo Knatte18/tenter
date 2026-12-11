@@ -17,9 +17,26 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/cgroup"
 )
+
+// eventsLine answers the line of dir's cgroup.events that starts with prefix.
+func eventsLine(t *testing.T, dir, prefix string) string {
+	t.Helper()
+	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(events), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	t.Fatalf("cgroup.events of %s holds no %q line", dir, prefix)
+	return ""
+}
 
 func TestAChildStartedIntoACgroupBelowTheOwnOneDiesByItsKillAndTheCgroupIsRemoved(t *testing.T) {
 	t.Parallel()
@@ -52,6 +69,32 @@ func TestAChildStartedIntoACgroupBelowTheOwnOneDiesByItsKillAndTheCgroupIsRemove
 	}
 	if want := strings.TrimPrefix(dir, own); !strings.HasSuffix(strings.TrimSpace(string(membership)), want) {
 		t.Errorf("the child's cgroup is %q; want one ending %s", membership, want)
+	}
+
+	if processDir, err := cgroup.ProcessDirectory(child.Process.Pid); err != nil || processDir != dir {
+		t.Errorf("ProcessDirectory(child) = %q, %v; want %q", processDir, err, dir)
+	}
+	if err := cgroup.Freeze(dir, time.Now().Add(2*time.Second)); err != nil {
+		t.Fatalf("Freeze() = %v; want the cgroup frozen", err)
+	}
+	if got := eventsLine(t, dir, "frozen "); got != "frozen 1" {
+		t.Errorf("cgroup.events after Freeze has %q; want frozen 1", got)
+	}
+	if err := cgroup.Thaw(dir); err != nil {
+		t.Fatalf("Thaw() = %v; want the cgroup thawed", err)
+	}
+	thawed := false
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if eventsLine(t, dir, "frozen ") == "frozen 0" {
+			thawed = true
+			break
+		}
+	}
+	if !thawed {
+		t.Error("cgroup.events never read frozen 0 after Thaw")
+	}
+	if err := cgroup.Freeze(dir, time.Now().Add(2*time.Second)); err != nil {
+		t.Fatalf("Freeze() before the kill = %v; want the cgroup frozen", err)
 	}
 
 	killErr := cgroup.Kill(dir)

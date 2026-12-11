@@ -309,7 +309,7 @@ func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 			grant := tenter.PathGrant{Name: "tree", Path: root, Named: root, Access: tenter.GrantAccess([]string{"write"}), Dir: true}
 			start := preparedStart{
 				gitCheck: []tenter.GitCheckTree{{Name: "workdir", Path: root}}, resolved: []tenter.PathGrant{grant},
-				cgroupParent: own,
+				cgroupParent: own, registrations: registrationDirectoryForTests,
 			}
 			var stderr bytes.Buffer
 			command := Command()
@@ -388,7 +388,7 @@ until [ -e "$0" ]; do sleep 0.01; done`
 	grant := tenter.PathGrant{Name: "tree", Path: root, Named: root, Access: tenter.GrantAccess([]string{"write"}), Dir: true}
 	start := preparedStart{
 		gitCheck: []tenter.GitCheckTree{{Name: "workdir", Path: root}}, resolved: []tenter.PathGrant{grant},
-		cgroupParent: own,
+		cgroupParent: own, registrations: registrationDirectoryForTests,
 	}
 	var stderr bytes.Buffer
 	command := Command()

@@ -252,6 +252,16 @@ type gitWatcher struct {
 	stopWait time.Duration
 	// entries are the names of the git_check entries, for the lines.
 	entries []string
+	// pid is the watcher process's pid, which the start's registration records, or 0 for a watcher that is no process.
+	pid int
+	// lastStop asks the watcher whether it may end; a nil lastStop has finish kill a watcher that outlasts stopWait.
+	lastStop func()
+	// record is the latest encoded record the watcher handed, or nil while it handed none.
+	record []byte
+	// live counts the holds the watcher reported accepted and not yet released.
+	live int
+	// passedOver are the paths the watcher's re-record passed over.
+	passedOver []string
 	// findings are the findings received so far.
 	findings []tenter.GitFinding
 	// lines are the lines received so far, and the stopped-watch line where the watcher was found stopped.
@@ -259,19 +269,53 @@ type gitWatcher struct {
 }
 
 // keep adds what report carries to the findings and lines received so far.
+// It keeps the latest record the watcher handed and counts the live holds from the held and released reports.
+// It also gathers the paths the watcher passed over.
 func (watcher *gitWatcher) keep(report gitWatchReport) {
 	watcher.findings = append(watcher.findings, report.findings...)
 	if report.line != nil {
 		watcher.lines = append(watcher.lines, report.line)
 	}
+	if report.held {
+		watcher.live++
+	}
+	if report.released && watcher.live > 0 {
+		watcher.live--
+	}
+	if report.record != nil {
+		watcher.record = report.record
+	}
+	watcher.passedOver = append(watcher.passedOver, report.passedOver...)
 }
 
 // finish tells the watcher to stop, and receives its last reports until its channel closes.
-// It waits at most stopWait; past it, it kills the watcher and keeps the line of a stopped watch.
+// The wait of stopWait counts only time in which no hold is live.
+// It stops on a report of a hold and goes on after the last release.
+// When it has passed, finish sends the watcher a last stop, which it answers by ending or by saying that a hold is live.
+// A watcher that says so is waited for as above.
+// A watcher that answers the last stop neither by ending nor by an answer within stopWait is killed.
+// So is one that outlasts the wait where lastStop is nil; finish then keeps the line of a stopped watch.
 // It answers every line and every finding received, in the order received.
 func (watcher *gitWatcher) finish() ([]error, []tenter.GitFinding) {
 	watcher.stop()
-	timeout := time.After(watcher.stopWait)
+	remaining := watcher.stopWait
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	counting, countingSince := true, time.Now()
+	asked := false
+	// follow stops the count while a hold is live and goes on with it once none is.
+	follow := func() {
+		switch {
+		case counting && !asked && watcher.live > 0:
+			counting = false
+			timer.Stop()
+			remaining -= time.Since(countingSince)
+		case !counting && !asked && watcher.live == 0:
+			counting, countingSince = true, time.Now()
+			timer.Reset(remaining)
+		}
+	}
+	follow()
 	for open := true; open; {
 		select {
 		case report, received := <-watcher.reports:
@@ -280,10 +324,21 @@ func (watcher *gitWatcher) finish() ([]error, []tenter.GitFinding) {
 				break
 			}
 			watcher.keep(report)
-		case <-timeout:
-			watcher.kill()
-			watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
-			open = false
+			if asked && report.stopAnswer == stopAnswerHeld {
+				timer.Stop()
+				asked, counting, remaining = false, false, watcher.stopWait
+			}
+			follow()
+		case <-timer.C:
+			if asked || watcher.lastStop == nil {
+				watcher.kill()
+				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
+				open = false
+				break
+			}
+			asked, counting = true, false
+			watcher.lastStop()
+			timer.Reset(watcher.stopWait)
 		}
 	}
 	return watcher.lines, watcher.findings
@@ -311,18 +366,38 @@ func createStartCgroup(parent string) (*startCgroup, error) {
 	return &startCgroup{dir: dir, file: file}, nil
 }
 
-// settleStartCgroup kills the start's cgroup at dir, waits for it to hold no process, and then removes it.
-// It answers the line of a cgroup still holding a process, which stays, or of one it cannot remove.
+// settleStartCgroup kills the start's cgroup at dir and waits for it to hold no process.
+// It answers the line of a cgroup still holding a process, which stays.
+// The directory stays too, for a hold on a start whose program has ended; removeStartCgroup removes it.
 func settleStartCgroup(dir string) []error {
 	if err := cgroup.Kill(dir); err != nil {
 		return []error{fmt.Errorf("tenter: the start is unsettled, since the kill of its cgroup %s failed: %w; "+
 			"a process of the program may still run, so the cgroup stays; "+
 			"run no git in the git_check trees until it holds no process", dir, err)}
 	}
-	if err := cgroup.Remove(dir); err != nil {
-		return []error{fmt.Errorf("tenter: remove the start's cgroup %s: %w", dir, err)}
-	}
 	return nil
+}
+
+// registrationOf answers the registration of start, whose cgroup is the directory cgroupDir.
+// The watcher's pid is watcherPid.
+// The socket sits beside the registration file and takes the cgroup's base name.
+func registrationOf(start preparedStart, cgroupDir string, watcherPid int) registration {
+	entry := registration{
+		Cgroup:     cgroupDir,
+		Socket:     filepath.Join(start.registrations, filepath.Base(cgroupDir)+".sock"),
+		TenterPid:  os.Getpid(),
+		WatcherPid: watcherPid,
+	}
+	for _, tree := range start.gitCheck {
+		entry.Trees = append(entry.Trees, tree.Path)
+	}
+	write := tenter.GrantAccess([]string{"write"})
+	for _, grant := range start.resolved {
+		if grant.Access&write == write {
+			entry.Writes = append(entry.Writes, grant.Path)
+		}
+	}
+	return entry
 }
 
 // startConfined starts program, with the command line command, as start prepared it.
@@ -381,12 +456,18 @@ func startConfined(
 // A cgroup that cannot be created answers exitRefused.
 // It then starts the git check's watcher through steps before the child, handing it the record and the cgroup.
 // A watcher that fails to start answers exitRefused.
+// It then registers the start in start's registration directory, before the child starts.
+// A registration that fails ends the watcher, removes the cgroup and answers exitRefused.
+// The registration's lock is held through the check after the start.
+// The registration is then removed, unless the start is unsettled, in which case the file stays.
 // Once the start has ended, however it ended, it kills the cgroup and waits up to cgroup.KillWait for it to empty.
-// A cgroup still holding a process then leaves the start unsettled with a line, and stays; otherwise it is removed.
-// It then has the watcher stop and receives its last reports.
+// A cgroup still holding a process then leaves the start unsettled with a line, and stays.
+// It then has the watcher stop and receives its last reports, waiting for it as gitWatcher.finish does.
+// Once the watcher has ended, an emptied cgroup is removed.
 // It then renames aside each of start's forbidden paths that exists.
 // It then checks the git_check trees against their record, renaming aside what the program wrote or changed.
-// The check passes over a path at or below a name the watcher renamed to.
+// The record is the latest one the watcher handed, else the snapshot.
+// The check passes over a path at or below a name the watcher renamed to, and each path its re-record passed over.
 // A path renamed aside, a watcher line or the cgroup's line makes the answer exitRefused.
 // So does a path it cannot check or rename.
 // The lines run: the forbidden paths', the cgroup's and the watcher's.
@@ -418,6 +499,7 @@ func superviseChild(
 	defer watch.close()
 	var group *startCgroup
 	var watcher *gitWatcher
+	var registered *registeredStart
 	if events != nil {
 		if group, err = createStartCgroup(start.cgroupParent); err != nil {
 			return exitRefused, err
@@ -431,6 +513,12 @@ func superviseChild(
 			_ = cgroup.Remove(group.dir)
 			return exitRefused, fmt.Errorf("tenter: start the git check's watcher: %s", strings.TrimPrefix(err.Error(), "tenter: "))
 		}
+		if registered, err = registerStart(start.registrations, registrationOf(start, group.dir, watcher.pid)); err != nil {
+			watcher.kill()
+			// No process has started in the cgroup.
+			_ = cgroup.Remove(group.dir)
+			return exitRefused, err
+		}
 	}
 	status, err := superviseWatchedChild(spec, watch, watcher, group, mounts, proxy, steps, at)
 	// Every process of the start ends here: the cgroup's kill ends a git_check start's, a PID namespace's end the rest.
@@ -441,6 +529,7 @@ func superviseChild(
 	var lines []error
 	var handed []string
 	var watcherFindings []tenter.GitFinding
+	checked := gitRecord
 	if watcher != nil {
 		lines, watcherFindings = watcher.finish()
 		for _, found := range watcherFindings {
@@ -448,11 +537,30 @@ func superviseChild(
 				handed = append(handed, found.Aside)
 			}
 		}
+		handed = append(handed, watcher.passedOver...)
+		if watcher.record != nil {
+			latest := new(tenter.GitRecord)
+			if err := latest.UnmarshalBinary(watcher.record); err != nil {
+				lines = append(lines, fmt.Errorf("tenter: decode the record the git check's watcher handed: %w", err))
+			} else {
+				checked = latest
+			}
+		}
 	}
-	lines = append(slices.Concat(renameForbiddenAside(start.readOnly.Forbidden), settled), lines...)
+	// The watcher has ended, so no hold meets the cgroup any more.
+	var removed []error
+	if group != nil && len(settled) == 0 {
+		removed = removeStartCgroup(group.dir)
+	}
+	lines = append(slices.Concat(renameForbiddenAside(start.readOnly.Forbidden), settled, removed), lines...)
 	lines = append(lines, gitCheckLines(watcherFindings)...)
-	if gitRecord != nil {
-		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(gitRecord, handed, renameAsideBeneath))...)
+	if checked != nil {
+		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(checked, handed, renameAsideBeneath))...)
+	}
+	if registered != nil {
+		if err := registered.release(len(settled) == 0); err != nil {
+			lines = append(lines, err)
+		}
 	}
 	if len(lines) == 0 {
 		return status, err
@@ -906,14 +1014,19 @@ func relayUntilChildExits(
 			replaced = nil
 		case report, open := <-watcherReports:
 			endedBefore := startEnded
-			startEnded = true
 			if !open {
+				startEnded = true
 				watcherReports = nil
 				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
 				ending.end()
 				continue
 			}
 			watcher.keep(report)
+			// A report of the hold service alone is no cause to end the start.
+			if len(report.findings) == 0 && report.line == nil {
+				continue
+			}
+			startEnded = true
 			// A watcher whose kill failed before it acted reports that and leaves the start running.
 			if !endedBefore {
 				ending.end()
@@ -926,13 +1039,16 @@ func relayUntilChildExits(
 	for drained := watcherReports == nil; !drained; {
 		select {
 		case report, open := <-watcherReports:
-			startEnded = true
 			if !open {
+				startEnded = true
 				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
 				drained = true
 				break
 			}
 			watcher.keep(report)
+			if len(report.findings) > 0 || report.line != nil {
+				startEnded = true
+			}
 		default:
 			drained = true
 		}

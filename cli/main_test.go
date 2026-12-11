@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +59,19 @@ const realHostsEnv = "TENTER_COMMAND_REAL_HOSTS"
 // approvalStoreEnv names the variable that names the approval store a start checks its grants against.
 // It stands in for the store under the user's home in the test process and every copy it starts.
 const approvalStoreEnv = "TENTER_COMMAND_APPROVAL_STORE"
+
+// registrationDirectoryEnv names the variable that names the directory a git_check start registers in.
+// It stands in for the directory under the user's runtime directory in the test process and every copy it starts.
+const registrationDirectoryEnv = "TENTER_COMMAND_REGISTRATION_DIRECTORY"
+
+// holdTimeoutEnv, holdCheckDelayEnv and firstStopDelayEnv name the variables that set the hold timing seams.
+// When set, they hold Go durations for holdTimeout, holdCheckDelayForTests and firstStopDelayForTests respectively.
+// Every copy of the test binary that reads them takes the same timing.
+const (
+	holdTimeoutEnv    = "TENTER_COMMAND_HOLD_TIMEOUT"
+	holdCheckDelayEnv = "TENTER_COMMAND_HOLD_CHECK_DELAY"
+	firstStopDelayEnv = "TENTER_COMMAND_FIRST_STOP_DELAY"
+)
 
 // defaultProgramEnv names the variable that, when set, names the default program of the child copy's command.
 const defaultProgramEnv = "TENTER_COMMAND_DEFAULT_PROGRAM"
@@ -139,6 +153,11 @@ func TestMain(m *testing.M) {
 		approvalStoreForTests = filepath.Join(os.TempDir(), "tenter-test-approval-store")
 	}
 	approval.StoreForTests = approvalStoreForTests
+	registrationDirectoryForTests = os.Getenv(registrationDirectoryEnv)
+	if err := setHoldTimingFromEnvironment(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	// A probe starts the test binary again, which would otherwise run the tests.
 	if probeRoleCommand(os.Args[1:]) {
 		root := newCommand(legacyTIOCSTIPath, realConfinement)
@@ -171,9 +190,77 @@ func TestMain(m *testing.M) {
 		os.Exit(runUnderTest(root))
 	}
 	if storeNamed {
-		os.Exit(m.Run())
+		os.Exit(runWithRegistrationDirectory(m))
 	}
 	os.Exit(runWithFreshStore(m))
+}
+
+// setHoldTimingFromEnvironment sets the hold timing seams from the variables that name them.
+// It leaves the others as they are.
+func setHoldTimingFromEnvironment() error {
+	for _, seam := range []struct {
+		name   string
+		target *time.Duration
+	}{
+		{holdTimeoutEnv, &holdTimeout}, {holdCheckDelayEnv, &holdCheckDelayForTests}, {firstStopDelayEnv, &firstStopDelayForTests},
+	} {
+		value := os.Getenv(seam.name)
+		if value == "" {
+			continue
+		}
+		duration, err := time.ParseDuration(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", seam.name, err)
+		}
+		*seam.target = duration
+	}
+	return nil
+}
+
+func TestRegistrationDirectoryAtAnswersTheDirectoryToStartsThatMakeItTogether(t *testing.T) {
+	const starts = 200
+	for range starts {
+		dir := filepath.Join(t.TempDir(), "tenter")
+		var group sync.WaitGroup
+		errs := make([]error, 2)
+		gate := make(chan struct{})
+		for index := range errs {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				<-gate
+				_, errs[index] = registrationDirectoryAt(dir)
+			}()
+		}
+		close(gate)
+		group.Wait()
+		for _, err := range errs {
+			if err != nil {
+				t.Fatalf("registrationDirectoryAt(%q) failed for a start beside another: %v", dir, err)
+			}
+		}
+	}
+}
+
+// runWithRegistrationDirectory runs the tests against the registration directory registrationDirectoryEnv names.
+// Without one it makes a directory under os.TempDir() and removes it once the tests have run.
+// The copies a test starts with the test's environment take the same directory.
+func runWithRegistrationDirectory(m *testing.M) int {
+	if registrationDirectoryForTests != "" {
+		return m.Run()
+	}
+	dir, err := os.MkdirTemp("", "tenter-test-registrations-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "make the registration directory: %v\n", err)
+		return 2
+	}
+	defer os.RemoveAll(dir)
+	registrationDirectoryForTests = dir
+	if err := os.Setenv(registrationDirectoryEnv, dir); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", registrationDirectoryEnv, err)
+		return 2
+	}
+	return m.Run()
 }
 
 // runWithFreshStore runs the tests against a new approval store, which it removes once they have run.
@@ -191,7 +278,7 @@ func runWithFreshStore(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "set %s: %v\n", approvalStoreEnv, err)
 		return 2
 	}
-	return m.Run()
+	return runWithRegistrationDirectory(m)
 }
 
 // runUnderTest executes root with the test binary's arguments and answers the exit status the run takes.
@@ -324,13 +411,13 @@ type tenterResult struct {
 
 // runTenterChild runs tenter with args in a child copy of the test binary and answers what the run left.
 // The child's environment is env, a list of NAME=value entries, with childEnv set.
-func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
+func runTenterChild(t testing.TB, env []string, args ...string) tenterResult {
 	t.Helper()
 	return runTenterChildHolding(t, env, nil, args...)
 }
 
 // runTenterChildHolding is runTenterChild with files passed to the child as its descriptors from 3 on.
-func runTenterChildHolding(t *testing.T, env []string, files []*os.File, args ...string) tenterResult {
+func runTenterChildHolding(t testing.TB, env []string, files []*os.File, args ...string) tenterResult {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -351,7 +438,7 @@ func runTenterChildHolding(t *testing.T, env []string, files []*os.File, args ..
 
 // requireRestriction skips or fails t unless the kernel and its terminal input setting let tenter restrict a program.
 // It skips t in a test process that runs nested in a tenter start.
-func requireRestriction(t *testing.T) {
+func requireRestriction(t testing.TB) {
 	t.Helper()
 	skipInNestedStart(t)
 	landlocktest.Require(t, tenter.CheckLegacyTIOCSTI(approval.ReadLegacyTIOCSTI(legacyTIOCSTIPath)))
@@ -360,7 +447,7 @@ func requireRestriction(t *testing.T) {
 // skipInNestedStart skips t when the test process runs nested in a tenter start.
 // A start run there takes the outer start's namespaces and /proc and prints a line saying so, and approve refuses.
 // The outer start may also refuse a loopback bind.
-func skipInNestedStart(t *testing.T) {
+func skipInNestedStart(t testing.TB) {
 	t.Helper()
 	if approval.Nested(nil) {
 		t.Skip("the test runs nested in a tenter start; run it outside every start")
@@ -380,7 +467,7 @@ func readOnlyEntry(name, path, missing string) string {
 // writeConfigDir writes body as the grants file of a new config directory and answers the directory.
 // The directory's path has every symbolic link resolved, as the start names it in its lines.
 // It approves the directory with every layer missing, so a start passes the check on any machine.
-func writeConfigDir(t *testing.T, body string) string {
+func writeConfigDir(t testing.TB, body string) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -392,7 +479,7 @@ func writeConfigDir(t *testing.T, body string) string {
 }
 
 // approveConfigDir writes to store the approval of the regular files dir holds now, with commit and report.
-func approveConfigDir(t *testing.T, store, dir, commit string, report approval.Report) {
+func approveConfigDir(t testing.TB, store, dir, commit string, report approval.Report) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -421,7 +508,7 @@ func withConfigDir(env []string, dir string) []string {
 }
 
 // writeTestFile writes content to the file name in dir with mode and answers its path.
-func writeTestFile(t *testing.T, dir, name, content string, mode fs.FileMode) string {
+func writeTestFile(t testing.TB, dir, name, content string, mode fs.FileMode) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {

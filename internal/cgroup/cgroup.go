@@ -3,6 +3,9 @@
 // OwnDirectory reads /proc/self/cgroup and /proc/self/mountinfo, and Mounts reads the latter.
 // Create makes a cgroup directory and opens it, for a child that clone3's CLONE_INTO_CGROUP starts inside it.
 // Kill kills every process of a cgroup tree through cgroup.kill and waits for cgroup.events to show it empty.
+// Freeze freezes a cgroup tree through cgroup.freeze and waits for cgroup.events to show it frozen, up to a deadline.
+// Thaw thaws a cgroup tree through cgroup.freeze.
+// ProcessDirectory answers the cgroup v2 directory of another process, as OwnDirectory does for the calling one.
 // Remove removes a cgroup directory with every cgroup below it.
 package cgroup
 
@@ -36,10 +39,28 @@ const killPoll = 10 * time.Millisecond
 // A task in uninterruptible sleep, such as one on a hung mount, outlives the kill so.
 var ErrPopulated = errors.New("the cgroup still holds a process")
 
+// ErrNotFrozen is the failure of Freeze for a cgroup that did not show itself frozen by the deadline.
+var ErrNotFrozen = errors.New("the cgroup did not show itself frozen")
+
 // OwnDirectory answers the directory of the calling process's cgroup v2, in the cgroup v2 mount that shows it.
 // It fails for a process in no cgroup v2 hierarchy, and where no cgroup v2 mount shows its cgroup.
 func OwnDirectory() (string, error) {
 	membership, err := os.ReadFile(selfCgroupPath)
+	if err != nil {
+		return "", err
+	}
+	mountinfo, err := os.ReadFile(selfMountinfoPath)
+	if err != nil {
+		return "", err
+	}
+	return ownDirectory(string(membership), string(mountinfo))
+}
+
+// ProcessDirectory answers the directory of the cgroup v2 of the process pid.
+// The directory lies in a cgroup v2 mount of the calling process.
+// It fails for a pid that has exited, and as OwnDirectory fails.
+func ProcessDirectory(pid int) (string, error) {
+	membership, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
 	if err != nil {
 		return "", err
 	}
@@ -148,6 +169,57 @@ func Create(dir string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// Freeze freezes the cgroup tree at dir through its cgroup.freeze and waits for its cgroup.events to show it frozen.
+// Past deadline it fails with an error matching ErrNotFrozen and leaves the tree frozen, for the caller to thaw.
+// A failed write, such as on a directory that is gone, answers the write's error.
+func Freeze(dir string, deadline time.Time) error {
+	if err := writeControl(filepath.Join(dir, "cgroup.freeze"), "1"); err != nil {
+		return err
+	}
+	for {
+		frozen, err := isFrozen(dir)
+		if err != nil || frozen {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("%w by %s", ErrNotFrozen, deadline.Format(time.RFC3339Nano))
+		}
+		time.Sleep(killPoll)
+	}
+}
+
+// Thaw thaws the cgroup tree at dir through its cgroup.freeze, and does not wait for its tasks to run.
+func Thaw(dir string) error {
+	return writeControl(filepath.Join(dir, "cgroup.freeze"), "0")
+}
+
+// writeControl writes value to the cgroup control file at path.
+func writeControl(path, value string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write([]byte(value))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+// isFrozen reports whether the cgroup at dir shows itself frozen, as its cgroup.events says.
+func isFrozen(dir string) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+	if err != nil {
+		return false, err
+	}
+	for _, line := range bytes.Split(events, []byte("\n")) {
+		if value, found := bytes.CutPrefix(line, []byte("frozen ")); found {
+			return string(value) == "1", nil
+		}
+	}
+	return false, fmt.Errorf("%s holds no frozen line", filepath.Join(dir, "cgroup.events"))
 }
 
 // Kill kills every process of the cgroup tree at dir with SIGKILL, through its cgroup.kill, frozen ones included.

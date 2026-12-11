@@ -21,6 +21,7 @@
 // It refuses a write or socket grant that covers the approval store or lies inside it.
 // For a git_check start it refuses a grant on tenter's own cgroup.
 // It also refuses a write grant at, above or below a cgroup v2 mount.
+// It refuses a grant with any access at, above or below the registration directory of the freeze verb's starts.
 // It decides whether a grant reaches the pseudo-terminals under /dev/pts.
 // It refuses such a grant for a start without namespaces, and a grant on one entry under /dev/pts in every start.
 // It reads a trusted route's credential and builds the program's environment.

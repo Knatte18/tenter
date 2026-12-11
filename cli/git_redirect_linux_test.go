@@ -9,18 +9,21 @@
 // The check renames aside a file the repository's config includes too, and a start that writes nothing renames nothing.
 // It covers the plant renamed during the start, before host git runs it, and the rename while tenter is stopped.
 // It also covers the killed watcher, whose start ends with the line of a stopped watch.
+// It covers the start's registration file, present while the program runs and removed once the start is checked.
 
 package cli
 
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,6 +33,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/templates"
 )
 
@@ -430,6 +434,49 @@ git update-index --add --cacheinfo 160000,"$(git -C vendored rev-parse HEAD)",ve
 				gotStatus, start.stderr.String(), exitRefused, want)
 		}
 	})
+	t.Run("AGitCheckStartRegistersWhileItRunsAndRemovesItsRegistrationOnceChecked", func(t *testing.T) {
+		t.Parallel()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := newRepository(t, root, "main")
+		own, err := cgroup.OwnDirectory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The fifo's writer closing makes read answer 1, which would be the shell's exit status.
+		start := startWatchedStart(t, protected, root, work, `echo ready; read line <"$2"; exit 0`)
+		readReady(t, start.output)
+
+		path, got := registrationNaming(t, work)
+		watcherPid := findGitWatcher(t, start.child.Process.Pid)
+		releaseFifo(t, start.fifo)
+		gotStatus := start.wait(t)
+
+		name := strings.TrimSuffix(filepath.Base(path), ".json")
+		if !regexp.MustCompile(`^tenter-[0-9a-f]{16}$`).MatchString(name) {
+			t.Errorf("the registration file is %s; want tenter-<16 hex digits>.json", path)
+		}
+		if !slices.Contains(got.Writes, work) {
+			t.Errorf("the registration's write grants are %q; want one at %s", got.Writes, work)
+		}
+		got.Writes = nil
+		want := registration{
+			Trees: []string{work}, Cgroup: filepath.Join(own, name),
+			Socket:    filepath.Join(registrationDirectoryForTests, name+".sock"),
+			TenterPid: start.child.Process.Pid, WatcherPid: watcherPid,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the registration holds %+v; want %+v", got, want)
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the registration file %s after the start: %v; want it removed", path, err)
+		}
+		if gotStatus != 0 {
+			t.Errorf("tenter exited with %d; want 0", gotStatus)
+		}
+	})
 	t.Run("CommitAndACheckoutWithoutTrackingSucceedInside", func(t *testing.T) {
 		t.Parallel()
 		root, err := filepath.EvalSymlinks(t.TempDir())
@@ -533,11 +580,46 @@ func runGitPlant(
 	}
 }
 
+// registrationNaming answers the registration file in the test registration directory whose body names tree.
+// It answers the file's decoded body too.
+// Every parallel git_check start of the tests registers in that directory, so it picks by the tree.
+// It fails t unless exactly one file names tree.
+func registrationNaming(t testing.TB, tree string) (string, registration) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(registrationDirectoryForTests, "tenter-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var found registration
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			// A start that has ended removed its file since the listing.
+			continue
+		}
+		var entry registration
+		if err := json.Unmarshal(body, &entry); err != nil {
+			t.Fatalf("decode the registration file %s: %v", file, err)
+		}
+		if slices.Contains(entry.Trees, tree) {
+			paths, found = append(paths, file), entry
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatalf("the registration files naming %s are %q; want exactly one", tree, paths)
+	}
+	return paths[0], found
+}
+
 // startTenterRun starts `tenter run` with args after the verb in a child copy of the test binary under config.
+// The child's environment is the test's, then env.
 // It answers the running child, a reader of its standard output whose reads fail once confinedDeadline has passed,
 // and the buffer its standard error fills, which is complete once the test has waited for the child.
 // The test's cleanup kills the child if it still runs.
-func startTenterRun(t *testing.T, config string, args ...string) (*exec.Cmd, *bufio.Reader, *bytes.Buffer) {
+func startTenterRun(
+	t testing.TB, config string, env []string, args ...string,
+) (*exec.Cmd, *bufio.Reader, *bytes.Buffer) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -550,6 +632,7 @@ func startTenterRun(t *testing.T, config string, args ...string) (*exec.Cmd, *bu
 	t.Cleanup(func() { reader.Close() })
 	child := exec.Command(self, append([]string{runVerb}, args...)...)
 	child.Env = append(withConfigDir(append(os.Environ(), "HOME=/nonexistent"), config), childEnv+"=1")
+	child.Env = append(child.Env, env...)
 	var stderr bytes.Buffer
 	child.Stdout, child.Stderr = writer, &stderr
 	err = child.Start()
@@ -583,9 +666,10 @@ type watchedStart struct {
 // startWatchedStart starts `tenter run` under template, the minimal template, with the work tree work.
 // The program is `sh -c script`.
 // Its arguments are the work tree, an fsmonitor hook that creates a canary under root, and a fifo.
+// env is appended to the start's environment, for the start's own seam variables.
 // The script's own standard error is discarded.
 // So git's complaints about a repository the watcher renamed do not mix with tenter's lines.
-func startWatchedStart(t *testing.T, template, root, work, script string) watchedStart {
+func startWatchedStart(t testing.TB, template, root, work, script string, env ...string) watchedStart {
 	t.Helper()
 	script = "exec 2>/dev/null\n" + script
 	canary := filepath.Join(root, "canary")
@@ -599,12 +683,13 @@ func startWatchedStart(t *testing.T, template, root, work, script string) watche
 		t.Fatal(err)
 	}
 	config := writeConfigDir(t, strings.Replace(template, "\ngrants:\n", "\ngrants:\n"+pathGrant("block", fifo, "read"), 1))
-	child, output, stderr := startTenterRun(t, config, "--set", "workdir="+work, "--", "sh", "-c", script, work, hook, fifo)
+	child, output, stderr := startTenterRun(
+		t, config, env, "--set", "workdir="+work, "--", "sh", "-c", script, work, hook, fifo)
 	return watchedStart{child: child, output: output, stderr: stderr, fifo: fifo, canary: canary}
 }
 
 // wait waits for the start's tenter to exit and answers its exit status.
-func (start watchedStart) wait(t *testing.T) int {
+func (start watchedStart) wait(t testing.TB) int {
 	t.Helper()
 	var exitErr *exec.ExitError
 	if err := start.child.Wait(); err != nil && !errors.As(err, &exitErr) {
@@ -687,7 +772,7 @@ func assertRenamedGitDirectoryLines(t *testing.T, stderr, gitDir string) {
 
 // releaseFifo opens fifo for writing once its reader has opened it, and closes it, so the reader reads its end.
 // It fails t when no reader opens it within confinedDeadline.
-func releaseFifo(t *testing.T, fifo string) {
+func releaseFifo(t testing.TB, fifo string) {
 	t.Helper()
 	openFifoWriter(t, fifo).Close()
 }
@@ -700,7 +785,7 @@ func gitCheckLine(path, aside string) string {
 
 // openFifoWriter opens fifo for writing once its reader has opened it, and answers the open file.
 // It fails t when no reader opens it within confinedDeadline.
-func openFifoWriter(t *testing.T, fifo string) *os.File {
+func openFifoWriter(t testing.TB, fifo string) *os.File {
 	t.Helper()
 	deadline := time.Now().Add(confinedDeadline)
 	for {
@@ -765,7 +850,7 @@ func newRepository(t *testing.T, root, name string) string {
 
 // hostGit runs git with args outside tenter in the environment hostGitEnvironment answers for root.
 // It fails t when git fails.
-func hostGit(t *testing.T, root string, args ...string) {
+func hostGit(t testing.TB, root string, args ...string) {
 	t.Helper()
 	command := exec.Command("git", args...)
 	command.Env = hostGitEnvironment(root)

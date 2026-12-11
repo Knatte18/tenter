@@ -147,6 +147,13 @@ and the way forward: run the start where tenter's own cgroup is writable, or dro
 In such a start the seccomp filter also refuses `io_uring_setup` with `ENOSYS`,
 since an io_uring worker runs a queued operation to its end in a frozen cgroup.
 
+Such a start registers in `$XDG_RUNTIME_DIR/tenter` (`/run/user/<uid>/tenter` without it), a directory of mode 0700
+that the user owns, for the freeze verb; a grant with any access at, above or below that directory refuses the start with 125.
+
+[`tenter freeze`](#freezing-starts-for-host-git) needs a cgroup of its own too:
+the cgroup v2 one `/proc/self/cgroup` names for the verb must be writable, so the verb can create the command's cgroup below it,
+and the host's seccomp profile must allow `clone3`, which starts the command inside that cgroup.
+
 ## Running a program
 
 ```sh
@@ -250,7 +257,8 @@ So once the program has ended, a process that left its group or session dies too
 before the [check](#git_check) runs.
 A cgroup still holding a process after the wait, such as one in uninterruptible sleep on a hung mount,
 leaves the start unsettled: tenter prints a line saying so, keeps the cgroup and exits 125.
-Otherwise it removes the cgroup once the start has ended.
+Otherwise it removes the cgroup once the start's watcher has ended, so a [freeze](#freezing-starts-for-host-git)
+that begins after the program has ended still finds it.
 The mounts and pins live in the program's mount namespace and propagate to no other,
 so the host's mount table holds none of them, during the start or after it.
 
@@ -290,7 +298,8 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a `git_check` section without the `landlock` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, a `~<user>/` path naming an unknown user, a directory tenter cannot read where the start can write it or a `write` grant lies below it, or a link leading where the start can write outside every tree, under a `.git` or inside a directory renamed aside, an index holding the split-index or sparse-index extension, of a version other than 2, 3 or 4, larger than 256 MiB or that tenter cannot parse, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a `git_check` section without the `landlock` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, a `~<user>/` path naming an unknown user, a directory tenter cannot read where the start can write it or a `write` grant lies below it, or a link leading where the start can write outside every tree, under a `.git` or inside a directory renamed aside, an index holding the split-index or sparse-index extension, of a version other than 2, 3 or 4, larger than 256 MiB or that tenter cannot parse, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove, a registration directory or file of a `git_check` start that tenter cannot make, or a grant with any access at, above or below the registration directory |
+| 125 | from [`tenter freeze`](#freezing-starts-for-host-git), without running its command: no command given, a directory or repository it cannot read, a registration it cannot read, a command cgroup it cannot find, make or start the command in, a matching start orphaned or unsettled, a matching start whose registration lock stays held for 2 seconds, a hold refused for its timeout, for a git lock file in the start's git directories or for a path the freeze check could not settle, or a hold refused to its peer |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -918,8 +927,11 @@ The watch ends the start with 125 in four more cases, each with one line:
 - The kernel reports a lost event.
 - The watcher stops during the start, by a kill or a closed channel, or does not end within a fixed time of 2 seconds
   once the program has ended.
+  The 2 seconds count only time in which no [hold](#freezing-starts-for-host-git) is live.
+  Once they have passed, tenter sends the watcher a last stop, which it answers by ending or by saying that a hold is live,
+  and tenter then waits as before.
+  tenter kills only a watcher that answers the last stop neither by ending nor by an answer within the 2 seconds.
   The line names the entries and says to look for `.tenter-forbidden-` names under them.
-  tenter kills a watcher that outlasts that time.
 
 A watcher that fails to start refuses the start with 125 before the program runs.
 
@@ -931,6 +943,9 @@ The bounds of the watch and the check:
   took about 0.19 s together without a watch, and about 0.23 s with the snapshot arming 10,041 watches,
   as the `Unarmed` and `Armed` runs of `BenchmarkSnapshotAndCheckOfAGeneratedTree` in `internal/gitcheck` measure.
   Arming the watches took about 0.04 s, their difference.
+  On the same machine and tree, one [`tenter freeze`](#freezing-starts-for-host-git) of a live `git_check` start over it
+  took about 0.22 s from its hold request to its exit after the thaw,
+  as `BenchmarkFreezeOfAGeneratedTree` in `cli` measures.
 - A directory reached through a symbolic link is not walked,
   which the refusal of links leading where the program can write leaves to places the program cannot write.
 - Inside a directory renamed aside nothing is checked, so a `.git` hidden there stays where git, opening names directly,
@@ -945,22 +960,25 @@ The bounds of the watch and the check:
 - A tenter that ends without reaching the check, such as a killed one, checks nothing,
   and the next start takes what is there as given.
 - A process an unsettled start leaves in its cgroup can write after the check.
-- A change stands until the watcher renames it, up to 2 seconds longer while the kill waits for the cgroup to empty,
-  and a host process that reads it in between follows it.
-  The program can time a plant to a host git run it sees in the shared tree, such as `.git/index.lock` appearing,
-  so the watch narrows the route and does not close it.
-- A directory the program makes unreadable during the start raises no event the watch asks for,
-  so it waits for the check after the start.
-- A tree moved in at once is judged only as fast as the watcher walks it, so a plant deep in a large one stands longer;
-  the check after the start reads the tree afresh and judges it whole.
-- A write through a shared mapping to a recorded file raises no inotify event,
-  so it is not seen during the start and waits for the check after it, which reads the file afresh.
+- Host git run without [`tenter freeze`](#freezing-starts-for-host-git) in a tree a start writes meets a change
+  that stands until the watcher renames it, and follows it;
+  the program can time a plant to such a run it sees in the shared tree, such as `.git/index.lock` appearing.
+  A change stands up to 2 seconds longer while the kill waits for the cgroup to empty.
+  A freeze closes that route, as its section says.
+- A program of a start without `git_check` and without `namespaces` that reaches the registration socket can hold a start
+  as the verb does, with no deadline, since it passes the watcher's checks of a peer:
+  without `landlock` it reaches the socket by path, and under `landlock` only through a `connect` grant over it.
+  A host process of the user outside every start can hold one as long as it likes, since a taken hold has no deadline.
+- A split or sparse index that the caller's git writes ends the start, during a hold too,
+  since the re-record at the release refuses it as the snapshot does.
+  Run `git update-index --no-split-index` or `git sparse-checkout reapply --no-sparse-index` first.
 - A directory on the path to a finding that another uid owns is not restored, nor is one above the entry's path.
   A `chmod` that lands again between a restore and the rename, past the retries,
   leaves the rename failing: the finding renames nothing, and the plant stands for host git after the start.
 - Landlock's signal scope keeps the program from signalling the watcher, but not a host process of the same uid.
   A watcher such a process stops keeps its channel open, so tenter cannot notice it, and a plant made then stands until the check.
-  At the end of the start tenter waits for a stopped or hung watcher only the fixed time above, under every layer.
+  At the end of the start tenter waits for a stopped or hung watcher only the fixed time above, then the last stop's answer,
+  under every layer.
 - A watcher that dies loses the findings still in its queue:
   what it renamed for them prints no line, and the check renames a hook among them a second time.
 - While tenter is stopped, its 125 exit, forbid's renames and the check wait for tenter to be continued;
@@ -1336,6 +1354,69 @@ and one without `terminal` lets it type an approval into your shell.
 Once every process of such a start has ended, remove the store and approve each config directory again:
 a process left running could write it again.
 
+## Freezing starts for host git
+
+```sh
+tenter freeze [-C <dir>] [--] <command> [<args>]
+```
+
+The verb runs the command, in `<dir>` (the working directory by default), with every registered `git_check` start
+that can write what the command reads frozen and checked, so the command never meets a plant the watch has not reached.
+Run host git in a `git_check` tree during a start only through it.
+
+- **Matching.**
+  The verb resolves `<dir>`, its git directory and its common directory without running git,
+  and adds the redirect paths the starts whose trees hold `<dir>` record.
+  A start matches when one of those paths lies in one of its trees or under one of its `write` grants,
+  or when one of its trees or `write` grants lies at or below a gitlink path of `<dir>`'s index,
+  since host git enters a nested repository below `<dir>` through a gitlink.
+  An index the verb cannot read makes every start whose tree or `write` grant lies below `<dir>`'s work tree match.
+  With no matching start the verb runs the command directly.
+- **Holds.**
+  For each matching start with a live watcher the verb asks for a hold, which lasts as long as its connection.
+  The first hold freezes the start's cgroup through `cgroup.freeze`, waits for `cgroup.events` to show it frozen,
+  looks for git lock files, and runs the full check: the check after the start, with the index judging,
+  the unwatched-place judging and a fresh read of every recorded file.
+  A finding is renamed and ends the start with 125, and the verb prints its line on its own standard error too;
+  when every finding was renamed the verb still runs the command, since the tree holds no plant and no program process is left.
+  The watcher judges no event while a hold is live, and takes every change made during it as the caller's:
+  when the last hold is released it takes the trees into its record again, as the snapshot takes them, and thaws the start.
+  Content the snapshot refuses, such as a split index, met then ends the start with 125 without a rename.
+- **Timeout.**
+  A hold has a hard timeout of 10 seconds over the freeze, the wait for it, the lock look and the check.
+  A hold not taken within it thaws the start, and the verb refuses with 125 without running the command.
+  The check's full walk can take longer on a disk or a larger tree.
+  A taken hold has no deadline, and a frozen start costs the program that time.
+- **Lock look.**
+  After the freeze the watcher looks for every name ending `.lock` in the start's recorded git directories
+  and in the git directory and common directory of `<dir>`, below them too, their `objects/` excepted.
+  A lock file found thaws the start and refuses the hold, since a process of the start may hold it.
+  The look checks that the file exists, not which process holds it open.
+- **The command.**
+  The verb creates a cgroup `freeze-<id>` below its own cgroup, and starts the command in it, outside every start,
+  with its own environment and standard streams.
+  When the command exits, the verb kills what is left in that cgroup; a command cgroup still populated at the release
+  makes the watcher kill the start, and tenter print a line saying so.
+  The verb exits with the command's status, 128 plus its signal, 127 for a command not found and 126 for one it cannot run.
+- **Refusals.**
+  A refusal exits 125 without running the command, in one line.
+  A matching start whose watcher answers no hold is judged by its registration file's lock:
+  a removed file means the start ended and was checked, and the start is passed over;
+  a file still there means tenter died before its check or the start ended unsettled, and the line says to check the trees,
+  write `1` to the cgroup's `cgroup.kill`, wait for `cgroup.events` to show it unpopulated,
+  and remove the registration file, its socket and the cgroup directory.
+  A lock still held after 2 seconds names the registration file and the pids of tenter and its watcher,
+  and says to continue a stopped one with `SIGCONT`, or run the command again once that start has ended.
+- **Bounds.**
+  A start without a `git_check` section registers nothing and is not frozen.
+  A start that registers while a command runs is not frozen for it.
+  A host git run without the verb stays the caller's duty.
+  A command whose processes outlive the release's kill, such as one in uninterruptible sleep, ends the start.
+  A watcher that dies while a hold is live leaves the start frozen; the verb kills that start's cgroup, and the start is killed.
+  The watcher takes the peer of a hold through `SO_PEERPIDFD` and refuses one it cannot read, one that has exited,
+  one outside its user namespace and one in a `tenter-` cgroup, so no program of a `git_check` start or of a start with `namespaces`
+  can freeze a start; the [bounds of the watch](#git_check) name who else can.
+
 ## What the restriction leaves open
 
 **File metadata.**
@@ -1413,6 +1494,11 @@ rather than on your shell's terminal.
 
 tenter confines the program's files, environment and network, as far as the enforced layers reach;
 these stay the caller's to close:
+
+- Host git in a `git_check` tree.
+  Run it during a start only through [`tenter freeze`](#freezing-starts-for-host-git), also where `GIT_DIR` points git elsewhere.
+- An index the check renamed for a gitlink entry.
+  Remove the place the entry leads to, or drop the entry from the renamed index, before you move the index back and run git there.
 
 - Channels outside the network.
   Whatever the caller relays from the program, such as its output to a chat service, a less confined process,
@@ -1619,7 +1705,7 @@ such a place names, and a file or hook directory a key of that git directory's c
 The entries and the check leave open, to git run outside tenter in a work directory a start has written:
 
 - the bounds of the watch and the check: the time between a change and its rename during the start,
-  in which host git follows what is there;
+  in which host git run without `tenter freeze` follows what is there;
 - a directory reached through a symbolic link, which the check does not walk;
 - a git directory or work tree reached only from outside the tree;
 - a git directory reached only from a `modules/<sub>` or `worktrees/<name>` that no place in the tree names;

@@ -7,24 +7,13 @@ package gitcheck
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/gitchecktest"
 	"github.com/Knatte18/tenter/internal/grants"
-)
-
-const (
-	// benchmarkTopDirectories are the directories directly in the generated tree's root.
-	benchmarkTopDirectories = 100
-	// benchmarkSubdirectories are the directories in each top directory.
-	benchmarkSubdirectories = 99
-	// benchmarkFilesPerDirectory are the files in each directory of the tree.
-	benchmarkFilesPerDirectory = 10
-	// benchmarkRepositories are the top directories that hold a repository's .git.
-	benchmarkRepositories = 10
 )
 
 // BenchmarkSnapshotAndCheckOfAGeneratedTree times a snapshot and a check of a tree the start leaves unchanged.
@@ -36,7 +25,7 @@ func BenchmarkSnapshotAndCheckOfAGeneratedTree(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	generateBenchmarkTree(b, root)
+	gitchecktest.GenerateTree(b, root)
 	resolved := []grants.PathGrant{
 		{Name: "tree", Path: root, Named: root, Access: grants.GrantAccess([]string{"read", "write"}), Dir: true},
 	}
@@ -86,43 +75,4 @@ func BenchmarkSnapshotAndCheckOfAGeneratedTree(b *testing.B) {
 	}
 	b.Run("Unarmed", func(b *testing.B) { measure(b, false) })
 	b.Run("Armed", func(b *testing.B) { measure(b, true) })
-}
-
-// generateBenchmarkTree lays out the benchmark's tree at root.
-// Each of the first top directories holds a .git directory with a HEAD, a config, objects, refs and a hook.
-func generateBenchmarkTree(b *testing.B, root string) {
-	b.Helper()
-	write := func(path, content string) {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			b.Fatal(err)
-		}
-	}
-	makeDirectory := func(path string) {
-		if err := os.MkdirAll(path, 0o700); err != nil {
-			b.Fatal(err)
-		}
-	}
-	fill := func(dir string) {
-		makeDirectory(dir)
-		for file := range benchmarkFilesPerDirectory {
-			write(filepath.Join(dir, fmt.Sprintf("f%d", file)), "f\n")
-		}
-	}
-	for top := range benchmarkTopDirectories {
-		topDir := filepath.Join(root, fmt.Sprintf("d%03d", top))
-		fill(topDir)
-		for sub := range benchmarkSubdirectories {
-			fill(filepath.Join(topDir, fmt.Sprintf("s%03d", sub)))
-		}
-		if top >= benchmarkRepositories {
-			continue
-		}
-		gitDir := filepath.Join(topDir, dotGit)
-		for _, dir := range []string{"objects", filepath.Join("refs", "heads"), "hooks"} {
-			makeDirectory(filepath.Join(gitDir, dir))
-		}
-		write(filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
-		write(filepath.Join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n")
-		write(filepath.Join(gitDir, "hooks", "pre-commit.sample"), "#!/bin/sh\n")
-	}
 }

@@ -69,6 +69,9 @@ var (
 	_ = tenter.SnapshotGitPlaces
 	_ = tenter.CheckGitPlaces
 	_ = tenter.JudgeGitChange
+	_ = tenter.JudgeGitPlaces
+	_ = tenter.LocateGitRepository
+	_ = tenter.ReadGitIndexGitlinks
 	_ = tenter.WalkWatchedGitDirectory
 	_ = tenter.GitJudgment.Found
 	_ = tenter.GitJudgment.Rename
@@ -111,6 +114,7 @@ var (
 	_ tenter.GitCheckEntry
 	_ tenter.GitCheckTree
 	_ tenter.GitRecord
+	_ tenter.GitRepository
 	_ tenter.GitWatchKind
 	_ tenter.GitAddWatch
 	_ tenter.GitFinding

@@ -142,10 +142,63 @@ func Snapshot(
 		places: map[string]recorded{}, redirects: map[string]recorded{}, directories: map[string]identity{},
 		watches: map[int32][]watchRole{}, arming: newArming(addWatch),
 	}
+	if _, err := record.walkTrees(false); err != nil {
+		return nil, err
+	}
+	record.arming = nil
+	return record, nil
+}
+
+// Refused is a path the snapshot refuses, which a re-record meets and goes on past.
+type Refused struct {
+	// Path is the refused path.
+	Path string
+	// Line is the snapshot's own refusal line for it, with its way forward.
+	Line string
+}
+
+// Rerecord takes record's trees into the record again as Snapshot takes them, arming each watch through addWatch.
+// It replaces the places, git directories with their gitlinks, redirect paths, directories and table of watches.
+// It keeps the names handed, and adds each refused path to them, so a later judgment renames nothing at or below it.
+// It does not stop at a refusal it can attribute to a path.
+// Such refusals are an unreadable directory, a link that leads where the watch cannot see and an index it cannot read.
+// It records nothing below a refused directory and no gitlinks of a refused index, and answers each refusal.
+// Any other failure, a refusal with no path from addWatch and one that is no refusal among them, leaves record as it was.
+func (record *Record) Rerecord(addWatch AddWatch) ([]Refused, error) {
+	fresh := &Record{
+		judge: record.judge, trees: record.trees, homes: record.homes,
+		places: map[string]recorded{}, redirects: map[string]recorded{}, directories: map[string]identity{},
+		watches: map[int32][]watchRole{}, arming: newArming(addWatch),
+	}
+	refused, err := fresh.walkTrees(true)
+	if err != nil {
+		return nil, err
+	}
+	record.places, record.gitDirs, record.redirects = fresh.places, fresh.gitDirs, fresh.redirects
+	record.directories, record.watches = fresh.directories, fresh.watches
+	for _, found := range refused {
+		record.handed = append(record.handed, found.Path)
+	}
+	return refused, nil
+}
+
+// walkTrees walks the record's trees in their order and records their places and, after them, each git directory.
+// A refusal with a path is answered in the list, and the walk goes on past it, where collect holds; otherwise it stops.
+// Every failure is answered as the snapshot answers it.
+func (record *Record) walkTrees(collect bool) ([]Refused, error) {
+	var refused []Refused
+	collectOrStop := func(err error) error {
+		var failure *refusal
+		if collect && errors.As(err, &failure) && failure.path != "" {
+			refused = append(refused, Refused{Path: failure.path, Line: failure.Error()})
+			return nil
+		}
+		return err
+	}
 	seen := map[string]bool{}
 	// named maps each git directory a place names to its index in record.gitDirs.
 	named := map[string]int{}
-	for _, tree := range trees {
+	for _, tree := range record.trees {
 		visit := func(dir string, entries []fs.DirEntry, _ bool) (bool, error) {
 			for _, found := range placesIn(dir, entries) {
 				if seen[found.path] {
@@ -162,8 +215,12 @@ func Snapshot(
 					return false, err
 				}
 				if reason != "" {
-					return false, &refusal{fmt.Errorf("tenter: the git check %s cannot watch where the link %s leads: %s; "+
-						"way forward: remove the link, or name a narrower git_check path", tree.Name, link, reason)}
+					linkRefusal := &refusal{path: link, err: fmt.Errorf(
+						"tenter: the git check %s cannot watch where the link %s leads: %s; "+
+							"way forward: remove the link, or name a narrower git_check path", tree.Name, link, reason)}
+					if err := collectOrStop(linkRefusal); err != nil {
+						return false, err
+					}
 				}
 			}
 			return false, nil
@@ -172,7 +229,7 @@ func Snapshot(
 			if dir == tree.Path {
 				return fmt.Errorf("list %s: %w", dir, err)
 			}
-			return record.refuseUnreadable(tree.Name, dir, err)
+			return collectOrStop(record.refuseUnreadable(tree.Name, dir, err))
 		}
 		if err := walkTree(tree.Path, visit, fail, record.walkedWatch(tree.Name)); err != nil {
 			return nil, snapshotFailure(tree.Name, err)
@@ -180,12 +237,11 @@ func Snapshot(
 	}
 	// Every place naming a git directory is known now, so each one's config resolves against all their work trees.
 	for i := range record.gitDirs {
-		if err := record.recordGitDirectory(&record.gitDirs[i]); err != nil {
+		if err := collectOrStop(record.recordGitDirectory(&record.gitDirs[i])); err != nil {
 			return nil, snapshotFailure(record.gitDirs[i].entry, err)
 		}
 	}
-	record.arming = nil
-	return record, nil
+	return refused, nil
 }
 
 // refuseUnreadable answers the refusal of dir, a directory of entry's tree the walk could not list or lstat names in.
@@ -204,8 +260,9 @@ func (record *Record) refuseUnreadable(entry, dir string, cause error) error {
 	if !writable && !record.judge.writeGrantAtOrBelow(dir) {
 		return nil
 	}
-	return &refusal{fmt.Errorf("tenter: the git check %s cannot read the directory %s, where the program can write, "+
-		"so the watch cannot see below it: %w; way forward: make it readable, or name a narrower git_check path",
+	return &refusal{path: dir, err: fmt.Errorf(
+		"tenter: the git check %s cannot read the directory %s, where the program can write, "+
+			"so the watch cannot see below it: %w; way forward: make it readable, or name a narrower git_check path",
 		entry, dir, cause)}
 }
 
@@ -364,7 +421,8 @@ func (record *Record) recordGitDirectory(gitDir *gitDirectory) error {
 	}
 	gitlinks, err := readIndexGitlinks(index)
 	if err != nil {
-		return &refusal{fmt.Errorf("tenter: the git check %s cannot read the index %s, which %w; way forward: %s",
+		return &refusal{path: index, err: fmt.Errorf(
+			"tenter: the git check %s cannot read the index %s, which %w; way forward: %s",
 			gitDir.entry, index, err, indexWayForward(err))}
 	}
 	gitDir.gitlinks = gitlinks
@@ -631,7 +689,7 @@ func walkTree(
 						return err
 					}
 				default:
-					return &refusal{err}
+					return &refusal{err: err}
 				}
 				continue
 			}

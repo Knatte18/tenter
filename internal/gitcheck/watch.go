@@ -86,7 +86,11 @@ func newArming(add AddWatch) *arming {
 
 // refusal is a failure that stops the snapshot and reaches its caller as it is:
 // an AddWatch failure, which the caller words, or a line of its own.
-type refusal struct{ err error }
+type refusal struct {
+	err error
+	// path is the path a line of its own refuses, and empty for an AddWatch failure.
+	path string
+}
 
 func (failure *refusal) Error() string { return failure.err.Error() }
 
@@ -182,10 +186,10 @@ func (record *Record) armOrRefuse(path string, kind WatchKind, role watchRole) (
 	case isMissing(err):
 		return 0, false, nil
 	case errors.Is(err, syscall.EACCES):
-		return 0, false, &refusal{fmt.Errorf(
+		return 0, false, &refusal{err: fmt.Errorf(
 			"tenter: the git check %s cannot watch %s for lack of read permission", role.Entry, path)}
 	}
-	return 0, false, &refusal{err}
+	return 0, false, &refusal{err: err}
 }
 
 // walkedWatch answers the AddWatch the walk of entry's tree arms its directories with, or nil where nothing is armed.
