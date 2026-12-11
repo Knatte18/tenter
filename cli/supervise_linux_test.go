@@ -262,7 +262,10 @@ func TestWatchEventsEndTheStartForAWatchedNameOrALostEvent(t *testing.T) {
 	t.Parallel()
 	watch := &replaceWatch{
 		watched: map[int32]map[string]string{1: {"config": "/r/config"}},
-		paths:   []string{"/r", "/r/config"},
+		forbidden: map[int32]map[string]tenter.ForbiddenPath{2: {"commondir": {
+			Element: "/r/.git/commondir", Names: []string{"git-commondir", "other"}, Watched: true,
+		}}},
+		paths: []string{"/r", "/r/.git/commondir", "/r/config"},
 	}
 	// event answers the bytes of one inotify event, a name padded with NULs to 16 bytes.
 	event := func(watchDescriptor int32, mask uint32, name string) []byte {
@@ -289,7 +292,12 @@ func TestWatchEventsEndTheStartForAWatchedNameOrALostEvent(t *testing.T) {
 				"check the entry at /r/config, which the program may have written"},
 		{"ALostEventEndsTheStart", event(-1, unix.IN_Q_OVERFLOW, ""),
 			"tenter: the watch on the read-only paths and pins lost events, " +
-				"so a process outside the start may have replaced one; the start is ended; check each of /r, /r/config"},
+				"so a process outside the start may have replaced one; the start is ended; " +
+				"check each of /r, /r/.git/commondir, /r/config"},
+		{"AForbiddenElementAppearingEndsTheStart", event(2, unix.IN_MOVED_TO, "commondir"),
+			"tenter: /r/.git/commondir appeared inside the start, where missing: forbid on git-commondir, other " +
+				"keeps it from appearing; the start is ended"},
+		{"AnUnforbiddenNameAppearingBesideAForbiddenOneEndsNothing", event(2, unix.IN_CREATE, "commondir.tmp"), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

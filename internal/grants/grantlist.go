@@ -64,8 +64,9 @@ func LoadPolicy(path string) (Policy, error) {
 // It refuses a placeholder whose name, kind or default is not valid, naming it.
 // It refuses a file that holds no grant, and a grant the grant check refuses, naming the grant.
 // A grant's path may open with a declared placeholder alone, and so may a read-only path's.
-// It refuses a read-only path with an empty name, and one with another key than path and missing, naming the entry.
-// It refuses a read-only path without a path, with a path a grant's path may not hold or with another missing value.
+// It refuses a read-only path with an empty name, and one with another key than path, missing and type, naming the entry.
+// It refuses a read-only path without a path, or with a path a grant's path may not hold.
+// It refuses one with another missing value or a type other than file, and missing: forbid on a path holding a `*`.
 // It refuses a file without an env or a network section, and a section the env or network check refuses.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	file, err := decodePolicyFile(data)

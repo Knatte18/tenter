@@ -2,14 +2,19 @@
 
 // watch_linux.go watches, from the parent, the directories that hold a start's read-only paths and pins.
 // A host process that replaces, removes or renames one of them detaches its mount, so the watch ends the start.
+// It also watches the directories where a forbidden element would appear, and ends the start when one does.
+// Once the start has ended, it renames aside each forbidden element that exists.
 
 package cli
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,36 +27,57 @@ import (
 )
 
 // replaceEvents are the inotify events of an entry made, removed or moved in a watched directory.
+// An element appearing by create, mkdir, mknod, link, symlink or rename is among them.
 const replaceEvents = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO
+
+// appearEvents are the events of replaceEvents that make a name appear.
+const appearEvents = unix.IN_CREATE | unix.IN_MOVED_TO
 
 // watchBufferSize is the room of one read of the watch's events.
 const watchBufferSize = 64 * (unix.SizeofInotifyEvent + unix.NAME_MAX + 1)
 
+// forbiddenSuffix opens the suffix of the name a forbidden element is renamed aside to, before its random hex.
+const forbiddenSuffix = ".tenter-forbidden-"
+
 // replaceWatch is the parent's inotify watch on the directories holding a start's read-only paths and pins.
+// It also watches the directories where a forbidden element would appear.
 type replaceWatch struct {
 	// file reads the watch's events.
 	file *os.File
 	// watched maps each watch descriptor to the watched names in its directory, each with its path.
 	watched map[int32]map[string]string
-	// paths lists every read-only path and pin, sorted, for the line of a lost event.
+	// forbidden maps each watch descriptor to the forbidden elements in its directory, by name.
+	forbidden map[int32]map[string]tenter.ForbiddenPath
+	// paths lists every read-only path, pin and watched forbidden element, sorted, for the line of a lost event.
 	paths []string
-	// replaced carries the error that ends the start, at the first replace or lost event.
+	// replaced carries the error that ends the start, at the first replace, appearance or lost event.
 	replaced chan error
 	// done closes once the reading of events has stopped.
 	done chan struct{}
 }
 
 // watchReadOnlyPaths watches the directory of each read-only mount and pin of plan, and answers the watch.
-// It answers nil for a plan with neither.
+// It also watches the directory of each forbidden element of plan marked watched.
+// It answers nil for a plan with none of them.
 // It refuses a watch the kernel refuses, naming the path when the refused watch is a directory's.
 // A refusal at an inotify limit also names the settings that bound inotify.
 func watchReadOnlyPaths(plan tenter.ReadOnlyPlan) (*replaceWatch, error) {
-	paths := slices.Clone(plan.Pins)
+	replaced := slices.Clone(plan.Pins)
 	for _, mount := range plan.Mounts {
-		paths = append(paths, mount.Path)
+		replaced = append(replaced, mount.Path)
 	}
-	if len(paths) == 0 {
+	var appearing []tenter.ForbiddenPath
+	for _, element := range plan.Forbidden {
+		if element.Watched {
+			appearing = append(appearing, element)
+		}
+	}
+	if len(replaced) == 0 && len(appearing) == 0 {
 		return nil, nil
+	}
+	paths := slices.Clone(replaced)
+	for _, element := range appearing {
+		paths = append(paths, element.Element)
 	}
 	slices.Sort(paths)
 	descriptor, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
@@ -59,25 +85,41 @@ func watchReadOnlyPaths(plan tenter.ReadOnlyPlan) (*replaceWatch, error) {
 		return nil, watchRefusal("start the watch on the read-only paths and pins", err)
 	}
 	watch := &replaceWatch{
-		file:     os.NewFile(uintptr(descriptor), "read-only path watch"),
-		watched:  map[int32]map[string]string{},
-		paths:    paths,
-		replaced: make(chan error, 1),
-		done:     make(chan struct{}),
+		file:      os.NewFile(uintptr(descriptor), "read-only path watch"),
+		watched:   map[int32]map[string]string{},
+		forbidden: map[int32]map[string]tenter.ForbiddenPath{},
+		paths:     paths,
+		replaced:  make(chan error, 1),
+		done:      make(chan struct{}),
 	}
-	for _, path := range paths {
+	addWatch := func(path, what string) (int32, error) {
 		dir := filepath.Dir(path)
 		watchDescriptor, err := unix.InotifyAddWatch(descriptor, dir, replaceEvents|unix.IN_ONLYDIR)
 		if err != nil {
 			watch.file.Close()
-			return nil, watchRefusal(fmt.Sprintf("watch the directory %s for the read-only path or pin %s", dir, path), err)
+			return 0, watchRefusal(fmt.Sprintf("watch the directory %s for the %s %s", dir, what, path), err)
 		}
-		names := watch.watched[int32(watchDescriptor)]
-		if names == nil {
-			names = map[string]string{}
-			watch.watched[int32(watchDescriptor)] = names
+		return int32(watchDescriptor), nil
+	}
+	for _, path := range replaced {
+		watchDescriptor, err := addWatch(path, "read-only path or pin")
+		if err != nil {
+			return nil, err
 		}
-		names[filepath.Base(path)] = path
+		if watch.watched[watchDescriptor] == nil {
+			watch.watched[watchDescriptor] = map[string]string{}
+		}
+		watch.watched[watchDescriptor][filepath.Base(path)] = path
+	}
+	for _, element := range appearing {
+		watchDescriptor, err := addWatch(element.Element, "forbidden path")
+		if err != nil {
+			return nil, err
+		}
+		if watch.forbidden[watchDescriptor] == nil {
+			watch.forbidden[watchDescriptor] = map[string]tenter.ForbiddenPath{}
+		}
+		watch.forbidden[watchDescriptor][filepath.Base(element.Element)] = element
 	}
 	go watch.readEvents()
 	return watch, nil
@@ -100,7 +142,7 @@ func watchRefusal(step string, err error) error {
 }
 
 // readEvents reads the watch's events until a read of its file fails.
-// It sends the error of the first replace or lost event on replaced, and then stops reading.
+// It sends the error of the first replace, appearance or lost event on replaced, and then stops reading.
 // It closes done as it stops.
 func (watch *replaceWatch) readEvents() {
 	defer close(watch.done)
@@ -119,7 +161,7 @@ func (watch *replaceWatch) readEvents() {
 }
 
 // replacedIn answers the error that ends the start for events, the bytes of one read of the watch.
-// It answers nil when no event names a watched entry and none reports lost events.
+// It answers nil when no event names a watched entry, none makes a forbidden element appear and none reports lost events.
 func (watch *replaceWatch) replacedIn(events []byte) error {
 	for len(events) >= unix.SizeofInotifyEvent {
 		watchDescriptor := int32(binary.NativeEndian.Uint32(events[0:4]))
@@ -131,6 +173,10 @@ func (watch *replaceWatch) replacedIn(events []byte) error {
 			return fmt.Errorf("tenter: the watch on the read-only paths and pins lost events, "+
 				"so a process outside the start may have replaced one; the start is ended; check each of %s",
 				strings.Join(watch.paths, ", "))
+		}
+		if element, forbidden := watch.forbidden[watchDescriptor][name]; forbidden && mask&appearEvents != 0 {
+			return fmt.Errorf("tenter: %s appeared inside the start, where missing: forbid on %s keeps it from appearing; "+
+				"the start is ended", element.Element, strings.Join(element.Names, ", "))
 		}
 		if path, watched := watch.watched[watchDescriptor][name]; watched {
 			return fmt.Errorf("tenter: a process outside the start replaced, removed or renamed %s, "+
@@ -150,7 +196,7 @@ func (watch *replaceWatch) replacements() <-chan error {
 	return watch.replaced
 }
 
-// lastReplacement stops the reading of events and answers the error of a replace or lost event.
+// lastReplacement stops the reading of events and answers the error of a replace, appearance or lost event.
 // It covers an event the kernel queued before the call that nothing has read yet.
 // It answers nil without such an event, and without a watch.
 // It must not follow a receive from the channel of replacements, which takes the error with it.
@@ -192,5 +238,59 @@ func (watch *replaceWatch) lastReplacement() error {
 func (watch *replaceWatch) close() {
 	if watch != nil {
 		watch.file.Close()
+	}
+}
+
+// renameForbiddenAside renames aside each element of forbidden that exists, and answers a line for each.
+// It runs once no confined process remains, so nothing of the start can occupy the new name first.
+// The new name is the element's name followed by forbiddenSuffix and random hex, in the same directory.
+// The rename replaces nothing: a new name that exists draws another.
+// The line of a renamed element names the entries that forbid it and both names.
+// The line of a rename that fails names the element and says to run no git where it leads.
+// So does the line of an element whose existence cannot be told, as below a directory without search permission.
+func renameForbiddenAside(forbidden []tenter.ForbiddenPath) []error {
+	var lines []error
+	for _, element := range forbidden {
+		entries := strings.Join(element.Names, ", ")
+		_, err := os.Lstat(element.Element)
+		// ENOTDIR is the answer for an element below a file.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			lines = append(lines, fmt.Errorf("tenter: check %s, where missing: forbid on %s keeps it from appearing: "+
+				"%w; run no git where it leads until you have checked it", element.Element, entries, err))
+			continue
+		}
+		aside, err := renameWithRandomSuffix(element.Element)
+		if err != nil {
+			lines = append(lines, fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
+				"keeps it from appearing, and renaming it aside failed: %w; run no git where it leads until you remove it",
+				element.Element, entries, err))
+			continue
+		}
+		lines = append(lines, fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
+			"keeps it from appearing; it is renamed to %s; check what it holds before you run git where it leads",
+			element.Element, entries, aside))
+	}
+	return lines
+}
+
+// renameWithRandomSuffix renames path to its name followed by forbiddenSuffix and 16 random hex digits.
+// It renames with RENAME_NOREPLACE, draws new digits while the new name exists, and answers the new path.
+func renameWithRandomSuffix(path string) (string, error) {
+	for {
+		random := make([]byte, 8)
+		// crypto/rand's Read never fails.
+		_, _ = rand.Read(random)
+		aside := path + forbiddenSuffix + hex.EncodeToString(random)
+		err := unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, aside, unix.RENAME_NOREPLACE)
+		if errors.Is(err, unix.EEXIST) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return aside, nil
 	}
 }

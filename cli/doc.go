@@ -26,7 +26,8 @@
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
 // It creates a missing parent directory of either with mode 0700.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.
-// It resolves the grants and the read-only paths, and prints a line for each read-only path it skips.
+// It resolves the grants and the read-only paths, and prints a line for each read-only path missing: skip skips.
+// A read-only path under missing: forbid that does not exist yields its element, the first name on its way missing.
 // With namespaces the config directory is a read-only path of every start, whatever the grants say.
 // It refuses a grants file whose own read-only path is named tenter-config.
 // It refuses a config directory whose path holds `${` or has a `*` in its last element.
@@ -39,7 +40,8 @@
 // It reads each trusted route's credential, where the route has one.
 // Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
 // It looks the program up on PATH.
-// It watches the directories of the read-only paths and the pins above them.
+// It watches the directories of the read-only paths and the pins above them,
+// and the directory of each forbidden element that a write or socket grant covers.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
@@ -48,10 +50,12 @@
 // The child mounts a /proc of its PID namespace.
 // It lists the processes of that namespace alone: the child and the program's.
 // Without `proc` it keeps the host's /proc.
-// The child pins the directories above the read-only paths and mounts the read-only paths read-only.
+// The child pins the directories above the read-only paths and each forbidden element's nearest existing ancestor.
+// It mounts the read-only paths read-only.
 // It restricts itself to the rules the grants give and to reading the config directory and the approval store.
 // It starts the program with the environment the file gives.
-// A host process that replaces a read-only path or pin ends the start.
+// A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
+// Once the start has ended, tenter renames aside each forbidden element that exists, with a line for each.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // Without `namespaces` the child runs in the caller's namespaces.
 // It makes no mount read-only and mounts neither /proc nor a read-only path then, the config directory included,
@@ -63,6 +67,8 @@
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
+// It is 125 as well for a start a forbidden element ends, and for one after which a forbidden element is renamed aside.
+// So is a start after which a forbidden element cannot be checked or renamed.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // A --set for a placeholder the grants file does not declare is a usage error.

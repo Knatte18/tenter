@@ -25,6 +25,8 @@ var (
 	_ = tenter.UntrustedModeEnforce
 	_ = tenter.MissingRefuse
 	_ = tenter.MissingSkip
+	_ = tenter.MissingForbid
+	_ = tenter.ReadOnlyTypeFile
 	_ = tenter.DailyLeaseBytes
 	_ = tenter.MaxGuardedBodyBytes
 	_ = tenter.ErrDailyBudgetSpent
@@ -96,6 +98,7 @@ var (
 	_ tenter.ReadOnlyPath
 	_ tenter.ReadOnlyMount
 	_ tenter.SkippedReadOnlyPath
+	_ tenter.ForbiddenPath
 	_ tenter.ReadOnlyPlan
 	_ tenter.EnvPolicy
 	_ tenter.NetworkPolicy

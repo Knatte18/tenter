@@ -13,10 +13,17 @@ import (
 	"github.com/Knatte18/tenter/templates"
 )
 
-// gitReadOnly is the read_only section every template shares: the work directory's git hooks and config, if present.
+// gitReadOnly is the read_only section every template shares: the work directory's own git paths under forbid.
+// It covers .git itself only where it is a file.
 var gitReadOnly = map[string]grants.ReadOnlyPath{
-	"git-hooks":  {Path: "${workdir}/.git/hooks", Missing: grants.MissingSkip},
-	"git-config": {Path: "${workdir}/.git/config", Missing: grants.MissingSkip},
+	"git-file":            {Path: "${workdir}/.git", Missing: grants.MissingForbid, Type: grants.ReadOnlyTypeFile},
+	"git-hooks":           {Path: "${workdir}/.git/hooks", Missing: grants.MissingForbid},
+	"git-config":          {Path: "${workdir}/.git/config", Missing: grants.MissingForbid},
+	"git-commondir":       {Path: "${workdir}/.git/commondir", Missing: grants.MissingForbid},
+	"git-config-worktree": {Path: "${workdir}/.git/config.worktree", Missing: grants.MissingForbid},
+	"git-worktrees":       {Path: "${workdir}/.git/worktrees", Missing: grants.MissingForbid},
+	"git-modules":         {Path: "${workdir}/.git/modules", Missing: grants.MissingForbid},
+	"git-bare-head":       {Path: "${workdir}/HEAD", Missing: grants.MissingForbid},
 }
 
 // withGitReadOnly answers entries with the entries of gitReadOnly added.

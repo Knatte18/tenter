@@ -113,34 +113,58 @@ read_only:
   codex-config:
     path: ~/.codex/config.toml
     missing: skip
-  # The work directory's own git hooks and config stay read-only,
-  # so the program cannot plant there a hook or a config line that git run outside tenter would run.
-  # These two entries stop a rewrite of .git/hooks and .git/config only.
-  # The rest of the work directory stays writable, so the program can still point git at config and hooks it wrote:
-  # it can create .git/commondir naming a directory it wrote,
-  # and in a linked worktree it can rewrite the gitdir: line of the .git file.
-  # git run outside tenter in the work directory after a start therefore runs what the program left in .git.
-  # Under missing: skip, a work directory without a .git at the start gets no mount, so the program can create one.
-  # One entry on the whole .git in place of these two closes the routes through the work directory's own .git only,
-  # at the cost of every git command inside tenter that writes the repository, such as commit, fetch and checkout:
-  #   git-dir:
-  #     path: "${workdir}/.git"
-  #     missing: refuse
-  # Under it the program can still rewrite the .git file of a populated submodule,
-  # which git status at the root of the work directory follows, running a core.fsmonitor command the program planted;
-  # and it can write or replace a .git in any subdirectory, which git run in that subdirectory follows.
-  # Under that entry, commit outside tenter only at the root of a work directory that holds no populated submodule;
-  # in any other work directory a start has written, run no git outside tenter.
-  # In a linked worktree .git is a file, so both entries below skip;
-  # the common directory's hooks and config and its worktrees/<name>/ lie outside the work directory,
-  # and stay safe only while no write grant covers them.
-  # A submodule's .git/modules/*/config is not covered.
+  # The work directory's own git paths, so the program cannot point git run outside tenter at config or hooks it wrote.
+  # Under missing: forbid a path that exists at the start is mounted read-only,
+  # and one that does not is kept from appearing:
+  # tenter ends the start when it appears, and renames it aside to <name>.tenter-forbidden-<random hex> once it ends.
+  # git-file covers .git only where it is a file, a linked worktree's, whose gitdir: line names its git directory;
+  # a .git directory skips it, and the entries below cover its config, hooks and the paths that redirect git.
+  # Inside a start git commits, and checks out a branch without tracking, in a repository's own worktree.
+  # Writing .git/config fails: remote add, branch --set-upstream-to, submodule init and a checkout that sets up tracking.
+  # So does writing under an existing .git/modules or .git/worktrees, and every git write in a linked worktree.
+  # git worktree add, git submodule add and git init end the start where the path they create is missing.
+  # These entries leave open, to git run outside tenter in a work directory a start has written:
+  # - a .git, a .git file or a bare repository layout the program writes in a subdirectory, which git there follows;
+  # - a bare layout around a HEAD that is at the root at the start and that git accepts,
+  #   as in a work directory that is itself a bare repository, where git-bare-head keeps that HEAD alone read-only;
+  # - a gitlink in the index whose path holds a .git the program wrote or rewrote, a populated submodule's included,
+  #   which git status at the root follows, running that repository's core.fsmonitor;
+  # - a path a key of the repository's own config names, such as include.path, includeIf.*.path or core.hooksPath,
+  #   which the program can write where a write grant covers it: list that path under read_only too;
+  # - a .git file whose gitdir: line names a git directory inside a write grant, as git init --separate-git-dir makes.
+  # git status --ignore-submodules=all at the root follows no such gitlink, nor a .gitmodules the program wrote.
+  # Any other git outside tenter in such a work directory may follow what the program left there.
+  git-file:
+    path: "${workdir}/.git"
+    type: file
+    missing: forbid
   git-hooks:
     path: "${workdir}/.git/hooks"
-    missing: skip
+    missing: forbid
   git-config:
     path: "${workdir}/.git/config"
-    missing: skip
+    missing: forbid
+  git-commondir:
+    path: "${workdir}/.git/commondir"
+    missing: forbid
+  git-config-worktree:
+    path: "${workdir}/.git/config.worktree"
+    missing: forbid
+  # Each other linked worktree's commondir, config.worktree and modules.
+  git-worktrees:
+    path: "${workdir}/.git/worktrees"
+    missing: forbid
+  # Each submodule's git directory, with its config, hooks and commondir.
+  git-modules:
+    path: "${workdir}/.git/modules"
+    missing: forbid
+  # The HEAD at the root of the work directory, without which git takes no layout the program writes there
+  # for a bare repository, which it would follow where .git is missing or invalid.
+  # A HEAD there at the start, a tracked file of that name included, stays read-only,
+  # and creating one where there is none ends the start.
+  git-bare-head:
+    path: "${workdir}/HEAD"
+    missing: forbid
 
 env:
   # The variables Codex keeps from your environment, with their values; it gets no other.

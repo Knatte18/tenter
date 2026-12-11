@@ -47,6 +47,7 @@ type Policy = grants.Policy
 
 // ReadOnlyPath is an entry of a grants file's read_only section: a path that stays read-only inside a start.
 // It stays read-only even where a write grant covers it, and its missing value says what a path matching nothing does.
+// Its type, when set to file, limits it to a path that is a regular file.
 // A read-only path holds only for a start through `tenter run`, which mounts it read-only.
 type ReadOnlyPath = grants.ReadOnlyPath
 
@@ -57,9 +58,14 @@ type ReadOnlyMount = grants.ReadOnlyMount
 // SkippedReadOnlyPath is a read-only path under MissingSkip that matched no existing path, so nothing keeps it read-only.
 type SkippedReadOnlyPath = grants.SkippedReadOnlyPath
 
-// ReadOnlyPlan is what a start mounts to keep its read-only paths in place.
+// ForbiddenPath is the element a start keeps from appearing for the read-only paths under MissingForbid that share it:
+// the first name on the way to their path that does not exist at the start.
+// It names those entries, and whether the start watches the element's directory.
+type ForbiddenPath = grants.ForbiddenPath
+
+// ReadOnlyPlan is what a start mounts and watches to keep its read-only paths in place.
 // It holds the read-only mounts and the pins on the directories above them that a write grant could let the program move.
-// It also holds the skipped entries.
+// It also holds the skipped entries, and the forbidden elements with their nearest existing ancestors among the pins.
 type ReadOnlyPlan = grants.ReadOnlyPlan
 
 // EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller,
@@ -185,6 +191,11 @@ const (
 	MissingRefuse = grants.MissingRefuse
 	// MissingSkip is the read-only path's missing that starts without a path that matches no existing path.
 	MissingSkip = grants.MissingSkip
+	// MissingForbid is the read-only path's missing that keeps a path that does not exist at the start from appearing:
+	// `tenter run` ends a start where it appears and renames it aside.
+	MissingForbid = grants.MissingForbid
+	// ReadOnlyTypeFile is the read-only path's type that limits the entry to a path that is a regular file.
+	ReadOnlyTypeFile = grants.ReadOnlyTypeFile
 	// PlaceholderKindDir is the kind of a placeholder whose value is a directory.
 	PlaceholderKindDir = grants.PlaceholderKindDir
 	// PlaceholderKindFile is the kind of a placeholder whose value is a regular file.
@@ -432,9 +443,11 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 // It takes the entries in the order of their names, with places for the `~` of a path.
 // A path whose last element holds a `*` stands for every path it matches; a name created later is not covered.
 // A path that matches no existing path refuses under MissingRefuse, and is skipped under MissingSkip.
+// Under MissingForbid it yields its element, which entries sharing it share, and the element's nearest ancestor is a pin.
+// An entry of ReadOnlyTypeFile whose existing path is no regular file yields nothing.
 // The mount sits on the path with every symbolic link resolved.
 // It refuses a path that passes through a link lying in a directory a write grant covers.
-// Each directory above a mount that lies in a directory a write grant covers is a pin.
+// Each directory above a mount, or above a forbidden element's ancestor, that lies in such a directory is a pin.
 func ResolveReadOnlyPaths(readOnly map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
 	return grants.ResolveReadOnlyPaths(readOnly, places, resolved)
 }

@@ -106,12 +106,13 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 		if err != nil {
 			return fmt.Errorf("tenter: resolve %s %s: %w", file.Name, file.Path, err)
 		}
-		target, links, err := resolveLinks(absolute)
+		resolution, err := resolveLinks(absolute)
 		if err != nil {
 			return fmt.Errorf("tenter: resolve %s %s: %w", file.Name, file.Path, err)
 		}
+		target := resolution.target
 		keptReadOnly := !file.AnyAccess && !file.RenamedByTenter && liesUnderMount(target, mounts) &&
-			!slices.ContainsFunc(links, func(link pathLink) bool {
+			!slices.ContainsFunc(resolution.links, func(link pathLink) bool {
 				_, covered := writeGrantCovering(link.dir, resolved)
 				return covered
 			})
@@ -180,11 +181,11 @@ func CheckApprovalStore(resolved []PathGrant, store string) error {
 // resolveExistingLinks answers path, an absolute path, with every link on the way resolved, a dangling one included.
 // From the first name that does not exist, or lies below a name that is no directory, the rest is joined unresolved.
 func resolveExistingLinks(path string) (string, error) {
-	target, _, err := resolveLinks(path)
+	resolution, err := resolveLinks(path)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return target, nil
+		return resolution.target, nil
 	}
-	return target, err
+	return resolution.target, err
 }
 
 // liesUnderMount reports whether path, a clean absolute path, lies at or beneath one of mounts.

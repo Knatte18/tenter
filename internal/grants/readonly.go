@@ -1,5 +1,6 @@
 // readonly.go holds a grants file's read_only section: its entries, their checks and their resolution on the machine.
-// Resolving the entries yields what a start mounts: the read-only mounts and the pins on the directories above them.
+// Resolving the entries yields what a start mounts and watches:
+// the read-only mounts, the pins on the directories above them and the missing paths kept from appearing.
 
 package grants
 
@@ -15,6 +16,8 @@ import (
 	"syscall"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Knatte18/tenter/internal/landlock"
 )
 
 // The values a read-only path's missing takes.
@@ -23,13 +26,20 @@ const (
 	MissingRefuse = "refuse"
 	// MissingSkip starts without a read-only path that does not exist, or whose pattern matches nothing.
 	MissingSkip = "skip"
+	// MissingForbid keeps a read-only path that does not exist at the start from appearing while the start runs.
+	// The start ends at its appearance, and the appeared entry is renamed aside once no confined process remains.
+	MissingForbid = "forbid"
 )
 
 // missingValues lists the values missing takes, for a refusal to name.
-const missingValues = "[" + MissingRefuse + " " + MissingSkip + "]"
+const missingValues = "[" + MissingForbid + " " + MissingRefuse + " " + MissingSkip + "]"
+
+// ReadOnlyTypeFile is the one value a read-only path's type takes.
+// Under it the entry covers its path only where it is a regular file.
+const ReadOnlyTypeFile = "file"
 
 // readOnlyKeys lists the keys an entry of the read_only section takes, for a refusal to name.
-var readOnlyKeys = []string{"missing", "path"}
+var readOnlyKeys = []string{"missing", "path", "type"}
 
 // maxLinks bounds the symbolic links one path's resolution follows, as the kernel's limit on a lookup does.
 const maxLinks = 40
@@ -40,8 +50,11 @@ type ReadOnlyPath struct {
 	// Path is the path that stays read-only.
 	// It is absolute, or opens with `~` or a declared placeholder `${<name>}`, and a `*` in its last element matches files.
 	Path string `yaml:"path"`
-	// Missing is MissingRefuse or MissingSkip; empty stands for MissingRefuse.
+	// Missing is MissingRefuse, MissingSkip or MissingForbid; empty stands for MissingRefuse.
 	Missing string `yaml:"missing"`
+	// Type is ReadOnlyTypeFile, or empty for a path of any type.
+	// Under ReadOnlyTypeFile an existing path that is no regular file skips the entry without a line.
+	Type string `yaml:"type"`
 }
 
 // ReadOnlyMount is a read-only path resolved on the machine: one existing path a start mounts read-only.
@@ -60,19 +73,38 @@ type SkippedReadOnlyPath struct {
 	Path string
 }
 
-// ReadOnlyPlan is what a start mounts to keep its read-only paths in place.
+// ForbiddenPath is the element of one or more entries under MissingForbid whose paths do not exist at the start.
+// The element is the first name on the way to such a path that does not exist, every link before it resolved.
+// The path above it, its nearest existing ancestor, is pinned.
+type ForbiddenPath struct {
+	// Element is the absolute path of the element.
+	Element string
+	// Names are the names of the entries that forbid the element, sorted.
+	Names []string
+	// Watched reports whether the start watches the element's directory for the element appearing.
+	// It holds where that directory is a directory a write or socket grant covers;
+	// the mount level keeps every other directory read-only, and a file above the element keeps it from existing.
+	Watched bool
+}
+
+// ReadOnlyPlan is what a start mounts and watches to keep its read-only paths in place.
 type ReadOnlyPlan struct {
 	// Mounts are the read-only mounts, outermost first, each path once.
 	Mounts []ReadOnlyMount
-	// Pins are the directories above a mount that lie in a directory a write grant covers, outermost first, each once.
-	// A start bind-mounts each over itself, so no process of the start can rename it, remove it or rename over it.
+	// Pins are the paths a start bind-mounts over themselves, outermost first, each once.
+	// No process of the start can rename a pin, remove it or rename over it.
+	// Each directory above a mount that lies in a directory a write grant covers is a pin.
+	// So is the nearest existing ancestor of each forbidden element, a file included.
+	// So is each directory above that ancestor that lies in a directory a write grant covers.
 	Pins []string
 	// Skipped are the entries under MissingSkip that matched no existing path, in the order of their names.
 	Skipped []SkippedReadOnlyPath
+	// Forbidden are the elements the entries under MissingForbid keep from appearing, sorted by element, each once.
+	Forbidden []ForbiddenPath
 }
 
 // decodeReadOnlyPath decodes node, one entry of the read_only section, and checks it against declared placeholders.
-// It refuses a node that is no mapping and a key other than path and missing.
+// It refuses a node that is no mapping and a key other than path, missing and type.
 // It refuses an entry checkReadOnlyPath refuses.
 func decodeReadOnlyPath(node yaml.Node, declared map[string]Placeholder) (ReadOnlyPath, error) {
 	if node.Kind != yaml.MappingNode {
@@ -90,8 +122,9 @@ func decodeReadOnlyPath(node yaml.Node, declared map[string]Placeholder) (ReadOn
 	return entry, checkReadOnlyPath(entry, declared)
 }
 
-// checkReadOnlyPath refuses an entry without a path, a path checkGrantPath refuses against declared,
-// and a missing value it does not take.
+// checkReadOnlyPath refuses an entry without a path, or with a path checkGrantPath refuses against declared.
+// It refuses a missing value it does not take, and a type other than file.
+// It refuses missing: forbid on a path holding a `*`, since a pattern names no single path to keep from appearing.
 func checkReadOnlyPath(entry ReadOnlyPath, declared map[string]Placeholder) error {
 	if entry.Path == "" {
 		return errors.New("sets no path")
@@ -101,24 +134,45 @@ func checkReadOnlyPath(entry ReadOnlyPath, declared map[string]Placeholder) erro
 	}
 	switch entry.Missing {
 	case "", MissingRefuse, MissingSkip:
-		return nil
+	case MissingForbid:
+		if strings.Contains(entry.Path, globMeta) {
+			return fmt.Errorf("sets missing: forbid on the path %q, which holds a *; forbid keeps one literal path from appearing",
+				entry.Path)
+		}
+	default:
+		return fmt.Errorf("sets missing to %q; must be one of %s", entry.Missing, missingValues)
 	}
-	return fmt.Errorf("sets missing to %q; must be one of %s", entry.Missing, missingValues)
+	if entry.Type != "" && entry.Type != ReadOnlyTypeFile {
+		return fmt.Errorf("sets type to %q; must be %s", entry.Type, ReadOnlyTypeFile)
+	}
+	return nil
 }
 
 // ResolveReadOnlyPaths resolves entries on this machine against resolved, the resolved grants of the same file.
 // It takes entries in the order of their names, with places for the `~` of a path.
 // A path whose last element holds a `*` stands for every path it matches; a name created later is not covered.
 // A path that matches no existing path refuses under MissingRefuse, and is skipped under MissingSkip.
+// Under MissingForbid such a path yields its element, which entries sharing it share.
+// An entry of ReadOnlyTypeFile whose existing path is no regular file is skipped and yields nothing.
 // The mount sits on the path with every symbolic link resolved.
 // It refuses a path that passes through a link lying in a directory a write grant covers.
-// The program could replace that link and leave the mount on its old target.
+// The program could replace that link and leave the mount on its old target, or the element on another path.
+// A path missing under MissingRefuse or MissingSkip is not checked for such a link.
 // Each directory above a mount that lies in a directory a write grant covers is a pin.
+// So is a forbidden element's nearest existing ancestor, and each directory above it lying in such a directory.
 // A directory a write grant covers is the grant's resolved path, or lies beneath it, with its own links resolved.
 func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
 	var plan ReadOnlyPlan
 	mounted := map[string]bool{}
 	pinned := map[string]bool{}
+	forbidden := map[string]*ForbiddenPath{}
+	pinAbove := func(path string) {
+		for ancestor := filepath.Dir(path); ancestor != filepath.Dir(ancestor); ancestor = filepath.Dir(ancestor) {
+			if _, covered := writeGrantCovering(filepath.Dir(ancestor), resolved); covered {
+				pinned[ancestor] = true
+			}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		entry := entries[name]
 		path, err := ExpandGrantPath(entry.Path, places)
@@ -132,25 +186,54 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 			}
 		}
 		var targets []string
+		skippedByType := false
 		for _, match := range matches {
-			target, links, err := resolveLinks(match)
+			resolution, err := resolveLinks(match)
 			// A path through a name that is no directory does not exist either.
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-				continue
-			}
-			if err != nil {
+			missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+			if err != nil && !missing {
 				return ReadOnlyPlan{}, fmt.Errorf("tenter: resolve the read-only path %s %s: %w", name, match, err)
 			}
-			for _, link := range links {
+			if missing && entry.Missing != MissingForbid {
+				continue
+			}
+			for _, link := range resolution.links {
 				if grant, covered := writeGrantCovering(link.dir, resolved); covered {
 					return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s reaches %s through the link %s, "+
 						"which lies in a directory the grant %s covers with write; "+
 						"the program could replace the link and point the path elsewhere", name, match, link.path, grant.Name)
 				}
 			}
-			targets = append(targets, target)
+			if missing {
+				element := resolution.missing
+				found := forbidden[element]
+				if found == nil {
+					ancestor := filepath.Dir(element)
+					// Below a name that is no directory the element cannot appear while that name stays pinned.
+					found = &ForbiddenPath{
+						Element: element,
+						Watched: !errors.Is(err, syscall.ENOTDIR) && changingGrantCovers(ancestor, resolved),
+					}
+					forbidden[element] = found
+					pinned[ancestor] = true
+					pinAbove(ancestor)
+				}
+				found.Names = append(found.Names, name)
+				continue
+			}
+			if entry.Type == ReadOnlyTypeFile {
+				info, err := os.Lstat(resolution.target)
+				if err != nil {
+					return ReadOnlyPlan{}, fmt.Errorf("tenter: resolve the read-only path %s %s: %w", name, match, err)
+				}
+				if !info.Mode().IsRegular() {
+					skippedByType = true
+					continue
+				}
+			}
+			targets = append(targets, resolution.target)
 		}
-		if len(targets) == 0 {
+		if len(targets) == 0 && !skippedByType && entry.Missing != MissingForbid {
 			if entry.Missing == MissingSkip {
 				plan.Skipped = append(plan.Skipped, SkippedReadOnlyPath{Name: name, Path: path})
 				continue
@@ -163,16 +246,15 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 				mounted[target] = true
 				plan.Mounts = append(plan.Mounts, ReadOnlyMount{Name: name, Path: target})
 			}
-			for ancestor := filepath.Dir(target); ancestor != filepath.Dir(ancestor); ancestor = filepath.Dir(ancestor) {
-				if _, covered := writeGrantCovering(filepath.Dir(ancestor), resolved); covered {
-					pinned[ancestor] = true
-				}
-			}
+			pinAbove(target)
 		}
 	}
 	// A path sorts after every directory above it, so sorting puts the outermost first.
 	slices.SortFunc(plan.Mounts, func(a, b ReadOnlyMount) int { return strings.Compare(a.Path, b.Path) })
 	plan.Pins = slices.Sorted(maps.Keys(pinned))
+	for _, element := range slices.Sorted(maps.Keys(forbidden)) {
+		plan.Forbidden = append(plan.Forbidden, *forbidden[element])
+	}
 	return plan, nil
 }
 
@@ -184,12 +266,23 @@ type pathLink struct {
 	dir string
 }
 
-// resolveLinks answers the target of path, an absolute path, with every symbolic link on the way resolved.
-// It also answers each link it met, in order.
-// It fails as os.Lstat fails for a name on the way, so a name that does not exist fails matching fs.ErrNotExist.
-// Such a failure also answers the path resolved up to that name, with the name and the rest joined to it.
+// linkResolution is a path resolved as far as it exists.
+type linkResolution struct {
+	// target is the path with every symbolic link on the way resolved.
+	// From the first name that does not exist, or lies below a name that is no directory, the rest is joined unresolved.
+	target string
+	// links are the links met on the way, in order.
+	links []pathLink
+	// missing is that first name with every link before it resolved, or empty for a path that exists.
+	missing string
+}
+
+// resolveLinks resolves path, an absolute path, following every symbolic link on the way.
+// It fails as os.Lstat fails for a name on the way.
+// A name that does not exist fails matching fs.ErrNotExist, and one below a name that is no directory syscall.ENOTDIR.
+// Such a failure also answers the resolution up to that name, with the name as missing.
 // It fails after maxLinks links.
-func resolveLinks(path string) (string, []pathLink, error) {
+func resolveLinks(path string) (linkResolution, error) {
 	resolved := "/"
 	rest := strings.Split(path, "/")
 	var links []pathLink
@@ -206,18 +299,18 @@ func resolveLinks(path string) (string, []pathLink, error) {
 		next := filepath.Join(resolved, name)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return filepath.Join(append([]string{next}, rest...)...), nil, err
+			return linkResolution{target: filepath.Join(append([]string{next}, rest...)...), links: links, missing: next}, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			resolved = next
 			continue
 		}
 		if len(links) == maxLinks {
-			return "", nil, fmt.Errorf("resolve %s: more than %d symbolic links", path, maxLinks)
+			return linkResolution{}, fmt.Errorf("resolve %s: more than %d symbolic links", path, maxLinks)
 		}
 		target, err := os.Readlink(next)
 		if err != nil {
-			return "", nil, err
+			return linkResolution{}, err
 		}
 		links = append(links, pathLink{path: next, dir: resolved})
 		if filepath.IsAbs(target) {
@@ -225,7 +318,7 @@ func resolveLinks(path string) (string, []pathLink, error) {
 		}
 		rest = append(strings.Split(target, "/"), rest...)
 	}
-	return resolved, links, nil
+	return linkResolution{target: resolved, links: links}, nil
 }
 
 // writeGrantCovering answers a grant of resolved that writes and whose path is dir or lies above it.
@@ -237,4 +330,13 @@ func writeGrantCovering(dir string, resolved []PathGrant) (PathGrant, bool) {
 		}
 	}
 	return PathGrant{}, false
+}
+
+// changingGrantCovers reports whether a grant of resolved that changes files, as write and socket do, covers dir.
+// Such a grant covers dir when its path is dir or lies above it.
+// dir is a directory with every link resolved.
+func changingGrantCovers(dir string, resolved []PathGrant) bool {
+	return slices.ContainsFunc(resolved, func(grant PathGrant) bool {
+		return grant.Access&landlock.AccessModifying != 0 && liesAtOrBeneath(dir, grant.Path)
+	})
 }

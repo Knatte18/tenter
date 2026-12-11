@@ -7,7 +7,8 @@
 // It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // Under network.access proxy it serves the proxy meanwhile.
-// It ends the start when a host process replaces a read-only path or pin.
+// It ends the start when a host process replaces a read-only path or pin, and when a forbidden path appears.
+// Once the start has ended it renames aside each forbidden path that exists.
 
 package cli
 
@@ -100,7 +101,7 @@ type mountPlan struct {
 	Clones []string
 	// PrivateProc is set when the child mounts a new proc instance of its PID namespace over /proc.
 	PrivateProc bool
-	// Pins are the directories the child binds over themselves, outermost first.
+	// Pins are the paths the child binds over themselves, outermost first.
 	Pins []string
 	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
 	ReadOnly []string
@@ -188,10 +189,39 @@ func startConfined(
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
-// The child's command line reaches its role through at's path.
-// Before the start it watches the directories of readOnly's mounts and pins.
+// Before the start it watches the directories of readOnly's mounts and pins, and those of its watched forbidden paths.
 // A watch the kernel refuses answers exitRefused.
-// It hands the child mounts, the plan of readOnly's pins and mounts, to make before the child restricts itself.
+// Once the start has ended, however it ended, it renames aside each of readOnly's forbidden paths that exists.
+// A path renamed aside, or one it cannot check or rename, makes the answer exitRefused.
+// The line of each such path follows the start's own.
+// The last of them is the error it answers, and the others are printed at at.
+// Otherwise it answers as superviseWatchedChild does.
+func superviseChild(
+	spec childSpec, readOnly tenter.ReadOnlyPlan, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+) (int, error) {
+	watch, err := watchReadOnlyPaths(readOnly)
+	if err != nil {
+		return exitRefused, err
+	}
+	defer watch.close()
+	status, err := superviseWatchedChild(spec, watch, mounts, proxy, steps, at)
+	// The child has exited or never started, and every process of its PID namespace ended with it.
+	forbiddenLines := renameForbiddenAside(readOnly.Forbidden)
+	if len(forbiddenLines) == 0 {
+		return status, err
+	}
+	if err != nil {
+		at.printLine(err)
+	}
+	for _, line := range forbiddenLines[:len(forbiddenLines)-1] {
+		at.printLine(line)
+	}
+	return exitRefused, forbiddenLines[len(forbiddenLines)-1]
+}
+
+// superviseWatchedChild starts the running binary again as the confined child under watch, and hands it spec.
+// The child's command line reaches its role through at's path.
+// It hands the child mounts, the plan of the start's pins and mounts, to make before the child restricts itself.
 // With proxy, it writes the start event and receives the proxy's listener from the child.
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
@@ -202,16 +232,12 @@ func startConfined(
 // With namespaces its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
 // A host process that replaces a read-only path or pin kills the child and answers exitRefused, naming the path.
+// So does a forbidden path that appears, naming the path and the entries that forbid it.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
-func superviseChild(
-	spec childSpec, readOnly tenter.ReadOnlyPlan, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+func superviseWatchedChild(
+	spec childSpec, watch *replaceWatch, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
 ) (int, error) {
 	namespaces := !mounts.WithoutNamespaces
-	watch, err := watchReadOnlyPaths(readOnly)
-	if err != nil {
-		return exitRefused, err
-	}
-	defer watch.close()
 	channels, err := openChildChannels(proxy != nil)
 	if err != nil {
 		return exitRefused, err
@@ -372,7 +398,7 @@ func startAndWait(child *exec.Cmd, start func(*exec.Cmd) error, started chan<- e
 // A stop report, when foreground holds, stops tenter with the program.
 // It first takes the terminal's foreground back when the program was last continued with it.
 // A failure report makes its status and line the answer.
-// An error of watch, a host replace of a read-only path or pin, kills the child.
+// An error of watch, a host replace of a read-only path or pin or a forbidden path appearing, kills the child.
 // That error, with exitRefused, is then the answer, over a failure report and the child's exit status.
 // So is the error of a replace made before the child's end that arrives only after it.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.

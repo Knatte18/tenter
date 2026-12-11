@@ -114,14 +114,14 @@ func makeRootReadOnlyAroundClones(clones []string) error {
 }
 
 // makeMounts makes plan's pins and then its read-only mounts in the calling process's mount namespace.
-// A pin binds a directory over itself, so no process of the namespace can rename it, remove it or rename over it.
+// A pin binds a path over itself, so no process of the namespace can rename it, remove it or rename over it.
 // A read-only mount binds a path over itself and makes it read-only with every mount beneath it.
 // Every bind takes the mounts beneath its path along, since a bind of a tree holding a mount copied from the host must.
 // It then changes the working directory again by its path, so the directory sits on the new mounts.
 func makeMounts(plan mountPlan) error {
 	for _, pin := range plan.Pins {
 		if err := unix.Mount(pin, pin, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			return fmt.Errorf("tenter: pin the directory %s in the program's mount namespace: %w", pin, err)
+			return fmt.Errorf("tenter: pin %s in the program's mount namespace: %w", pin, err)
 		}
 	}
 	readOnly := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}

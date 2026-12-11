@@ -35,7 +35,8 @@ const (
 	// and that of a refused namespace and a refused restriction.
 	// So is that of a grant on a process's /proc entry that the program's private /proc does not hold.
 	// A failed mount or capability drop of the confined child takes it as well.
-	// So does a start that a host replace of a read-only path ends.
+	// So does a start that a host replace of a read-only path ends, or a forbidden path that appears.
+	// So does a start whose end check renames a forbidden path aside, or cannot check or rename one.
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
@@ -503,6 +504,7 @@ type preparedStart struct {
 // It likewise refuses a config directory whose path holds `${` or has a `*` in its last element.
 // It refuses one reached through a link in a directory a write grant covers.
 // It refuses a read-only path that matches no existing path under missing: refuse.
+// One missing under missing: forbid yields the element the start keeps from appearing.
 // It refuses one that passes through a link in a directory a write grant covers.
 // It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.

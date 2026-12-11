@@ -243,15 +243,17 @@ func TestLoadPolicy(t *testing.T) {
 			"  hooks:\n    path: /srv/x/.git/hooks\n"+
 			"  envrc:\n    path: ~/src/.envrc\n    missing: skip\n"+
 			"  keys:\n    path: '/srv/x/*.key'\n    missing: refuse\n"+
+			"  git-file:\n    path: /srv/x/.git\n    missing: forbid\n    type: file\n"+
 			envSection+networkSection)
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
 		}
 		want := map[string]grants.ReadOnlyPath{
-			"hooks": {Path: "/srv/x/.git/hooks"},
-			"envrc": {Path: "~/src/.envrc", Missing: "skip"},
-			"keys":  {Path: "/srv/x/*.key", Missing: "refuse"},
+			"hooks":    {Path: "/srv/x/.git/hooks"},
+			"envrc":    {Path: "~/src/.envrc", Missing: "skip"},
+			"keys":     {Path: "/srv/x/*.key", Missing: "refuse"},
+			"git-file": {Path: "/srv/x/.git", Missing: "forbid", Type: "file"},
 		}
 		if diff := cmp.Diff(want, got.ReadOnly); diff != "" {
 			t.Errorf("LoadPolicy().ReadOnly mismatch (-want +got):\n%s", diff)
@@ -309,9 +311,9 @@ func TestLoadPolicy(t *testing.T) {
 			{"ReadOnlyPathWithAnEmptyName", oneGrant + "read_only:\n  '':\n    path: /srv/x\n" + sections, "",
 				"tenter: the grants file {file} names a read-only path with an empty name"},
 			{"ReadOnlyPathWithAnUnknownKey", oneGrant + "read_only:\n  hooks:\n    path: /srv/x\n    mode: ro\n" + sections, "",
-				`tenter: the read-only path hooks in {file} holds the key "mode"; an entry takes the keys [missing path] alone`},
+				`tenter: the read-only path hooks in {file} holds the key "mode"; an entry takes the keys [missing path type] alone`},
 			{"ReadOnlyPathThatIsNoMapping", oneGrant + "read_only:\n  hooks: /srv/x\n" + sections, "",
-				"tenter: the read-only path hooks in {file} is no mapping; an entry takes the keys [missing path]"},
+				"tenter: the read-only path hooks in {file} is no mapping; an entry takes the keys [missing path type]"},
 			{"ReadOnlyPathWithoutAPath", oneGrant + "read_only:\n  hooks:\n    missing: skip\n" + sections, "",
 				"tenter: the read-only path hooks in {file} sets no path"},
 			{"ReadOnlyPathRelative", oneGrant + "read_only:\n  hooks:\n    path: srv/x\n" + sections, "",
@@ -319,7 +321,12 @@ func TestLoadPolicy(t *testing.T) {
 			{"ReadOnlyPathWithAnInvalidPattern", oneGrant + "read_only:\n  hooks:\n    path: '/srv/[*'\n" + sections, "",
 				`tenter: the read-only path hooks in {file} holds the path "/srv/[*", whose last element is no valid pattern: `},
 			{"ReadOnlyPathWithAnUnknownMissing", oneGrant + "read_only:\n  hooks:\n    path: /srv/x\n    missing: ignore\n" + sections,
-				"", `tenter: the read-only path hooks in {file} sets missing to "ignore"; must be one of [refuse skip]`},
+				"", `tenter: the read-only path hooks in {file} sets missing to "ignore"; must be one of [forbid refuse skip]`},
+			{"ReadOnlyPathForbiddenOnAPattern", oneGrant + "read_only:\n  keys:\n    path: '/srv/x/*.key'\n    missing: forbid\n" +
+				sections, "", `tenter: the read-only path keys in {file} sets missing: forbid on the path "/srv/x/*.key", ` +
+				"which holds a *; forbid keeps one literal path from appearing"},
+			{"ReadOnlyPathWithAnUnknownType", oneGrant + "read_only:\n  hooks:\n    path: /srv/x\n    type: dir\n" + sections,
+				"", `tenter: the read-only path hooks in {file} sets type to "dir"; must be file`},
 			{"MissingEnv", oneGrant + networkSection, "", "tenter: the grants file {file} holds no env section"},
 			{"NullEnv", oneGrant + "env:\n" + networkSection, "", "tenter: the grants file {file} holds no env section"},
 			{"KeptNameHoldingEquals", oneGrant + "env:\n  keep: [A=B]\n" + networkSection, "",
@@ -368,7 +375,7 @@ func TestLoadPolicy(t *testing.T) {
 				`tenter: the grants file {file} sets placeholders.repo.default to "cwd"; must be start-root`},
 			{"RecursiveAliasInAReadOnlyEntry", oneGrant + "read_only:\n  hooks: &x {path: /srv/x, again: *x}\n" + sections, "",
 				"tenter: the grants file {file} is not valid: "},
-			{"UnknownKeyInAPlaceholder","placeholders:\n  repo: {kind: dir, mode: ro}\n" + oneGrant + sections, "",
+			{"UnknownKeyInAPlaceholder", "placeholders:\n  repo: {kind: dir, mode: ro}\n" + oneGrant + sections, "",
 				"tenter: the grants file {file} is not valid: "},
 			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
 			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
@@ -916,10 +923,11 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 	}
 	// The grants name the home directory through homeLink, which lies outside every write grant.
 	home, homeLink, outside := filepath.Join(base, "home"), filepath.Join(base, "home-link"), filepath.Join(base, "outside")
-	proj := filepath.Join(home, "proj")
+	// plain is a work directory without a .git, whose parent no write grant covers.
+	proj, plain := filepath.Join(home, "proj"), filepath.Join(home, "plain")
 	gitDir, keys := filepath.Join(proj, ".git"), filepath.Join(proj, "keys")
 	subHooks := filepath.Join(gitDir, "modules", "sub", "hooks")
-	for _, made := range []string{subHooks, keys, outside} {
+	for _, made := range []string{subHooks, keys, outside, plain} {
 		if err := os.MkdirAll(made, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -941,10 +949,14 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 		}
 	}
 	places := grants.GrantPlaces{Home: homeLink}
-	resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"proj": pathGrant("~/proj", "read", "write")}, places)
+	resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{
+		"proj":  pathGrant("~/proj", "read", "write"),
+		"plain": pathGrant("~/plain", "read", "write"),
+	}, places)
 	if err != nil {
 		t.Fatal(err)
 	}
+	subModules := filepath.Join(gitDir, "modules", "sub")
 	tests := []struct {
 		name     string
 		readOnly map[string]grants.ReadOnlyPath
@@ -1001,6 +1013,55 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 			map[string]grants.ReadOnlyPath{"pem": {Path: "~/proj/keys/*.pem", Missing: "skip"}},
 			grants.ReadOnlyPlan{Skipped: []grants.SkippedReadOnlyPath{{Name: "pem", Path: filepath.Join(homeLink, "proj", "keys", "*.pem")}}},
 			""},
+		{"AMissingPathUnderForbidYieldsItsWatchedElementAndPinsItsAncestorAndTheCoveredDirectoriesAbove",
+			map[string]grants.ReadOnlyPath{"sub-commondir": {Path: "~/proj/.git/modules/sub/commondir", Missing: "forbid"}},
+			grants.ReadOnlyPlan{
+				Pins: []string{gitDir, filepath.Join(gitDir, "modules"), subModules},
+				Forbidden: []grants.ForbiddenPath{
+					{Element: filepath.Join(subModules, "commondir"), Names: []string{"sub-commondir"}, Watched: true},
+				},
+			}, ""},
+		{"EntriesSharingAMissingElementYieldItOnce",
+			map[string]grants.ReadOnlyPath{
+				"worktrees":    {Path: "~/proj/.git/worktrees", Missing: "forbid"},
+				"wt-commondir": {Path: "~/proj/.git/worktrees/a/commondir", Missing: "forbid"},
+			},
+			grants.ReadOnlyPlan{
+				Pins: []string{gitDir},
+				Forbidden: []grants.ForbiddenPath{
+					{Element: filepath.Join(gitDir, "worktrees"), Names: []string{"worktrees", "wt-commondir"}, Watched: true},
+				},
+			}, ""},
+		{"AMissingGitInAWorkDirectoryPinsAndWatchesTheWorkDirectoryWhateverItsParent",
+			map[string]grants.ReadOnlyPath{"git-file": {Path: "~/plain/.git", Missing: "forbid", Type: "file"}},
+			grants.ReadOnlyPlan{
+				Pins:      []string{plain},
+				Forbidden: []grants.ForbiddenPath{{Element: filepath.Join(plain, ".git"), Names: []string{"git-file"}, Watched: true}},
+			}, ""},
+		{"AMissingPathBelowAFileUnderForbidPinsTheFileAndIsNotWatched",
+			map[string]grants.ReadOnlyPath{"below": {Path: "~/proj/.git/config/x", Missing: "forbid"}},
+			grants.ReadOnlyPlan{
+				Pins:      []string{gitDir, config},
+				Forbidden: []grants.ForbiddenPath{{Element: filepath.Join(config, "x"), Names: []string{"below"}}},
+			}, ""},
+		{"AMissingPathOutsideEveryWriteGrantUnderForbidIsNotWatched",
+			map[string]grants.ReadOnlyPath{"absent": {Path: filepath.Join(outside, "absent"), Missing: "forbid"}},
+			grants.ReadOnlyPlan{
+				Pins:      []string{outside},
+				Forbidden: []grants.ForbiddenPath{{Element: filepath.Join(outside, "absent"), Names: []string{"absent"}}},
+			}, ""},
+		{"AMissingPathThroughALinkInAWriteCoveredDirectoryIsRefusedUnderForbid",
+			map[string]grants.ReadOnlyPath{"linked": {Path: "~/proj/inner-link/commondir", Missing: "forbid"}},
+			grants.ReadOnlyPlan{},
+			"tenter: the read-only path linked reaches " + filepath.Join(homeLink, "proj", "inner-link", "commondir") +
+				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write; " +
+				"the program could replace the link and point the path elsewhere"},
+		{"ATypeFileEntryOnADirectoryIsSkippedWithNoLine",
+			map[string]grants.ReadOnlyPath{"git-file": {Path: "~/proj/.git", Missing: "forbid", Type: "file"}},
+			grants.ReadOnlyPlan{}, ""},
+		{"ATypeFileEntryOnARegularFileIsMounted",
+			map[string]grants.ReadOnlyPath{"config": {Path: "~/proj/.git/config", Missing: "forbid", Type: "file"}},
+			grants.ReadOnlyPlan{Mounts: []grants.ReadOnlyMount{{Name: "config", Path: config}}, Pins: []string{gitDir}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

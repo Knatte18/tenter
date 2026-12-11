@@ -9,6 +9,7 @@
 // A route may pin the program's own Authorization to the tokens of files the caller names.
 // The package resolves the path grants on the machine and builds the Landlock rules they yield.
 // It resolves the read-only paths into the read-only mounts of a start and the pins on the directories above them.
+// It also resolves those under missing: forbid that do not exist into the elements a start keeps from appearing.
 // It lists the files tenter trusts and refuses a grant that lets the program write or remove one.
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.
