@@ -430,6 +430,32 @@ func writeTestFile(t *testing.T, dir, name, content string, mode fs.FileMode) st
 	return path
 }
 
+// runGit runs git with args in dir, with no configuration of the machine.
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", slices.Concat([]string{
+		"-c", "user.name=tenter", "-c", "user.email=tenter@example.invalid", "-c", "commit.gpgsign=false",
+		"-c", "init.defaultBranch=main",
+	}, args)...)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "HOME="+dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+// makeCommittedRepository makes a repository with git at dir, holding one committed file.
+func makeCommittedRepository(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "f", "f\n", 0o600)
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "add", "f")
+	runGit(t, dir, "commit", "-q", "-m", "first")
+}
+
 // newWorkDir makes a start root holding a config directory and answers both paths.
 // Each path has every symbolic link resolved.
 func newWorkDir(t *testing.T) (workDir, configDir string) {
@@ -763,6 +789,77 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	gitCheckOnPlantDir := "git_check:\n  work:\n    path: " + plantDir + "\n"
 	nestedGitCheck := writeConfigDir(t, systemGrants+sections+gitCheckOnPlantDir)
 	grantOnOwnCgroup := writeConfigDir(t, systemGrants+pathGrant("cgroup", own, "read")+sections+gitCheckOnPlantDir)
+	// Each snapshot refusal has a git_check tree of its own, named work, below dir, with a directory beside it.
+	// A write grant covers both, and the tree is laid out by build.
+	refusal := func(name string, build func(tree, outside string)) (config, tree, outside string) {
+		parent := filepath.Join(dir, name)
+		tree, outside = filepath.Join(parent, "tree"), filepath.Join(parent, "outside")
+		for _, made := range []string{tree, outside} {
+			if err := os.MkdirAll(made, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		build(tree, outside)
+		config = writeConfigDir(t, systemGrants+pathGrant("parent", parent, "read, write")+sections+
+			"git_check:\n  work:\n    path: "+tree+"\n")
+		return config, tree, outside
+	}
+	// skipped maps the name of a row that cannot run on this machine to why.
+	skipped := map[string]string{}
+	unreadableConfig, unreadableTree, _ := refusal("unreadable", func(tree, _ string) {
+		locked := filepath.Join(tree, "locked")
+		if err := os.MkdirAll(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0o300); err != nil {
+			t.Fatal(err)
+		}
+		// Registered after the temporary directory's, so it runs before the directory is removed.
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	})
+	if os.Geteuid() == 0 {
+		const name = "GitCheckStartWithAWritableDirectoryWithoutReadPermissionExits125NamingIt"
+		skipped[name] = "root reads a directory without permission"
+	}
+	linkConfig, linkTree, linkOutside := refusal("link", func(tree, outside string) {
+		if err := os.Mkdir(filepath.Join(outside, "d"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "d"), filepath.Join(tree, "l")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	danglingConfig, danglingTree, danglingOutside := refusal("dangling", func(tree, outside string) {
+		if err := os.Symlink(filepath.Join(outside, "missing", "x"), filepath.Join(tree, "l")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	_, gitMissing := exec.LookPath("git")
+	var splitConfig, splitTree, sparseConfig, sparseTree string
+	if gitMissing == nil {
+		splitConfig, splitTree, _ = refusal("split", func(tree, _ string) {
+			repo := filepath.Join(tree, "repo")
+			makeCommittedRepository(t, repo)
+			runGit(t, repo, "update-index", "--split-index")
+		})
+		sparseConfig, sparseTree, _ = refusal("sparse", func(tree, _ string) {
+			repo := filepath.Join(tree, "repo")
+			makeCommittedRepository(t, repo)
+			for _, name := range []string{"in", "out"} {
+				if err := os.Mkdir(filepath.Join(repo, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, filepath.Join(repo, name), "f", "f\n", 0o600)
+			}
+			runGit(t, repo, "add", ".")
+			runGit(t, repo, "commit", "-q", "-m", "directories")
+			runGit(t, repo, "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+		})
+	} else {
+		skipped["GitCheckStartWithASplitIndexExits125NamingIt"] = "git is not on PATH"
+		skipped["GitCheckStartWithASparseIndexExits125NamingIt"] = "git is not on PATH"
+	}
+	const refusalWayForward = "; way forward: remove the link, or name a narrower git_check path\n"
 	tests := []struct {
 		name string
 		env  []string
@@ -930,6 +1027,80 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			},
 		},
 		{
+			// The grant on tenter's own cgroup would refuse the start too, at the cgroup step this refusal comes before.
+			"GitCheckStartWithoutLandlockExits125BeforeTheCgroupStep",
+			[]string{reportEnv + "=" + approval.LayerLandlock},
+			grantOnOwnCgroup,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grants file has a git_check section, and the landlock layer is missing (injected); " +
+					"without it the program could leave the start's cgroup and stop or kill the git check's watcher; " +
+					"way forward: restore the landlock layer, or drop git_check and approve again\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithAWritableDirectoryWithoutReadPermissionExits125NamingIt",
+			nil,
+			unreadableConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git check work cannot read the directory " + filepath.Join(unreadableTree, "locked") +
+					", where the program can write, so the watch cannot see below it: permission denied; " +
+					"way forward: make it readable, or name a narrower git_check path\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithALinkToAWritableDirectoryOutsideTheTreeExits125NamingTheLink",
+			nil,
+			linkConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git check work cannot watch where the link " + filepath.Join(linkTree, "l") +
+					" leads: it leads to " + filepath.Join(linkOutside, "d") +
+					", outside every git_check tree, where the program can write" + refusalWayForward,
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithADanglingLinkIntoAWritablePlaceOutsideTheTreeExits125NamingTheLink",
+			nil,
+			danglingConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git check work cannot watch where the link " + filepath.Join(danglingTree, "l") +
+					" leads: it leads to " + filepath.Join(danglingOutside, "missing", "x") +
+					", outside every git_check tree, where the program can write" + refusalWayForward,
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithASplitIndexExits125NamingIt",
+			nil,
+			splitConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git check work cannot read the index " + filepath.Join(splitTree, "repo", ".git", "index") +
+					", which holds the split-index extension link; " +
+					"way forward: run `git update-index --no-split-index` in its repository, or name a narrower git_check path\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithASparseIndexExits125NamingIt",
+			nil,
+			sparseConfig,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the git check work cannot read the index " + filepath.Join(sparseTree, "repo", ".git", "index") +
+					", which holds the sparse-index extension sdir; " +
+					"way forward: run `git sparse-checkout reapply --no-sparse-index` in its repository, " +
+					"which keeps the sparse patterns, or name a narrower git_check path\n",
+				status: exitRefused,
+			},
+		},
+		{
 			"GitCheckStartWithAGrantOnTenterOwnCgroupExits125NamingTheGrant",
 			nil,
 			grantOnOwnCgroup,
@@ -1004,6 +1175,9 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			if reason := skipped[tt.name]; reason != "" {
+				t.Skip(reason)
+			}
 			env := withConfigDir(append(os.Environ(), tt.env...), tt.config)
 			if got := runTenterChild(t, env, tt.args...); got != tt.want {
 				t.Errorf("tenter %q left %+v; want %+v", tt.args, got, tt.want)

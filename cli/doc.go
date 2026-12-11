@@ -20,6 +20,8 @@
 // and a layer enforced at the approval and missing now.
 // Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
 // A file with required: true refuses any missing layer, and one with network.local_tcp allow a missing `namespaces`.
+// A file with a git_check section refuses a missing `landlock`:
+// without it the program could leave its cgroup and stop or kill the git check's watcher.
 // Otherwise tenter prints one `not enforced` line naming the missing layers and goes on without them.
 // Before the approval check tenter decides whether the start is nested in another tenter start.
 // A start is nested when the confinement probe finds a tenter restriction.
@@ -62,6 +64,11 @@
 // It also refuses an include chain that loops or is more than 10 includes deep.
 // It refuses one git directory's includes that name more than 10000 files or hold more than 64 MiB.
 // So does it refuse a `~<user>/` path naming an unknown user.
+// It refuses a directory below a root it cannot read where the program can write it or a write grant lies below it.
+// It refuses a link leading where the program can write: outside every tree, under a .git or into a renamed directory.
+// It records the gitlink entries of each recorded repository's index.
+// It refuses an index holding the split-index or sparse-index extension, and one of a version other than 2, 3 or 4.
+// It refuses one larger than 256 MiB, and one it cannot parse.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
 // Under a git_check entry it also creates the start's cgroup below tenter's own.
@@ -90,7 +97,10 @@
 // A cgroup still holding a process then leaves the start unsettled, with a line, and stays; otherwise it is removed.
 // tenter then renames aside each forbidden element that exists, with a line for each.
 // It then walks each git_check tree again, and renames aside each git place and redirect path the program changed.
-// It also renames aside a directory it cannot read that the program made or changed.
+// It reads each recorded index again, and renames the git place a gitlink entry the index gained leads to.
+// Where it cannot rename that place, it renames the index where the program can write it.
+// The line of that index names every such entry.
+// It also renames aside a directory it cannot read where the program can write it, and a link such as the start refuses.
 // It prints a line for each of them too, and one for includes the program grew past those bounds.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // Without `namespaces` the child runs in the caller's namespaces.
@@ -120,6 +130,7 @@
 // So is a git_check start refused for its cgroup or a grant that reaches one, and one its cgroup's kill left unsettled.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
+// So is a start with a git_check section without `landlock`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.
 // So is a start refused for a grant on /dev/pts, and one whose private devpts mount fails.
 // A --set for a placeholder the grants file does not declare is a usage error.

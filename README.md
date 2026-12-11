@@ -126,7 +126,14 @@ It prints one line, `tenter: not enforced: <layer> (<reason>)[, ...]`.
 A [nested start](#nested-starts) counts `namespaces` and `proc` as provided by the outer start.
 After a start without `landlock` or `terminal`, clear the [approval store](#the-approval-store).
 
-A start with a [`git_check`](#git_check) section also needs a cgroup of its own, under every layer:
+A start with a [`git_check`](#git_check) section needs the `landlock` layer.
+Without it the start refuses with 125 before the program runs, in one line naming the layer
+and saying that the program could leave the start's cgroup and stop or kill the git check's watcher:
+Landlock's signal scope keeps the program from signalling the watcher,
+and only Landlock bounds what the program reaches of another cgroup's `cgroup.procs`.
+A config approved with `git_check` on a machine without `landlock`, which started with the `not enforced` line, now refuses.
+
+Such a start also needs a cgroup of its own:
 
 - tenter's own cgroup, the cgroup v2 one `/proc/self/cgroup` names, must be writable, so tenter can create
   `tenter-<id>` below it; a systemd unit or scope that runs such a start needs `Delegate=yes`,
@@ -283,7 +290,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, or a `~<user>/` path naming an unknown user, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a `git_check` section without the `landlock` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, a `~<user>/` path naming an unknown user, a directory tenter cannot read where the start can write it or a `write` grant lies below it, or a link leading where the start can write outside every tree, under a `.git` or inside a directory renamed aside, an index holding the split-index or sparse-index extension, of a version other than 2, 3 or 4, larger than 256 MiB or that tenter cannot parse, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -737,7 +744,9 @@ It records:
   a `.git` file the directory its `gitdir:` line names, and a `.git` link its target;
   each git directory's `commondir` names its common directory, which may name another in turn;
 - each git directory's redirect paths: its `config`, `config.worktree`, `commondir` and `hooks`, each entry in `hooks`,
-  a linked `hooks` followed, and the paths its config names, as below.
+  a linked `hooks` followed, and the paths its config names, as below;
+- the gitlink entries, mode `160000`, of the `index` of each git directory that is a `.git` entry's own,
+  the first it names, by path; a gitlink's path is resolved against the work tree of each place naming the git directory.
 
 A place or redirect path is recorded only where the start can write it:
 under a `write` grant and under no read-only path.
@@ -777,11 +786,35 @@ refuses every start of the grants file until you fix or remove it.
 A key that names a command, such as `core.fsmonitor`, `core.sshCommand`, `diff.external` or `filter.<driver>.clean`,
 is not followed.
 
-**Directories tenter cannot read.**
-A directory below a tree's root that tenter cannot list, or in which it cannot `lstat` a listed name,
-is not walked.
-Where the start can write it, tenter records its device, inode, mode and change time;
-a directory the start cannot write is neither recorded nor checked.
+**Indexes.**
+tenter parses index versions 2, 3 and 4, up to 256 MiB.
+An index holding the split-index extension `link` or the sparse-index extension `sdir`, one of another version,
+one larger than 256 MiB and one tenter cannot parse each refuse the start with 125 before the program runs,
+naming the file and the way forward:
+`git update-index --no-split-index` for a split index,
+and `git sparse-checkout reapply --no-sparse-index`, which keeps the sparse patterns, for a sparse one.
+A host git configured with `core.splitIndex` or a sparse index (`index.sparse=true`) therefore ends a start
+whose index it writes during the start, since the index it writes is renamed as below;
+turn both off for the repositories under a `git_check` tree.
+A nested repository's state at the snapshot is taken as given, as everything the snapshot records is:
+the check closes the route where the program makes host git enter a nested repository,
+not the one where the caller's own `git add -A` does.
+
+**Places the watch cannot see.**
+What the walk cannot reach the watch cannot judge,
+so the snapshot refuses with 125, before the program runs, a tree holding:
+
+- a directory below its root that tenter cannot list, or in which it cannot `lstat` a listed name,
+  where the start can write it or a `write` grant lies at or below it;
+- a symbolic link whose target, resolved as far as it exists, lies outside every `git_check` tree,
+  under a `.git` or inside a directory renamed aside,
+  where the start can write the target or a `write` grant lies at or below it;
+  a dangling link is judged by where it would lead.
+
+The line names the path and says to make it readable, remove the link, or name a narrower `git_check` path.
+A directory tenter cannot read where the start cannot write and no `write` grant lies below is passed over,
+and so is a link leading to such a place: the program can plant nothing there.
+A link whose target lies inside a tree is no refusal, since the walk reaches the target where it lies.
 A tree's root tenter cannot read refuses the start with 125, naming the entry.
 
 **The check.**
@@ -801,10 +834,20 @@ tenter walks each tree again and compares it with the record before it renames a
   the paths found up to that bound are still judged.
   A hook directory tenter cannot list is renamed where the start can write it, unless it is a tree's root,
   since git runs a hook it opens by name.
+- tenter reads each recorded index again.
+  A gitlink entry the record lacks whose path in the work tree holds a git place renames that place,
+  as a new place is renamed.
+  Where the start cannot write the place, or its rename fails, the index is renamed instead where the start can write it.
+  The line then names the index's new name and each such gitlink's path with its place, and says,
+  before you run git there, to remove the places or drop the gitlinks from the renamed index,
+  such as with `GIT_INDEX_FILE=<new name> git update-index --force-remove <paths>`, and then move the index back:
+  git reads a missing index as empty, and a commit from it drops every path not added again.
+  An index that cannot be renamed either is a path tenter cannot settle.
+  An index tenter can no longer read, a split or sparse one included, is renamed with a line naming why.
 - A new or retargeted link on the way to a recorded place or redirect path is renamed, and nothing below it is judged.
   A tree's root turned link is renamed; a root that is otherwise no directory is a path tenter cannot settle.
 - A directory below a tree's root that tenter cannot read is renamed where the start can write it,
-  unless the record holds it with the same device, inode, mode and change time.
+  and so is a link that leads where the snapshot refuses one.
   A tree's root tenter cannot read is a path it cannot settle.
 
 Each path goes to `<name>.tenter-forbidden-<random hex>` in the same directory, never over an existing name,
@@ -823,10 +866,9 @@ tenter starts the watcher before the program, and starts the program only once t
 
 - Each directory the walk lists is watched for names created, moved in, moved out or removed,
   and not for attribute changes, which a directory also reports for each child file.
-  A directory recorded as unread gets no watch.
 - Each recorded git directory, `hooks` and each `core.hooksPath` directory is watched for the same name events.
-- Each recorded `.git` file, and each recorded redirect path that is a file, is watched by itself for writes
-  and attribute changes.
+- Each recorded `.git` file, each recorded redirect path that is a file, and each recorded index,
+  is watched by itself for writes and attribute changes.
 - A recorded redirect path or git directory outside the walked directories is watched through its directory,
   or through its nearest existing ancestor where that is missing, the watch moving down as each missing directory appears.
   Each existing directory above it, up to the first walked directory or the first directory the start cannot write,
@@ -839,9 +881,12 @@ Each change is judged against the snapshot as the check judges the tree, with th
 - In a walked directory, a place that is new or changed.
 - In a watched git directory or hooks directory, only the names of its redirect set that appeared or changed;
   `HEAD`, `index.lock` and every other name there is not judged.
+- A recorded index written, or an `index` renamed into place in a git directory that is a place's own,
+  read again as the check reads it.
 - A recorded redirect path that appeared or changed; one that vanished is no finding.
 - A directory above a recorded path turned into a link is a finding; one replaced by another directory is walked as found.
-- A writable directory tenter cannot watch for lack of read permission that the snapshot did not record.
+- A writable directory tenter cannot watch for lack of read permission.
+- A new or retargeted link in a walked directory that leads where the snapshot refuses one.
 
 A finding ends the start with 125 before it is renamed:
 the watcher kills the start's [cgroup](#running-a-program) through its `cgroup.kill`,
@@ -886,11 +931,10 @@ The bounds of the watch and the check:
   took about 0.19 s together without a watch, and about 0.23 s with the snapshot arming 10,041 watches,
   as the `Unarmed` and `Armed` runs of `BenchmarkSnapshotAndCheckOfAGeneratedTree` in `internal/gitcheck` measure.
   Arming the watches took about 0.04 s, their difference.
-- A directory reached through a symbolic link is not walked.
-- What lies below a directory tenter cannot read is not checked:
-  a repository inside it, known by name, changes without moving the directory's change time.
+- A directory reached through a symbolic link is not walked,
+  which the refusal of links leading where the program can write leaves to places the program cannot write.
 - Inside a directory renamed aside nothing is checked, so a `.git` hidden there stays where git, opening names directly,
-  can follow it.
+  can follow it; a link into such a directory is refused or renamed as above.
 - A git directory or work tree reached only from outside the tree is not checked,
   nor a git directory reached only from a `modules/<sub>` or `worktrees/<name>` that no place in the tree names.
 - A script in the tree that a key of the repository's config names as a command is not checked:
@@ -901,27 +945,21 @@ The bounds of the watch and the check:
 - A tenter that ends without reaching the check, such as a killed one, checks nothing,
   and the next start takes what is there as given.
 - A process an unsettled start leaves in its cgroup can write after the check.
-  So can one that the program of a start without `landlock` moves into another cgroup the user owns,
-  by writing that cgroup's `cgroup.procs`, which no grant bounds without Landlock;
-  the cgroup's kill does not reach it there.
 - A change stands until the watcher renames it, up to 2 seconds longer while the kill waits for the cgroup to empty,
   and a host process that reads it in between follows it.
   The program can time a plant to a host git run it sees in the shared tree, such as `.git/index.lock` appearing,
   so the watch narrows the route and does not close it.
-- A gitlink the program adds by writing the index alone, to a nested repository that was there at the snapshot,
-  changes nothing the watch judges, and host git then runs that repository's own commands.
-- inotify reports nothing inside a directory it cannot watch:
-  a directory recorded as unread is judged only by the check after the start.
-  A directory reached through a symbolic link is neither walked nor watched.
-- A tree moved in at once is judged only as fast as the watcher walks it, so a plant deep in a large one stands longer.
+- A directory the program makes unreadable during the start raises no event the watch asks for,
+  so it waits for the check after the start.
+- A tree moved in at once is judged only as fast as the watcher walks it, so a plant deep in a large one stands longer;
+  the check after the start reads the tree afresh and judges it whole.
 - A write through a shared mapping to a recorded file raises no inotify event,
-  so it is not seen during the start and waits for the check after it.
+  so it is not seen during the start and waits for the check after it, which reads the file afresh.
 - A directory on the path to a finding that another uid owns is not restored, nor is one above the entry's path.
   A `chmod` that lands again between a restore and the rename, past the retries,
   leaves the rename failing: the finding renames nothing, and the plant stands for host git after the start.
-- The watcher is safe from the program's signals only under Landlock's signal scope or the namespaces layer's PID namespace.
-  Without either, the program, as the same uid, can stop or kill it.
-  A stopped watcher keeps its channel open, so tenter cannot notice it, and a plant made then stands until the check.
+- Landlock's signal scope keeps the program from signalling the watcher, but not a host process of the same uid.
+  A watcher such a process stops keeps its channel open, so tenter cannot notice it, and a plant made then stands until the check.
   At the end of the start tenter waits for a stopped or hung watcher only the fixed time above, under every layer.
 - A watcher that dies loses the findings still in its queue:
   what it renamed for them prints no line, and the check renames a hook among them a second time.
@@ -1574,25 +1612,24 @@ The templates also name `${workdir}` under [`git_check`](#git_check),
 which covers the rest of the work directory, during the start and once it has ended:
 a `.git`, `.git` file or bare repository layout the program writes or changes in a subdirectory,
 a gitlink's `.git` included, is renamed aside and the start exits 125.
+So is a nested repository that a gitlink the program adds to an index leads to, or that index.
 So is a `config`, `config.worktree`, `commondir` or hook the program writes or changes in a git directory
 such a place names, and a file or hook directory a key of that git directory's config names.
 
 The entries and the check leave open, to git run outside tenter in a work directory a start has written:
 
 - the bounds of the watch and the check: the time between a change and its rename during the start,
-  in which host git follows what is there,
-  and a gitlink the program adds by writing the index alone to a nested repository that was there at the snapshot,
-  whose repository's `core.fsmonitor` `git status` at the root then runs;
+  in which host git follows what is there;
 - a directory reached through a symbolic link, which the check does not walk;
 - a git directory or work tree reached only from outside the tree;
 - a git directory reached only from a `modules/<sub>` or `worktrees/<name>` that no place in the tree names;
-- a directory tenter cannot read, and what lies below it;
+- a directory tenter cannot read where the start cannot write, and what lies below it;
 - a script in the tree that a key of the repository's config names as a command,
   such as `core.fsmonitor` or `core.pager` naming a file the program rewrites;
 - an include under a `%(prefix)/` path;
 - the global and system config;
 - a tenter that ends without reaching the check, and a process that outlives the check:
-  one an unsettled start leaves, or one a start without `landlock` moves into another cgroup.
+  one an unsettled start leaves.
 
 While a start is live, run host git in its work directory as:
 

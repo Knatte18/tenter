@@ -428,17 +428,38 @@ func asideName(name string) string {
 // gitCheckLines answers a line for each of findings, the git check's.
 // The line of a path renamed aside names the entry and both names.
 // The line of a path the check could not settle names the entry, the path and the failure, and says to run no git there.
+// The line of an index renamed for gitlink entries names each entry's path with its place, and the index's new name.
+// It says to remove the places or drop the entries from the renamed index before moving the index back.
+// The line of an index renamed because it cannot be read names why.
+// Both warn that git reads a missing index as empty.
 func gitCheckLines(findings []tenter.GitFinding) []error {
+	const missingIndex = "since git reads a missing index as empty and a commit from it drops every path not added again"
 	lines := make([]error, 0, len(findings))
 	for _, found := range findings {
-		if found.Err != nil {
+		switch {
+		case found.Err != nil:
 			lines = append(lines, fmt.Errorf("tenter: the git check %s could not settle %s: %w; "+
 				"run no git where it leads until you have checked it", found.Entry, found.Path, found.Err))
-			continue
+		case len(found.Gitlinks) > 0:
+			leads := make([]string, len(found.Gitlinks))
+			for i, gitlink := range found.Gitlinks {
+				leads[i] = fmt.Sprintf("the gitlink %s leading to the git place %s", gitlink, found.Places[i])
+			}
+			lines = append(lines, fmt.Errorf("tenter: the git check %s found %s, new in the index %s since the start; "+
+				"the places cannot be renamed, so the index is renamed to %s; "+
+				"before you run git there, remove the places or drop the gitlinks from the renamed index, "+
+				"such as with `GIT_INDEX_FILE=%s git update-index --force-remove %s`, and then move the index back, %s",
+				found.Entry, strings.Join(leads, ", "), found.Path, found.Aside, found.Aside,
+				strings.Join(found.Gitlinks, " "), missingIndex))
+		case found.Cause != nil:
+			lines = append(lines, fmt.Errorf("tenter: the git check %s cannot read the index %s, which %w; "+
+				"it is renamed to %s; check it before you move it back, %s",
+				found.Entry, found.Path, found.Cause, found.Aside, missingIndex))
+		default:
+			lines = append(lines, fmt.Errorf("tenter: the git check %s found %s new or changed since the start; "+
+				"it is renamed to %s; check what it holds before you run git where it leads",
+				found.Entry, found.Path, found.Aside))
 		}
-		lines = append(lines, fmt.Errorf("tenter: the git check %s found %s new or changed since the start; "+
-			"it is renamed to %s; check what it holds before you run git where it leads",
-			found.Entry, found.Path, found.Aside))
 	}
 	return lines
 }

@@ -62,7 +62,7 @@ read_only:
   #   such as a gitlink whose path holds a planted .git;
   # - a directory reached through a symbolic link, and a git directory or work tree reached only from outside the tree;
   # - a git directory reached only from a modules/<sub> or worktrees/<name> that no place in the tree names;
-  # - a directory tenter cannot read, and what lies below it;
+  # - a directory tenter cannot read where the start cannot write, and what lies below it;
   # - a script in the tree that a key of the repository's config names as a command, and a %(prefix)/ include;
   # - the global and system config, a tenter that ends without reaching the check and a process that outlives it.
   # While a start is live, run host git in the work directory as
@@ -109,6 +109,7 @@ git_check:
   # such a place names, as the separate git directory a .git file names.
   # So is a file include.path or includeIf.*.path names in such a git directory's config,
   # a hook in a directory its core.hooksPath names, and a directory tenter cannot read that the program made or changed.
+  # So is a nested repository that a gitlink the program adds to an index leads to, or that index.
   # A config tenter cannot parse or over 16 MiB refuses the start.
   # So do an include chain that loops or is too deep, and includes too many or too large.
   workdir:

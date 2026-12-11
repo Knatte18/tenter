@@ -24,6 +24,9 @@ const dotGit = ".git"
 // maxCommonDirs bounds the commondir files one git directory's chain follows.
 const maxCommonDirs = 40
 
+// asideMarker is the text a start's rename aside puts in a path's name, after the name it had.
+const asideMarker = ".tenter-forbidden-"
+
 // Record is what Snapshot recorded of a start's trees, for Check to compare with once the start has ended.
 type Record struct {
 	judge judge
@@ -39,8 +42,6 @@ type Record struct {
 	// directories maps each directory on the way to a judged path to its identity as the snapshot found it.
 	// A link among them is identified by its target.
 	directories map[string]identity
-	// unreadable maps each directory the walk could not read, and the start can write, to its state.
-	unreadable map[string]unreadableState
 	// watches maps each watch descriptor the snapshot armed to every role it serves, since one inode has one descriptor.
 	watches map[int32][]watchRole
 	// arming is the state of the snapshot's arming of watches, and nil once the snapshot is done.
@@ -56,20 +57,6 @@ func (record *Record) Entries() []string {
 		names = append(names, tree.Name)
 	}
 	return names
-}
-
-// unreadableState is what a directory the walk could not read is recorded and compared by.
-// Its change time moves with each chmod and each entry added to, removed from or renamed in the directory.
-type unreadableState struct {
-	device, inode uint64
-	mode          fs.FileMode
-	changed       int64
-}
-
-// unreadableStateOf answers the state info gives of a directory the walk could not read.
-func unreadableStateOf(info fs.FileInfo) unreadableState {
-	device, inode, changed := fileNumbers(info)
-	return unreadableState{device: device, inode: inode, mode: info.Mode(), changed: changed}
 }
 
 // recorded is a recorded path's identity, with the name of the entry the path was found under or reached from.
@@ -92,6 +79,10 @@ type gitDirectory struct {
 	hookDirectories []string
 	// recorded are its redirect paths the snapshot recorded.
 	recorded []string
+	// workTrees are the work trees of the places whose own git directory it is, whose index it holds.
+	workTrees []string
+	// gitlinks are the paths of the gitlink entries its index held at the snapshot, where it has a work tree.
+	gitlinks []string
 }
 
 // place is a git place in a walked directory: a .git entry of any type, or a bare layout.
@@ -120,18 +111,26 @@ func (found place) target() string {
 // A place or git directory found under several trees is recorded once, under the first tree that holds it.
 // It cannot read a directory it cannot list, or one in which it cannot lstat a listed name.
 // Such a directory below a tree's root is not walked.
-// Where the start can write it, it is recorded by its device, inode, mode and change time.
+// It refuses one where the start can write it or a write grant lies at or below it, since the watch cannot see below it.
+// It refuses a symbolic link in a walked directory, a .git excepted, that leads where the watch cannot see.
+// Such a target lies outside every tree, under a .git or inside a directory renamed aside.
+// The start can write it there, or a write grant lies at or below it.
+// The target is resolved as far as it exists, so a dangling link is judged by where it would lead.
+// Each such refusal is a line of its own.
 // It fails at a tree's root it cannot read, at the first path it cannot read and at a config file it cannot parse.
 // It also fails at a config file larger than 16 MiB and at a `~<user>/` path naming an unknown user.
 // So does an include chain that loops or is more than 10 includes deep.
 // So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
 // Each failure names the tree's entry.
+// It reads the index of each git directory that is a place's own, and records its gitlink entries by path.
+// It refuses an index holding the split-index or sparse-index extension, and one of a version other than 2, 3 or 4.
+// It also refuses one larger than 256 MiB and one it cannot parse, with a line naming the file and the way forward.
 // addWatch, where not nil, arms the watches that judge each change from here on.
 // Each is armed before what it covers is listed or read.
 // The watches cover a walked directory and a git directory with its commondir, config and config.worktree.
-// They cover its hook directories, a recorded .git file and redirect file.
+// They cover its hook directories, a recorded .git file, redirect file and index.
 // They also cover the directories above a path outside the walked directories.
-// A directory it refuses for lack of read permission is recorded as one the walk cannot read.
+// A directory it refuses for lack of read permission is one the walk cannot read.
 // A path it reports gone or no longer a directory is passed over.
 // Any other failure of addWatch stops the snapshot and is answered as it is, without the tree's entry.
 // So does a refusal for lack of read permission outside the walked directories.
@@ -141,7 +140,7 @@ func Snapshot(
 	record := &Record{
 		judge: judge{resolved: resolved, mounts: mounts}, trees: trees, homes: hostHomeDirectories(),
 		places: map[string]recorded{}, redirects: map[string]recorded{}, directories: map[string]identity{},
-		unreadable: map[string]unreadableState{}, watches: map[int32][]watchRole{}, arming: newArming(addWatch),
+		watches: map[int32][]watchRole{}, arming: newArming(addWatch),
 	}
 	seen := map[string]bool{}
 	// named maps each git directory a place names to its index in record.gitDirs.
@@ -157,14 +156,23 @@ func Snapshot(
 					return false, err
 				}
 			}
+			for _, link := range linksIn(dir, entries) {
+				reason, err := record.unwatchableLink(link)
+				if err != nil {
+					return false, err
+				}
+				if reason != "" {
+					return false, &refusal{fmt.Errorf("tenter: the git check %s cannot watch where the link %s leads: %s; "+
+						"way forward: remove the link, or name a narrower git_check path", tree.Name, link, reason)}
+				}
+			}
 			return false, nil
 		}
 		fail := func(dir string, err error) error {
-			listErr := fmt.Errorf("list %s: %w", dir, err)
 			if dir == tree.Path {
-				return listErr
+				return fmt.Errorf("list %s: %w", dir, err)
 			}
-			return record.recordUnreadable(dir, listErr)
+			return record.refuseUnreadable(tree.Name, dir, err)
 		}
 		if err := walkTree(tree.Path, visit, fail, record.walkedWatch(tree.Name)); err != nil {
 			return nil, snapshotFailure(tree.Name, err)
@@ -180,21 +188,102 @@ func Snapshot(
 	return record, nil
 }
 
-// recordUnreadable records dir, a directory the walk could not list or lstat names in, where the start can write it.
-// It answers cause, why the walk could not read dir, where dir is no longer a directory it can lstat.
-func (record *Record) recordUnreadable(dir string, cause error) error {
+// refuseUnreadable answers the refusal of dir, a directory of entry's tree the walk could not list or lstat names in.
+// cause is why the walk could not read it.
+// It answers none where the start cannot write dir and no write grant lies at or below it, and the walk passes dir over.
+// It answers cause where dir is no longer a directory it can lstat.
+func (record *Record) refuseUnreadable(entry, dir string, cause error) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
-		return cause
+		return fmt.Errorf("list %s: %w", dir, cause)
 	}
 	writable, err := record.judge.canWrite(dir)
 	if err != nil {
 		return err
 	}
-	if writable {
-		record.unreadable[dir] = unreadableStateOf(info)
+	if !writable && !record.judge.writeGrantAtOrBelow(dir) {
+		return nil
 	}
-	return nil
+	return &refusal{fmt.Errorf("tenter: the git check %s cannot read the directory %s, where the program can write, "+
+		"so the watch cannot see below it: %w; way forward: make it readable, or name a narrower git_check path",
+		entry, dir, cause)}
+}
+
+// linksIn answers the path of each symbolic link in dir, whose entries are entries, but a .git, which is a place.
+func linksIn(dir string, entries []fs.DirEntry) []string {
+	var links []string
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 && entry.Name() != dotGit {
+			links = append(links, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return links
+}
+
+// unwatchableLink answers why the watch cannot see where the symbolic link at path leads, or empty where it can.
+// The target, resolved as far as it exists, is out of the watch's sight outside every tree.
+// It is also out of sight under a .git, or inside a directory renamed aside.
+// That counts only where the start can write the target or a write grant lies at or below it.
+// The program can plant nothing elsewhere.
+// A path that is no longer a link answers empty.
+func (record *Record) unwatchableLink(path string) (string, error) {
+	target, err := os.Readlink(path)
+	if isMissing(err) || errors.Is(err, syscall.EINVAL) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	resolved := resolveAsFarAsExists(joinRelative(filepath.Dir(path), target))
+	var where string
+	switch {
+	case slices.Contains(strings.Split(resolved, "/"), dotGit):
+		where = "under a .git"
+	case strings.Contains(resolved, asideMarker):
+		where = "inside a directory renamed aside"
+	default:
+		if _, inside := record.treeHolding(resolved); inside {
+			return "", nil
+		}
+		where = "outside every git_check tree"
+	}
+	writable, err := record.judge.canWrite(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !writable && !record.judge.writeGrantAtOrBelow(resolved) {
+		return "", nil
+	}
+	return fmt.Sprintf("it leads to %s, %s, where the program can write", resolved, where), nil
+}
+
+// maxLinkHops bounds the dangling links resolveAsFarAsExists follows from one path.
+// The kernel bounds a chain of links the same way.
+const maxLinkHops = 40
+
+// resolveAsFarAsExists answers path, absolute and clean, with every link resolved on the longest part of it that exists.
+// A link ending that part that leads to nothing is followed through its target, up to maxLinkHops links.
+// The path reached past that bound is answered as it stands.
+func resolveAsFarAsExists(path string) string {
+	for range maxLinkHops {
+		dangling := ""
+		for existing := path; dangling == ""; existing = filepath.Dir(existing) {
+			if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+				return filepath.Join(resolved, strings.TrimPrefix(path, existing))
+			}
+			if info, err := os.Lstat(existing); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				dangling = existing
+			} else if existing == filepath.Dir(existing) {
+				return path
+			}
+		}
+		target, err := os.Readlink(dangling)
+		if err != nil {
+			return path
+		}
+		path = filepath.Join(joinRelative(filepath.Dir(dangling), target), strings.TrimPrefix(path, dangling))
+	}
+	return path
 }
 
 // recordPlace records found, a place in the tree of entry, where the start can write it.
@@ -237,7 +326,7 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 		}
 		bases = append(bases, worktreesNamedIn(gitDir)...)
 	}
-	for _, gitDir := range gitDirs {
+	for i, gitDir := range gitDirs {
 		index, known := named[gitDir]
 		if !known {
 			index = len(record.gitDirs)
@@ -245,6 +334,10 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 			record.gitDirs = append(record.gitDirs, gitDirectory{entry: entry, path: gitDir})
 		}
 		record.noteGitIndex(gitDir, index)
+		// The place's own git directory, the first it names, holds the index of the place's work tree.
+		if i == 0 && !found.bare && !slices.Contains(record.gitDirs[index].workTrees, workTree) {
+			record.gitDirs[index].workTrees = append(record.gitDirs[index].workTrees, workTree)
+		}
 		for _, base := range bases {
 			if !slices.Contains(record.gitDirs[index].bases, base) {
 				record.gitDirs[index].bases = append(record.gitDirs[index].bases, base)
@@ -257,7 +350,29 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 // recordGitDirectory records gitDir's redirect paths the start can write:
 // its config, config.worktree and commondir, each file its config files include,
 // and its hooks and each directory core.hooksPath names, with each entry directly in them.
+// Where gitDir is a place's own git directory, it then records the gitlink entries of its index.
 func (record *Record) recordGitDirectory(gitDir *gitDirectory) error {
+	if err := record.recordRedirectPaths(gitDir); err != nil {
+		return err
+	}
+	if len(gitDir.workTrees) == 0 {
+		return nil
+	}
+	index := filepath.Join(gitDir.path, indexName)
+	if err := record.armFile(gitDir.entry, index); err != nil {
+		return err
+	}
+	gitlinks, err := readIndexGitlinks(index)
+	if err != nil {
+		return &refusal{fmt.Errorf("tenter: the git check %s cannot read the index %s, which %w; way forward: %s",
+			gitDir.entry, index, err, indexWayForward(err))}
+	}
+	gitDir.gitlinks = gitlinks
+	return nil
+}
+
+// recordRedirectPaths records gitDir's redirect paths the start can write, as recordGitDirectory says.
+func (record *Record) recordRedirectPaths(gitDir *gitDirectory) error {
 	named, err := follower{homes: record.homes, strict: true}.namedPaths(gitDir.path, gitDir.bases)
 	if err != nil {
 		return err
@@ -488,7 +603,7 @@ func listHooks(hooks string) ([]string, error) {
 // A non-nil addWatch arms each directory for names before it is listed.
 // A directory it reports gone or no longer a directory is passed over.
 // One it refuses for lack of read permission goes to fail.
-// Any other failure of it stops the walk as a watchFailure.
+// Any other failure of it stops the walk as a refusal.
 func walkTree(
 	root string, visit func(dir string, entries []fs.DirEntry, mark bool) (bool, error), fail func(dir string, err error) error,
 	addWatch AddWatch,
@@ -516,7 +631,7 @@ func walkTree(
 						return err
 					}
 				default:
-					return &watchFailure{err}
+					return &refusal{err}
 				}
 				continue
 			}

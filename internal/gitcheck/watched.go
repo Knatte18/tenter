@@ -19,10 +19,12 @@ import (
 // WalkWatched walks dir as Check walks a tree, arming each directory for names before it lists it, and judges each place.
 // A place is new where record lacks it at that path or its identity changed.
 // It is also new where it lies below a recorded directory another replaced.
+// It judges each symbolic link it lists as Check does.
 // Each directory is recorded as walked under its path now, so one moved within the tree is judged under its new path.
 // For each recorded git directory at or below dir it watches again the directory and its hook directories.
-// It watches again the directory's recorded files too.
-// It then judges that git directory's redirect set, since one moved out, changed and moved back keeps its identity.
+// It watches again the directory's recorded files and index too.
+// It then judges that git directory's redirect set and index.
+// A directory moved out, changed and moved back keeps its identity.
 // A dir outside every tree, on the way to a redirect path or git directory, is armed alone.
 // The walk goes down to the next missing name on that way, and judges the paths below dir.
 // A directory gone or no longer a directory when its watch is added is passed over.
@@ -62,6 +64,7 @@ func (c *checker) walkTreeWatched(tree grants.GitCheckTree, dir string, addWatch
 				c.rearmRecordedFile(tree.Name, found.path, addWatch)
 			}
 		}
+		c.judgeLinks(tree.Name, current, entries)
 		return replaced, nil
 	}
 	fail := func(current string, err error) error {
@@ -77,7 +80,7 @@ func (c *checker) walkTreeWatched(tree grants.GitCheckTree, dir string, addWatch
 		return nil
 	}
 	if err := walkTree(dir, visit, fail, arm); err != nil {
-		var failure *watchFailure
+		var failure *refusal
 		if errors.As(err, &failure) {
 			return failure.err
 		}
@@ -91,6 +94,7 @@ func (c *checker) walkTreeWatched(tree grants.GitCheckTree, dir string, addWatch
 			return err
 		}
 		c.judgeRedirectPaths(gitDir)
+		c.judgeIndex(gitDir)
 	}
 	return nil
 }
@@ -129,6 +133,9 @@ func (c *checker) rearmGitDirectory(index int, addWatch AddWatch) error {
 		filepath.Join(gitDir.path, "config"), filepath.Join(gitDir.path, "config.worktree"),
 		filepath.Join(gitDir.path, "commondir"),
 	}, gitDir.recorded)
+	if len(gitDir.workTrees) > 0 {
+		files = append(files, filepath.Join(gitDir.path, indexName))
+	}
 	slices.Sort(files)
 	for _, file := range slices.Compact(files) {
 		c.armFile(gitDir.entry, file, addWatch)
@@ -171,6 +178,7 @@ func (c *checker) walkWayToRedirects(dir string, addWatch AddWatch) error {
 			return err
 		}
 		c.judgeRedirectPaths(gitDir)
+		c.judgeIndex(gitDir)
 	}
 	return nil
 }

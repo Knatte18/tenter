@@ -96,6 +96,8 @@ type GitAddWatch = gitcheck.AddWatch
 
 // GitFinding is a path CheckGitPlaces renamed aside or could not settle.
 // It names the entry, the path, and the path's new name or the failure.
+// An index renamed for a gitlink entry it gained also names the entry's path and the git place it leads to.
+// An index renamed because it cannot be read also names why.
 type GitFinding = gitcheck.Finding
 
 // GitRename renames a path aside in its directory and answers the new path.
@@ -527,7 +529,14 @@ func ResolveGitCheckTrees(entries map[string]GitCheckEntry, places GrantPlaces, 
 // So does an include chain that loops or is more than 10 includes deep.
 // So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
 // Each failure names the entry.
-// A directory below a tree's root that it cannot read is not walked, and is recorded where the start can write it.
+// A directory below a tree's root that it cannot read is not walked.
+// It refuses one where the start can write it or a write grant lies at or below it, since the watch cannot see below it.
+// It refuses a link whose target the start can write outside every tree.
+// So does it refuse one whose writable target lies under a .git or inside a directory renamed aside.
+// Each such refusal is a line of its own.
+// It records the gitlink entries of the index of each git directory that is a place's own.
+// It refuses an index holding the split-index or sparse-index extension, and one of a version other than 2, 3 or 4.
+// It refuses one larger than 256 MiB and one it cannot parse too, in a line naming the file and the way forward.
 // A non-nil addWatch arms a watch on each path the watch judges, each before it lists or reads what the watch covers.
 // A failure of addWatch stops the snapshot and is answered as addWatch gave it.
 // A path gone or no longer a directory, or a directory it cannot read below a tree, is no such failure.
@@ -543,7 +552,9 @@ func SnapshotGitPlaces(
 // It passes rename the path of the entry's tree beside each path it renames.
 // handed holds the new names of paths renamed during the start; the check passes over a path at or below one.
 // A directory below a tree's root that it cannot read is renamed where the start can write it.
-// One the snapshot recorded unchanged is not.
+// So is a link the start can write that leads where the snapshot refuses one.
+// An index it cannot read is renamed, and so is a git place a gitlink entry the index gained leads to.
+// Where that place cannot be renamed, the index is renamed in its place.
 // A hook directory it cannot list is renamed where the start can write it.
 // Includes past the snapshot's bounds on their number and size are a finding that renames nothing.
 // It answers a finding for each path renamed, and for each it could not read or rename.

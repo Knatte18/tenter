@@ -33,6 +33,13 @@ type Finding struct {
 	Aside string
 	// Err is why nothing was renamed: the rename failed, or a directory or path could not be read.
 	Err error
+	// Gitlinks are, for an index renamed for the gitlink entries it gained, the entries' paths; they are empty otherwise.
+	Gitlinks []string
+	// Places are, beside Gitlinks, the git place each entry leads to in the same order, none of which could be renamed.
+	Places []string
+	// Cause is, for an index renamed because it cannot be read, why it cannot, worded to follow "which".
+	// It is nil otherwise.
+	Cause error
 }
 
 // candidate is a path the check renames aside once every comparison is done.
@@ -41,6 +48,16 @@ type candidate struct {
 	path  string
 	// gitDirectory is set for a .git directory, whose HEAD is renamed too once the directory is renamed.
 	gitDirectory bool
+	// gitlink is set for a path renamed for a gitlink entry an index gained: the git place, or the index itself.
+	gitlink *gitlinkEntry
+	// cause is, for an index renamed because it cannot be read, why it cannot.
+	cause error
+}
+
+// gitlinkEntry is a gitlink entry an index gained during the start, which leads host git into a git place.
+type gitlinkEntry struct {
+	// path is the entry's path, index the index holding it, and place the git place it leads to.
+	path, index, place string
 }
 
 // checker holds one check's state.
@@ -71,7 +88,8 @@ type checker struct {
 // A place found only now contributes no redirect path.
 // The check cannot read a directory it cannot list, or one in which it cannot lstat a listed name.
 // Such a directory below a tree's root is renamed where the start can write it.
-// One the snapshot recorded with the same device, inode, mode and change time is not.
+// A symbolic link in a walked directory that leads where the watch cannot see, as the snapshot refuses, is renamed too.
+// That holds only where the start can write the link.
 // A tree's root the check cannot read is a finding that renames nothing.
 // A hook directory it cannot list is renamed where the start can write it, and is a finding otherwise.
 // Above a recorded place or a redirect path, a new symbolic link is renamed where the start can write it.
@@ -79,6 +97,11 @@ type checker struct {
 // Nothing below such a link is judged.
 // A tree whose root is now a link the start can write has the link renamed.
 // A root that is otherwise no directory is a finding that renames nothing.
+// It reads again the index of each git directory that is a place's own.
+// An index it cannot read, as the snapshot refuses one, is renamed where the start can write it, the cause beside it.
+// A gitlink entry the snapshot lacks whose path in the place's work tree holds a git place has that place renamed.
+// Where the start cannot write the place or its rename fails, the index is renamed where the start can write it.
+// Its finding names every such entry the index gained, with each entry's place.
 // A path below another path renamed aside goes with it.
 // Renaming a .git directory also renames the HEAD inside it aside, with a finding of its own.
 // The findings follow the order of their paths; a path that cannot be read or renamed is a finding that renames nothing.
@@ -92,8 +115,101 @@ func Check(record *Record, handed []string, rename Rename) []Finding {
 	}
 	for _, gitDir := range record.gitDirs {
 		c.judgeRedirectPaths(gitDir)
+		c.judgeIndex(gitDir)
 	}
 	return c.renameAside(handed, rename)
+}
+
+// judgeIndex judges the index of gitDir, where gitDir is the own git directory of a place with a work tree.
+// An index it cannot read is a candidate where the start can write it, and a finding that renames nothing otherwise.
+// A gitlink entry the snapshot lacks whose path in a work tree holds a git place is judged by judgeGitlinkPlace.
+// A missing index holds no entry, as git reads it.
+func (c *checker) judgeIndex(gitDir gitDirectory) {
+	index := filepath.Join(gitDir.path, indexName)
+	if len(gitDir.workTrees) == 0 || c.judged[index] {
+		return
+	}
+	c.judged[index] = true
+	gitlinks, err := readIndexGitlinks(index)
+	if err != nil {
+		writable, writeErr := c.record.judge.canWrite(index)
+		switch {
+		case writeErr != nil:
+			c.fail(gitDir.entry, index, writeErr)
+		case writable:
+			c.candidates = append(c.candidates, candidate{entry: gitDir.entry, path: index, cause: err})
+		default:
+			c.fail(gitDir.entry, index, fmt.Errorf("the index %w", err))
+		}
+		return
+	}
+	recordedGitlinks := map[string]bool{}
+	for _, gitlink := range gitDir.gitlinks {
+		recordedGitlinks[gitlink] = true
+	}
+	for _, gitlink := range gitlinks {
+		if recordedGitlinks[gitlink] || !gitlinkPathGitTakes(gitlink) {
+			continue
+		}
+		for _, workTree := range gitDir.workTrees {
+			if found, held := placeAt(filepath.Join(workTree, gitlink)); held {
+				c.judgeGitlinkPlace(gitDir.entry, index, gitlink, found)
+			}
+		}
+	}
+}
+
+// judgeGitlinkPlace judges found, the git place the gitlink entry gitlink of index leads to, in the tree of entry.
+// The place is a candidate where the start can write it, with the index to rename where its rename fails.
+// Otherwise the index is the candidate where the start can write it, and nothing is a candidate where it cannot.
+func (c *checker) judgeGitlinkPlace(entry, index, gitlink string, found place) {
+	gained := &gitlinkEntry{path: gitlink, index: index, place: found.path}
+	target := found.target()
+	writable, err := c.record.judge.canWrite(target)
+	if err != nil {
+		c.fail(entry, target, err)
+		return
+	}
+	if writable {
+		gitDirectory := !found.bare && found.kind.IsDir()
+		c.candidates = append(c.candidates, candidate{entry: entry, path: target, gitDirectory: gitDirectory, gitlink: gained})
+		return
+	}
+	indexWritable, err := c.record.judge.canWrite(index)
+	if err != nil {
+		c.fail(entry, index, err)
+		return
+	}
+	if indexWritable {
+		c.candidates = append(c.candidates, candidate{entry: entry, path: index, gitlink: gained})
+	}
+}
+
+// placeAt answers the git place dir holds, its .git entry of any type or dir itself as a bare layout, where it holds one.
+func placeAt(dir string) (place, bool) {
+	if info, err := os.Lstat(filepath.Join(dir, dotGit)); err == nil {
+		return place{path: filepath.Join(dir, dotGit), kind: info.Mode().Type()}, true
+	}
+	if holdsBareLayout(func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil
+	}) {
+		return place{path: dir, bare: true}, true
+	}
+	return place{}, false
+}
+
+// indexOwner answers the git directory whose index path is, where that directory is a place's own.
+func (record *Record) indexOwner(path string) (gitDirectory, bool) {
+	if filepath.Base(path) != indexName {
+		return gitDirectory{}, false
+	}
+	for _, gitDir := range record.gitDirs {
+		if gitDir.path == filepath.Dir(path) && len(gitDir.workTrees) > 0 {
+			return gitDir, true
+		}
+	}
+	return gitDirectory{}, false
 }
 
 // newChecker answers a checker with no path judged yet.
@@ -114,6 +230,7 @@ func (c *checker) walk(tree grants.GitCheckTree) {
 		for _, found := range placesIn(dir, entries) {
 			c.judgePlace(tree.Name, found, replaced)
 		}
+		c.judgeLinks(tree.Name, dir, entries)
 		return replaced, nil
 	}
 	fail := func(dir string, err error) error {
@@ -130,7 +247,9 @@ func (c *checker) walk(tree grants.GitCheckTree) {
 }
 
 // judgeUnreadable judges dir, a directory below the root of entry's tree that the walk could not read for cause.
-// It is a candidate where the start can write it, unless the snapshot recorded it in the state it is in now.
+// It is a candidate where the start can write it, since the snapshot refuses such a directory.
+// Where the start cannot write it but a write grant lies at or below it, the snapshot refuses it too:
+// it is a finding that renames nothing, since the granted paths below it go unjudged.
 // One that is no longer a directory is a finding that renames nothing.
 func (c *checker) judgeUnreadable(entry, dir string, cause error) {
 	if c.judged[dir] {
@@ -142,16 +261,48 @@ func (c *checker) judgeUnreadable(entry, dir string, cause error) {
 		c.fail(entry, dir, cause)
 		return
 	}
-	if was, recorded := c.record.unreadable[dir]; recorded && was == unreadableStateOf(info) {
-		return
-	}
 	writable, err := c.record.judge.canWrite(dir)
 	if err != nil {
 		c.fail(entry, dir, err)
 		return
 	}
-	if writable {
+	switch {
+	case writable:
 		c.candidates = append(c.candidates, candidate{entry: entry, path: dir})
+	case c.record.judge.writeGrantAtOrBelow(dir):
+		c.fail(entry, dir, cause)
+	}
+}
+
+// judgeLinks judges each symbolic link in dir, whose entries are entries, in the tree of entry, a .git excepted.
+func (c *checker) judgeLinks(entry, dir string, entries []fs.DirEntry) {
+	for _, link := range linksIn(dir, entries) {
+		c.judgeLink(entry, link)
+	}
+}
+
+// judgeLink judges the symbolic link at path, in the tree of entry.
+// A link that leads where the watch cannot see is a candidate where the start can write it.
+func (c *checker) judgeLink(entry, path string) {
+	if c.judged[path] {
+		return
+	}
+	reason, err := c.record.unwatchableLink(path)
+	if err != nil {
+		c.fail(entry, path, err)
+		return
+	}
+	if reason == "" {
+		return
+	}
+	c.judged[path] = true
+	writable, err := c.record.judge.canWrite(path)
+	if err != nil {
+		c.fail(entry, path, err)
+		return
+	}
+	if writable {
+		c.candidates = append(c.candidates, candidate{entry: entry, path: path})
 	}
 }
 
@@ -395,42 +546,73 @@ func (c *checker) fail(entry, path string, err error) {
 // renameAside renames each candidate aside through rename, in the order of their paths, and answers the findings.
 // A candidate below one already renamed is passed over, since it went with that one.
 // So is a candidate at or below a name in handed, except the HEAD directly inside a renamed .git directory.
+// A git place a gitlink entry leads to that fails its rename has the entry's index renamed in its place.
+// The finding of a renamed index names the gitlink entry and place of every candidate that renames that index.
 // The failures follow the renames.
 func (c *checker) renameAside(handed []string, rename Rename) []Finding {
 	slices.SortFunc(c.candidates, func(a, b candidate) int { return strings.Compare(a.path, b.path) })
 	var findings []Finding
 	var renamed []string
-	renameOne := func(entry, path string) (string, bool) {
-		aside, err := rename(c.treePath(entry), path)
+	passedOver := func(path string) bool {
+		return slices.ContainsFunc(renamed, func(outer string) bool { return liesAtOrBeneath(path, outer) }) ||
+			handedOver(path, handed)
+	}
+	renameOne := func(found candidate, path string) (string, bool) {
+		finding := Finding{Entry: found.entry, Path: path, Cause: found.cause}
+		if found.gitlink != nil && path == found.gitlink.index {
+			for _, entry := range c.gitlinksRenamingIndex(found) {
+				finding.Gitlinks = append(finding.Gitlinks, entry.path)
+				finding.Places = append(finding.Places, entry.place)
+			}
+		}
+		aside, err := rename(c.treePath(found.entry), path)
 		if err != nil {
-			findings = append(findings, Finding{Entry: entry, Path: path, Err: fmt.Errorf("rename it aside: %w", err)})
+			finding.Err = fmt.Errorf("rename it aside: %w", err)
+			findings = append(findings, finding)
 			return "", false
 		}
-		findings = append(findings, Finding{Entry: entry, Path: path, Aside: aside})
+		finding.Aside = aside
+		findings = append(findings, finding)
+		renamed = append(renamed, path)
 		return aside, true
 	}
 	for _, found := range c.candidates {
-		if slices.ContainsFunc(renamed, func(outer string) bool { return liesAtOrBeneath(found.path, outer) }) ||
-			handedOver(found.path, handed) {
+		if passedOver(found.path) {
 			continue
 		}
-		aside, done := renameOne(found.entry, found.path)
+		aside, done := renameOne(found, found.path)
 		if !done {
+			if found.gitlink != nil && found.path != found.gitlink.index && !passedOver(found.gitlink.index) {
+				renameOne(found, found.gitlink.index)
+			}
 			continue
 		}
-		renamed = append(renamed, found.path)
 		if !found.gitDirectory {
 			continue
 		}
 		// git run inside the renamed directory takes it for a bare layout.
 		head := filepath.Join(aside, "HEAD")
 		if _, err := os.Lstat(head); err == nil {
-			renameOne(found.entry, head)
+			renameOne(candidate{entry: found.entry}, head)
 		} else if !isMissing(err) {
 			findings = append(findings, Finding{Entry: found.entry, Path: head, Err: err})
 		}
 	}
 	return append(findings, c.failures...)
+}
+
+// gitlinksRenamingIndex answers the gitlink entry of found, a candidate that renames an index, in order of entry path.
+// It answers beside it each entry of another candidate whose own path is that index.
+func (c *checker) gitlinksRenamingIndex(found candidate) []gitlinkEntry {
+	index := found.gitlink.index
+	entries := []gitlinkEntry{*found.gitlink}
+	for _, other := range c.candidates {
+		if other.path == index && other.gitlink != nil && !slices.Contains(entries, *other.gitlink) {
+			entries = append(entries, *other.gitlink)
+		}
+	}
+	slices.SortFunc(entries, func(a, b gitlinkEntry) int { return strings.Compare(a.path, b.path) })
+	return entries
 }
 
 // treePath answers the path of the tree of entry.

@@ -61,8 +61,11 @@ func (judgment Judgment) Rename(rename Rename) []Finding {
 // It answers the judgment, whose Rename renames what it found.
 // The directories are those the caller is to walk with WalkWatched.
 // In a walked directory it judges a place the name makes or changes, and answers a directory that appeared for walking.
+// It judges a symbolic link that appeared there as Check does.
+// So a new or retargeted link that leads out of the watch's sight is a finding.
 // A bare layout counts once any of HEAD, objects, refs or commondir completes it.
 // In a git directory it judges the names of its redirect set, and in a hook directory every name.
+// In a place's own git directory it judges the index name, and a written index, as Check judges the index.
 // A recorded redirect path that appeared or changed is a finding, and one that vanished is none.
 // A written recorded file is judged by its identity.
 // A name that puts a new file at a recorded file's path watches that file for writes again.
@@ -115,6 +118,9 @@ func (c *checker) judgeRole(role watchRole, change Change, addWatch AddWatch) []
 	if c.isRedirectName(role, path) {
 		c.judgeRedirectPath(role.Entry, path)
 	}
+	if gitDir, isIndex := c.record.indexOwner(path); isIndex && role.Kind == roleGitDirectory {
+		c.judgeIndex(gitDir)
+	}
 	c.rearmRecordedFile(role.Entry, path, addWatch)
 	var walks []string
 	if c.isAboveRecordedPath(role, path) && c.holdsDirectory(role.Entry, path) && info.IsDir() {
@@ -132,6 +138,10 @@ func (c *checker) judgeWrittenFile(role watchRole) {
 	if err != nil {
 		return
 	}
+	if gitDir, isIndex := c.record.indexOwner(role.Path); isIndex {
+		c.judgeIndex(gitDir)
+		return
+	}
 	if _, isPlace := c.record.places[role.Path]; isPlace {
 		c.judgePlace(role.Entry, place{path: role.Path, kind: info.Mode().Type()}, false)
 		return
@@ -144,6 +154,9 @@ func (c *checker) judgeWrittenFile(role watchRole) {
 // judgeWalkedName judges path, a name that appeared in the walked directory of role, and answers the directories to walk.
 func (c *checker) judgeWalkedName(role watchRole, path string, info fs.FileInfo) []string {
 	name := filepath.Base(path)
+	if info.Mode()&fs.ModeSymlink != 0 && name != dotGit {
+		c.judgeLink(role.Entry, path)
+	}
 	switch {
 	case name == dotGit:
 		c.judgePlace(role.Entry, place{path: path, kind: info.Mode().Type()}, c.replacedAbove(role.Entry, role.Path))
@@ -192,12 +205,13 @@ func (c *checker) isAboveRecordedPath(role watchRole, path string) bool {
 	return slices.ContainsFunc(c.record.gitDirs, func(gitDir gitDirectory) bool { return strings.HasPrefix(gitDir.path, prefix) })
 }
 
-// rearmRecordedFile watches path for writes again where it is a regular file the snapshot recorded.
+// rearmRecordedFile watches path for writes again where it is a regular file the snapshot recorded or a watched index.
 // A rename over a recorded file leaves the new inode without the old one's watch.
 func (c *checker) rearmRecordedFile(entry, path string, addWatch AddWatch) {
 	_, isPlace := c.record.places[path]
 	_, isRedirect := c.record.redirects[path]
-	if isPlace || isRedirect {
+	_, isIndex := c.record.indexOwner(path)
+	if isPlace || isRedirect || isIndex {
 		c.armFile(entry, path, addWatch)
 	}
 }

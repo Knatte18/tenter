@@ -84,17 +84,18 @@ func newArming(add AddWatch) *arming {
 	}
 }
 
-// watchFailure is an AddWatch failure that stops the snapshot and reaches its caller as it is.
-type watchFailure struct{ err error }
+// refusal is a failure that stops the snapshot and reaches its caller as it is:
+// an AddWatch failure, which the caller words, or a line of its own.
+type refusal struct{ err error }
 
-func (failure *watchFailure) Error() string { return failure.err.Error() }
+func (failure *refusal) Error() string { return failure.err.Error() }
 
-func (failure *watchFailure) Unwrap() error { return failure.err }
+func (failure *refusal) Unwrap() error { return failure.err }
 
 // snapshotFailure answers err, met in the tree of entry, as the snapshot's failure.
-// An AddWatch failure is answered unwrapped, so the caller words the refusal.
+// A refusal is answered unwrapped.
 func snapshotFailure(entry string, err error) error {
-	var failure *watchFailure
+	var failure *refusal
 	if errors.As(err, &failure) {
 		return failure.err
 	}
@@ -171,7 +172,7 @@ func (record *Record) treeHolding(path string) (grants.GitCheckTree, bool) {
 }
 
 // armOrRefuse arms path as armWatch does, and passes over a path gone or no longer a directory.
-// A failure for lack of read permission, or any other, stops the snapshot as a watchFailure.
+// A failure for lack of read permission, or any other, stops the snapshot as a refusal.
 // The answer says whether the path is armed for the role.
 func (record *Record) armOrRefuse(path string, kind WatchKind, role watchRole) (int32, bool, error) {
 	id, armed, err := record.armWatch(path, kind, role)
@@ -181,10 +182,10 @@ func (record *Record) armOrRefuse(path string, kind WatchKind, role watchRole) (
 	case isMissing(err):
 		return 0, false, nil
 	case errors.Is(err, syscall.EACCES):
-		return 0, false, &watchFailure{fmt.Errorf(
+		return 0, false, &refusal{fmt.Errorf(
 			"tenter: the git check %s cannot watch %s for lack of read permission", role.Entry, path)}
 	}
-	return 0, false, &watchFailure{err}
+	return 0, false, &refusal{err}
 }
 
 // walkedWatch answers the AddWatch the walk of entry's tree arms its directories with, or nil where nothing is armed.

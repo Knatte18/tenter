@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/grants"
@@ -69,6 +70,13 @@ type judge struct {
 // canWrite reports whether the start can write path, judging a link that is path's last name by its directory.
 func (j judge) canWrite(path string) (bool, error) {
 	return grants.StartCanWrite(path, j.resolved, j.mounts)
+}
+
+// writeGrantAtOrBelow reports whether a write grant's path is path, a path with every link resolved, or lies beneath it.
+func (j judge) writeGrantAtOrBelow(path string) bool {
+	return slices.ContainsFunc(j.resolved, func(grant grants.PathGrant) bool {
+		return grant.Writes() && liesAtOrBeneath(grant.Path, path)
+	})
 }
 
 // identityOf answers path's identity, following no link at path itself.

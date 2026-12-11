@@ -416,6 +416,7 @@ func parseSetValues(given []string) (map[string]string, error) {
 // A nested start counts the namespaces and proc layers as provided by the outer start, and prints one line saying so.
 // It takes the layout layoutNested.
 // A layer the machine lacks refuses the start under required: true, and is otherwise printed in one line.
+// A missing `landlock` refuses a start with a git_check section, before anything of the start is prepared.
 // It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
 // A value for a placeholder the grants file does not declare is a usage error, printed with useLine.
 // It answers the exit status tenter takes: the program's, or that of a failure of tenter's own, which it prints at at.
@@ -451,6 +452,9 @@ func runTenter(
 	if policy.Required && len(missing) > 0 {
 		return fail(at, exitRefused, fmt.Errorf("tenter: the grants file sets required: true, and a layer is missing: %s; "+
 			"way forward: restore the layer, or drop required: true and approve again", listLayers(missing)))
+	}
+	if len(policy.GitCheck) > 0 && containsLayer(missing, approval.LayerLandlock) {
+		return fail(at, exitRefused, gitCheckWithoutLandlockRefusal(missing))
 	}
 	namespaces := !containsLayer(missing, approval.LayerNamespaces)
 	if !namespaces && policy.Network.LocalTCP == tenter.LocalTCPAllow {
@@ -530,6 +534,21 @@ func listLayers(layers []approval.Layer) string {
 		listed = append(listed, fmt.Sprintf("%s (%s)", layer.Name, layer.Reason))
 	}
 	return strings.Join(listed, ", ")
+}
+
+// gitCheckWithoutLandlockRefusal answers the refusal of a git_check start whose missing layers hold landlock.
+// Landlock's signal scope keeps the program from signalling the git check's watcher.
+// Landlock also bounds the program's access to another cgroup's cgroup.procs, through which it could leave its own.
+func gitCheckWithoutLandlockRefusal(missing []approval.Layer) error {
+	reason := ""
+	for _, layer := range missing {
+		if layer.Name == approval.LayerLandlock {
+			reason = layer.Reason
+		}
+	}
+	return fmt.Errorf("tenter: the grants file has a git_check section, and the landlock layer is missing (%s); "+
+		"without it the program could leave the start's cgroup and stop or kill the git check's watcher; "+
+		"way forward: restore the landlock layer, or drop git_check and approve again", reason)
 }
 
 // notEnforcedLine answers the line of a start that goes on without the layers missing.

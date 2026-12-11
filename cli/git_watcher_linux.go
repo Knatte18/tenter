@@ -68,10 +68,13 @@ type watcherMessage struct {
 
 // findingWire is the encoding of a tenter.GitFinding; Err is empty for a finding that renamed its path.
 type findingWire struct {
-	Entry string
-	Path  string
-	Aside string
-	Err   string
+	Entry    string
+	Path     string
+	Aside    string
+	Err      string
+	Gitlinks []string `json:",omitempty"`
+	Places   []string `json:",omitempty"`
+	Cause    string   `json:",omitempty"`
 }
 
 // messageOfReport answers the message that carries report.
@@ -81,9 +84,14 @@ func messageOfReport(report gitWatchReport) watcherMessage {
 	}
 	findings := make([]findingWire, 0, len(report.findings))
 	for _, found := range report.findings {
-		wire := findingWire{Entry: found.Entry, Path: found.Path, Aside: found.Aside}
+		wire := findingWire{
+			Entry: found.Entry, Path: found.Path, Aside: found.Aside, Gitlinks: found.Gitlinks, Places: found.Places,
+		}
 		if found.Err != nil {
 			wire.Err = found.Err.Error()
+		}
+		if found.Cause != nil {
+			wire.Cause = found.Cause.Error()
 		}
 		findings = append(findings, wire)
 	}
@@ -97,9 +105,14 @@ func reportOfMessage(message watcherMessage) gitWatchReport {
 	}
 	findings := make([]tenter.GitFinding, 0, len(message.Findings))
 	for _, wire := range message.Findings {
-		found := tenter.GitFinding{Entry: wire.Entry, Path: wire.Path, Aside: wire.Aside}
+		found := tenter.GitFinding{
+			Entry: wire.Entry, Path: wire.Path, Aside: wire.Aside, Gitlinks: wire.Gitlinks, Places: wire.Places,
+		}
 		if wire.Err != "" {
 			found.Err = errors.New(wire.Err)
+		}
+		if wire.Cause != "" {
+			found.Cause = errors.New(wire.Cause)
 		}
 		findings = append(findings, found)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -21,9 +22,39 @@ import (
 // entryName names the git_check entry of every row's tree.
 const entryName = "tree"
 
-// finding is a gitcheck.Finding as a row states it: paths below the tree relative to it, and the error's text.
+// finding is a gitcheck.Finding as a row states it: paths below the tree relative to it, and the errors' text.
 type finding struct {
-	Path, Aside, Err string
+	Path, Aside, Err, Cause string
+	Gitlinks, Places        []string
+}
+
+// runGit runs git with args in dir, with none of the machine's configuration.
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	command := exec.Command("git", append([]string{
+		"-c", "user.name=tenter", "-c", "user.email=tenter@example.invalid", "-c", "commit.gpgsign=false",
+		"-c", "init.defaultBranch=main",
+	}, args...)...)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "HOME="+dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+// makeGitRepository makes a repository with git at dir, holding one committed file.
+func makeGitRepository(t *testing.T, dir string) {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, "f"), "f\n")
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "add", "f")
+	runGit(t, dir, "commit", "-q", "-m", "first")
+}
+
+// addGitlink adds a gitlink entry at path to the index of the repository at dir, as host git does for a submodule.
+func addGitlink(t *testing.T, dir, path string) {
+	t.Helper()
+	runGit(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+","+path)
 }
 
 // writeFile writes content to the file at path, making the directories above it.
@@ -83,6 +114,19 @@ func makeLinkedGitDir(t *testing.T, root, outside string) {
 	makeGitDir(t, filepath.Join(outside, "gd"))
 	writeFile(t, filepath.Join(root, "sub", ".git"), "gitdir: ../ext\n")
 	link(t, filepath.Join(outside, "gd"), filepath.Join(root, "ext"))
+}
+
+// buildSuperWithTwoNestedRepositories lays out a repository at root/super holding an intent-to-add entry.
+// It lays out two nested repositories, root/super/sub and root/super/sub2, that its index does not name.
+func buildSuperWithTwoNestedRepositories(t *testing.T, root, _ string) {
+	t.Helper()
+	super := filepath.Join(root, "super")
+	makeGitRepository(t, super)
+	// An intent-to-add entry holds an extended flag, which git writes in index version 3.
+	writeFile(t, filepath.Join(super, "planned"), "p\n")
+	runGit(t, super, "add", "-N", "planned")
+	makeRepository(t, filepath.Join(super, "sub"))
+	makeRepository(t, filepath.Join(super, "sub2"))
 }
 
 // watchCall is one call of the fake AddWatch, its path with {root} and {outside} standing for the two directories.
@@ -162,12 +206,16 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		change func(t *testing.T, root, outside string)
 		// mounts are the start's read-only mounts, relative to root.
 		mounts []string
+		// writeGrantsBelowRoot gives the start a write grant over each path, relative to root.
+		writeGrantsBelowRoot []string
 		// refuseRenames makes every rename fail.
 		refuseRenames bool
 		// handed answers the names the watcher handed the check, given the tree's path, or is nil for none.
 		handed func(root string) []string
 		// permissions marks a row that rests on directory permissions, which root passes over.
 		permissions bool
+		// needsGit marks a row that runs git.
+		needsGit bool
 		// grantOutside gives the start a write grant over outside.
 		grantOutside bool
 		// refuseWatch maps a path below the tree, relative to it, to the error its watch fails with.
@@ -175,7 +223,7 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		// wantWatches is the log of the watches the snapshot armed, with {root} and {outside} standing for the directories.
 		// A nil log is not compared.
 		wantWatches []watchCall
-		// wantSnapshotErr is the snapshot's refusal, with {root} standing for root, or empty for none.
+		// wantSnapshotErr is the snapshot's refusal, with {root} and {outside} standing for the directories, or empty for none.
 		wantSnapshotErr string
 		// want are the check's findings, with {root} standing for root in an error and a path.
 		want []finding
@@ -329,7 +377,7 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		},
 		{
 			name: "AHookAddedToAGitDirectoryNamedAsGitReadsItIsRenamed",
-			build: func(t *testing.T, root, _ string) {
+			build: func(t *testing.T, root, outside string) {
 				// The git directories lie under .git, so no walk finds them as places of their own.
 				makeRepository(t, root)
 				modules := filepath.Join(root, ".git", "modules")
@@ -339,8 +387,9 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				writeFile(t, filepath.Join(modules, "linked", "HEAD"), "ref: refs/heads/main\n")
 				writeFile(t, filepath.Join(modules, "deep", "f"), "f\n")
 
-				link(t, ".git/modules/deep", filepath.Join(root, "shortcut"))
-				writeFile(t, filepath.Join(root, "a", ".git"), "gitdir: ../shortcut/../after-link\n")
+				// Outside the tree, where the snapshot refuses no link into a .git.
+				link(t, filepath.Join(modules, "deep"), filepath.Join(outside, "shortcut"))
+				writeFile(t, filepath.Join(root, "a", ".git"), "gitdir: "+filepath.Join(outside, "shortcut")+"/../after-link\n")
 
 				writeFile(t, filepath.Join(root, "gitfile"), "gitdir: ../.git/modules/from-link\n")
 				writeFile(t, filepath.Join(root, "b", "f"), "f\n")
@@ -688,22 +737,149 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			want: []finding{{Path: "locked", Aside: "locked.aside"}},
 		},
 		{
-			name:        "APreExistingDirectoryWithoutReadPermissionLeftUntouchedIsNoFinding",
+			name:        "AWritableDirectoryWithoutReadPermissionRefusesTheStart",
 			permissions: true,
 			build: func(t *testing.T, root, _ string) {
 				makeRepository(t, filepath.Join(root, "locked"))
 				chmod(t, filepath.Join(root, "locked"), 0o300)
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot read the directory {root}/locked, where the program can write, " +
+				"so the watch cannot see below it: open {root}/locked: permission denied; " +
+				"way forward: make it readable, or name a narrower git_check path",
+		},
+		{
+			name:         "ALinkToAWritableDirectoryOutsideEveryTreeRefusesTheStart",
+			grantOutside: true,
+			build: func(t *testing.T, root, outside string) {
+				writeFile(t, filepath.Join(outside, "d", "f"), "f\n")
+				writeFile(t, filepath.Join(root, "sub", "f"), "f\n")
+				link(t, filepath.Join(outside, "d"), filepath.Join(root, "sub", "l"))
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot watch where the link {root}/sub/l leads: " +
+				"it leads to {outside}/d, outside every git_check tree, where the program can write; " +
+				"way forward: remove the link, or name a narrower git_check path",
+		},
+		{
+			name:         "ADanglingLinkIntoAWritablePlaceOutsideEveryTreeRefusesTheStart",
+			grantOutside: true,
+			build: func(t *testing.T, root, outside string) {
+				writeFile(t, filepath.Join(root, "f"), "f\n")
+				link(t, filepath.Join(outside, "missing", "x"), filepath.Join(root, "l"))
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot watch where the link {root}/l leads: " +
+				"it leads to {outside}/missing/x, outside every git_check tree, where the program can write; " +
+				"way forward: remove the link, or name a narrower git_check path",
+		},
+		{
+			name:         "ADanglingLinkChainThroughAnUnwritablePlaceIntoAWritablePlaceOutsideEveryTreeRefusesTheStart",
+			grantOutside: true,
+			build: func(t *testing.T, root, outside string) {
+				writeFile(t, filepath.Join(root, "f"), "f\n")
+				unwritable := filepath.Join(filepath.Dir(root), "unwritable")
+				if err := os.Mkdir(unwritable, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				link(t, filepath.Join(outside, "missing", "x"), filepath.Join(unwritable, "m"))
+				link(t, filepath.Join(unwritable, "m"), filepath.Join(root, "l"))
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot watch where the link {root}/l leads: " +
+				"it leads to {outside}/missing/x, outside every git_check tree, where the program can write; " +
+				"way forward: remove the link, or name a narrower git_check path",
+		},
+		{
+			name: "ALinkIntoAWritableGitDirectoryRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "nested"))
+				link(t, "nested/.git/hooks", filepath.Join(root, "l"))
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot watch where the link {root}/l leads: " +
+				"it leads to {root}/nested/.git/hooks, under a .git, where the program can write; " +
+				"way forward: remove the link, or name a narrower git_check path",
+		},
+		{
+			name:         "ALinkTheProgramMadeToAWritableDirectoryOutsideEveryTreeIsRenamed",
+			grantOutside: true,
+			build:        func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "d", "f"), "f\n") },
+			change:       func(t *testing.T, root, outside string) { link(t, outside, filepath.Join(root, "d", "l")) },
+			want:         []finding{{Path: "d/l", Aside: "d/l.aside"}},
+		},
+		{
+			name:     "ASplitIndexRefusesTheStart",
+			needsGit: true,
+			build: func(t *testing.T, root, _ string) {
+				makeGitRepository(t, filepath.Join(root, "repo"))
+				runGit(t, filepath.Join(root, "repo"), "update-index", "--split-index")
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot read the index {root}/repo/.git/index, " +
+				"which holds the split-index extension link; " +
+				"way forward: run `git update-index --no-split-index` in its repository, or name a narrower git_check path",
+		},
+		{
+			name:     "ASparseIndexRefusesTheStart",
+			needsGit: true,
+			build: func(t *testing.T, root, _ string) {
+				repo := filepath.Join(root, "repo")
+				makeGitRepository(t, repo)
+				writeFile(t, filepath.Join(repo, "in", "f"), "f\n")
+				writeFile(t, filepath.Join(repo, "out", "f"), "f\n")
+				runGit(t, repo, "add", ".")
+				runGit(t, repo, "commit", "-q", "-m", "directories")
+				runGit(t, repo, "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot read the index {root}/repo/.git/index, " +
+				"which holds the sparse-index extension sdir; " +
+				"way forward: run `git sparse-checkout reapply --no-sparse-index` in its repository, " +
+				"which keeps the sparse patterns, or name a narrower git_check path",
+		},
+		{
+			// Index version 4 compresses each path against the one before it.
+			name:     "AGitlinkTheIndexGainedToANestedRepositoryIsRenamedAndOneItHeldIsNot",
+			needsGit: true,
+			build: func(t *testing.T, root, _ string) {
+				super := filepath.Join(root, "super")
+				makeGitRepository(t, super)
+				runGit(t, super, "update-index", "--index-version", "4")
+				makeRepository(t, filepath.Join(super, "kept"))
+				addGitlink(t, super, "kept")
+				makeRepository(t, filepath.Join(super, "sub"))
+			},
+			change: func(t *testing.T, root, _ string) { addGitlink(t, filepath.Join(root, "super"), "sub") },
+			want: []finding{
+				{Path: "super/sub/.git", Aside: "super/sub/.git.aside"},
+				{Path: "super/sub/.git.aside/HEAD", Aside: "super/sub/.git.aside/HEAD.aside"},
 			},
 		},
 		{
-			name:        "ADirectoryWithoutReadPermissionWhoseModeTheProgramChangedIsRenamed",
-			permissions: true,
-			build: func(t *testing.T, root, _ string) {
-				makeRepository(t, filepath.Join(root, "locked"))
-				chmod(t, filepath.Join(root, "locked"), 0o300)
+			name:     "GitlinksTheIndexGainedToNestedRepositoriesTheStartCannotWriteHaveTheIndexRenamedOnceNamingEach",
+			needsGit: true,
+			build:    buildSuperWithTwoNestedRepositories,
+			mounts:   []string{"super/sub", "super/sub2"},
+			change: func(t *testing.T, root, _ string) {
+				addGitlink(t, filepath.Join(root, "super"), "sub")
+				addGitlink(t, filepath.Join(root, "super"), "sub2")
 			},
-			change: func(t *testing.T, root, _ string) { chmod(t, filepath.Join(root, "locked"), 0o100) },
-			want:   []finding{{Path: "locked", Aside: "locked.aside"}},
+			want: []finding{{
+				Path: "super/.git/index", Aside: "super/.git/index.aside",
+				Gitlinks: []string{"sub", "sub2"}, Places: []string{"super/sub/.git", "super/sub2/.git"},
+			}},
+		},
+		{
+			name:     "AGitlinkTheIndexGainedToANestedRepositoryTheStartCannotWriteInAnIndexItCannotWriteIsNoFinding",
+			needsGit: true,
+			build:    buildSuperWithTwoNestedRepositories,
+			mounts:   []string{"super/sub", "super/.git/index"},
+			change:   func(t *testing.T, root, _ string) { addGitlink(t, filepath.Join(root, "super"), "sub") },
+		},
+		{
+			name:     "AnIndexTheProgramMadeSplitIsRenamedWithItsCause",
+			needsGit: true,
+			build:    func(t *testing.T, root, _ string) { makeGitRepository(t, filepath.Join(root, "repo")) },
+			change: func(t *testing.T, root, _ string) {
+				runGit(t, filepath.Join(root, "repo"), "update-index", "--split-index")
+			},
+			want: []finding{{
+				Path: "repo/.git/index", Aside: "repo/.git/index.aside", Cause: "holds the split-index extension link",
+			}},
 		},
 		{
 			name:        "ADirectoryWithoutReadPermissionTheStartCannotWriteIsNoFinding",
@@ -713,6 +889,17 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				makeRepository(t, filepath.Join(root, "locked"))
 				chmod(t, filepath.Join(root, "locked"), 0o300)
 			},
+		},
+		{
+			name:                 "ADirectoryTheStartCannotWriteAboveAWriteGrantTheProgramMadeUnreadableIsAFindingThatRenamesNothing",
+			permissions:          true,
+			mounts:               []string{"locked"},
+			writeGrantsBelowRoot: []string{"locked/sub"},
+			build:                func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "locked", "sub", "f"), "f\n") },
+			change:               func(t *testing.T, root, _ string) { chmod(t, filepath.Join(root, "locked"), 0o300) },
+			want: []finding{{
+				Path: "locked", Err: "list {root}/locked: open {root}/locked: permission denied",
+			}},
 		},
 		{
 			name:        "AnEntryPathTheProgramMadeUnlistableIsAFindingThatRenamesNothing",
@@ -775,10 +962,12 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			},
 		},
 		{
-			name:        "ADirectoryTheWatchIsRefusedForLackOfReadPermissionIsNotWalkedAndLeavesAnUnchangedTreeUnjudged",
+			name:        "AWritableDirectoryTheWatchIsRefusedForLackOfReadPermissionRefusesTheStart",
 			build:       func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "locked", "sub", "f"), "f\n") },
 			refuseWatch: map[string]error{"locked": syscall.EACCES},
-			wantWatches: []watchCall{names("{root}"), names("{root}/locked")},
+			wantSnapshotErr: "tenter: the git check tree cannot read the directory {root}/locked, where the program can write, " +
+				"so the watch cannot see below it: permission denied; " +
+				"way forward: make it readable, or name a narrower git_check path",
 		},
 		{
 			name:            "ADirectoryTheWatchIsRefusedForALimitRefusesTheStartWithTheErrorAlone",
@@ -821,6 +1010,11 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			if tt.permissions && os.Geteuid() == 0 {
 				t.Skip("root reads a directory without permission")
 			}
+			if tt.needsGit {
+				if _, err := exec.LookPath("git"); err != nil {
+					t.Skip("git is not on PATH")
+				}
+			}
 			t.Cleanup(func() { restorePermissions(t, base) })
 			if tt.build != nil {
 				tt.build(t, root, outside)
@@ -831,6 +1025,12 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			if tt.grantOutside {
 				resolved = append(resolved, grants.PathGrant{
 					Name: "outside", Path: outside, Named: outside, Access: grants.GrantAccess([]string{"read", "write"}), Dir: true,
+				})
+			}
+			for _, below := range tt.writeGrantsBelowRoot {
+				path := filepath.Join(root, below)
+				resolved = append(resolved, grants.PathGrant{
+					Name: "below", Path: path, Named: path, Access: grants.GrantAccess([]string{"read", "write"}), Dir: true,
 				})
 			}
 			var mounts []grants.ReadOnlyMount
@@ -847,8 +1047,9 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 
 			record, err := gitcheck.Snapshot(trees, resolved, mounts, watches.add)
 
-			if got := strings.ReplaceAll(errorText(err), root, "{root}"); got != tt.wantSnapshotErr {
-				t.Fatalf("Snapshot() error = %q; want %q", got, tt.wantSnapshotErr)
+			snapshotErr := strings.ReplaceAll(strings.ReplaceAll(errorText(err), root, "{root}"), outside, "{outside}")
+			if snapshotErr != tt.wantSnapshotErr {
+				t.Fatalf("Snapshot() error = %q; want %q", snapshotErr, tt.wantSnapshotErr)
 			}
 			if err != nil {
 				return
@@ -891,10 +1092,17 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				if found.Entry != entryName {
 					t.Errorf("a finding on %s names the entry %q; want %q", found.Path, found.Entry, entryName)
 				}
+				var places []string
+				for _, place := range found.Places {
+					places = append(places, strings.ReplaceAll(strings.TrimPrefix(place, root+"/"), root, "{root}"))
+				}
 				got = append(got, finding{
-					Path:  strings.ReplaceAll(strings.TrimPrefix(found.Path, root+"/"), root, "{root}"),
-					Aside: strings.ReplaceAll(strings.TrimPrefix(found.Aside, root+"/"), root, "{root}"),
-					Err:   strings.ReplaceAll(errorText(found.Err), root, "{root}"),
+					Path:     strings.ReplaceAll(strings.TrimPrefix(found.Path, root+"/"), root, "{root}"),
+					Aside:    strings.ReplaceAll(strings.TrimPrefix(found.Aside, root+"/"), root, "{root}"),
+					Err:      strings.ReplaceAll(errorText(found.Err), root, "{root}"),
+					Gitlinks: found.Gitlinks,
+					Places:   places,
+					Cause:    errorText(found.Cause),
 				})
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {

@@ -21,7 +21,6 @@ type recordWire struct {
 	GitDirs     []gitDirectoryWire
 	Redirects   map[string]recordedWire
 	Directories map[string]identityWire
-	Unreadable  map[string]unreadableStateWire
 	Watches     map[int32][]watchRole
 }
 
@@ -49,13 +48,8 @@ type gitDirectoryWire struct {
 	Bases           []string
 	HookDirectories []string
 	Recorded        []string
-}
-
-// unreadableStateWire is the encoding of an unreadableState.
-type unreadableStateWire struct {
-	Device, Inode uint64
-	Mode          uint32
-	Changed       int64
+	WorkTrees       []string
+	Gitlinks        []string
 }
 
 // MarshalBinary encodes the whole record: what Check compares with, and the table of its watches.
@@ -63,13 +57,12 @@ func (record *Record) MarshalBinary() ([]byte, error) {
 	wire := recordWire{
 		Resolved: record.judge.resolved, Mounts: record.judge.mounts, Trees: record.trees, Home: record.homes.home,
 		Places: mapValues(record.places, recordedToWire), Redirects: mapValues(record.redirects, recordedToWire),
-		Directories: mapValues(record.directories, identityToWire),
-		Unreadable:  mapValues(record.unreadable, unreadableStateToWire), Watches: record.watches,
+		Directories: mapValues(record.directories, identityToWire), Watches: record.watches,
 	}
 	for _, gitDir := range record.gitDirs {
 		wire.GitDirs = append(wire.GitDirs, gitDirectoryWire{
 			Entry: gitDir.entry, Path: gitDir.path, Bases: gitDir.bases, HookDirectories: gitDir.hookDirectories,
-			Recorded: gitDir.recorded,
+			Recorded: gitDir.recorded, WorkTrees: gitDir.workTrees, Gitlinks: gitDir.gitlinks,
 		})
 	}
 	var buffer bytes.Buffer
@@ -91,8 +84,7 @@ func (record *Record) UnmarshalBinary(data []byte) error {
 	decoded := Record{
 		judge: judge{resolved: wire.Resolved, mounts: wire.Mounts}, trees: wire.Trees, homes: homes,
 		places: mapValues(wire.Places, recordedFromWire), redirects: mapValues(wire.Redirects, recordedFromWire),
-		directories: mapValues(wire.Directories, identityFromWire),
-		unreadable:  mapValues(wire.Unreadable, unreadableStateFromWire), watches: wire.Watches,
+		directories: mapValues(wire.Directories, identityFromWire), watches: wire.Watches,
 	}
 	if decoded.watches == nil {
 		decoded.watches = map[int32][]watchRole{}
@@ -100,7 +92,7 @@ func (record *Record) UnmarshalBinary(data []byte) error {
 	for _, gitDir := range wire.GitDirs {
 		decoded.gitDirs = append(decoded.gitDirs, gitDirectory{
 			entry: gitDir.Entry, path: gitDir.Path, bases: gitDir.Bases, hookDirectories: gitDir.HookDirectories,
-			recorded: gitDir.Recorded,
+			recorded: gitDir.Recorded, workTrees: gitDir.WorkTrees, gitlinks: gitDir.Gitlinks,
 		})
 	}
 	*record = decoded
@@ -136,12 +128,4 @@ func identityFromWire(value identityWire) identity {
 		kind: pathKind(value.Kind), hash: value.Hash, device: value.Device, inode: value.Inode, size: value.Size,
 		changed: value.Changed, mode: fs.FileMode(value.Mode), target: value.Target, resolved: value.Resolved,
 	}
-}
-
-func unreadableStateToWire(value unreadableState) unreadableStateWire {
-	return unreadableStateWire{Device: value.device, Inode: value.inode, Mode: uint32(value.mode), Changed: value.changed}
-}
-
-func unreadableStateFromWire(value unreadableStateWire) unreadableState {
-	return unreadableState{device: value.Device, inode: value.Inode, mode: fs.FileMode(value.Mode), changed: value.Changed}
 }

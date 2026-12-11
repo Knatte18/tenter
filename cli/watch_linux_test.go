@@ -207,20 +207,6 @@ func makeDirectoryWithMode(t *testing.T, path string, mode os.FileMode) {
 	}
 }
 
-// runGit runs git with args in dir, with no configuration of the machine.
-func runGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	command := exec.Command("git", slices.Concat([]string{
-		"-c", "user.name=tenter", "-c", "user.email=tenter@example.invalid", "-c", "commit.gpgsign=false",
-		"-c", "init.defaultBranch=main",
-	}, args)...)
-	command.Dir = dir
-	command.Env = append(os.Environ(), "HOME="+dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, output)
-	}
-}
-
 // fakeInotifyAdds stands in for the kernel's add of watches: one descriptor per path from 1 up, or the row's error.
 type fakeInotifyAdds struct {
 	refuse map[string]error
@@ -469,6 +455,16 @@ func TestGitWatchRenamesEachChangeOnceAndEndsTheStart(t *testing.T) {
 			wantReports: 1, wantEnds: 1, want: []string{renamedLine("{base}/out/a")},
 		},
 		{
+			name:  "ALinkToAWritableDirectoryOutsideTheTreeMadeDuringTheStartIsRenamed",
+			build: func(t *testing.T, layout gitWatchLayout) { writeLayoutFile(t, filepath.Join(layout.tree, "f"), "f\n") },
+			change: func(t *testing.T, layout gitWatchLayout) {
+				if err := os.Symlink(layout.stage, filepath.Join(layout.tree, "l")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantReports: 1, wantEnds: 1, want: []string{renamedLine("{tree}/l")},
+		},
+		{
 			name:        "ADirectoryMadeOutsideTheTreeAtMode0300AndMovedInIsRenamedItself",
 			permissions: true,
 			build: func(t *testing.T, layout gitWatchLayout) {
@@ -640,6 +636,21 @@ func TestGitWatchRenamesEachChangeOnceAndEndsTheStart(t *testing.T) {
 				runGit(t, repository, "commit", "-q", "-m", "first")
 				runGit(t, repository, "checkout", "-q", "-b", "feature")
 			},
+		},
+		{
+			name:     "AGitlinkHostGitAddsToTheIndexOfARecordedRepositoryRenamesTheNestedRepositoryItLeadsTo",
+			needsGit: true,
+			build: func(t *testing.T, layout gitWatchLayout) {
+				super := filepath.Join(layout.tree, "super")
+				writeLayoutFile(t, filepath.Join(super, "f"), "f\n")
+				runGit(t, super, "init", "-q")
+				makeGitLayout(t, filepath.Join(super, "sub", ".git"))
+			},
+			change: func(t *testing.T, layout gitWatchLayout) {
+				runGit(t, filepath.Join(layout.tree, "super"),
+					"update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub")
+			},
+			wantReports: 1, wantEnds: 1, want: gitDirectoryRenamedLines("super/sub/.git"),
 		},
 		{
 			name:        "AWatchRefusedForADirectoryMadeDuringTheStartReportsTheRefusalAndEndsTheStart",
