@@ -79,9 +79,31 @@ type GitCheckTree = grants.GitCheckTree
 // GitRecord is what SnapshotGitPlaces recorded of a start's git_check trees, for CheckGitPlaces to compare with.
 type GitRecord = gitcheck.Record
 
+// GitWatchKind is what a watch SnapshotGitPlaces arms asks to be told of.
+type GitWatchKind = gitcheck.WatchKind
+
+// GitWatchNames asks for a directory's name events: names created, moved in, moved out or removed.
+const GitWatchNames = gitcheck.WatchNames
+
+// GitWatchWrites asks for a file's writes and attribute changes.
+const GitWatchWrites = gitcheck.WatchWrites
+
+// GitAddWatch adds one watch on a path for a kind and answers its descriptor.
+// It fails with the kernel's error.
+// That is ENOENT or ENOTDIR for a path gone or no longer a directory.
+// It is EACCES for a directory it cannot read, and ENOSPC for a limit reached.
+type GitAddWatch = gitcheck.AddWatch
+
 // GitFinding is a path CheckGitPlaces renamed aside or could not settle.
 // It names the entry, the path, and the path's new name or the failure.
 type GitFinding = gitcheck.Finding
+
+// GitRename renames a path aside in its directory and answers the new path.
+// root is the path of the git_check entry's tree the path belongs to.
+type GitRename = gitcheck.Rename
+
+// GitChange is one inotify event on a watch SnapshotGitPlaces armed.
+type GitChange = gitcheck.Change
 
 // EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller,
 // and the variables it is given with their values.
@@ -501,20 +523,43 @@ func ResolveGitCheckTrees(entries map[string]GitCheckEntry, places GrantPlaces, 
 // So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
 // Each failure names the entry.
 // A directory below a tree's root that it cannot read is not walked, and is recorded where the start can write it.
-func SnapshotGitPlaces(trees []GitCheckTree, resolved []PathGrant, mounts []ReadOnlyMount) (*GitRecord, error) {
-	return gitcheck.Snapshot(trees, resolved, mounts)
+// A non-nil addWatch arms a watch on each path the watch judges, each before it lists or reads what the watch covers.
+// A failure of addWatch stops the snapshot and is answered as addWatch gave it.
+// A path gone or no longer a directory, or a directory it cannot read below a tree, is no such failure.
+// The record encodes to bytes with its MarshalBinary and UnmarshalBinary methods.
+func SnapshotGitPlaces(
+	trees []GitCheckTree, resolved []PathGrant, mounts []ReadOnlyMount, addWatch GitAddWatch,
+) (*GitRecord, error) {
+	return gitcheck.Snapshot(trees, resolved, mounts, addWatch)
 }
 
 // CheckGitPlaces walks record's trees again once the start has ended and compares them with record.
 // It then renames aside, through rename, each place and redirect path the start can write that is new or changed.
-// rename renames a path aside in its directory and answers the new path.
+// It passes rename the path of the entry's tree beside each path it renames.
+// handed holds the new names of paths renamed during the start; the check passes over a path at or below one.
 // A directory below a tree's root that it cannot read is renamed where the start can write it.
 // One the snapshot recorded unchanged is not.
 // A hook directory it cannot list is renamed where the start can write it.
 // Includes past the snapshot's bounds on their number and size are a finding that renames nothing.
 // It answers a finding for each path renamed, and for each it could not read or rename.
-func CheckGitPlaces(record *GitRecord, rename func(path string) (string, error)) []GitFinding {
-	return gitcheck.Check(record, rename)
+func CheckGitPlaces(record *GitRecord, handed []string, rename GitRename) []GitFinding {
+	return gitcheck.Check(record, handed, rename)
+}
+
+// JudgeGitChange judges change against record as CheckGitPlaces judges the trees, and renames each finding at once.
+// It answers the findings, and the directories the caller is to walk with WalkWatchedGitDirectory.
+// A name its own earlier rename made is not judged again; record holds those names.
+// It exists for a watcher that judges each change as it happens.
+func JudgeGitChange(record *GitRecord, change GitChange, addWatch GitAddWatch, rename GitRename) ([]GitFinding, []string) {
+	return gitcheck.JudgeChange(record, change, addWatch, rename)
+}
+
+// WalkWatchedGitDirectory walks dir as the snapshot walks, arming each directory through addWatch before it lists it.
+// It judges each place and recorded git directory it finds as JudgeGitChange does, and renames each finding at once.
+// It answers the findings so far with any failure of addWatch other than a path gone or no longer a directory.
+// It exists for a watcher that judges each change as it happens.
+func WalkWatchedGitDirectory(record *GitRecord, dir string, addWatch GitAddWatch, rename GitRename) ([]GitFinding, error) {
+	return gitcheck.WalkWatched(record, dir, addWatch, rename)
 }
 
 // NewProxyServer answers a proxy that serves listener by config once its Serve method is called.

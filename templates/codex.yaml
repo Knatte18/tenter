@@ -123,9 +123,10 @@ read_only:
   # Writing .git/config fails: remote add, branch --set-upstream-to, submodule init and a checkout that sets up tracking.
   # So does writing under an existing .git/modules or .git/worktrees, and every git write in a linked worktree.
   # git worktree add, git submodule add and git init end the start where the path they create is missing.
-  # The git_check entry below checks the rest of the work directory once the start has ended.
+  # The git_check entry below checks the rest of the work directory during the start and once it has ended.
   # These entries and that check leave open, to git run outside tenter in a work directory a start has written:
-  # - git run during the start, which follows what is there then, such as a gitlink whose path holds a planted .git;
+  # - the time between a plant and its rename during the start, in which git run on the host follows it,
+  #   such as a gitlink whose path holds a planted .git;
   # - a directory reached through a symbolic link, and a git directory or work tree reached only from outside the tree;
   # - a git directory reached only from a modules/<sub> or worktrees/<name> that no place in the tree names;
   # - a directory tenter cannot read, and what lies below it;
@@ -168,6 +169,7 @@ read_only:
 
 git_check:
   # The work directory's tree, which tenter walks before the program starts and again once the start has ended.
+  # tenter also watches it during the start, so a change below is renamed at once and ends the start with 125.
   # A .git, .git file or bare repository layout the program wrote or changed where it can write, a gitlink's .git
   # included, is renamed aside to <name>.tenter-forbidden-<random hex>, and the start exits 125.
   # So is a config, config.worktree, commondir or hook the program wrote or changed in a git directory

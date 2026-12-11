@@ -10,6 +10,7 @@
 // Under network.access proxy it first passes the proxy's listener to its parent.
 // In that second role it holds no capability on any thread, restricts itself and starts the program.
 // It then stays as the program's parent, the PID namespace's init in a namespace of its own, until the program ends.
+// Without the namespaces layer it kills the program's group with SIGKILL on endStartSignal, which ends the start.
 // The file also holds the confinement probe's role.
 
 package cli
@@ -175,13 +176,15 @@ var endingSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIG
 // It relays each forwarded signal to the program's group.
 // Once spec's termination grace has passed after the first of endingSignals, it kills that group with SIGKILL.
 // With spec without namespaces, it kills what is left of that group once the program has ended.
+// On endStartSignal it kills that group with SIGKILL at once.
 // It reports the program's start and each of its stops on status.
 // With spec's terminal foreground, the program's group takes the foreground at its start and again at each SIGCONT;
 // continueInBackgroundSignal continues the group without handing it the foreground.
 // It answers the program's exit status, or 128 plus the number of the signal that ended it.
 func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
-	signals := make(chan os.Signal, len(forwardedSignals)+2)
-	signal.Notify(signals, append([]os.Signal{syscall.SIGCHLD, continueInBackgroundSignal}, forwardedSignals...)...)
+	signals := make(chan os.Signal, len(forwardedSignals)+3)
+	signal.Notify(signals,
+		append([]os.Signal{syscall.SIGCHLD, continueInBackgroundSignal, endStartSignal}, forwardedSignals...)...)
 	program, err := syscall.ForkExec(spec.Program, spec.Args, &syscall.ProcAttr{
 		Env:   spec.Environment,
 		Files: []uintptr{uintptr(unix.Stdin), uintptr(unix.Stdout), uintptr(unix.Stderr)},
@@ -221,6 +224,8 @@ func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 				}
 				return exitStatus
 			}
+		case received == endStartSignal:
+			_ = syscall.Kill(-program, syscall.SIGKILL)
 		case received == continueInBackgroundSignal:
 			_ = syscall.Kill(-program, syscall.SIGCONT)
 		case received == syscall.SIGCONT && spec.Foreground:

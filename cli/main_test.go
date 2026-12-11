@@ -643,7 +643,7 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 		},
 		{
 			name: "MountedHelp", mounted: true, args: []string{"tenter", "--help"},
-			wantListed: "run", unwantedText: "__tenter-confined",
+			wantListed: "run", unwantedText: "__tenter-",
 		},
 		{name: "HostHelp", mounted: true, args: []string{"--help"}, wantListed: "tenter"},
 		{name: "Help", args: []string{"--help"}, wantListed: "run", unwantedListed: "help"},

@@ -14,6 +14,9 @@
 // ResolveGitCheckTrees resolves the file's git_check entries into the trees a start checks.
 // SnapshotGitPlaces records those trees' git places before a start.
 // CheckGitPlaces renames aside what the program wrote or changed there after it.
+// JudgeGitChange judges one change to those trees.
+// WalkWatchedGitDirectory walks one directory with its watches armed.
+// Both serve a watcher that renames what the program made while it runs.
 // ProtectedFiles lists the files a policy protects.
 // CheckProtectedFiles refuses a grant that lets the program write or remove one, or open a lock or credential file.
 // CheckApprovalStore refuses a write or socket grant over or inside the approval store ApprovalStorePath names.

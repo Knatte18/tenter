@@ -1,5 +1,6 @@
 // snapshot.go walks a start's git_check trees before the program starts.
 // It records their git places, the git directories those places name and each one's redirect paths.
+// The walk arms a watch on each path the watch judges, each before the listing or read it covers.
 
 package gitcheck
 
@@ -40,6 +41,21 @@ type Record struct {
 	directories map[string]identity
 	// unreadable maps each directory the walk could not read, and the start can write, to its state.
 	unreadable map[string]unreadableState
+	// watches maps each watch descriptor the snapshot armed to every role it serves, since one inode has one descriptor.
+	watches map[int32][]watchRole
+	// arming is the state of the snapshot's arming of watches, and nil once the snapshot is done.
+	arming *arming
+	// handed holds the new name of each path JudgeChange and WalkWatched renamed, which neither judges again.
+	handed []string
+}
+
+// Entries answers the names of the git_check entries whose trees the record holds, in the order of the trees.
+func (record *Record) Entries() []string {
+	names := make([]string, 0, len(record.trees))
+	for _, tree := range record.trees {
+		names = append(names, tree.Name)
+	}
+	return names
 }
 
 // unreadableState is what a directory the walk could not read is recorded and compared by.
@@ -110,11 +126,22 @@ func (found place) target() string {
 // So does an include chain that loops or is more than 10 includes deep.
 // So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
 // Each failure names the tree's entry.
-func Snapshot(trees []grants.GitCheckTree, resolved []grants.PathGrant, mounts []grants.ReadOnlyMount) (*Record, error) {
+// addWatch, where not nil, arms the watches that judge each change from here on.
+// Each is armed before what it covers is listed or read.
+// The watches cover a walked directory and a git directory with its commondir, config and config.worktree.
+// They cover its hook directories, a recorded .git file and redirect file.
+// They also cover the directories above a path outside the walked directories.
+// A directory it refuses for lack of read permission is recorded as one the walk cannot read.
+// A path it reports gone or no longer a directory is passed over.
+// Any other failure of addWatch stops the snapshot and is answered as it is, without the tree's entry.
+// So does a refusal for lack of read permission outside the walked directories.
+func Snapshot(
+	trees []grants.GitCheckTree, resolved []grants.PathGrant, mounts []grants.ReadOnlyMount, addWatch AddWatch,
+) (*Record, error) {
 	record := &Record{
 		judge: judge{resolved: resolved, mounts: mounts}, trees: trees, homes: hostHomeDirectories(),
 		places: map[string]recorded{}, redirects: map[string]recorded{}, directories: map[string]identity{},
-		unreadable: map[string]unreadableState{},
+		unreadable: map[string]unreadableState{}, watches: map[int32][]watchRole{}, arming: newArming(addWatch),
 	}
 	seen := map[string]bool{}
 	// named maps each git directory a place names to its index in record.gitDirs.
@@ -139,16 +166,17 @@ func Snapshot(trees []grants.GitCheckTree, resolved []grants.PathGrant, mounts [
 			}
 			return record.recordUnreadable(dir, listErr)
 		}
-		if err := walkTree(tree.Path, visit, fail); err != nil {
-			return nil, fmt.Errorf("tenter: the git check %s cannot record its tree: %w", tree.Name, err)
+		if err := walkTree(tree.Path, visit, fail, record.walkedWatch(tree.Name)); err != nil {
+			return nil, snapshotFailure(tree.Name, err)
 		}
 	}
 	// Every place naming a git directory is known now, so each one's config resolves against all their work trees.
 	for i := range record.gitDirs {
 		if err := record.recordGitDirectory(&record.gitDirs[i]); err != nil {
-			return nil, fmt.Errorf("tenter: the git check %s cannot record its tree: %w", record.gitDirs[i].entry, err)
+			return nil, snapshotFailure(record.gitDirs[i].entry, err)
 		}
 	}
+	record.arming = nil
 	return record, nil
 }
 
@@ -177,6 +205,11 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 		return err
 	}
 	if writable {
+		if !found.bare && found.kind.IsRegular() {
+			if err := record.armFile(entry, found.path); err != nil {
+				return err
+			}
+		}
 		placeIdentity, err := record.judge.identityOf(found.path)
 		if err != nil {
 			return err
@@ -186,7 +219,7 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 			return err
 		}
 	}
-	gitDirs, err := gitDirectoriesOf(found)
+	gitDirs, err := gitDirectoriesOf(found, func(dir string) error { return record.armGitDirectory(entry, dir) })
 	if err != nil {
 		return err
 	}
@@ -197,6 +230,11 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 	bases := append([]string{workTree}, gitDirs...)
 	// A linked worktree's core.worktree lies in its own git directory, and the core.hooksPath in the common one.
 	for _, gitDir := range gitDirs {
+		for _, name := range []string{"config", "config.worktree"} {
+			if err := record.armFile(entry, filepath.Join(gitDir, name)); err != nil {
+				return err
+			}
+		}
 		bases = append(bases, worktreesNamedIn(gitDir)...)
 	}
 	for _, gitDir := range gitDirs {
@@ -206,6 +244,7 @@ func (record *Record) recordPlace(entry string, found place, named map[string]in
 			named[gitDir] = index
 			record.gitDirs = append(record.gitDirs, gitDirectory{entry: entry, path: gitDir})
 		}
+		record.noteGitIndex(gitDir, index)
 		for _, base := range bases {
 			if !slices.Contains(record.gitDirs[index].bases, base) {
 				record.gitDirs[index].bases = append(record.gitDirs[index].bases, base)
@@ -229,6 +268,9 @@ func (record *Record) recordGitDirectory(gitDir *gitDirectory) error {
 	}, named.files)
 	gitDir.hookDirectories = append([]string{filepath.Join(gitDir.path, "hooks")}, named.hookDirectories...)
 	for _, hooks := range gitDir.hookDirectories {
+		if err := record.armHookDirectory(gitDir.entry, hooks); err != nil {
+			return err
+		}
 		// A hooks directory may be a link to a directory that holds nothing yet, which no redirect path lies below.
 		if err := record.recordDirectoriesFrom(hooks); err != nil {
 			return err
@@ -251,6 +293,9 @@ func (record *Record) recordGitDirectory(gitDir *gitDirectory) error {
 		}
 		if !writable {
 			continue
+		}
+		if err := record.armRedirectPath(gitDir.entry, path); err != nil {
+			return err
 		}
 		pathIdentity, err := record.judge.identityOf(path)
 		if err != nil {
@@ -308,25 +353,30 @@ func placesIn(dir string, entries []fs.DirEntry) []place {
 	for _, entry := range entries {
 		kinds[entry.Name()] = entry.Type()
 	}
-	holds := func(name string) bool {
-		_, held := kinds[name]
-		return held
-	}
 	var found []place
 	if kind, held := kinds[dotGit]; held {
 		found = append(found, place{path: filepath.Join(dir, dotGit), kind: kind})
 	}
-	if holds("HEAD") && (holds("objects") && holds("refs") || holds("commondir")) {
+	if holdsBareLayout(func(name string) bool {
+		_, held := kinds[name]
+		return held
+	}) {
 		found = append(found, place{path: dir, bare: true})
 	}
 	return found
+}
+
+// holdsBareLayout reports whether a directory is a bare layout, holds telling whether it has an entry of a name.
+func holdsBareLayout(holds func(name string) bool) bool {
+	return holds("HEAD") && (holds("objects") && holds("refs") || holds("commondir"))
 }
 
 // gitDirectoriesOf answers the git directories found names, the common directories its commondir chain names included.
 // A .git directory or a bare layout names itself, and a .git link to anything but a regular file its target.
 // A .git file, or a link to one, names the directory its gitdir: line names, resolved against the .git entry's directory.
 // A .git of another type, or a file without a gitdir: line, names none.
-func gitDirectoriesOf(found place) ([]string, error) {
+// It calls armGitDirectory on each git directory it finds, before it reads that directory's commondir.
+func gitDirectoriesOf(found place, armGitDirectory func(dir string) error) ([]string, error) {
 	var first string
 	var err error
 	switch {
@@ -348,6 +398,9 @@ func gitDirectoriesOf(found place) ([]string, error) {
 	if err != nil || first == "" {
 		return nil, err
 	}
+	if err := armGitDirectory(first); err != nil {
+		return nil, err
+	}
 	dirs := []string{first}
 	for current := first; len(dirs) <= maxCommonDirs; {
 		content, err := readThroughLink(filepath.Join(current, "commondir"))
@@ -360,6 +413,9 @@ func gitDirectoriesOf(found place) ([]string, error) {
 		next := joinRelative(current, trimLineEnds(content))
 		if slices.Contains(dirs, next) || !canName(next) {
 			break
+		}
+		if err := armGitDirectory(next); err != nil {
+			return nil, err
 		}
 		dirs = append(dirs, next)
 		current = next
@@ -429,8 +485,13 @@ func listHooks(hooks string) ([]string, error) {
 // A directory that cannot be listed goes to fail, which answers an error to stop the walk, or nil to go on without it.
 // A directory that vanished since its parent was listed is passed over.
 // One that a link or a file has taken the place of, itself or above it, goes to fail.
+// A non-nil addWatch arms each directory for names before it is listed.
+// A directory it reports gone or no longer a directory is passed over.
+// One it refuses for lack of read permission goes to fail.
+// Any other failure of it stops the walk as a watchFailure.
 func walkTree(
 	root string, visit func(dir string, entries []fs.DirEntry, mark bool) (bool, error), fail func(dir string, err error) error,
+	addWatch AddWatch,
 ) error {
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
 		if err != nil && !isMissing(err) {
@@ -446,6 +507,20 @@ func walkTree(
 	for len(stack) > 0 {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if addWatch != nil {
+			if _, err := addWatch(next.dir, WatchNames); err != nil {
+				switch {
+				case isMissing(err):
+				case errors.Is(err, syscall.EACCES):
+					if err := fail(next.dir, err); err != nil {
+						return err
+					}
+				default:
+					return &watchFailure{err}
+				}
+				continue
+			}
+		}
 		entries, err := listDirectoryNoFollow(next.dir)
 		// ENOTDIR is no passing over: the directory was listed as one.
 		if errors.Is(err, fs.ErrNotExist) {

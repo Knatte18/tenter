@@ -19,6 +19,10 @@ import (
 // errRootNotDirectory is the failure of a tree whose root the check finds as no directory it can walk.
 var errRootNotDirectory = errors.New("the tree's root is no longer a directory")
 
+// Rename renames path aside in its directory and answers the new path.
+// root is the path of the git_check entry's tree that path belongs to, which may not lie above path.
+type Rename func(root, path string) (string, error)
+
 // Finding is one path the check renamed aside, or could not settle.
 type Finding struct {
 	// Entry is the name of the git_check entry whose tree the path lies in or is reached from.
@@ -51,7 +55,9 @@ type checker struct {
 }
 
 // Check walks record's trees again, compares them with record, and then renames aside what changed through rename.
-// rename renames a path aside in its directory and answers the new path.
+// rename gets the path of the candidate's entry's tree beside each path it renames.
+// handed holds the new names of paths renamed during the start.
+// A candidate at or below one of them is passed over, except the HEAD directly inside a renamed .git directory.
 // A place the start can write that is new, or whose identity changed, is renamed by its .git entry or its HEAD.
 // So is every place below a recorded directory whose device and inode changed.
 // A redirect path of a recorded git directory that appeared or changed is renamed alone; one that vanished is not.
@@ -76,8 +82,8 @@ type checker struct {
 // A path below another path renamed aside goes with it.
 // Renaming a .git directory also renames the HEAD inside it aside, with a finding of its own.
 // The findings follow the order of their paths; a path that cannot be read or renamed is a finding that renames nothing.
-func Check(record *Record, rename func(path string) (string, error)) []Finding {
-	c := &checker{record: record, judged: map[string]bool{}, held: map[string]bool{}}
+func Check(record *Record, handed []string, rename Rename) []Finding {
+	c := newChecker(record)
 	for _, tree := range record.trees {
 		c.walk(tree)
 	}
@@ -87,7 +93,12 @@ func Check(record *Record, rename func(path string) (string, error)) []Finding {
 	for _, gitDir := range record.gitDirs {
 		c.judgeRedirectPaths(gitDir)
 	}
-	return c.renameAside(rename)
+	return c.renameAside(handed, rename)
+}
+
+// newChecker answers a checker with no path judged yet.
+func newChecker(record *Record) *checker {
+	return &checker{record: record, judged: map[string]bool{}, held: map[string]bool{}}
 }
 
 // walk walks tree and judges each place in it.
@@ -115,7 +126,7 @@ func (c *checker) walk(tree grants.GitCheckTree) {
 		return nil
 	}
 	// Neither callback stops the walk, so it answers no error.
-	_ = walkTree(tree.Path, visit, fail)
+	_ = walkTree(tree.Path, visit, fail, nil)
 }
 
 // judgeUnreadable judges dir, a directory below the root of entry's tree that the walk could not read for cause.
@@ -257,30 +268,37 @@ func (c *checker) judgeRedirectPaths(gitDir gitDirectory) {
 		if above[path] && !c.holdsAbove(gitDir.entry, path) {
 			continue
 		}
-		now, err := c.record.judge.identityOf(path)
-		if err != nil {
-			c.fail(gitDir.entry, path, err)
-			continue
-		}
-		if now.kind == kindMissing {
-			continue
-		}
-		if was, recorded := c.record.redirects[path]; recorded {
-			if now == was.identity {
-				continue
-			}
-		} else {
-			writable, err := c.record.judge.canWrite(path)
-			if err != nil {
-				c.fail(gitDir.entry, path, err)
-				continue
-			}
-			if !writable {
-				continue
-			}
-		}
-		c.candidates = append(c.candidates, candidate{entry: gitDir.entry, path: path})
+		c.judgeRedirectPath(gitDir.entry, path)
 	}
+}
+
+// judgeRedirectPath judges path, a redirect path in the tree of entry, which is a candidate when it appeared or changed.
+// A path that is missing is none, as one whose identity is the recorded one.
+// A path the snapshot did not record is a candidate where the start can write it.
+func (c *checker) judgeRedirectPath(entry, path string) {
+	now, err := c.record.judge.identityOf(path)
+	if err != nil {
+		c.fail(entry, path, err)
+		return
+	}
+	if now.kind == kindMissing {
+		return
+	}
+	if was, recorded := c.record.redirects[path]; recorded {
+		if now == was.identity {
+			return
+		}
+	} else {
+		writable, err := c.record.judge.canWrite(path)
+		if err != nil {
+			c.fail(entry, path, err)
+			return
+		}
+		if !writable {
+			return
+		}
+	}
+	c.candidates = append(c.candidates, candidate{entry: entry, path: path})
 }
 
 // judgeUnlistableHooks judges hooks, a hook directory the check could not list for cause.
@@ -376,13 +394,14 @@ func (c *checker) fail(entry, path string, err error) {
 
 // renameAside renames each candidate aside through rename, in the order of their paths, and answers the findings.
 // A candidate below one already renamed is passed over, since it went with that one.
+// So is a candidate at or below a name in handed, except the HEAD directly inside a renamed .git directory.
 // The failures follow the renames.
-func (c *checker) renameAside(rename func(path string) (string, error)) []Finding {
+func (c *checker) renameAside(handed []string, rename Rename) []Finding {
 	slices.SortFunc(c.candidates, func(a, b candidate) int { return strings.Compare(a.path, b.path) })
 	var findings []Finding
 	var renamed []string
 	renameOne := func(entry, path string) (string, bool) {
-		aside, err := rename(path)
+		aside, err := rename(c.treePath(entry), path)
 		if err != nil {
 			findings = append(findings, Finding{Entry: entry, Path: path, Err: fmt.Errorf("rename it aside: %w", err)})
 			return "", false
@@ -391,7 +410,8 @@ func (c *checker) renameAside(rename func(path string) (string, error)) []Findin
 		return aside, true
 	}
 	for _, found := range c.candidates {
-		if slices.ContainsFunc(renamed, func(outer string) bool { return liesAtOrBeneath(found.path, outer) }) {
+		if slices.ContainsFunc(renamed, func(outer string) bool { return liesAtOrBeneath(found.path, outer) }) ||
+			handedOver(found.path, handed) {
 			continue
 		}
 		aside, done := renameOne(found.entry, found.path)
@@ -411,6 +431,32 @@ func (c *checker) renameAside(rename func(path string) (string, error)) []Findin
 		}
 	}
 	return append(findings, c.failures...)
+}
+
+// treePath answers the path of the tree of entry.
+func (c *checker) treePath(entry string) string {
+	for _, tree := range c.record.trees {
+		if tree.Name == entry {
+			return tree.Path
+		}
+	}
+	return ""
+}
+
+// handedOver reports whether path is at or below a name in handed.
+// The HEAD directly inside a name a .git directory was renamed to is not handed over.
+// Git takes that HEAD for a bare layout.
+func handedOver(path string, handed []string) bool {
+	for _, name := range handed {
+		if !liesAtOrBeneath(path, name) {
+			continue
+		}
+		if path == filepath.Join(name, "HEAD") && strings.HasPrefix(filepath.Base(name), dotGit+".") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // liesAtOrBeneath reports whether path, a clean absolute path, is root or lies beneath it.

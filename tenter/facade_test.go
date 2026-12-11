@@ -68,6 +68,12 @@ var (
 	_ = tenter.ResolveGitCheckTrees
 	_ = tenter.SnapshotGitPlaces
 	_ = tenter.CheckGitPlaces
+	_ = tenter.JudgeGitChange
+	_ = tenter.WalkWatchedGitDirectory
+	_ = tenter.GitWatchNames
+	_ = tenter.GitWatchWrites
+	_ = (*tenter.GitRecord).MarshalBinary
+	_ = (*tenter.GitRecord).UnmarshalBinary
 	_ = tenter.RulesFromPathGrants
 	_ = tenter.ExpandGrantPath
 	_ = tenter.GrantAccess
@@ -103,7 +109,11 @@ var (
 	_ tenter.GitCheckEntry
 	_ tenter.GitCheckTree
 	_ tenter.GitRecord
+	_ tenter.GitWatchKind
+	_ tenter.GitAddWatch
 	_ tenter.GitFinding
+	_ tenter.GitRename
+	_ tenter.GitChange
 	_ tenter.ReadOnlyMount
 	_ tenter.SkippedReadOnlyPath
 	_ tenter.ForbiddenPath

@@ -42,6 +42,8 @@ const (
 	// So does a start whose end check renames a forbidden path aside, or cannot check or rename one.
 	// So does a refused git_check entry, and a git check that cannot record its trees before the program starts.
 	// So does a git check that renames a path aside once the start has ended, or cannot settle one.
+	// So does a git check whose watch finds a change during the start, or is refused at an inotify limit.
+	// So does one whose watch loses an event, or whose watcher stops during the start or fails to start.
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
@@ -68,6 +70,10 @@ const childRole = "__tenter-confined-child"
 // In that role it restricts itself and starts the program, and a caller that runs it gains nothing either.
 const childRestrictRole = "__tenter-confined-restrict"
 
+// gitWatcherRole names the hidden subcommand that makes tenter the git check's watcher process.
+// The watcher acts only on what its parent hands it, so a caller that runs it gains nothing.
+const gitWatcherRole = "__tenter-git-watcher"
+
 // legacyTIOCSTIPath is the file the kernel shows its `dev.tty.legacy_tiocsti` setting in.
 const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
 
@@ -90,9 +96,16 @@ type confinement struct {
 	proxyNetwork tenter.ProxyNetwork
 	// terminationGrace is how long the program may run on after SIGHUP, SIGINT or SIGTERM before its group is killed.
 	terminationGrace time.Duration
+	// inotifyAddWatch is the raw call each of the git check's watches is added through.
+	// It is the kernel's add of an inotify watch where the platform has one.
+	inotifyAddWatch func(fd int, path string, mask uint32) (int, error)
+	// startGitWatcher starts the git check's watcher process for a snapshot, with the forbidden elements it watches for.
+	// It takes whether the start has namespaces and the inotify file the snapshot armed.
+	startGitWatcher func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, bool, *os.File) (*gitWatcher, error)
 }
 
 // realConfinement is the confinement every start of the command takes.
+// Where the platform has them, its inotifyAddWatch and startGitWatcher are set when the package initialises.
 var realConfinement = confinement{
 	startChild:              (*exec.Cmd).Start,
 	restrict:                tenter.RestrictWithTCPFence,
@@ -273,6 +286,17 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			return statusError(runRestrictedChild(steps, newMountPoint(root, executed)))
 		},
 	}
+	gitWatcherVerb := &cobra.Command{
+		Use:                gitWatcherRole,
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		RunE: func(executed *cobra.Command, _ []string) error {
+			return statusError(runGitWatcher(newMountPoint(root, executed)))
+		},
+	}
 	probeRole := func(role string, probe func(mountPoint) int) *cobra.Command {
 		return &cobra.Command{
 			Use:                role,
@@ -286,7 +310,7 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			},
 		}
 	}
-	root.AddCommand(run, approve, initCommand, help, child, restrictedChild,
+	root.AddCommand(run, approve, initCommand, help, child, restrictedChild, gitWatcherVerb,
 		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
 		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 

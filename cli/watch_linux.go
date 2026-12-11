@@ -5,7 +5,9 @@
 // It also watches the directories where a forbidden element would appear, and ends the start when one does.
 // Once the start has ended, it renames aside each forbidden element that exists.
 // It also renames aside each path the git check finds, relative to its directory opened without following a link.
+// That rename restores the owner's permissions on each directory it owns from the git_check entry's path down.
 // It words the git check's lines.
+// It also holds the git check's watcher loop, which judges the trees' changes as they happen and renames what it finds.
 
 package cli
 
@@ -166,11 +168,10 @@ func (watch *replaceWatch) readEvents() {
 // It answers nil when no event names a watched entry, none makes a forbidden element appear and none reports lost events.
 func (watch *replaceWatch) replacedIn(events []byte) error {
 	for len(events) >= unix.SizeofInotifyEvent {
-		watchDescriptor := int32(binary.NativeEndian.Uint32(events[0:4]))
-		mask := binary.NativeEndian.Uint32(events[4:8])
-		end := unix.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(events[12:16]))
-		name := string(bytes.TrimRight(events[unix.SizeofInotifyEvent:end], "\x00"))
-		events = events[end:]
+		var watchDescriptor int32
+		var mask uint32
+		var name string
+		watchDescriptor, mask, name, events = nextInotifyEvent(events)
 		if mask&unix.IN_Q_OVERFLOW != 0 {
 			return fmt.Errorf("tenter: the watch on the read-only paths and pins lost events, "+
 				"so a process outside the start may have replaced one; the start is ended; check each of %s",
@@ -187,6 +188,16 @@ func (watch *replaceWatch) replacedIn(events []byte) error {
 		}
 	}
 	return nil
+}
+
+// nextInotifyEvent splits the first event off events, at least one event long.
+// It answers the event's watch descriptor, mask and name, and the bytes after it.
+func nextInotifyEvent(events []byte) (watchDescriptor int32, mask uint32, name string, rest []byte) {
+	watchDescriptor = int32(binary.NativeEndian.Uint32(events[0:4]))
+	mask = binary.NativeEndian.Uint32(events[4:8])
+	end := unix.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(events[12:16]))
+	name = string(bytes.TrimRight(events[unix.SizeofInotifyEvent:end], "\x00"))
+	return watchDescriptor, mask, name, events[end:]
 }
 
 // replacements answers the channel that carries the error ending the start.
@@ -294,17 +305,60 @@ func renameWithRandomSuffix(path string) (string, error) {
 	}
 }
 
+// renameAttempts is the most times renameAsideBeneath tries a rename the kernel refuses for permission.
+const renameAttempts = 3
+
+// Owner permission bits of a directory.
+const (
+	ownerSearch         = 0o100
+	ownerWriteAndSearch = 0o300
+)
+
 // renameAsideBeneath renames path to its name followed by forbiddenSuffix and 16 random hex digits, in its directory.
 // It opens that directory one name at a time from `/`, following no symbolic link, and renames relative to it.
 // So a link on the way fails the rename instead of leading it into another tree.
+// Root is the path of the git_check entry's tree.
+// From root down, it restores the owner's search permission on each directory the process's uid owns.
+// It also restores the owner's write permission on the directory it renames in.
+// A directory above root, or owned by another uid, is never changed.
+// An open or a rename refused for permission is tried again, restoring again, up to renameAttempts times in all.
 // It renames with RENAME_NOREPLACE, draws new digits while the new name exists, and answers the new path.
-func renameAsideBeneath(path string) (string, error) {
-	dir, err := openDirectoryFollowingNoLink(filepath.Dir(path))
-	if err != nil {
-		return "", err
+func renameAsideBeneath(root, path string) (string, error) {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	var err error
+	for range renameAttempts {
+		var dir int
+		dir, err = openDirectoryFollowingNoLink(root, parent)
+		if err != nil {
+			if !refusedForPermission(err) {
+				return "", err
+			}
+			continue
+		}
+		if liesAtOrBeneathPath(parent, root) {
+			restoreOwnerBits(dir, ownerWriteAndSearch)
+		}
+		var aside string
+		aside, err = renameAsideInDirectory(dir, name)
+		unix.Close(dir)
+		if err == nil {
+			return filepath.Join(parent, aside), nil
+		}
+		if !refusedForPermission(err) {
+			break
+		}
 	}
-	defer unix.Close(dir)
-	name := filepath.Base(path)
+	return "", err
+}
+
+// refusedForPermission reports whether err is the kernel refusing an open or a rename for permission.
+func refusedForPermission(err error) bool {
+	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM)
+}
+
+// renameAsideInDirectory renames name in the directory dir, an open descriptor, to a name drawn by asideName.
+// It draws again while the new name exists, and answers the new name.
+func renameAsideInDirectory(dir int, name string) (string, error) {
 	for {
 		aside := asideName(name)
 		err := unix.Renameat2(dir, name, dir, aside, unix.RENAME_NOREPLACE)
@@ -314,20 +368,25 @@ func renameAsideBeneath(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join(filepath.Dir(path), aside), nil
+		return aside, nil
 	}
 }
 
 // openDirectoryFollowingNoLink opens dir, a clean absolute path, as an O_PATH descriptor, one name at a time from `/`.
 // A name on the way that is a symbolic link or no directory fails the open.
-func openDirectoryFollowingNoLink(dir string) (int, error) {
+// Before it opens the next name in a directory at or below root, it restores that directory's owner search permission.
+func openDirectoryFollowingNoLink(root, dir string) (int, error) {
 	descriptor, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, fmt.Errorf("open /: %w", err)
 	}
+	current := "/"
 	for _, name := range strings.Split(dir, "/") {
 		if name == "" {
 			continue
+		}
+		if liesAtOrBeneathPath(current, root) {
+			restoreOwnerBits(descriptor, ownerSearch)
 		}
 		next, err := unix.Openat(descriptor, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		unix.Close(descriptor)
@@ -335,8 +394,26 @@ func openDirectoryFollowingNoLink(dir string) (int, error) {
 			return -1, fmt.Errorf("open %s without following a link: %w", dir, err)
 		}
 		descriptor = next
+		current = filepath.Join(current, name)
 	}
 	return descriptor, nil
+}
+
+// restoreOwnerBits adds bits to the mode of the directory descriptor names, when the process's uid owns it.
+// It changes the mode through the descriptor's /proc/self/fd entry, which an O_PATH descriptor allows.
+// Fchmod and an open for reading need permission the process may lack.
+// A failure changes nothing, and the open or rename that needed the permission fails on its own.
+func restoreOwnerBits(descriptor int, bits uint32) {
+	var info unix.Stat_t
+	if unix.Fstat(descriptor, &info) != nil || info.Uid != uint32(os.Geteuid()) || info.Mode&bits == bits {
+		return
+	}
+	_ = unix.Chmod(fmt.Sprintf("/proc/self/fd/%d", descriptor), info.Mode&0o7777|bits)
+}
+
+// liesAtOrBeneathPath reports whether path, a clean absolute path, is root or lies beneath it.
+func liesAtOrBeneathPath(path, root string) bool {
+	return path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/")
 }
 
 // asideName answers name followed by forbiddenSuffix and 16 random hex digits.
@@ -363,4 +440,186 @@ func gitCheckLines(findings []tenter.GitFinding) []error {
 			found.Entry, found.Path, found.Aside))
 	}
 	return lines
+}
+
+// gitWatchReport is what one judgment of the git watch found: its findings, or one line.
+type gitWatchReport struct {
+	findings []tenter.GitFinding
+	line     error
+}
+
+// gitWatch is the loop that judges, as they happen, the changes to a start's git_check trees, and renames what it finds.
+type gitWatch struct {
+	// record is the watcher's own copy of the snapshot, which the loop changes as it renames and walks.
+	record *tenter.GitRecord
+	// entries are the names of the git_check entries, for the lines.
+	entries []string
+	// appearing are the forbidden elements of the read-only plan marked watched; nil watches none.
+	appearing []tenter.ForbiddenPath
+	addWatch  tenter.GitAddWatch
+	rename    tenter.GitRename
+	// end ends the start, and must return at once: the loop goes on renaming while the start ends.
+	end func()
+	// report takes each judgment's findings or line, in the order they were found.
+	report func(gitWatchReport)
+}
+
+// arm watches the directory of each of appearing for names, and answers the first refusal.
+func (watch gitWatch) arm() error {
+	for _, element := range watch.appearing {
+		if _, err := watch.addWatch(filepath.Dir(element.Element), tenter.GitWatchNames); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// run reads events until the channel closes, judging each and renaming what it finds.
+// A lost event ends the start with a line.
+// A watched forbidden element appearing ends the start and renames nothing, since its own rename follows the start.
+// Any other event goes to the change judgment, and each directory that answers goes to the watched walk.
+// Any finding ends the start, one that renames nothing included, and so does a walk's refused watch, with a line.
+// end is called once, at the first cause.
+func (watch gitWatch) run(events <-chan []byte) {
+	// The kernel answers a directory already armed with its descriptor, which says where a forbidden element would appear.
+	forbidden := map[int32]map[string]bool{}
+	for _, element := range watch.appearing {
+		descriptor, err := watch.addWatch(filepath.Dir(element.Element), tenter.GitWatchNames)
+		if err != nil {
+			continue
+		}
+		if forbidden[descriptor] == nil {
+			forbidden[descriptor] = map[string]bool{}
+		}
+		forbidden[descriptor][filepath.Base(element.Element)] = true
+	}
+	ended := false
+	end := func() {
+		if !ended {
+			ended = true
+			watch.end()
+		}
+	}
+	reportFindings := func(findings []tenter.GitFinding) {
+		if len(findings) > 0 {
+			watch.report(gitWatchReport{findings: findings})
+			end()
+		}
+	}
+	for batch := range events {
+		for len(batch) >= unix.SizeofInotifyEvent {
+			var descriptor int32
+			var mask uint32
+			var name string
+			descriptor, mask, name, batch = nextInotifyEvent(batch)
+			if mask&unix.IN_Q_OVERFLOW != 0 {
+				watch.report(gitWatchReport{line: gitWatchLostLine(watch.entries)})
+				end()
+				continue
+			}
+			if forbidden[descriptor][name] && mask&appearEvents != 0 {
+				end()
+				continue
+			}
+			change := tenter.GitChange{
+				Watch: descriptor, Name: name, Directory: mask&unix.IN_ISDIR != 0, Appeared: mask&appearEvents != 0,
+				Vanished: mask&(unix.IN_DELETE|unix.IN_MOVED_FROM) != 0, Written: mask&(unix.IN_MODIFY|unix.IN_ATTRIB) != 0,
+			}
+			findings, walks := tenter.JudgeGitChange(watch.record, change, watch.addWatch, watch.rename)
+			reportFindings(findings)
+			for _, dir := range walks {
+				findings, err := tenter.WalkWatchedGitDirectory(watch.record, dir, watch.addWatch, watch.rename)
+				reportFindings(findings)
+				if err != nil {
+					watch.report(gitWatchReport{line: err})
+					end()
+				}
+			}
+		}
+	}
+}
+
+// gitAddWatch answers the AddWatch of the inotify descriptor, which adds each watch through add.
+// A names watch is for names created, moved in, moved out or removed.
+// It is never for attribute changes of a directory, which would report each child's chmod.
+// A path gone, no directory or without read permission fails as the kernel failed it.
+// Any other failure is a refusal that names the inotify settings and a narrower git_check path as ways forward.
+func gitAddWatch(descriptor int, add func(fd int, path string, mask uint32) (int, error)) tenter.GitAddWatch {
+	return func(path string, kind tenter.GitWatchKind) (int32, error) {
+		mask, what := uint32(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO|unix.IN_ONLYDIR|unix.IN_DONT_FOLLOW), "directory"
+		if kind == tenter.GitWatchWrites {
+			mask, what = unix.IN_MODIFY|unix.IN_ATTRIB|unix.IN_DONT_FOLLOW, "file"
+		}
+		watchDescriptor, err := add(descriptor, path, mask)
+		switch {
+		case err == nil:
+			return int32(watchDescriptor), nil
+		case errors.Is(err, unix.EACCES), errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+			return 0, err
+		}
+		refusal := watchRefusal(fmt.Sprintf("watch the %s %s of a git check tree", what, path), err)
+		if errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EMFILE) {
+			refusal = fmt.Errorf("%w, or name a narrower git_check path", refusal)
+		}
+		return 0, refusal
+	}
+}
+
+// readGitEvents sends the bytes of each read of file, an inotify descriptor, until stop closes.
+// It then reads every event still queued, sends them, and closes the channel.
+func readGitEvents(file *os.File, stop <-chan struct{}) <-chan []byte {
+	events := make(chan []byte)
+	go func() {
+		defer close(events)
+		finished := make(chan struct{})
+		defer close(finished)
+		go func() {
+			select {
+			case <-stop:
+				// A deadline in the past fails the blocked read.
+				_ = file.SetReadDeadline(time.Unix(1, 0))
+			case <-finished:
+			}
+		}()
+		for {
+			buffer := make([]byte, watchBufferSize)
+			count, err := file.Read(buffer)
+			if err != nil {
+				break
+			}
+			events <- buffer[:count]
+		}
+		connection, err := file.SyscallConn()
+		if err != nil {
+			return
+		}
+		var queued [][]byte
+		// Control runs whatever the read deadline, and a read of the nonblocking descriptor fails once no event is left.
+		_ = connection.Control(func(descriptor uintptr) {
+			for {
+				buffer := make([]byte, watchBufferSize)
+				count, err := unix.Read(int(descriptor), buffer)
+				if err != nil {
+					return
+				}
+				queued = append(queued, buffer[:count])
+			}
+		})
+		for _, batch := range queued {
+			events <- batch
+		}
+	}()
+	return events
+}
+
+// gitWatchStoppedLine answers the line of a git watch that stopped during the start, which names the git_check entries.
+func gitWatchStoppedLine(entries []string) error {
+	return fmt.Errorf("tenter: the watch of the git check %s stopped during the start, so the start is ended; "+
+		"look for %s names under them", strings.Join(entries, ", "), forbiddenSuffix)
+}
+
+// gitWatchLostLine answers the line of a lost event of the git watch, which names the git_check entries.
+func gitWatchLostLine(entries []string) error {
+	return fmt.Errorf("tenter: the watch of the git check %s lost events, so the start is ended and the check after it judged the tree",
+		strings.Join(entries, ", "))
 }

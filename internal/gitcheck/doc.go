@@ -29,12 +29,39 @@
 // The device and inode of each directory above a recorded place or a redirect path are recorded too.
 // A link there is recorded by its target, and the way to that target is recorded in the same manner.
 //
+// The snapshot arms a watch on each path the watch judges, through the AddWatch it is given.
+// It arms each before it lists or reads what the watch covers.
+// A walked directory is watched for names.
+// So is a recorded git directory, its hooks and each core.hooksPath directory.
+// A recorded .git file, config, config.worktree, commondir and redirect file is watched for writes.
+// That holds only where it is a regular file.
+// A redirect path outside the walked directories is watched through its directory, or its nearest existing ancestor.
+// So is a git directory outside them.
+// Each existing directory above is watched too, up to the first walked directory or the first the start cannot write.
+// A directory the watch is refused for lack of read permission is recorded as one the walk cannot read.
+// Any other refusal stops the snapshot, as does one for lack of read permission outside the walked directories.
+// The record keeps each watch descriptor with every role it serves, since one inode has one descriptor.
+// It encodes to bytes, so a process that did not take the snapshot can hold it.
+//
+// While the start runs, JudgeChange judges one event on those watches against the record, as Check judges the tree.
+// In a walked directory it judges the place a name makes or changes, and answers a directory that appeared for walking.
+// In a git directory it judges the names of its redirect set, and in a hook directory every name.
+// A written recorded file is judged by identity, and a file renamed over a recorded one is watched for writes again.
+// A directory above a recorded path turned into a symbolic link is renamed; one replaced by a directory is walked.
+// A directory that vanished drops the roles of the watches at or below its path.
+// WalkWatched walks one directory as the snapshot walks, arming each directory before it lists it.
+// It watches the recorded git directories below it again and judges their redirect sets again.
+// A directory on the way to a redirect path outside every tree is armed alone, and the walk moves down that path.
+// Both rename each finding at once, and record the new name, which neither judges again.
+//
 // Once the start has ended, Check walks the trees again and compares them with the record before it renames anything.
 // It renames aside a place the start can write that is new or changed, by its .git entry or a bare layout's HEAD,
 // and a redirect path of a recorded git directory that appeared or changed.
 // It lists the hook directories and parses the config files again, and a path they now name counts as appeared.
 // A new or retargeted symbolic link there is itself renamed, and nothing below it judged.
 // So is a directory it cannot read, unless the snapshot recorded it unchanged, and a hook directory it cannot list.
+// It passes over a path at or below a name the caller hands it, except the HEAD directly inside a renamed .git directory.
 // The rename is the caller's, so the package itself renames nothing.
+// It passes the rename the path of the entry's tree beside each path to rename.
 // It reads nothing through git, and runs no git.
 package gitcheck

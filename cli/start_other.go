@@ -14,6 +14,14 @@ func startConfined(preparedStart, string, []string, confinement, mountPoint) (in
 	return exitRefused, errNoNamespaces
 }
 
+// gitWatcher stands for tenter's end of the git check's watcher, which only Linux runs.
+type gitWatcher struct{}
+
+// runGitWatcher refuses with exitRefused, since the git check's watcher runs on Linux alone.
+func runGitWatcher(at mountPoint) int {
+	return fail(at, exitRefused, errNoNamespaces)
+}
+
 // runChild refuses with exitRefused, since tenter starts a confined program on Linux alone.
 func runChild(_ []string, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)

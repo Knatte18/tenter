@@ -60,6 +60,9 @@
 // So does it refuse a `~<user>/` path naming an unknown user.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
+// Under a git_check entry it also starts the git check's watcher, a process of its own, before the child.
+// The watcher renames each git place and redirect path the program writes or changes during the start,
+// and a finding during the start ends it.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
@@ -86,6 +89,8 @@
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.
 // A process that leaves the group can outlive tenter, and a killed child leaves the whole program running.
+// tenter's own end of a start, on a host replace or a forbidden path appearing, reaches the program's group too:
+// it signals the child through a pidfd, and the child kills the group.
 // Without `landlock` the child installs the seccomp filter alone, and the grants confine nothing.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // After SIGHUP, SIGINT or SIGTERM the child kills the program's group once a grace period has passed.
@@ -97,6 +102,9 @@
 // So is a start after which a forbidden element cannot be checked or renamed.
 // So is a start whose git_check entry is refused, or whose git check cannot record a tree.
 // So is one after which the git check renames a path aside, or cannot settle one.
+// So is one the git check's watch ends on a finding.
+// So is a watch refused at an inotify limit before or during the start, and a lost event of the watch.
+// So is a watcher that stopped during the start and one that failed to start.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.

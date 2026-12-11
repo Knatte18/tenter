@@ -10,7 +10,10 @@
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
 // Before the child starts it records the git places of the grants file's git_check trees.
-// It ends the start when a host process replaces a read-only path or pin, and when a forbidden path appears.
+// It ends the start when a host process replaces a read-only path or pin.
+// It also ends it when a forbidden path appears.
+// It ends it through a pidfd of the child that reaches the program's group without the namespaces layer too.
+// Under a git_check entry it starts the git check's watcher before the child, and a finding during the start ends it.
 // Once the start has ended it renames aside each forbidden path that exists, then what the git check finds changed.
 
 package cli
@@ -78,6 +81,17 @@ const continueInBackgroundSignal = syscall.Signal(40)
 // That thread can exit while its process lives on, so the signal alone does not say that the parent died.
 // It is a real-time signal that is not forwarded, so no SIGTERM sent to tenter is taken for it.
 const parentDeathSignal = syscall.Signal(41)
+
+// endStartSignal is the signal that has a child without namespaces kill the program's process group.
+// It is a real-time signal above parentDeathSignal, which no forwarded signal shares and the parent never forwards.
+// The child subscribes to it once it has restricted itself, and Go's runtime drops it before then.
+const endStartSignal = syscall.Signal(42)
+
+// endStartWait is how long endStart waits for the child to exit before it sends SIGKILL through the pidfd.
+const endStartWait = 2 * time.Second
+
+// endStartPoll is the interval at which endStart looks for the child's exit and, without namespaces, signals it again.
+const endStartPoll = 50 * time.Millisecond
 
 // childSpec is what the parent hands the child: all the child needs to restrict itself and start the program.
 type childSpec struct {
@@ -180,6 +194,88 @@ type childExit struct {
 	err   error
 }
 
+// startedChild is how the start of the child went, as startAndWait reports it.
+// At most one of startErr and pidfdErr is set; with neither, pidfd is a pidfd of the running child.
+type startedChild struct {
+	// startErr is the error of the start itself.
+	startErr error
+	// pidfdErr is the refusal of the pidfd open that followed a successful start; the child was killed and reaped.
+	pidfdErr error
+	// pidfd is a pidfd of the child, which the receiver closes.
+	pidfd int
+}
+
+// pidfdOpenRefusal answers the error of a failed pidfd open of the confined child.
+// It adds a way forward where errno has one.
+func pidfdOpenRefusal(err error) error {
+	refusal := fmt.Errorf("tenter: open a pidfd of the confined child: %w", err)
+	switch {
+	case errors.Is(err, unix.EMFILE):
+		return fmt.Errorf("%w; way forward: raise the process's limit on open files", refusal)
+	// A kernel before 5.3 answers ENOSYS, and a container's seccomp profile EPERM.
+	case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EPERM):
+		return fmt.Errorf("%w; way forward: run tenter where the kernel allows pidfd_open", refusal)
+	}
+	return refusal
+}
+
+func init() {
+	realConfinement.inotifyAddWatch = unix.InotifyAddWatch
+	realConfinement.startGitWatcher = startGitWatcher
+}
+
+// gitWatcher is tenter's end of a running git watcher process.
+// A test builds one with every field but findings and lines set.
+type gitWatcher struct {
+	// reports carries what the watcher reports, and closes once the watcher's channel closes.
+	reports <-chan gitWatchReport
+	// sendPidfd passes the watcher a pidfd of the started child, which the watcher ends the start through.
+	sendPidfd func(pidfd int) error
+	// stop tells the watcher that the program has ended.
+	stop func()
+	// kill ends the watcher with SIGKILL.
+	kill func()
+	// stopWait is the most finish waits for the watcher to end after stop.
+	stopWait time.Duration
+	// entries are the names of the git_check entries, for the lines.
+	entries []string
+	// findings are the findings received so far.
+	findings []tenter.GitFinding
+	// lines are the lines received so far, and the stopped-watch line where the watcher was found stopped.
+	lines []error
+}
+
+// keep adds what report carries to the findings and lines received so far.
+func (watcher *gitWatcher) keep(report gitWatchReport) {
+	watcher.findings = append(watcher.findings, report.findings...)
+	if report.line != nil {
+		watcher.lines = append(watcher.lines, report.line)
+	}
+}
+
+// finish tells the watcher to stop, and receives its last reports until its channel closes.
+// It waits at most stopWait; past it, it kills the watcher and keeps the line of a stopped watch.
+// It answers every line and every finding received, in the order received.
+func (watcher *gitWatcher) finish() ([]error, []tenter.GitFinding) {
+	watcher.stop()
+	timeout := time.After(watcher.stopWait)
+	for open := true; open; {
+		select {
+		case report, received := <-watcher.reports:
+			if !received {
+				open = false
+				break
+			}
+			watcher.keep(report)
+		case <-timeout:
+			watcher.kill()
+			watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
+			open = false
+		}
+	}
+	return watcher.lines, watcher.findings
+}
+
 // startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
 // A failure of the proxy that leaves the run going is printed at the mount point.
@@ -225,22 +321,36 @@ func startConfined(
 }
 
 // superviseChild starts the running binary again as the confined child, through steps' start, and hands it spec.
-// Before the start it records the git places of start's git_check trees, and a record that fails answers exitRefused.
+// Before the start it records the git places of start's git_check trees.
+// It arms a watch on each path the git check judges.
+// A record that fails, and a watch refused at an inotify limit, answer exitRefused.
 // It then watches the directories of start's read-only mounts and pins, and those of its watched forbidden paths.
 // A watch the kernel refuses answers exitRefused.
-// Once the start has ended, however it ended, it renames aside each of start's forbidden paths that exists.
+// With a git_check tree it starts the git check's watcher through steps before the child, handing it the record.
+// A watcher that fails to start answers exitRefused.
+// Once the start has ended, however it ended, it has the watcher stop and receives its last reports.
+// It then renames aside each of start's forbidden paths that exists.
 // It then checks the git_check trees against their record, renaming aside what the program wrote or changed.
-// A path renamed aside, or one it cannot check or rename, makes the answer exitRefused.
-// The line of each such path follows the start's own, the git check's after the forbidden paths'.
+// The check passes over a path at or below a name the watcher renamed to.
+// A path renamed aside, a watcher line, or one it cannot check or rename, makes the answer exitRefused.
+// The lines run: the forbidden paths', the watcher's, the git check's for the watcher's findings and then its own.
 // The last of them is the error it answers, and the others are printed at at.
 // Otherwise it answers as superviseWatchedChild does.
 func superviseChild(
 	spec childSpec, start preparedStart, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
 ) (int, error) {
 	var gitRecord *tenter.GitRecord
+	var events *os.File
 	if len(start.gitCheck) > 0 {
-		var err error
-		if gitRecord, err = tenter.SnapshotGitPlaces(start.gitCheck, start.resolved, start.readOnly.Mounts); err != nil {
+		descriptor, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+		if err != nil {
+			return exitRefused, watchRefusal("open an inotify instance for the git check's watch", err)
+		}
+		events = os.NewFile(uintptr(descriptor), "git check events")
+		defer events.Close()
+		addWatch := gitAddWatch(descriptor, steps.inotifyAddWatch)
+		gitRecord, err = tenter.SnapshotGitPlaces(start.gitCheck, start.resolved, start.readOnly.Mounts, addWatch)
+		if err != nil {
 			return exitRefused, err
 		}
 	}
@@ -249,11 +359,32 @@ func superviseChild(
 		return exitRefused, err
 	}
 	defer watch.close()
-	status, err := superviseWatchedChild(spec, watch, mounts, proxy, steps, at)
+	var watcher *gitWatcher
+	if events != nil {
+		appearing := slices.DeleteFunc(slices.Clone(start.readOnly.Forbidden), func(element tenter.ForbiddenPath) bool {
+			return !element.Watched
+		})
+		if watcher, err = steps.startGitWatcher(at, gitRecord, appearing, !mounts.WithoutNamespaces, events); err != nil {
+			return exitRefused, fmt.Errorf("tenter: start the git check's watcher: %s", strings.TrimPrefix(err.Error(), "tenter: "))
+		}
+	}
+	status, err := superviseWatchedChild(spec, watch, watcher, mounts, proxy, steps, at)
+	var lines []error
+	var handed []string
+	var watcherFindings []tenter.GitFinding
+	if watcher != nil {
+		lines, watcherFindings = watcher.finish()
+		for _, found := range watcherFindings {
+			if found.Aside != "" {
+				handed = append(handed, found.Aside)
+			}
+		}
+	}
 	// The child has exited or never started, and every process of its PID namespace ended with it.
-	lines := renameForbiddenAside(start.readOnly.Forbidden)
+	lines = append(renameForbiddenAside(start.readOnly.Forbidden), lines...)
+	lines = append(lines, gitCheckLines(watcherFindings)...)
 	if gitRecord != nil {
-		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(gitRecord, renameAsideBeneath))...)
+		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(gitRecord, handed, renameAsideBeneath))...)
 	}
 	if len(lines) == 0 {
 		return status, err
@@ -280,11 +411,16 @@ func superviseChild(
 // A refused start answers exitRefused.
 // With namespaces its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
-// A host process that replaces a read-only path or pin kills the child and answers exitRefused, naming the path.
+// A host process that replaces a read-only path or pin ends the start and answers exitRefused, naming the path.
 // So does a forbidden path that appears, naming the path and the entries that forbid it.
+// It ends the start through a pidfd of the child, which it opens once the child has started.
+// A pidfd that cannot be opened kills the child and answers exitRefused with the open's line, as no refused namespace.
+// A watcher, unless nil, gets the pidfd too, to end the start through on a finding.
+// The watcher's channel closing before the child exits ends the start, and the watcher's reports are kept on it.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func superviseWatchedChild(
-	spec childSpec, watch *replaceWatch, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
+	spec childSpec, watch *replaceWatch, watcher *gitWatcher, mounts mountPlan, proxy *proxyPlan, steps confinement,
+	at mountPoint,
 ) (int, error) {
 	namespaces := !mounts.WithoutNamespaces
 	channels, err := openChildChannels(proxy != nil)
@@ -310,20 +446,29 @@ func superviseWatchedChild(
 	signals := make(chan os.Signal, len(forwardedSignals)+1)
 	signal.Notify(signals, append([]os.Signal{parentDeathSignal}, forwardedSignals...)...)
 	defer signal.Stop(signals)
-	started := make(chan error)
+	started := make(chan startedChild)
 	exited := make(chan childExit, 1)
 	go startAndWait(child, steps.startChild, started, exited)
-	err = <-started
+	begun := <-started
 	channels.closeChildEnds()
-	if err != nil {
+	if begun.startErr != nil || begun.pidfdErr != nil {
 		channels.closeParentEnds()
 		if proxy != nil {
 			stopProxy(nil, proxy, exitRefused)
 		}
-		if !namespaces {
-			return exitRefused, fmt.Errorf("tenter: start the confined child: %w", err)
+		if begun.pidfdErr != nil {
+			return exitRefused, begun.pidfdErr
 		}
-		return exitRefused, namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", err)
+		if !namespaces {
+			return exitRefused, fmt.Errorf("tenter: start the confined child: %w", begun.startErr)
+		}
+		return exitRefused,
+			namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", begun.startErr)
+	}
+	defer unix.Close(begun.pidfd)
+	if watcher != nil {
+		// A watcher that cannot take the pidfd has closed its channel, which ends the start.
+		_ = watcher.sendPidfd(begun.pidfd)
 	}
 	if spec.Foreground {
 		// The program's group holds the terminal's foreground from its start.
@@ -348,7 +493,8 @@ func superviseWatchedChild(
 		}
 	}
 	status, err := relayUntilChildExits(
-		child.Process, spec.Foreground, readReports(channels.status), signals, watch, exited)
+		child.Process, begun.pidfd, namespaces, spec.Foreground, readReports(channels.status), signals, watch, watcher,
+		exited)
 	if proxy != nil {
 		stopProxy(server, proxy, status)
 	}
@@ -444,23 +590,83 @@ func parentDied() bool {
 	return startingParent == 0 || os.Getppid() != startingParent
 }
 
-// startAndWait starts child with start and sends the start's error on started.
-// Once the child has started, it waits for the child and sends how it ended on exited.
+// startAndWait starts child with start and sends the start's outcome on started.
+// Once the child has started it opens a pidfd of it, before the wait below can reap it, and sends the pidfd.
+// A pidfd that cannot be opened has the child killed and reaped, and the open's refusal sent in its place.
+// It then waits for the child and sends how it ended on exited.
 // The kernel sends the child's death signal when the thread that started the child exits.
 // The goroutine therefore keeps that thread locked to itself, and alive, until the child has exited.
 // Tenter's own parent-death signal is set on the same thread, and only while the child runs.
-func startAndWait(child *exec.Cmd, start func(*exec.Cmd) error, started chan<- error, exited chan<- childExit) {
+func startAndWait(
+	child *exec.Cmd, start func(*exec.Cmd) error, started chan<- startedChild, exited chan<- childExit,
+) {
 	runtime.LockOSThread()
 	if err := start(child); err != nil {
-		started <- err
+		started <- startedChild{startErr: err}
+		return
+	}
+	pidfd, err := unix.PidfdOpen(child.Process.Pid, 0)
+	if err != nil {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+		started <- startedChild{pidfdErr: pidfdOpenRefusal(err)}
 		return
 	}
 	signalOnParentDeath()
-	started <- nil
-	err := child.Wait()
+	started <- startedChild{pidfd: pidfd}
+	err = child.Wait()
 	// Cleared before the exit is sent: once signals are no longer caught, parentDeathSignal would kill the process.
 	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, 0, 0, 0, 0)
 	exited <- childExit{state: child.ProcessState, err: err}
+}
+
+// endStart ends the start through pidfd, a pidfd of the child that it owns and closes when it returns.
+// The caller hands it a duplicate, so a goroutine still polling never meets a closed or reused descriptor number.
+// With namespaces it sends SIGKILL to the child, the namespace's init.
+// Without them it sends the child SIGCONT and then endStartSignal, since the program can stop the child.
+// It sends both again at each poll, since the child subscribes to endStartSignal late and a program can stop it again.
+// It polls the pidfd every endStartPoll and returns once the child has exited.
+// Past endStartWait it sends SIGKILL through the pidfd, which without namespaces reaches the child alone.
+func endStart(pidfd int, namespaces bool) {
+	defer unix.Close(pidfd)
+	deadline := time.Now().Add(endStartWait)
+	for {
+		signals := []syscall.Signal{syscall.SIGCONT, endStartSignal}
+		if namespaces {
+			signals = []syscall.Signal{syscall.SIGKILL}
+		}
+		for _, sent := range signals {
+			// ESRCH answers a child that has exited.
+			if errors.Is(unix.PidfdSendSignal(pidfd, sent, nil, 0), unix.ESRCH) {
+				return
+			}
+		}
+		pollFds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
+		if ready, _ := unix.Poll(pollFds, int(endStartPoll.Milliseconds())); ready > 0 {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
+			return
+		}
+	}
+}
+
+// endStartThrough ends the start through a duplicate of pidfd, a pidfd of child, without blocking.
+// A duplicate that cannot be made, past the process's limit on open files, has it kill child directly.
+func endStartThrough(child *os.Process, pidfd int, namespaces bool) {
+	duplicate, err := unix.FcntlInt(uintptr(pidfd), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		_ = child.Kill()
+		return
+	}
+	go endStart(duplicate, namespaces)
+}
+
+// holdsTerminalWithNoProcess reports whether the terminal on standard input has a foreground group with no process left.
+func holdsTerminalWithNoProcess() bool {
+	group, err := unix.IoctlGetInt(unix.Stdin, unix.TIOCGPGRP)
+	return err == nil && group > 0 && errors.Is(syscall.Kill(-group, 0), syscall.ESRCH)
 }
 
 // relayUntilChildExits forwards each signal on signals to child and acts on each report on reports.
@@ -473,15 +679,28 @@ func startAndWait(child *exec.Cmd, start func(*exec.Cmd) error, started chan<- e
 // A stop report, when foreground holds, stops tenter with the program.
 // It first takes the terminal's foreground back when the program was last continued with it.
 // A failure report makes its status and line the answer.
-// An error of watch, a host replace of a read-only path or pin or a forbidden path appearing, kills the child.
+// An error of watch ends the start through pidfd.
+// That error is a host replace of a read-only path or pin, or a forbidden path appearing.
+// Without namespaces that ends the program's group, where a kill of child would reach the child alone.
+// When foreground holds, the child relays endStart's SIGCONT as a continue that hands the group the terminal.
+// So once the child has exited, the relay takes the terminal's foreground back if its foreground group has no process.
 // That error, with exitRefused, is then the answer, over a failure report and the child's exit status.
 // So is the error of a replace made before the child's end that arrives only after it.
+// It keeps each report of watcher, unless nil, on it.
+// A report ends the start the watcher itself ends, which counts as an end through the pidfd for the foreground above.
+// The watcher's channel closing before tenter has told it to stop ends the start through pidfd.
+// It then keeps the stopped-watch line.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func relayUntilChildExits(
-	child *os.Process, foreground bool, reports <-chan string, signals <-chan os.Signal,
-	watch *replaceWatch, exited <-chan childExit,
+	child *os.Process, pidfd int, namespaces bool, foreground bool, reports <-chan string, signals <-chan os.Signal,
+	watch *replaceWatch, watcher *gitWatcher, exited <-chan childExit,
 ) (int, error) {
 	replaced := watch.replacements()
+	var watcherReports <-chan gitWatchReport
+	if watcher != nil {
+		watcherReports = watcher.reports
+	}
+	startEnded := false
 	var failureStatus int
 	var failure error
 	// replacement is the error of a host replace, kept apart so that no failure report overwrites it.
@@ -545,15 +764,39 @@ func relayUntilChildExits(
 				}
 			}
 		case err := <-replaced:
-			// The child is the PID namespace's init, so its death ends every process of the program.
-			_ = child.Kill()
+			endStartThrough(child, pidfd, namespaces)
+			startEnded = true
 			replacement = err
 			replaced = nil
+		case report, open := <-watcherReports:
+			startEnded = true
+			if !open {
+				watcherReports = nil
+				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
+				endStartThrough(child, pidfd, namespaces)
+				continue
+			}
+			watcher.keep(report)
 		case exit := <-exited:
 			ended = &exit
 		}
 	}
-	if programInForeground {
+	// A report the watcher made as the child exited may not have reached the loop.
+	for drained := watcherReports == nil; !drained; {
+		select {
+		case report, open := <-watcherReports:
+			startEnded = true
+			if !open {
+				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
+				drained = true
+				break
+			}
+			watcher.keep(report)
+		default:
+			drained = true
+		}
+	}
+	if programInForeground || (foreground && startEnded && holdsTerminalWithNoProcess()) {
 		takeTerminalForeground()
 	}
 	// A replace made as the child exited may not have reached the loop.

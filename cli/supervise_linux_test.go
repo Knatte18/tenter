@@ -4,22 +4,30 @@
 // These are the approval check, the starts without missing layers and a namespace start the kernel refuses.
 // So is the refusal of a grant on a process's /proc entry, and the paths a start keeps writable.
 // They also include a namespace holding more than lo, and the watch events that end a start.
+// They cover the end that reaches a child role subscribing late to the end signal.
+// They also cover the git check watcher's refusals, lost events and stop that never comes.
 
 package cli
 
 import (
+	"bufio"
 	"bytes"
-	"encoding/binary"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -198,6 +206,135 @@ func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 	}
 }
 
+func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// refuseWatches makes every add of an inotify watch answer ENOSPC.
+		refuseWatches bool
+		// watcherFails is the error the start of the watcher answers, or nil for a watcher that starts.
+		watcherFails error
+		// watcherReports are the reports the stub watcher makes at once.
+		watcherReports []gitWatchReport
+		// watcherStops makes the stub watcher close its channel when told to stop; otherwise it ignores the stop.
+		watcherStops bool
+		// plant makes the start's child create sub/.git in the tree, which the stub watcher does not report.
+		plant       bool
+		wantStarted bool
+		wantKills   int32
+		// wantStderr and wantErr are the lines printed and the error answered; {root} stands for the tree's path.
+		wantStderr func(root string) string
+		wantErr    func(t *testing.T, root string) string
+	}{
+		{
+			name: "AnInotifyLimitRefusesTheSnapshotBeforeTheChildStarts", refuseWatches: true,
+			wantErr: func(_ *testing.T, root string) string {
+				return "tenter: watch the directory " + root + " of a git check tree: no space left on device; " +
+					"way forward: raise `fs.inotify.max_user_watches` or `fs.inotify.max_user_instances`, " +
+					"or name a narrower git_check path"
+			},
+		},
+		{
+			name: "AWatcherThatFailsToStartRefusesTheStartBeforeTheChildStarts", watcherFails: errors.New("tenter: no room"),
+			wantErr: func(*testing.T, string) string { return "tenter: start the git check's watcher: no room" },
+		},
+		{
+			name:           "ALostEventPrintsItsLineBeforeTheLinesOfTheCheckThatStillRuns",
+			watcherReports: []gitWatchReport{{line: gitWatchLostLine([]string{"workdir"})}}, watcherStops: true,
+			plant: true, wantStarted: true,
+			wantStderr: func(string) string { return gitWatchLostLine([]string{"workdir"}).Error() + "\n" },
+			wantErr: func(t *testing.T, root string) string {
+				path := filepath.Join(root, "sub", ".git")
+				return strings.TrimSuffix(gitCheckLine(path, renamedAside(t, path)), "\n")
+			},
+		},
+		{
+			name:        "AWatcherThatIgnoresTheStopIsKilledAndItsWatchCountsAsStopped",
+			wantStarted: true, wantKills: 1,
+			wantErr: func(*testing.T, string) string { return gitWatchStoppedLine([]string{"workdir"}).Error() },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var started atomic.Bool
+			var kills atomic.Int32
+			steps := confinement{
+				startChild: func(command *exec.Cmd) error {
+					started.Store(true)
+					if tt.plant {
+						if err := os.MkdirAll(filepath.Join(root, "sub", ".git"), 0o700); err != nil {
+							return err
+						}
+					}
+					command.Path, command.Args = "/bin/sh", []string{"sh", "-c", "exit 0"}
+					return command.Start()
+				},
+				inotifyAddWatch: unix.InotifyAddWatch,
+				startGitWatcher: func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, bool, *os.File) (*gitWatcher, error) {
+					if tt.watcherFails != nil {
+						return nil, tt.watcherFails
+					}
+					channel := make(chan gitWatchReport, len(tt.watcherReports))
+					for _, report := range tt.watcherReports {
+						channel <- report
+					}
+					var closeOnce sync.Once
+					return &gitWatcher{
+						reports:   channel,
+						sendPidfd: func(int) error { return nil },
+						stop: func() {
+							if tt.watcherStops {
+								closeOnce.Do(func() { close(channel) })
+							}
+						},
+						kill:     func() { kills.Add(1) },
+						stopWait: 50 * time.Millisecond,
+						entries:  []string{"workdir"},
+					}, nil
+				},
+			}
+			if tt.refuseWatches {
+				steps.inotifyAddWatch = func(int, string, uint32) (int, error) { return 0, unix.ENOSPC }
+			}
+			grant := tenter.PathGrant{Name: "tree", Path: root, Named: root, Access: tenter.GrantAccess([]string{"write"}), Dir: true}
+			start := preparedStart{
+				gitCheck: []tenter.GitCheckTree{{Name: "workdir", Path: root}}, resolved: []tenter.PathGrant{grant},
+			}
+			var stderr bytes.Buffer
+			command := Command()
+			command.SetErr(&stderr)
+			spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
+
+			status, err := superviseChild(spec, start, mountPlan{WithoutNamespaces: true}, nil, steps, newMountPoint(command, command))
+
+			if status != exitRefused {
+				t.Errorf("superviseChild() answered the status %d; want %d", status, exitRefused)
+			}
+			if got, want := errorText(err), tt.wantErr(t, root); got != want {
+				t.Errorf("superviseChild() answered the error %q; want %q", got, want)
+			}
+			var wantStderr string
+			if tt.wantStderr != nil {
+				wantStderr = tt.wantStderr(root)
+			}
+			if stderr.String() != wantStderr {
+				t.Errorf("superviseChild() printed %q; want %q", stderr.String(), wantStderr)
+			}
+			if started.Load() != tt.wantStarted {
+				t.Errorf("the child started = %t; want %t", started.Load(), tt.wantStarted)
+			}
+			if got := kills.Load(); got != tt.wantKills {
+				t.Errorf("the stub watcher was killed %d times; want %d", got, tt.wantKills)
+			}
+		})
+	}
+}
+
 func TestCheckOnlyLoopbackRefusesANamespaceHoldingMore(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -267,37 +404,24 @@ func TestWatchEventsEndTheStartForAWatchedNameOrALostEvent(t *testing.T) {
 		}}},
 		paths: []string{"/r", "/r/.git/commondir", "/r/config"},
 	}
-	// event answers the bytes of one inotify event, a name padded with NULs to 16 bytes.
-	event := func(watchDescriptor int32, mask uint32, name string) []byte {
-		length := 0
-		if name != "" {
-			length = 16
-		}
-		encoded := make([]byte, unix.SizeofInotifyEvent+length)
-		binary.NativeEndian.PutUint32(encoded[0:4], uint32(watchDescriptor))
-		binary.NativeEndian.PutUint32(encoded[4:8], mask)
-		binary.NativeEndian.PutUint32(encoded[12:16], uint32(length))
-		copy(encoded[unix.SizeofInotifyEvent:], name)
-		return encoded
-	}
 	tests := []struct {
 		name    string
 		events  []byte
 		wantErr string
 	}{
-		{"AnUnwatchedNameEndsNothing", event(1, unix.IN_CREATE, "other"), ""},
-		{"AWatchedNameEndsTheStart", event(1, unix.IN_MOVED_TO, "config"),
+		{"AnUnwatchedNameEndsNothing", inotifyEvent(1, unix.IN_CREATE, "other"), ""},
+		{"AWatchedNameEndsTheStart", inotifyEvent(1, unix.IN_MOVED_TO, "config"),
 			"tenter: a process outside the start replaced, removed or renamed /r/config, " +
 				"a read-only path or pin, so its mount no longer holds; the start is ended; " +
 				"check the entry at /r/config, which the program may have written"},
-		{"ALostEventEndsTheStart", event(-1, unix.IN_Q_OVERFLOW, ""),
+		{"ALostEventEndsTheStart", inotifyEvent(-1, unix.IN_Q_OVERFLOW, ""),
 			"tenter: the watch on the read-only paths and pins lost events, " +
 				"so a process outside the start may have replaced one; the start is ended; " +
 				"check each of /r, /r/.git/commondir, /r/config"},
-		{"AForbiddenElementAppearingEndsTheStart", event(2, unix.IN_MOVED_TO, "commondir"),
+		{"AForbiddenElementAppearingEndsTheStart", inotifyEvent(2, unix.IN_MOVED_TO, "commondir"),
 			"tenter: /r/.git/commondir appeared inside the start, where missing: forbid on git-commondir, other " +
 				"keeps it from appearing; the start is ended"},
-		{"AnUnforbiddenNameAppearingBesideAForbiddenOneEndsNothing", event(2, unix.IN_CREATE, "commondir.tmp"), ""},
+		{"AnUnforbiddenNameAppearingBesideAForbiddenOneEndsNothing", inotifyEvent(2, unix.IN_CREATE, "commondir.tmp"), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -345,6 +469,70 @@ func TestLastReplacementAnswersAReplaceMadeBeforeIt(t *testing.T) {
 				t.Errorf("lastReplacement() = %q; want %q", got, want)
 			}
 		})
+	}
+}
+
+// lateSubscriberProbe prints ready, reads one byte from standard input, and only then subscribes to endStartSignal.
+// It exits 0 on that signal.
+const lateSubscriberProbe = "probe-late-subscriber"
+
+func init() {
+	probes[lateSubscriberProbe] = subscribeToTheEndAfterAByte
+}
+
+// subscribeToTheEndAfterAByte runs lateSubscriberProbe.
+func subscribeToTheEndAfterAByte([]string) int {
+	fmt.Println("ready")
+	if _, err := io.ReadFull(os.Stdin, make([]byte, 1)); err != nil {
+		return 1
+	}
+	ends := make(chan os.Signal, 1)
+	signal.Notify(ends, endStartSignal)
+	<-ends
+	return 0
+}
+
+func TestEndStartWithoutNamespacesReachesAChildThatSubscribesLate(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := exec.Command(self, lateSubscriberProbe)
+	stdin, err := probe.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := probe.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// An end that never reaches the probe leaves it waiting, and fails on its exit status.
+	stopAtDeadline := time.AfterFunc(confinedDeadline, func() { _ = probe.Process.Kill() })
+	t.Cleanup(func() { stopAtDeadline.Stop() })
+	readReady(t, bufio.NewReader(stdout))
+	pidfd, err := unix.PidfdOpen(probe.Process.Pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pidfd)
+	duplicate, err := unix.FcntlInt(uintptr(pidfd), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	go endStart(duplicate, false)
+	// The probe subscribes only once it has read the byte, so the first signals meet no subscriber.
+	time.Sleep(100 * time.Millisecond)
+	if _, err := stdin.Write([]byte{'x'}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := probe.Wait(); err != nil {
+		t.Errorf("the probe ended with %v; want exit status 0, not a kill", err)
 	}
 }
 

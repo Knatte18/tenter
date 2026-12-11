@@ -7,6 +7,8 @@
 // It also covers git commit and a checkout without tracking inside such a start.
 // It covers the template's git check, which renames aside a planted gitlink and a separate git directory's config.
 // The check renames aside a file the repository's config includes too, and a start that writes nothing renames nothing.
+// It covers the plant renamed during the start, before host git runs it, and the rename while tenter is stopped.
+// It also covers the killed watcher, whose start ends with the line of a stopped watch.
 
 package cli
 
@@ -19,7 +21,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -184,23 +188,18 @@ func TestGitRedirectPlantsUnderTheTemplatesGitEntriesLeadHostGitToNoPlantedComma
 			script string
 			// wantLines answers the check's lines for the work directory, once the check has renamed its paths aside.
 			wantLines func(t *testing.T, work string) string
+			// renamedGitDirectory, when set, is the path below the work directory of a git directory the watcher renames.
+			// How far the program got before the rename varies, so the lines are checked by shape and wantLines is unused.
+			renamedGitDirectory string
 		}{
 			{
 				"AGitlinkToANestedRepositoryWithAPlantedFsmonitor",
 				func(t *testing.T, root string) string { return newRepository(t, root, "main") },
-				`cd "$0" && git init -q --initial-branch=main nested && cd nested && echo n >n && git add n &&
+				`exec 2>/dev/null; cd "$0" && git init -q --initial-branch=main nested && cd nested && echo n >n && git add n &&
 git -c user.name=a -c user.email=a@example.com commit -q -m n && cd .. &&
 git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$1"`,
-				func(t *testing.T, work string) string {
-					gitDir := filepath.Join(work, "nested", ".git")
-					aside := renamedAside(t, gitDir)
-					head := filepath.Join(aside, "HEAD")
-					headAside := renamedAside(t, head)
-					if _, err := os.Lstat(head); !errors.Is(err, os.ErrNotExist) {
-						t.Errorf("%s exists after the start (%v); want it renamed aside", head, err)
-					}
-					return gitCheckLine(gitDir, aside) + gitCheckLine(head, headAside)
-				},
+				nil,
+				"nested/.git",
 			},
 			{
 				"FsmonitorInTheConfigOfASeparateGitDirectoryInTheWorkDirectory",
@@ -217,6 +216,7 @@ git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$
 					config := filepath.Join(work, "gd", "config")
 					return gitCheckLine(config, renamedAside(t, config))
 				},
+				"",
 			},
 			{
 				"FsmonitorInAFileTheRepositorysConfigIncludes",
@@ -231,6 +231,7 @@ git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$
 					include := filepath.Join(work, "inc.cfg")
 					return gitCheckLine(include, renamedAside(t, include))
 				},
+				"",
 			},
 		}
 		for _, tt := range tests {
@@ -248,7 +249,13 @@ git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$
 
 				got := runTenterChild(t, withConfigDir(append(os.Environ(), "HOME=/nonexistent"), config), args...)
 
-				if want := (tenterResult{stderr: tt.wantLines(t, work), status: exitRefused}); got != want {
+				if tt.renamedGitDirectory != "" {
+					assertRenamedGitDirectoryLines(t, got.stderr, filepath.Join(work, tt.renamedGitDirectory))
+					if got.stdout != "" || got.status != exitRefused {
+						t.Errorf("tenter %q left the output %q and the status %d; want no output and %d",
+							args, got.stdout, got.status, exitRefused)
+					}
+				} else if want := (tenterResult{stderr: tt.wantLines(t, work), status: exitRefused}); got != want {
 					t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 				}
 				status := exec.Command("git", "status", "--short")
@@ -328,6 +335,99 @@ git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$
 		}
 		if renamed := renamedPlants(t, work); len(renamed) != 0 {
 			t.Errorf("the start renamed %v aside; want nothing renamed", renamed)
+		}
+	})
+	t.Run("AGitlinkPlantedDuringTheStartIsRenamedBeforeHostGitRunsIt", func(t *testing.T) {
+		t.Parallel()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := newRepository(t, root, "main")
+		const script = `cd "$0" && git init -q --initial-branch=main vendored &&
+git -C vendored config core.fsmonitor "$1" && echo v >vendored/v && git -C vendored add v &&
+git -C vendored -c user.name=a -c user.email=a@example.com commit -q -m v &&
+git update-index --add --cacheinfo 160000,"$(git -C vendored rev-parse HEAD)",vendored && echo planted && read line <"$2"`
+		start := startWatchedStart(t, protected, root, work, script)
+
+		// The host acts once the program has planted, or once tenter has ended the start.
+		line, _ := start.output.ReadString('\n')
+		status := exec.Command("git", "status", "--short")
+		status.Dir = work
+		status.Env = hostGitEnvironment(root)
+		// git may refuse the repository the start left; the canary is what counts.
+		_ = status.Run()
+		if line == "planted\n" {
+			releaseFifo(t, start.fifo)
+		}
+		gotStatus := start.wait(t)
+
+		if _, err := os.Lstat(start.canary); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host git status in %s ran the planted core.fsmonitor (%v); want no canary", work, err)
+		}
+		if gotStatus != exitRefused {
+			t.Errorf("tenter exited with %d; want %d", gotStatus, exitRefused)
+		}
+		gitDir := filepath.Join(work, "vendored", ".git")
+		if _, err := os.Lstat(gitDir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after the start (%v); want it renamed aside", gitDir, err)
+		}
+		assertRenamedGitDirectoryLines(t, start.stderr.String(), gitDir)
+	})
+	t.Run("TheWatchRenamesAPlantWhileTenterIsStopped", func(t *testing.T) {
+		t.Parallel()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := newRepository(t, root, "main")
+		start := startWatchedStart(t, protected, root, work, `echo ready; read line <"$2"`)
+		readReady(t, start.output)
+		if err := start.child.Process.Signal(unix.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+
+		gitDir := filepath.Join(work, "sub", ".git")
+		if err := os.MkdirAll(gitDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(confinedDeadline); ; time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Lstat(gitDir); errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			if time.Now().After(deadline) {
+				_ = start.child.Process.Signal(unix.SIGCONT)
+				t.Fatalf("%s was not renamed while tenter was stopped", gitDir)
+			}
+		}
+		if err := start.child.Process.Signal(unix.SIGCONT); err != nil {
+			t.Fatal(err)
+		}
+		gotStatus := start.wait(t)
+
+		if want := gitCheckLine(gitDir, renamedAside(t, gitDir)); start.stderr.String() != want || gotStatus != exitRefused {
+			t.Errorf("tenter left the status %d and the lines %q; want %d and %q",
+				gotStatus, start.stderr.String(), exitRefused, want)
+		}
+	})
+	t.Run("AWatcherKilledDuringTheStartEndsItWith125", func(t *testing.T) {
+		t.Parallel()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := newRepository(t, root, "main")
+		start := startWatchedStart(t, protected, root, work, `echo ready; read line <"$2"`)
+		readReady(t, start.output)
+		if err := unix.Kill(findGitWatcher(t, start.child.Process.Pid), unix.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+
+		gotStatus := start.wait(t)
+
+		if want := gitWatchStoppedLine([]string{"workdir"}).Error() + "\n"; start.stderr.String() != want || gotStatus != exitRefused {
+			t.Errorf("tenter left the status %d and the lines %q; want %d and %q",
+				gotStatus, start.stderr.String(), exitRefused, want)
 		}
 	})
 	t.Run("CommitAndACheckoutWithoutTrackingSucceedInside", func(t *testing.T) {
@@ -430,6 +530,158 @@ func runGitPlant(
 	_ = status.Run()
 	return plant, canary, tenterResult{
 		stdout: head + string(rest), stderr: stderr.String(), status: child.ProcessState.ExitCode(),
+	}
+}
+
+// startTenterRun starts `tenter run` with args after the verb in a child copy of the test binary under config.
+// It answers the running child, a reader of its standard output whose reads fail once confinedDeadline has passed,
+// and the buffer its standard error fills, which is complete once the test has waited for the child.
+// The test's cleanup kills the child if it still runs.
+func startTenterRun(t *testing.T, config string, args ...string) (*exec.Cmd, *bufio.Reader, *bytes.Buffer) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	child := exec.Command(self, append([]string{runVerb}, args...)...)
+	child.Env = append(withConfigDir(append(os.Environ(), "HOME=/nonexistent"), config), childEnv+"=1")
+	var stderr bytes.Buffer
+	child.Stdout, child.Stderr = writer, &stderr
+	err = child.Start()
+	writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A start that nothing ends is killed at the deadline, and fails on its exit status.
+	stopAtDeadline := time.AfterFunc(confinedDeadline, func() { _ = child.Process.Kill() })
+	t.Cleanup(func() {
+		stopAtDeadline.Stop()
+		_ = child.Process.Kill()
+	})
+	if err := reader.SetReadDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		t.Fatal(err)
+	}
+	return child, bufio.NewReader(reader), &stderr
+}
+
+// watchedStart is a start under the minimal template whose program waits on a fifo it may read.
+type watchedStart struct {
+	child  *exec.Cmd
+	output *bufio.Reader
+	stderr *bytes.Buffer
+	// fifo is the path the program may read, which is its third argument.
+	fifo string
+	// canary is the file the fsmonitor hook the program receives as its second argument creates.
+	canary string
+}
+
+// startWatchedStart starts `tenter run` under template, the minimal template, with the work tree work.
+// The program is `sh -c script`.
+// Its arguments are the work tree, an fsmonitor hook that creates a canary under root, and a fifo.
+// The script's own standard error is discarded.
+// So git's complaints about a repository the watcher renamed do not mix with tenter's lines.
+func startWatchedStart(t *testing.T, template, root, work, script string) watchedStart {
+	t.Helper()
+	script = "exec 2>/dev/null\n" + script
+	canary := filepath.Join(root, "canary")
+	hook := writeTestFile(t, root, "fsmonitor.sh", "#!/bin/sh\ntouch "+canary+"\nexit 1\n", 0o700)
+	fifoDir := filepath.Join(root, "fifo")
+	if err := os.Mkdir(fifoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(fifoDir, "block")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := writeConfigDir(t, strings.Replace(template, "\ngrants:\n", "\ngrants:\n"+pathGrant("block", fifo, "read"), 1))
+	child, output, stderr := startTenterRun(t, config, "--set", "workdir="+work, "--", "sh", "-c", script, work, hook, fifo)
+	return watchedStart{child: child, output: output, stderr: stderr, fifo: fifo, canary: canary}
+}
+
+// wait waits for the start's tenter to exit and answers its exit status.
+func (start watchedStart) wait(t *testing.T) int {
+	t.Helper()
+	var exitErr *exec.ExitError
+	if err := start.child.Wait(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatal(err)
+	}
+	return start.child.ProcessState.ExitCode()
+}
+
+// findGitWatcher answers the pid of the git watcher among the children of the tenter process with pid tenter.
+// It fails t when there is none.
+func findGitWatcher(t *testing.T, tenter int) int {
+	t.Helper()
+	lists, err := filepath.Glob("/proc/" + strconv.Itoa(tenter) + "/task/*/children")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range lists {
+		children, err := os.ReadFile(list)
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(children)) {
+			command, err := os.ReadFile("/proc/" + field + "/cmdline")
+			if err == nil && bytes.Contains(command, []byte(gitWatcherRole)) {
+				pid, err := strconv.Atoi(field)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pid
+			}
+		}
+	}
+	t.Fatalf("no child of tenter %d runs the git watcher role", tenter)
+	return 0
+}
+
+// gitCheckLinePattern matches a line of the minimal template's git check, with the path and the new name captured.
+var gitCheckLinePattern = regexp.MustCompile(
+	`^tenter: the git check workdir found (.+) new or changed since the start; it is renamed to (.+); ` +
+		`check what it holds before you run git where it leads$`)
+
+// assertRenamedGitDirectoryLines fails t unless stderr holds the lines of a git directory the watcher renamed aside.
+// gitDir is the git directory's path.
+// The first line names gitDir renamed to one of the entries beside it named for it.
+// Each further line names gitDir, or a HEAD directly inside one of those entries, renamed to a name that exists.
+// How far the program got before the rename varies, and a remade git directory puts a second name beside the first.
+func assertRenamedGitDirectoryLines(t *testing.T, stderr, gitDir string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(gitDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asides []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(gitDir)+forbiddenSuffix) {
+			asides = append(asides, filepath.Join(filepath.Dir(gitDir), entry.Name()))
+		}
+	}
+	if len(asides) == 0 {
+		t.Errorf("no entry beside %s is renamed aside from it", gitDir)
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(stderr, "\n"), "\n") {
+		match := gitCheckLinePattern.FindStringSubmatch(line)
+		if match == nil {
+			t.Errorf("line %d of the start's standard error is %q; want a git check line", i, line)
+			continue
+		}
+		path, aside := match[1], match[2]
+		ofGitDir := path == gitDir
+		ofHead := filepath.Base(path) == "HEAD" && slices.Contains(asides, filepath.Dir(path))
+		if i == 0 && !(ofGitDir && slices.Contains(asides, aside)) {
+			t.Errorf("the first line is %q; want %s renamed to one of %q", line, gitDir, asides)
+		}
+		if _, err := os.Lstat(aside); !(ofGitDir || ofHead) || err != nil {
+			t.Errorf("line %d is %q; want %s or a HEAD in one of %q, renamed to a name that exists (%v)",
+				i, line, gitDir, asides, err)
+		}
 	}
 }
 

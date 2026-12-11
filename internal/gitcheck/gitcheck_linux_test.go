@@ -85,10 +85,71 @@ func makeLinkedGitDir(t *testing.T, root, outside string) {
 	link(t, filepath.Join(outside, "gd"), filepath.Join(root, "ext"))
 }
 
+// watchCall is one call of the fake AddWatch, its path with {root} and {outside} standing for the two directories.
+type watchCall struct {
+	Path string
+	Kind gitcheck.WatchKind
+}
+
+// names answers the call that arms path for its name events.
+func names(path string) watchCall { return watchCall{Path: path, Kind: gitcheck.WatchNames} }
+
+// writes answers the call that arms path for its writes.
+func writes(path string) watchCall { return watchCall{Path: path, Kind: gitcheck.WatchWrites} }
+
+// fakeWatches stands in for the kernel's watches: it logs each call, and answers one descriptor per inode from 1 up.
+type fakeWatches struct {
+	root, outside string
+	// refuse maps an absolute path to the error its watch fails with.
+	refuse      map[string]error
+	calls       []watchCall
+	descriptors map[[2]uint64]int32
+}
+
+// add logs the call, then fails as the kernel does for a path that is missing or, for names, no directory.
+func (fake *fakeWatches) add(path string, kind gitcheck.WatchKind) (int32, error) {
+	logged := strings.ReplaceAll(strings.ReplaceAll(path, fake.root, "{root}"), fake.outside, "{outside}")
+	fake.calls = append(fake.calls, watchCall{Path: logged, Kind: kind})
+	if err := fake.refuse[path]; err != nil {
+		return 0, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if kind == gitcheck.WatchNames && !info.IsDir() {
+		return 0, syscall.ENOTDIR
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	inode := [2]uint64{uint64(stat.Dev), stat.Ino}
+	if id, armed := fake.descriptors[inode]; armed {
+		return id, nil
+	}
+	id := int32(len(fake.descriptors) + 1)
+	fake.descriptors[inode] = id
+	return id, nil
+}
+
 // renameWithSuffix renames path to path.aside.
-func renameWithSuffix(path string) (string, error) {
+func renameWithSuffix(_, path string) (string, error) {
 	aside := path + ".aside"
 	return aside, os.Rename(path, aside)
+}
+
+// renameHookAsideAsTheWatcherDoes renames the hook pre-commit of the nested repository to pre-commit.tenter-forbidden-0.
+func renameHookAsideAsTheWatcherDoes(t *testing.T, root, _ string) {
+	t.Helper()
+	hook := filepath.Join(root, "nested", ".git", "hooks", "pre-commit")
+	if err := os.Rename(hook, hook+".tenter-forbidden-0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// buildRepositoryWithAHook lays out a nested repository whose hooks directory holds the hook pre-commit.
+func buildRepositoryWithAHook(t *testing.T, root, _ string) {
+	t.Helper()
+	makeRepository(t, filepath.Join(root, "nested"))
+	writeFile(t, filepath.Join(root, "nested", ".git", "hooks", "pre-commit"), "#!/bin/sh\n")
 }
 
 func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
@@ -103,8 +164,17 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		mounts []string
 		// refuseRenames makes every rename fail.
 		refuseRenames bool
+		// handed answers the names the watcher handed the check, given the tree's path, or is nil for none.
+		handed func(root string) []string
 		// permissions marks a row that rests on directory permissions, which root passes over.
 		permissions bool
+		// grantOutside gives the start a write grant over outside.
+		grantOutside bool
+		// refuseWatch maps a path below the tree, relative to it, to the error its watch fails with.
+		refuseWatch map[string]error
+		// wantWatches is the log of the watches the snapshot armed, with {root} and {outside} standing for the directories.
+		// A nil log is not compared.
+		wantWatches []watchCall
 		// wantSnapshotErr is the snapshot's refusal, with {root} standing for root, or empty for none.
 		wantSnapshotErr string
 		// want are the check's findings, with {root} standing for root in an error and a path.
@@ -181,6 +251,45 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				writeFile(t, filepath.Join(root, "nested", ".git", "hooks", "post-checkout"), "#!/bin/sh\n")
 			},
 			want: []finding{{Path: "nested/.git/hooks/post-checkout", Aside: "nested/.git/hooks/post-checkout.aside"}},
+		},
+		{
+			name:   "AHookTheWatcherRenamedAndHandedOverIsNoFinding",
+			build:  buildRepositoryWithAHook,
+			change: renameHookAsideAsTheWatcherDoes,
+			handed: func(root string) []string {
+				return []string{filepath.Join(root, "nested", ".git", "hooks", "pre-commit.tenter-forbidden-0")}
+			},
+		},
+		{
+			name:   "AHookRenamedToANameNobodyHandedOverIsNewAndRenamed",
+			build:  buildRepositoryWithAHook,
+			change: renameHookAsideAsTheWatcherDoes,
+			want: []finding{{
+				Path:  "nested/.git/hooks/pre-commit.tenter-forbidden-0",
+				Aside: "nested/.git/hooks/pre-commit.tenter-forbidden-0.aside",
+			}},
+		},
+		{
+			name: "AGitDirectoryTheWatcherRenamedWithItsHEADAndHandedOverIsNoFinding",
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "nested"))
+				makeGitDir(t, filepath.Join(root, "nested", ".git", "modules", "sub"))
+			},
+			change: func(t *testing.T, root, _ string) {
+				gitDir := filepath.Join(root, "nested", ".git")
+				renamed := gitDir + ".tenter-forbidden-0"
+				if err := os.Rename(gitDir, renamed); err != nil {
+					t.Fatal(err)
+				}
+				head := filepath.Join(renamed, "HEAD")
+				if err := os.Rename(head, head+".tenter-forbidden-0"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			handed: func(root string) []string {
+				renamed := filepath.Join(root, "nested", ".git.tenter-forbidden-0")
+				return []string{renamed, filepath.Join(renamed, "HEAD.tenter-forbidden-0")}
+			},
 		},
 		{
 			name: "AHookAddedBehindALinkedHooksDirectoryIsRenamed",
@@ -619,6 +728,77 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			want:        []finding{{Path: "{root}", Err: "list {root}: lstat {root}/f: permission denied"}},
 		},
 		{
+			name:         "TheSnapshotArmsEachWatchBeforeWhatItCoversAndAboveAnOutsideGitDirectory",
+			grantOutside: true,
+			build: func(t *testing.T, root, outside string) {
+				buildRepositoryWithAHook(t, root, outside)
+				makeSuperWithSubmodule(t, filepath.Join(root, "super"))
+				makeGitDir(t, filepath.Join(outside, "gd"))
+				writeFile(t, filepath.Join(root, "separate", ".git"), "gitdir: "+filepath.Join(outside, "gd")+"\n")
+			},
+			wantWatches: []watchCall{
+				names("{root}"), names("{root}/nested"), names("{root}/nested/.git"), writes("{root}/nested/.git/config"),
+				names("{root}/separate"), writes("{root}/separate/.git"), names("{outside}/gd"),
+				// The directory above the outside git directory, and none above it: the start cannot write that one.
+				names("{outside}"), writes("{outside}/gd/config"),
+				names("{root}/super"), names("{root}/super/.git"), writes("{root}/super/.git/config"),
+				names("{root}/super/sub"), writes("{root}/super/sub/.git"), names("{root}/super/.git/modules/sub"),
+				// The directories above the submodule's git directory, up to the walked one.
+				names("{root}/super/.git/modules"), names("{root}/super/.git"), names("{root}/super"),
+				writes("{root}/super/.git/modules/sub/config"),
+				names("{root}/nested/.git/hooks"), writes("{root}/nested/.git/hooks/pre-commit"),
+				writes("{root}/nested/.git/hooks/pre-commit.sample"),
+				names("{outside}/gd/hooks"), writes("{outside}/gd/hooks/pre-commit.sample"),
+				names("{root}/super/.git/hooks"), writes("{root}/super/.git/hooks/pre-commit.sample"),
+				names("{root}/super/.git/modules/sub/hooks"), writes("{root}/super/.git/modules/sub/hooks/pre-commit.sample"),
+			},
+		},
+		{
+			name: "AGitDirectoryAndAHooksDirectoryInsideTheTreeAreWatchedAsWalkedAndAsGitAndHook",
+			build: func(t *testing.T, root, _ string) {
+				work := filepath.Join(root, "work")
+				makeGitDir(t, filepath.Join(work, "gd"))
+				writeFile(t, filepath.Join(work, "gd", "config"), "[core]\n\thooksPath = myhooks\n")
+				writeFile(t, filepath.Join(work, ".git"), "gitdir: gd\n")
+				writeFile(t, filepath.Join(work, "myhooks", "pre-commit.sample"), "#!/bin/sh\n")
+			},
+			wantWatches: []watchCall{
+				names("{root}"), names("{root}/work"), writes("{root}/work/.git"),
+				// The git directory as a git directory, then as a walked directory with the directories in it.
+				names("{root}/work/gd"), writes("{root}/work/gd/config"),
+				names("{root}/work/gd"), names("{root}/work/gd/hooks"), names("{root}/work/gd/objects"),
+				names("{root}/work/gd/refs"), names("{root}/work/gd/refs/heads"),
+				// The hooks path directory as a walked directory, then as a hook directory.
+				names("{root}/work/myhooks"),
+				names("{root}/work/gd/hooks"), names("{root}/work/gd/myhooks"), names("{root}/work/myhooks"),
+				writes("{root}/work/gd/hooks/pre-commit.sample"), writes("{root}/work/myhooks/pre-commit.sample"),
+			},
+		},
+		{
+			name:        "ADirectoryTheWatchIsRefusedForLackOfReadPermissionIsNotWalkedAndLeavesAnUnchangedTreeUnjudged",
+			build:       func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "locked", "sub", "f"), "f\n") },
+			refuseWatch: map[string]error{"locked": syscall.EACCES},
+			wantWatches: []watchCall{names("{root}"), names("{root}/locked")},
+		},
+		{
+			name:            "ADirectoryTheWatchIsRefusedForALimitRefusesTheStartWithTheErrorAlone",
+			build:           func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "sub", "f"), "f\n") },
+			refuseWatch:     map[string]error{"sub": syscall.ENOSPC},
+			wantSnapshotErr: "no space left on device",
+		},
+		{
+			name:            "AHooksDirectoryTheWatchIsRefusedForALimitRefusesTheStartWithTheErrorAlone",
+			build:           func(t *testing.T, root, _ string) { makeRepository(t, filepath.Join(root, "nested")) },
+			refuseWatch:     map[string]error{"nested/.git/hooks": syscall.ENOSPC},
+			wantSnapshotErr: "no space left on device",
+		},
+		{
+			name:            "AHooksDirectoryTheWatchIsRefusedForLackOfReadPermissionRefusesTheStartWithTheirLine",
+			build:           func(t *testing.T, root, _ string) { makeRepository(t, filepath.Join(root, "nested")) },
+			refuseWatch:     map[string]error{"nested/.git/hooks": syscall.EACCES},
+			wantSnapshotErr: "tenter: the git check tree cannot watch {root}/nested/.git/hooks for lack of read permission",
+		},
+		{
 			name:            "AnEntryPathTheSnapshotCannotListRefusesTheStart",
 			permissions:     true,
 			build:           func(t *testing.T, root, _ string) { chmod(t, root, 0o300) },
@@ -648,13 +828,24 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			resolved := []grants.PathGrant{
 				{Name: entryName, Path: root, Named: root, Access: grants.GrantAccess([]string{"read", "write"}), Dir: true},
 			}
+			if tt.grantOutside {
+				resolved = append(resolved, grants.PathGrant{
+					Name: "outside", Path: outside, Named: outside, Access: grants.GrantAccess([]string{"read", "write"}), Dir: true,
+				})
+			}
 			var mounts []grants.ReadOnlyMount
 			for _, mount := range tt.mounts {
 				mounts = append(mounts, grants.ReadOnlyMount{Name: "mount", Path: filepath.Join(root, mount)})
 			}
 			trees := []grants.GitCheckTree{{Name: entryName, Path: root}}
+			watches := &fakeWatches{
+				root: root, outside: outside, refuse: map[string]error{}, descriptors: map[[2]uint64]int32{},
+			}
+			for path, refusal := range tt.refuseWatch {
+				watches.refuse[filepath.Join(root, path)] = refusal
+			}
 
-			record, err := gitcheck.Snapshot(trees, resolved, mounts)
+			record, err := gitcheck.Snapshot(trees, resolved, mounts, watches.add)
 
 			if got := strings.ReplaceAll(errorText(err), root, "{root}"); got != tt.wantSnapshotErr {
 				t.Fatalf("Snapshot() error = %q; want %q", got, tt.wantSnapshotErr)
@@ -662,15 +853,38 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			if err != nil {
 				return
 			}
+			if tt.wantWatches != nil {
+				if diff := cmp.Diff(tt.wantWatches, watches.calls); diff != "" {
+					t.Errorf("armed watches mismatch (-want +got):\n%s", diff)
+				}
+			}
+			encoded, err := record.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			record = new(gitcheck.Record)
+			if err := record.UnmarshalBinary(encoded); err != nil {
+				t.Fatal(err)
+			}
 			if tt.change != nil {
 				tt.change(t, root, outside)
 			}
 			rename := renameWithSuffix
 			if tt.refuseRenames {
-				rename = func(string) (string, error) { return "", errors.New("refused") }
+				rename = func(string, string) (string, error) { return "", errors.New("refused") }
+			}
+			checkedRename := func(treePath, path string) (string, error) {
+				if treePath != root {
+					t.Errorf("the rename of %s got the tree path %q; want %q", path, treePath, root)
+				}
+				return rename(treePath, path)
+			}
+			var handed []string
+			if tt.handed != nil {
+				handed = tt.handed(root)
 			}
 
-			findings := gitcheck.Check(record, rename)
+			findings := gitcheck.Check(record, handed, checkedRename)
 
 			var got []finding
 			for _, found := range findings {
