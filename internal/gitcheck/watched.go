@@ -27,9 +27,9 @@ import (
 // The walk goes down to the next missing name on that way, and judges the paths below dir.
 // A directory gone or no longer a directory when its watch is added is passed over.
 // One refused for lack of read permission, or that cannot be listed, is judged as Check judges an unreadable directory.
-// Each finding is renamed at once through rename.
-// Any other failure of addWatch is answered as addWatch gave it, with the findings so far.
-func WalkWatched(record *Record, dir string, addWatch AddWatch, rename Rename) ([]Finding, error) {
+// It renames nothing, and answers the judgment, whose Rename renames what it found.
+// Any other failure of addWatch is answered as addWatch gave it, with the judgment so far.
+func WalkWatched(record *Record, dir string, addWatch AddWatch) (Judgment, error) {
 	c := newChecker(record)
 	var err error
 	if tree, inside := record.treeHolding(dir); inside {
@@ -37,7 +37,7 @@ func WalkWatched(record *Record, dir string, addWatch AddWatch, rename Rename) (
 	} else {
 		err = c.walkWayToRedirects(dir, addWatch)
 	}
-	return c.renameAndHand(rename), err
+	return Judgment{checker: c}, err
 }
 
 // walkTreeWatched walks dir, a directory of tree, and judges the places and git directories it holds.

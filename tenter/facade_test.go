@@ -70,6 +70,8 @@ var (
 	_ = tenter.CheckGitPlaces
 	_ = tenter.JudgeGitChange
 	_ = tenter.WalkWatchedGitDirectory
+	_ = tenter.GitJudgment.Found
+	_ = tenter.GitJudgment.Rename
 	_ = tenter.GitWatchNames
 	_ = tenter.GitWatchWrites
 	_ = (*tenter.GitRecord).MarshalBinary

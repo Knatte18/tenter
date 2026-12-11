@@ -116,7 +116,7 @@ The rest of the confinement is four layers, each of which a machine enforces or 
 | Layer | Needs | A start without it lets through |
 | --- | --- | --- |
 | `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
-| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. The user namespace must be allowed to run `open_tree`, a recursive `mount_setattr` on `/` and `move_mount`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. The user namespace must be allowed to run `open_tree`, a recursive `mount_setattr` on `/` and `move_mount`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed child leaves the whole program running, unless the start has a `git_check` section, where tenter kills the start's cgroup once the child exits. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
 | `proc` | `namespaces`, and a `/proc` that is not partly overmounted, as a container runtime leaves it with `/proc/kcore` and `/proc/sys` masked: the kernel refuses a new `proc` mount in a user namespace that would show what an overmount hides | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
 
@@ -125,6 +125,20 @@ and never under `required: true`.
 It prints one line, `tenter: not enforced: <layer> (<reason>)[, ...]`.
 A [nested start](#nested-starts) counts `namespaces` and `proc` as provided by the outer start.
 After a start without `landlock` or `terminal`, clear the [approval store](#the-approval-store).
+
+A start with a [`git_check`](#git_check) section also needs a cgroup of its own, under every layer:
+
+- tenter's own cgroup, the cgroup v2 one `/proc/self/cgroup` names, must be writable, so tenter can create
+  `tenter-<id>` below it; a systemd unit or scope that runs such a start needs `Delegate=yes`,
+  since systemd promises to leave a sub-cgroup alone only under delegation;
+- `clone3`, which starts the child inside that cgroup, must be allowed:
+  a seccomp profile around tenter that refuses it refuses every such start;
+- a [nested start](#nested-starts) makes no cgroup, so a nested start with `git_check` is refused.
+
+Each of these refuses the start with 125 before the program runs, in one line naming the cgroup, the error
+and the way forward: run the start where tenter's own cgroup is writable, or drop `git_check`.
+In such a start the seccomp filter also refuses `io_uring_setup` with `ENOSYS`,
+since an io_uring worker runs a queued operation to its end in a frozen cgroup.
 
 ## Running a program
 
@@ -216,8 +230,20 @@ In a [nested start](#nested-starts) the program's processes die when the outer s
 Without `namespaces`, the child kills what is left of the program's group when the program ends;
 a process that left the group runs on.
 A killed tenter has its child end the program's group as SIGTERM does, below;
-a killed child leaves the whole program running.
+a killed child leaves the whole program running,
+unless the start has a `git_check` section, where tenter kills the start's cgroup once the child exits, so the program ends with it.
 tenter's own end of a start, on a host replace or a forbidden path appearing, kills the program's group.
+
+A start with a [`git_check`](#git_check) section runs the child, and so every process of the program,
+in a cgroup of its own, `tenter-<id>` below tenter's own cgroup, from the child's start on.
+Every end of such a start writes the cgroup's `cgroup.kill`, which kills each process in it, a frozen one included:
+the watcher's end, tenter's own ends, the termination grace's `SIGKILL`, and the end once the program has exited.
+A kill waits up to 2 seconds for the cgroup to hold no process.
+So once the program has ended, a process that left its group or session dies too, with or without `namespaces`,
+before the [check](#git_check) runs.
+A cgroup still holding a process after the wait, such as one in uninterruptible sleep on a hung mount,
+leaves the start unsettled: tenter prints a line saying so, keeps the cgroup and exits 125.
+Otherwise it removes the cgroup once the start has ended.
 The mounts and pins live in the program's mount namespace and propagate to no other,
 so the host's mount table holds none of them, during the start or after it.
 
@@ -234,6 +260,8 @@ tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SI
 to the program's process group, and sends the program no other signal but the SIGKILL that follows.
 When the program still runs five seconds after the first SIGHUP, SIGINT or SIGTERM, its group is killed with SIGKILL,
 and tenter exits 137.
+In a start with `git_check`, tenter times those five seconds itself, from the first such signal it relays,
+and then kills the start's cgroup, so the grace fires on a program that does not run, a frozen one included.
 When tenter's parent dies, tenter takes it as a SIGTERM and ends the program the same way,
 also when the parent died before tenter could ask the kernel to be told.
 When tenter's standard input is a terminal whose foreground group is tenter's,
@@ -255,7 +283,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, or a `~<user>/` path naming an unknown user, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, or a `~<user>/` path naming an unknown user, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -297,6 +325,9 @@ tenter decides this before the approval check, and a nested start:
 - opens and creates no events, daily state or lock file, binds no unix listener and reads no credential file;
 - skips the refusal of a grant on another process's `/proc` entry, since its `/proc` is the outer start's,
   which holds an entry for every process of the outer start;
+- refuses a `git_check` section with 125, since the outer start's seccomp filter refuses the `clone3`
+  that starts a child in a cgroup of its own;
+  a nested start inside a `git_check` start is killed with the outer start's cgroup;
 - prints one line: `tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, and this start adds its grants under Landlock and seccomp`.
 
 A nested start serves no proxy.
@@ -812,15 +843,18 @@ Each change is judged against the snapshot as the check judges the tree, with th
 - A directory above a recorded path turned into a link is a finding; one replaced by another directory is walked as found.
 - A writable directory tenter cannot watch for lack of read permission that the snapshot did not record.
 
-A finding is renamed at once, as the check renames it, and ends the start with 125.
+A finding ends the start with 125 before it is renamed:
+the watcher kills the start's [cgroup](#running-a-program) through its `cgroup.kill`,
+waits up to 2 seconds for it to empty, and only then renames the finding, as the check renames it.
+With no process of the program left, nothing moves the renamed name back or writes a `HEAD` into a renamed `.git`
+between the rename and the end.
+A kill that leaves the cgroup holding a process still renames once the wait ends,
+and the start prints the finding's line and the line of an unsettled start.
+The watcher then judges the events still queued, and renames what they find, before it ends.
 The rename restores the owner's search permission on each directory from the entry's path down,
 and the owner's write permission on the directory it renames in, where the watcher's uid owns them,
 since the program can take both from a plant's parent.
 A rename refused for permission is tried again, up to three attempts in all.
-The watcher ends the start through a pidfd of the child.
-With the `namespaces` layer it sends `SIGKILL` to the child, the namespace's init.
-Without it, it sends the child `SIGCONT` and then a signal of its own, on which the child kills the program's process group;
-a child still running after a fixed wait gets `SIGKILL`.
 Each finding prints one line in the check's form, naming the entry, the path and the new name, after the forbidden-path lines.
 The end of the start a finding causes prints no line of its own.
 A path the watcher cannot rename is a finding that renames nothing, and the start still ends with 125.
@@ -866,9 +900,12 @@ The bounds of the watch and the check:
 - The global and system config are not read.
 - A tenter that ends without reaching the check, such as a killed one, checks nothing,
   and the next start takes what is there as given.
-- A process that outlives the check, as one that left the program's process group in a start without
-  the `namespaces` layer, can write after it.
-- A change stands until the watcher renames it, and a host process that reads it in between follows it.
+- A process an unsettled start leaves in its cgroup can write after the check.
+  So can one that the program of a start without `landlock` moves into another cgroup the user owns,
+  by writing that cgroup's `cgroup.procs`, which no grant bounds without Landlock;
+  the cgroup's kill does not reach it there.
+- A change stands until the watcher renames it, up to 2 seconds longer while the kill waits for the cgroup to empty,
+  and a host process that reads it in between follows it.
   The program can time a plant to a host git run it sees in the shared tree, such as `.git/index.lock` appearing,
   so the watch narrows the route and does not close it.
 - A gitlink the program adds by writing the index alone, to a nested repository that was there at the snapshot,
@@ -879,10 +916,6 @@ The bounds of the watch and the check:
 - A tree moved in at once is judged only as fast as the watcher walks it, so a plant deep in a large one stands longer.
 - A write through a shared mapping to a recorded file raises no inotify event,
   so it is not seen during the start and waits for the check after it.
-- Between a rename and the kill the program can move the renamed name back;
-  the watcher reads that move as a new change and renames it again, so the plant stands again until that rename.
-  In the same window the program can write a `HEAD` into the renamed `.git` directory, which then holds a bare layout;
-  the watcher judges no `HEAD` inside it, so that `HEAD` stands for git run inside the directory until the check.
 - A directory on the path to a finding that another uid owns is not restored, nor is one above the entry's path.
   A `chmod` that lands again between a restore and the rename, past the retries,
   leaves the rename failing: the finding renames nothing, and the plant stands for host git after the start.
@@ -892,9 +925,6 @@ The bounds of the watch and the check:
   At the end of the start tenter waits for a stopped or hung watcher only the fixed time above, under every layer.
 - A watcher that dies loses the findings still in its queue:
   what it renamed for them prints no line, and the check renames a hook among them a second time.
-- Without the `namespaces` layer, a process the program moved out of its process group can plant after the watch stops.
-  So can the program's group once the program has killed the child role,
-  or once the watcher or tenter has killed a child role that did not exit within the wait.
 - While tenter is stopped, its 125 exit, forbid's renames and the check wait for tenter to be continued;
   the watcher's renames and its end of the start do not.
 - A nested repository the program makes on purpose, a `git clone` into the tree included, ends the start at once.
@@ -1561,7 +1591,8 @@ The entries and the check leave open, to git run outside tenter in a work direct
   such as `core.fsmonitor` or `core.pager` naming a file the program rewrites;
 - an include under a `%(prefix)/` path;
 - the global and system config;
-- a tenter that ends without reaching the check, and a process that outlives the check.
+- a tenter that ends without reaching the check, and a process that outlives the check:
+  one an unsettled start leaves, or one a start without `landlock` moves into another cgroup.
 
 While a start is live, run host git in its work directory as:
 

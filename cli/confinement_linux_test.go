@@ -882,6 +882,8 @@ func TestTheProgramsGroupEndsWhenTenterIsSignalledOrOrphaned(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
 	config := writeConfigDir(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))
+	gitCheckConfig := writeConfigDir(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH")+
+		"git_check:\n  work:\n    path: "+t.TempDir()+"\n")
 	// The program and the sleeper it leaves in its group ignore every signal that asks them to end.
 	const script = `trap '' HUP INT TERM; sleep 100 & echo ready; wait`
 	const killedStatus = exitSignalBase + int(syscall.SIGKILL)
@@ -889,6 +891,8 @@ func TestTheProgramsGroupEndsWhenTenterIsSignalledOrOrphaned(t *testing.T) {
 		name string
 		// missing lists the layers the start's report shows missing; empty for the machine's own report.
 		missing string
+		// gitCheck starts under a config with a git_check section, whose start tenter times the grace of.
+		gitCheck bool
 		// killParent starts tenter under a parent, which takes the signal in tenter's place.
 		killParent bool
 		signal     syscall.Signal
@@ -904,12 +908,18 @@ func TestTheProgramsGroupEndsWhenTenterIsSignalledOrOrphaned(t *testing.T) {
 		{name: "SIGKILLWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGKILL, wantStatus: -1},
 		{name: "KilledParentWithoutNamespaces", missing: approval.LayerNamespaces, killParent: true,
 			signal: syscall.SIGKILL, wantStatus: -1},
+		{name: "SIGKILLWithoutNamespacesUnderGitCheck", missing: approval.LayerNamespaces, gitCheck: true,
+			signal: syscall.SIGKILL, wantStatus: -1},
 		{name: "SIGTERM", signal: syscall.SIGTERM, wantStatus: killedStatus},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := withConfigDir(append(os.Environ(), terminationGraceEnv+"=100ms"), config)
+			startConfig := config
+			if tt.gitCheck {
+				startConfig = gitCheckConfig
+			}
+			env := withConfigDir(append(os.Environ(), terminationGraceEnv+"=100ms"), startConfig)
 			if tt.missing != "" {
 				env = append(env, reportEnv+"="+tt.missing)
 			}

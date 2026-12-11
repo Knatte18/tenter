@@ -12,12 +12,12 @@ func LandlockABI() (int, error) {
 }
 
 // Restrict refuses with errors.ErrUnsupported, since tenter restricts a process only on Linux amd64 and arm64.
-func Restrict(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
+func Restrict(rules []Rule, tcp TCPFence, filter Filter, connectPorts ...uint16) error {
 	return errors.ErrUnsupported
 }
 
 // RestrictWithoutLandlock refuses with errors.ErrUnsupported.
 // tenter restricts a process only on Linux amd64 and arm64.
-func RestrictWithoutLandlock() error {
+func RestrictWithoutLandlock(filter Filter) error {
 	return errors.ErrUnsupported
 }

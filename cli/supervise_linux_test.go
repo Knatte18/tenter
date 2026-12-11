@@ -6,6 +6,7 @@
 // They also include a namespace holding more than lo, and the watch events that end a start.
 // They cover the end that reaches a child role subscribing late to the end signal.
 // They also cover the git check watcher's refusals, lost events and stop that never comes.
+// They cover a git_check start's cgroup, whose kill ends a process that left the program's group before the check.
 
 package cli
 
@@ -32,6 +33,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -208,6 +210,10 @@ func TestRefusedNamespaceStartExits125WithOneLine(t *testing.T) {
 
 func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 	t.Parallel()
+	own, err := cgroup.OwnDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name string
 		// refuseWatches makes every add of an inotify watch answer ENOSPC.
@@ -275,7 +281,7 @@ func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 					return command.Start()
 				},
 				inotifyAddWatch: unix.InotifyAddWatch,
-				startGitWatcher: func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, bool, *os.File) (*gitWatcher, error) {
+				startGitWatcher: func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, string, *os.File) (*gitWatcher, error) {
 					if tt.watcherFails != nil {
 						return nil, tt.watcherFails
 					}
@@ -285,8 +291,7 @@ func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 					}
 					var closeOnce sync.Once
 					return &gitWatcher{
-						reports:   channel,
-						sendPidfd: func(int) error { return nil },
+						reports: channel,
 						stop: func() {
 							if tt.watcherStops {
 								closeOnce.Do(func() { close(channel) })
@@ -304,6 +309,7 @@ func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 			grant := tenter.PathGrant{Name: "tree", Path: root, Named: root, Access: tenter.GrantAccess([]string{"write"}), Dir: true}
 			start := preparedStart{
 				gitCheck: []tenter.GitCheckTree{{Name: "workdir", Path: root}}, resolved: []tenter.PathGrant{grant},
+				cgroupParent: own,
 			}
 			var stderr bytes.Buffer
 			command := Command()
@@ -333,6 +339,118 @@ func TestGitWatchRefusalsAndLostEventsEndTheStartWith125(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAGitCheckStartKillsAProcessThatLeftTheProgramsGroupBeforeTheCheckAndRemovesItsCgroup(t *testing.T) {
+	t.Parallel()
+	own, err := cgroup.OwnDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownMembership, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	pidFile, cgroupFile := filepath.Join(state, "pid"), filepath.Join(state, "cgroup")
+	// The child closes the pipes it inherits from tenter, which the process that leaves would otherwise hold open.
+	// That process leaves the program's group and session, records its cgroup and its pid, and sleeps.
+	// The child exits once the pid is recorded.
+	const script = `exec 3<&- 4>&- 5<&-
+setsid sh -c 'cat /proc/self/cgroup >"$1" && echo $$ >"$0.tmp" && mv "$0.tmp" "$0" && exec sleep 60' "$0" "$1" &
+until [ -e "$0" ]; do sleep 0.01; done`
+	var stateAtStop string
+	steps := confinement{
+		startChild: func(command *exec.Cmd) error {
+			command.Path, command.Args = "/bin/sh", []string{"sh", "-c", script, pidFile, cgroupFile}
+			return command.Start()
+		},
+		inotifyAddWatch: unix.InotifyAddWatch,
+		startGitWatcher: func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, string, *os.File) (*gitWatcher, error) {
+			channel := make(chan gitWatchReport)
+			return &gitWatcher{
+				reports: channel,
+				// tenter tells the watcher to stop once the start is ended, and runs the check once the watcher has ended.
+				stop: func() {
+					stateAtStop = processStateOf(pidFile)
+					close(channel)
+				},
+				kill:     func() {},
+				stopWait: confinedDeadline,
+				entries:  []string{"workdir"},
+			}, nil
+		},
+	}
+	grant := tenter.PathGrant{Name: "tree", Path: root, Named: root, Access: tenter.GrantAccess([]string{"write"}), Dir: true}
+	start := preparedStart{
+		gitCheck: []tenter.GitCheckTree{{Name: "workdir", Path: root}}, resolved: []tenter.PathGrant{grant},
+		cgroupParent: own,
+	}
+	var stderr bytes.Buffer
+	command := Command()
+	command.SetErr(&stderr)
+	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
+
+	status, err := superviseChild(spec, start, mountPlan{WithoutNamespaces: true}, nil, steps, newMountPoint(command, command))
+
+	if status != 0 || err != nil || stderr.Len() != 0 {
+		t.Errorf("superviseChild() = %d, %v and printed %q; want 0, no error and nothing printed", status, err, stderr.String())
+	}
+	if stateAtStop != "dead" {
+		t.Errorf("the process that left the program's group was %s when the watcher was told to stop; want dead",
+			stateAtStop)
+	}
+	membership, err := os.ReadFile(cgroupFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownPath, escapedPath := unifiedCgroupPath(string(ownMembership)), unifiedCgroupPath(string(membership))
+	name, below := strings.CutPrefix(escapedPath, strings.TrimSuffix(ownPath, "/")+"/")
+	if !below || !strings.HasPrefix(name, "tenter-") || strings.Contains(name, "/") {
+		t.Fatalf("the process that left the program's group ran in the cgroup %s; want a tenter- cgroup directly below %s",
+			escapedPath, ownPath)
+	}
+	if _, err := os.Lstat(filepath.Join(own, name)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the start's cgroup %s after the start: %v; want it removed", filepath.Join(own, name), err)
+	}
+}
+
+// unifiedCgroupPath answers the cgroup v2 path membership, the content of a /proc/<pid>/cgroup, names.
+func unifiedCgroupPath(membership string) string {
+	for _, line := range strings.Split(membership, "\n") {
+		if path, unified := strings.CutPrefix(line, "0::"); unified {
+			return path
+		}
+	}
+	return ""
+}
+
+// processStateOf answers dead for the process whose pid the file pidFile holds when it is gone or a zombie.
+// A zombie holds no live task.
+// It answers running otherwise.
+// It answers the failure of a read for a file it cannot read.
+func processStateOf(pidFile string) string {
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		return err.Error()
+	}
+	stat, err := os.ReadFile("/proc/" + strings.TrimSpace(string(pid)) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return "dead"
+	}
+	if err != nil {
+		return err.Error()
+	}
+	// The state follows the command name, which the last parenthesis closes.
+	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	if len(fields) > 0 && fields[0] == "Z" {
+		return "dead"
+	}
+	return "running"
 }
 
 func TestCheckOnlyLoopbackRefusesANamespaceHoldingMore(t *testing.T) {

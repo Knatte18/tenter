@@ -32,10 +32,33 @@ type Change struct {
 	Written bool
 }
 
-// JudgeChange judges change against record as Check judges the tree after the start, and renames each finding at once.
-// It judges every role the change's watch holds, each under that role's own path, and changes record's table of watches.
+// Judgment is what JudgeChange or WalkWatched found, before anything is renamed:
+// the paths to rename aside and the paths that could not be settled.
+// The caller can act between the judgment and its rename, as a watcher ends the start first.
+type Judgment struct {
+	checker *checker
+}
+
+// Found reports whether Rename would answer a finding.
+// That is a path to rename that no earlier rename of the record took, or a path that could not be settled.
+func (judgment Judgment) Found() bool {
+	c := judgment.checker
+	if len(c.failures) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(c.candidates, func(found candidate) bool { return !handedOver(found.path, c.record.handed) })
+}
+
+// Rename renames the judgment's paths aside through rename, as Check renames, and records each new name in the record.
 // rename gets the path of the finding's entry's tree beside each path it renames.
 // The findings are the paths it renamed, and those it could not rename or settle.
+func (judgment Judgment) Rename(rename Rename) []Finding {
+	return judgment.checker.renameAndHand(rename)
+}
+
+// JudgeChange judges change against record as Check judges the tree after the start, and renames nothing.
+// It judges every role the change's watch holds, each under that role's own path, and changes record's table of watches.
+// It answers the judgment, whose Rename renames what it found.
 // The directories are those the caller is to walk with WalkWatched.
 // In a walked directory it judges a place the name makes or changes, and answers a directory that appeared for walking.
 // A bare layout counts once any of HEAD, objects, refs or commondir completes it.
@@ -47,7 +70,7 @@ type Change struct {
 // One replaced by another directory is answered for walking.
 // A directory that vanished drops the roles of every watch at or below its path.
 // A name that an earlier rename of the record made is not judged again.
-func JudgeChange(record *Record, change Change, addWatch AddWatch, rename Rename) ([]Finding, []string) {
+func JudgeChange(record *Record, change Change, addWatch AddWatch) (Judgment, []string) {
 	c := newChecker(record)
 	var walks []string
 	// The roles are copied, since a vanished directory removes roles from the table.
@@ -55,7 +78,7 @@ func JudgeChange(record *Record, change Change, addWatch AddWatch, rename Rename
 		walks = append(walks, c.judgeRole(role, change, addWatch)...)
 	}
 	slices.Sort(walks)
-	return c.renameAndHand(rename), slices.Compact(walks)
+	return Judgment{checker: c}, slices.Compact(walks)
 }
 
 // renameAndHand renames the candidates and records each new name as handed.

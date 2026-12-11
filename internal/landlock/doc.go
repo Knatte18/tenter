@@ -3,6 +3,7 @@
 // The TCP layer may let the process connect to chosen ports.
 // A static seccomp filter follows the ruleset, and the restriction holds every process the caller starts.
 // The filter kills a process that calls prctl with ProbeOption, the confinement probe's call.
+// A Filter can have it refuse io_uring_setup too.
 // RestrictWithoutLandlock installs the filter without a ruleset.
 // The package holds the Landlock ABI 9 filesystem rights, the Rule type a ruleset is built from and the TCP fence.
 package landlock

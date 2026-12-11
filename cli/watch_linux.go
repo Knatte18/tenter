@@ -7,7 +7,8 @@
 // It also renames aside each path the git check finds, relative to its directory opened without following a link.
 // That rename restores the owner's permissions on each directory it owns from the git_check entry's path down.
 // It words the git check's lines.
-// It also holds the git check's watcher loop, which judges the trees' changes as they happen and renames what it finds.
+// It also holds the git check's watcher loop, which judges the trees' changes as they happen.
+// On a finding the loop ends the start, and only then renames what it found.
 
 package cli
 
@@ -458,7 +459,8 @@ type gitWatch struct {
 	appearing []tenter.ForbiddenPath
 	addWatch  tenter.GitAddWatch
 	rename    tenter.GitRename
-	// end ends the start, and must return at once: the loop goes on renaming while the start ends.
+	// end ends the start, and returns once no process of the program is left or its wait for that has run out.
+	// The loop renames a finding only after it, so no process of the program can undo the rename.
 	end func()
 	// report takes each judgment's findings or line, in the order they were found.
 	report func(gitWatchReport)
@@ -478,8 +480,9 @@ func (watch gitWatch) arm() error {
 // A lost event ends the start with a line.
 // A watched forbidden element appearing ends the start and renames nothing, since its own rename follows the start.
 // Any other event goes to the change judgment, and each directory that answers goes to the watched walk.
-// Any finding ends the start, one that renames nothing included, and so does a walk's refused watch, with a line.
-// end is called once, at the first cause.
+// Any finding ends the start before it is renamed, one that renames nothing included.
+// A walk's refused watch ends the start too, with a line.
+// end is called once, at the first cause; a later finding is renamed once judged.
 func (watch gitWatch) run(events <-chan []byte) {
 	// The kernel answers a directory already armed with its descriptor, which says where a forbidden element would appear.
 	forbidden := map[int32]map[string]bool{}
@@ -500,10 +503,10 @@ func (watch gitWatch) run(events <-chan []byte) {
 			watch.end()
 		}
 	}
-	reportFindings := func(findings []tenter.GitFinding) {
-		if len(findings) > 0 {
-			watch.report(gitWatchReport{findings: findings})
+	settle := func(judgment tenter.GitJudgment) {
+		if judgment.Found() {
 			end()
+			watch.report(gitWatchReport{findings: judgment.Rename(watch.rename)})
 		}
 	}
 	for batch := range events {
@@ -525,11 +528,11 @@ func (watch gitWatch) run(events <-chan []byte) {
 				Watch: descriptor, Name: name, Directory: mask&unix.IN_ISDIR != 0, Appeared: mask&appearEvents != 0,
 				Vanished: mask&(unix.IN_DELETE|unix.IN_MOVED_FROM) != 0, Written: mask&(unix.IN_MODIFY|unix.IN_ATTRIB) != 0,
 			}
-			findings, walks := tenter.JudgeGitChange(watch.record, change, watch.addWatch, watch.rename)
-			reportFindings(findings)
+			judgment, walks := tenter.JudgeGitChange(watch.record, change, watch.addWatch)
+			settle(judgment)
 			for _, dir := range walks {
-				findings, err := tenter.WalkWatchedGitDirectory(watch.record, dir, watch.addWatch, watch.rename)
-				reportFindings(findings)
+				judgment, err := tenter.WalkWatchedGitDirectory(watch.record, dir, watch.addWatch)
+				settle(judgment)
 				if err != nil {
 					watch.report(gitWatchReport{line: err})
 					end()

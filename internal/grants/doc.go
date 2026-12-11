@@ -19,6 +19,8 @@
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
+// For a git_check start it refuses a grant on tenter's own cgroup.
+// It also refuses a write grant at, above or below a cgroup v2 mount.
 // It decides whether a grant reaches the pseudo-terminals under /dev/pts.
 // It refuses such a grant for a start without namespaces, and a grant on one entry under /dev/pts in every start.
 // It reads a trusted route's credential and builds the program's environment.

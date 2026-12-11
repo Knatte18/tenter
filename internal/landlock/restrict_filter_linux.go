@@ -21,9 +21,10 @@ const (
 
 // restrictionFilter returns the restriction's seccomp filter as a classic BPF program with no listener.
 // It refuses with ENOSYS every system call of a foreign ABI, and clone3, so glibc and Go fall back to clone.
+// Under filter's RefuseIOURingSetup it refuses io_uring_setup with ENOSYS too.
 // It kills the process, running no signal handler, on a native prctl call whose option is ProbeOption.
-// It allows every other call, connect and io_uring_setup included.
-func restrictionFilter() []unix.SockFilter {
+// It allows every other call, connect included.
+func restrictionFilter(filter Filter) []unix.SockFilter {
 	var p filterProgram
 	p.load(seccompArchitectureOffset)
 	p.jumpIfEqual(nativeAuditArch, "", "refuse")
@@ -32,6 +33,9 @@ func restrictionFilter() []unix.SockFilter {
 		p.jumpIfSet(foreignSyscallBit, "refuse", "")
 	}
 	p.jumpIfEqual(unix.SYS_CLONE3, "refuse", "")
+	if filter.RefuseIOURingSetup {
+		p.jumpIfEqual(unix.SYS_IO_URING_SETUP, "refuse", "")
+	}
 	p.jumpIfEqual(unix.SYS_PRCTL, "", "allow")
 	// prctl takes its option as an int, so the kernel reads the low word alone.
 	p.load(seccompFirstArgumentOffset)

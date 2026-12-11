@@ -137,9 +137,9 @@ func runRestrictedChild(steps confinement, at mountPoint) int {
 		return reportFailure(at, status, exitRefused, err)
 	}
 	if spec.WithoutLandlock {
-		err = steps.restrictWithoutLandlock()
+		err = steps.restrictWithoutLandlock(spec.Filter)
 	} else {
-		err = steps.restrict(spec.Rules, spec.TCPFence, spec.TCPConnectPorts...)
+		err = steps.restrict(spec.Rules, spec.TCPFence, spec.Filter, spec.TCPConnectPorts...)
 	}
 	if err != nil {
 		return reportFailure(at, status, exitRefused, err)
@@ -175,6 +175,8 @@ var endingSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIG
 // As the init of a PID namespace it reaps every process of the namespace, and otherwise its own children alone.
 // It relays each forwarded signal to the program's group.
 // Once spec's termination grace has passed after the first of endingSignals, it kills that group with SIGKILL.
+// It keeps no grace while its parent, which times it for spec, lives.
+// Once that parent has died it times the grace itself.
 // With spec without namespaces, it kills what is left of that group once the program has ended.
 // On endStartSignal it kills that group with SIGKILL at once.
 // It reports the program's start and each of its stops on status.
@@ -182,6 +184,9 @@ var endingSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIG
 // continueInBackgroundSignal continues the group without handing it the foreground.
 // It answers the program's exit status, or 128 plus the number of the signal that ended it.
 func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
+	// The kernel reparents the child before it delivers the death signal of its parent, so a changed parent says it died.
+	// A death signal before the handlers below ends the child, so no later death goes unseen.
+	parent := os.Getppid()
 	signals := make(chan os.Signal, len(forwardedSignals)+3)
 	signal.Notify(signals,
 		append([]os.Signal{syscall.SIGCHLD, continueInBackgroundSignal, endStartSignal}, forwardedSignals...)...)
@@ -211,7 +216,8 @@ func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 		case next := <-signals:
 			received = next.(syscall.Signal)
 		}
-		if graceEnded == nil && slices.Contains(endingSignals, received) {
+		timesGrace := !spec.ParentTimesGrace || os.Getppid() != parent
+		if graceEnded == nil && timesGrace && slices.Contains(endingSignals, received) {
 			graceEnded = time.After(spec.TerminationGrace)
 		}
 		// A relay to a group that has ended fails, and the SIGCHLD of the program's end follows.

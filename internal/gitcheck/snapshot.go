@@ -45,7 +45,7 @@ type Record struct {
 	watches map[int32][]watchRole
 	// arming is the state of the snapshot's arming of watches, and nil once the snapshot is done.
 	arming *arming
-	// handed holds the new name of each path JudgeChange and WalkWatched renamed, which neither judges again.
+	// handed holds the new name of each path a Judgment's Rename renamed, which neither judging function judges again.
 	handed []string
 }
 

@@ -1,4 +1,5 @@
 // ruleset.go holds the Landlock ABI 9 filesystem rights, the Rule type and the TCP fence a restriction is built from.
+// It also holds the Filter, what the seccomp filter refuses beyond what every restriction's filter refuses.
 
 package landlock
 
@@ -53,3 +54,11 @@ const (
 	// so a restricted process binds no TCP port and connects to none but those, on loopback included.
 	TCPFenced
 )
+
+// Filter is what a restriction's seccomp filter refuses beyond what every restriction's filter refuses.
+// The zero Filter refuses nothing more.
+type Filter struct {
+	// RefuseIOURingSetup refuses io_uring_setup with ENOSYS.
+	// An io_uring worker runs a queued operation to its end in a frozen cgroup, so no freeze stops it.
+	RefuseIOURingSetup bool
+}

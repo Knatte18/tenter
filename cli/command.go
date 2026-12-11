@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/internal/configdir"
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -44,6 +45,9 @@ const (
 	// So does a git check that renames a path aside once the start has ended, or cannot settle one.
 	// So does a git check whose watch finds a change during the start, or is refused at an inotify limit.
 	// So does one whose watch loses an event, or whose watcher stops during the start or fails to start.
+	// So does a git_check start that is nested, or whose cgroup tenter cannot find, create or start the child in.
+	// So does one with a grant on tenter's own cgroup or a write grant near a cgroup v2 mount.
+	// So does one whose cgroup still holds a process after its kill, or cannot be removed.
 	// It is also the status of every refusal of approve.
 	// approve refuses when it runs confined or cannot tell, and without a controlling terminal.
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
@@ -82,10 +86,11 @@ type confinement struct {
 	// startChild starts the confined child.
 	startChild func(*exec.Cmd) error
 	// restrict restricts the confined child before it starts the program.
-	// It takes the rules, the TCP layer and the ports that layer lets the child connect to.
-	restrict func([]tenter.Rule, tenter.TCPFence, ...uint16) error
+	// It takes the rules, the TCP layer, what the seccomp filter adds and the ports the TCP layer lets the child connect to.
+	restrict func([]tenter.Rule, tenter.TCPFence, landlock.Filter, ...uint16) error
 	// restrictWithoutLandlock restricts the confined child in place of restrict when the landlock layer is missing.
-	restrictWithoutLandlock func() error
+	// It takes what the seccomp filter adds.
+	restrictWithoutLandlock func(landlock.Filter) error
 	// report answers what the machine enforces.
 	// It takes the command path a probe reaches its role through and the file of the terminal setting.
 	report func(commandPath []string, settingPath string) approval.Report
@@ -100,15 +105,15 @@ type confinement struct {
 	// It is the kernel's add of an inotify watch where the platform has one.
 	inotifyAddWatch func(fd int, path string, mask uint32) (int, error)
 	// startGitWatcher starts the git check's watcher process for a snapshot, with the forbidden elements it watches for.
-	// It takes whether the start has namespaces and the inotify file the snapshot armed.
-	startGitWatcher func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, bool, *os.File) (*gitWatcher, error)
+	// It takes the directory of the start's cgroup, which the watcher kills, and the inotify file the snapshot armed.
+	startGitWatcher func(mountPoint, *tenter.GitRecord, []tenter.ForbiddenPath, string, *os.File) (*gitWatcher, error)
 }
 
 // realConfinement is the confinement every start of the command takes.
 // Where the platform has them, its inotifyAddWatch and startGitWatcher are set when the package initialises.
 var realConfinement = confinement{
 	startChild:              (*exec.Cmd).Start,
-	restrict:                tenter.RestrictWithTCPFence,
+	restrict:                landlock.Restrict,
 	restrictWithoutLandlock: landlock.RestrictWithoutLandlock,
 	report:                  approval.CurrentReport,
 	nested:                  approval.Nested,
@@ -555,6 +560,9 @@ type preparedStart struct {
 	resolved []tenter.PathGrant
 	// gitCheck are the trees of the grants file's git_check entries in the order of their names, or nil without one.
 	gitCheck []tenter.GitCheckTree
+	// cgroupParent is the directory of tenter's own cgroup, below which a git_check start makes its cgroup.
+	// It is empty without a git_check entry.
+	cgroupParent string
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
@@ -594,6 +602,9 @@ type preparedStart struct {
 // It refuses one that passes through a link in a directory a write grant covers.
 // It resolves the git_check entries, refusing one whose path does not exist or is no directory.
 // It refuses one whose path passes through a link in a directory a write grant covers.
+// With a git_check entry it finds tenter's own cgroup, below which the start makes its cgroup.
+// It then refuses a nested start.
+// It then refuses a grant with any access at or below that cgroup, or with write at, above or below a cgroup v2 mount.
 // It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only mount over the events file or a token file lifts those two refusals.
@@ -674,6 +685,11 @@ func prepareStart(
 	if start.gitCheck, err = tenter.ResolveGitCheckTrees(policy.GitCheck, places, resolved); err != nil {
 		return preparedStart{}, err
 	}
+	if len(start.gitCheck) > 0 {
+		if start.cgroupParent, err = checkGitCheckCgroup(resolved, start.nested); err != nil {
+			return preparedStart{}, err
+		}
+	}
 	store, err := approvalStore()
 	if err != nil {
 		return preparedStart{}, err
@@ -699,6 +715,38 @@ func prepareStart(
 		}
 	}
 	return start, nil
+}
+
+// cgroupWayForward is the way past a git_check start that cannot run its program in a cgroup of its own.
+const cgroupWayForward = "way forward: run the start where tenter's own cgroup is writable, or drop git_check"
+
+// cgroupRefusal answers the refusal of a git_check start whose step, one of making or using its cgroup, failed with err.
+func cgroupRefusal(step string, err error) error {
+	return fmt.Errorf("tenter: %s: %w; %s", step, err, cgroupWayForward)
+}
+
+// checkGitCheckCgroup answers the directory of tenter's own cgroup, below which a git_check start makes its cgroup.
+// It refuses a nested start, which the outer start's seccomp filter keeps from starting a child in a cgroup.
+// It refuses a grant of resolved with any access at or below that directory.
+// It refuses one with write at, above or below a cgroup v2 mount, through which the program could leave its cgroup.
+func checkGitCheckCgroup(resolved []tenter.PathGrant, nested bool) (string, error) {
+	own, err := cgroup.OwnDirectory()
+	if err != nil {
+		return "", cgroupRefusal("find tenter's own cgroup, below which a git_check start runs its program", err)
+	}
+	if nested {
+		return "", cgroupRefusal("this start is nested and has a git_check section, whose program runs in a cgroup "+
+			"of its own below tenter's own cgroup "+own,
+			errors.New("the outer start's seccomp filter refuses the clone3 that starts a child in a cgroup"))
+	}
+	mounts, err := cgroup.Mounts()
+	if err != nil {
+		return "", fmt.Errorf("tenter: list the cgroup v2 mounts a git_check start's grants are checked against: %w", err)
+	}
+	if err := grants.CheckCgroupGrants(resolved, own, mounts); err != nil {
+		return "", err
+	}
+	return own, nil
 }
 
 // outerProxyPort answers the port of value, a nested start's HTTPS_PROXY, which must be http://127.0.0.1:<port>.

@@ -52,6 +52,10 @@
 // Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
 // It resolves the git_check entries, refusing one whose path does not exist or is no directory.
 // It refuses one whose path passes through a link in a directory a write grant covers.
+// With a git_check entry it refuses a nested start, which can start no child in a cgroup of its own.
+// It also refuses a grant with any access at or below tenter's own cgroup.
+// So does it refuse one with write at, above or below a cgroup v2 mount.
+// Through either the program could leave its cgroup.
 // It looks the program up on PATH.
 // Before it starts the child, it records the git places of each git_check tree and the paths their config files name.
 // It refuses where it cannot list a tree's root, and where it cannot parse a config file or one is larger than 16 MiB.
@@ -60,10 +64,13 @@
 // So does it refuse a `~<user>/` path naming an unknown user.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
-// Under a git_check entry it also starts the git check's watcher, a process of its own, before the child.
-// The watcher renames each git place and redirect path the program writes or changes during the start,
-// and a finding during the start ends it.
+// Under a git_check entry it also creates the start's cgroup below tenter's own.
+// It then starts the git check's watcher, a process of its own, before the child.
+// The watcher judges each git place and redirect path the program writes or changes during the start.
+// On a finding it kills the start's cgroup and only then renames what it found.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
+// Under a git_check entry clone3 starts the child inside the start's cgroup,
+// so every process of the program is born there, and the child's seccomp filter refuses io_uring_setup.
 // Under network.access proxy the child listens on the proxy's port on lo and hands the listener to tenter.
 // tenter serves the proxy on it, and on the unix listener, from outside the child's restriction until the child exits.
 // The child makes every mount read-only but clones of the write and socket grants on directories and regular files.
@@ -78,7 +85,10 @@
 // It restricts itself to the rules the grants give and to reading the config directory and the approval store.
 // It starts the program with the environment the file gives.
 // A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
-// Once the start has ended, tenter renames aside each forbidden element that exists, with a line for each.
+// Under a git_check entry every end of the start kills its cgroup.
+// Once the start has ended, tenter kills that cgroup and waits up to 2 seconds for it to empty, and then for the watcher.
+// A cgroup still holding a process then leaves the start unsettled, with a line, and stays; otherwise it is removed.
+// tenter then renames aside each forbidden element that exists, with a line for each.
 // It then walks each git_check tree again, and renames aside each git place and redirect path the program changed.
 // It also renames aside a directory it cannot read that the program made or changed.
 // It prints a line for each of them too, and one for includes the program grew past those bounds.
@@ -89,11 +99,13 @@
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.
 // A process that leaves the group can outlive tenter, and a killed child leaves the whole program running.
+// A start with a git_check section is the exception, since tenter kills its cgroup once the child exits.
 // tenter's own end of a start, on a host replace or a forbidden path appearing, reaches the program's group too:
 // it signals the child through a pidfd, and the child kills the group.
 // Without `landlock` the child installs the seccomp filter alone, and the grants confine nothing.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
 // After SIGHUP, SIGINT or SIGTERM the child kills the program's group once a grace period has passed.
+// Under a git_check entry tenter times that grace itself and kills the start's cgroup once it has passed.
 // While the child runs, the death of tenter's parent counts as a SIGTERM to tenter.
 // tenter's death reaches a child without namespaces as a SIGTERM.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
@@ -105,6 +117,7 @@
 // So is one the git check's watch ends on a finding.
 // So is a watch refused at an inotify limit before or during the start, and a lost event of the watch.
 // So is a watcher that stopped during the start and one that failed to start.
+// So is a git_check start refused for its cgroup or a grant that reaches one, and one its cgroup's kill left unsettled.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.

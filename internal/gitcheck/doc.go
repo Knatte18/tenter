@@ -52,7 +52,9 @@
 // WalkWatched walks one directory as the snapshot walks, arming each directory before it lists it.
 // It watches the recorded git directories below it again and judges their redirect sets again.
 // A directory on the way to a redirect path outside every tree is armed alone, and the walk moves down that path.
-// Both rename each finding at once, and record the new name, which neither judges again.
+// Both rename nothing and answer a Judgment.
+// Its Rename renames each finding and records the new name, which neither judges again,
+// so a caller can end the start between the judgment and the rename.
 //
 // Once the start has ended, Check walks the trees again and compares them with the record before it renames anything.
 // It renames aside a place the start can write that is new or changed, by its .git entry or a bare layout's HEAD,

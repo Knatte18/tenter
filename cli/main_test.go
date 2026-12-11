@@ -24,7 +24,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/internal/configdir"
+	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/internal/landlocktest"
 	"github.com/Knatte18/tenter/tenter"
 )
@@ -245,7 +247,7 @@ func confinementUnderTest() confinement {
 		steps.terminationGrace = parsed
 	}
 	if text := os.Getenv(restrictionFailureEnv); text != "" {
-		steps.restrict = func([]tenter.Rule, tenter.TCPFence, ...uint16) error { return errors.New(text) }
+		steps.restrict = func([]tenter.Rule, tenter.TCPFence, landlock.Filter, ...uint16) error { return errors.New(text) }
 	}
 	if upstream := os.Getenv(upstreamEnv); upstream != "" {
 		steps.proxyNetwork = fakeUpstreamNetwork(upstream)
@@ -754,6 +756,13 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	withoutGitCheck := writeConfigDir(t, systemGrants+pathGrant("plant", plantDir, "read, write")+sections)
+	own, err := cgroup.OwnDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitCheckOnPlantDir := "git_check:\n  work:\n    path: " + plantDir + "\n"
+	nestedGitCheck := writeConfigDir(t, systemGrants+sections+gitCheckOnPlantDir)
+	grantOnOwnCgroup := writeConfigDir(t, systemGrants+pathGrant("cgroup", own, "read")+sections+gitCheckOnPlantDir)
 	tests := []struct {
 		name string
 		env  []string
@@ -903,6 +912,32 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			tenterResult{
 				stderr: "tenter: the git_check entry work names " + absent +
 					", which does not exist; a git_check entry names an existing directory\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"NestedStartWithGitCheckExits125NamingTenterOwnCgroup",
+			[]string{reportEnv + "=" + approval.LayerNamespaces + "," + approval.LayerProc, nestedEnv + "=1"},
+			nestedGitCheck,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: nestedLine + "\n" +
+					"tenter: this start is nested and has a git_check section, whose program runs in a cgroup of its own " +
+					"below tenter's own cgroup " + own + ": the outer start's seccomp filter refuses the clone3 " +
+					"that starts a child in a cgroup; " +
+					"way forward: run the start where tenter's own cgroup is writable, or drop git_check\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"GitCheckStartWithAGrantOnTenterOwnCgroupExits125NamingTheGrant",
+			nil,
+			grantOnOwnCgroup,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant cgroup lies at or below tenter's own cgroup " + own + ", which holds the cgroup " +
+					"a git_check start runs the program in, so the program could leave that cgroup; " +
+					"way forward: drop the grant, or drop git_check\n",
 				status: exitRefused,
 			},
 		},

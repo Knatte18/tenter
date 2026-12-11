@@ -3,14 +3,14 @@
 // git_watcher_linux.go is the git check's watcher process and the parent's start of it.
 // The parent starts tenter's own binary in the watcher role, in a process group of its own that dies with the parent.
 // It hands the watcher the inotify descriptor the snapshot armed and one end of a socket pair, its channel to the parent.
-// Over the channel the parent writes the snapshot and the start's forbidden elements, then the child's pidfd and a stop.
+// Over the channel the parent writes the snapshot, the start's forbidden elements and its cgroup, then a stop.
+// The watcher ends the start by killing that cgroup, which tenter's own cgroup holds beside the watcher.
 // The watcher writes a ready message, and then each report as one JSON line, through a queue that never blocks its loop.
 
 package cli
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -40,21 +41,20 @@ const gitWatcherStopWait = 2 * time.Second
 
 // The kinds of message the parent writes to the watcher.
 const (
-	// commandStart hands the watcher the snapshot, the forbidden elements to watch for and whether the start has namespaces.
+	// commandStart hands the watcher the snapshot, the forbidden elements to watch for and the start's cgroup.
 	commandStart = "start"
-	// commandPidfd announces the pidfd of the started child, which arrives with the message as SCM_RIGHTS.
-	commandPidfd = "pidfd"
 	// commandStop tells the watcher that the program has ended.
 	commandStop = "stop"
 )
 
 // watcherCommand is one message from the parent to the watcher, written as one JSON line.
 type watcherCommand struct {
-	Kind       string
-	Record     []byte                 `json:",omitempty"`
-	Appearing  []tenter.ForbiddenPath `json:",omitempty"`
-	Namespaces bool                   `json:",omitempty"`
-	Entries    []string               `json:",omitempty"`
+	Kind      string
+	Record    []byte                 `json:",omitempty"`
+	Appearing []tenter.ForbiddenPath `json:",omitempty"`
+	// Cgroup is the directory of the start's cgroup, which the watcher kills to end the start.
+	Cgroup  string   `json:",omitempty"`
+	Entries []string `json:",omitempty"`
 }
 
 // watcherMessage is one message from the watcher to the parent, written as one JSON line.
@@ -119,10 +119,11 @@ func writeJSONLine(out io.Writer, value any) error {
 // startGitWatcher starts the watcher process for record, the snapshot whose watches events, an inotify file, holds.
 // The watcher inherits events and one end of a socket pair, and runs in a process group of its own.
 // The kernel kills it when tenter's thread that started it exits, which that thread outlives until the watcher has ended.
-// It hands the watcher record, appearing and namespaces, and answers once the watcher has armed its watches and is ready.
+// It hands the watcher record, appearing and cgroupDir, the directory of the start's cgroup.
+// It answers once the watcher has armed its watches and is ready.
 // A watcher that fails to arm, or closes its channel first, answers the failure it wrote or the closed channel.
 func startGitWatcher(
-	at mountPoint, record *tenter.GitRecord, appearing []tenter.ForbiddenPath, namespaces bool, events *os.File,
+	at mountPoint, record *tenter.GitRecord, appearing []tenter.ForbiddenPath, cgroupDir string, events *os.File,
 ) (*gitWatcher, error) {
 	encoded, err := record.MarshalBinary()
 	if err != nil {
@@ -164,9 +165,7 @@ func startGitWatcher(
 		return nil, cause
 	}
 	entries := record.Entries()
-	handoff := watcherCommand{
-		Kind: commandStart, Record: encoded, Appearing: appearing, Namespaces: namespaces, Entries: entries,
-	}
+	handoff := watcherCommand{Kind: commandStart, Record: encoded, Appearing: appearing, Cgroup: cgroupDir, Entries: entries}
 	if err := writeJSONLine(channel, handoff); err != nil {
 		return refuse(fmt.Errorf("hand the watcher the snapshot: %w", err))
 	}
@@ -192,28 +191,13 @@ func startGitWatcher(
 			reports <- reportOfMessage(message)
 		}
 	}()
-	// The descriptor stays open until tenter exits, so no number it held is reused for a message meant for the watcher.
-	descriptor := int(channel.Fd())
 	return &gitWatcher{
-		reports: reports,
-		sendPidfd: func(pidfd int) error {
-			message := append(mustMarshal(watcherCommand{Kind: commandPidfd}), '\n')
-			return unix.Sendmsg(descriptor, message, unix.UnixRights(pidfd), nil, 0)
-		},
+		reports:  reports,
 		stop:     func() { _ = writeJSONLine(channel, watcherCommand{Kind: commandStop}) },
 		kill:     func() { _ = process.Kill() },
 		stopWait: gitWatcherStopWait,
 		entries:  entries,
 	}, nil
-}
-
-// mustMarshal answers the JSON encoding of value, which holds only types the encoder takes.
-func mustMarshal(value any) []byte {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		panic(fmt.Sprintf("tenter: encode %T: %v", value, err))
-	}
-	return encoded
 }
 
 // readWatcherMessage reads one message of the watcher from incoming.
@@ -226,59 +210,15 @@ func readWatcherMessage(incoming *bufio.Reader) (watcherMessage, error) {
 	return message, json.Unmarshal(line, &message)
 }
 
-// commandReader reads the parent's messages from the watcher's end of the channel, and keeps the descriptors they carry.
-type commandReader struct {
-	descriptor int
-	// buffered holds what has been read and not yet cut into a message.
-	buffered []byte
-	// received holds the descriptors that arrived with messages, oldest first.
-	received []int
-}
-
-// next answers the next message from the parent.
+// readWatcherCommand reads one message of the parent from incoming.
 // It fails with io.EOF once the parent has closed its end.
-func (reader *commandReader) next() (watcherCommand, error) {
-	for cut := len(reader.buffered) > 0; ; {
-		if line, rest, found := bytes.Cut(reader.buffered, []byte{'\n'}); cut && found {
-			reader.buffered = rest
-			var command watcherCommand
-			return command, json.Unmarshal(line, &command)
-		}
-		data, control := make([]byte, 64<<10), make([]byte, unix.CmsgSpace(4))
-		count, controlCount, _, _, err := unix.Recvmsg(reader.descriptor, data, control, unix.MSG_CMSG_CLOEXEC)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return watcherCommand{}, err
-		}
-		if count == 0 && controlCount == 0 {
-			return watcherCommand{}, io.EOF
-		}
-		messages, err := unix.ParseSocketControlMessage(control[:controlCount])
-		if err != nil {
-			return watcherCommand{}, err
-		}
-		for _, message := range messages {
-			descriptors, err := unix.ParseUnixRights(&message)
-			if err != nil {
-				return watcherCommand{}, err
-			}
-			reader.received = append(reader.received, descriptors...)
-		}
-		reader.buffered = append(reader.buffered, data[:count]...)
-		cut = bytes.IndexByte(data[:count], '\n') >= 0
+func readWatcherCommand(incoming *bufio.Reader) (watcherCommand, error) {
+	line, err := incoming.ReadBytes('\n')
+	if err != nil {
+		return watcherCommand{}, err
 	}
-}
-
-// takeDescriptor answers the oldest descriptor that arrived and was not taken, or -1 for none.
-func (reader *commandReader) takeDescriptor() int {
-	if len(reader.received) == 0 {
-		return -1
-	}
-	taken := reader.received[0]
-	reader.received = reader.received[1:]
-	return taken
+	var command watcherCommand
+	return command, json.Unmarshal(line, &command)
 }
 
 // outbox queues the watcher's messages and writes them from a goroutine of its own, so a send never blocks.
@@ -341,13 +281,13 @@ func (box *outbox) write() {
 
 // runGitWatcher runs the watcher role: it watches the trees of the snapshot its parent hands it.
 // It arms its watches, writes the ready message, and runs the watch loop over the inotify events.
-// An end of the start waits for the child's pidfd, which the parent sends, and runs on a goroutine of its own.
+// It ends the start by killing the start's cgroup, and the loop renames a finding only once that kill has acted.
 // A stop message from the parent has the loop read every event still queued before the watcher exits.
 // A failure to decode what the parent handed it, or to arm a watch, goes to the parent over the channel.
 func runGitWatcher(at mountPoint) int {
 	channel := os.NewFile(watcherChannelDescriptor, "channel to the parent")
-	incoming := &commandReader{descriptor: watcherChannelDescriptor}
-	handoff, err := incoming.next()
+	incoming := bufio.NewReader(channel)
+	handoff, err := readWatcherCommand(incoming)
 	if err == nil && handoff.Kind != commandStart {
 		err = fmt.Errorf("the first message is %q, not %q", handoff.Kind, commandStart)
 	}
@@ -365,7 +305,6 @@ func runGitWatcher(at mountPoint) int {
 	stop := make(chan struct{})
 	var stopOnce sync.Once
 	stopLoop := func() { stopOnce.Do(func() { close(stop) }) }
-	pidfds := make(chan int, 1)
 	messages := newOutbox(channel)
 	watch := gitWatch{
 		record:    record,
@@ -373,8 +312,15 @@ func runGitWatcher(at mountPoint) int {
 		appearing: handoff.Appearing,
 		addWatch:  gitAddWatch(watcherEventsDescriptor, unix.InotifyAddWatch),
 		rename:    renameAsideBeneath,
-		end:       func() { go endThroughPidfd(pidfds, stop, handoff.Namespaces) },
-		report:    func(report gitWatchReport) { messages.send(messageOfReport(report)) },
+		// A cgroup the kill leaves populated is tenter's to report, since it kills the cgroup again once the child exits.
+		// A kill that fails before it acts is reported here, so that tenter ends the start another way.
+		end: func() {
+			if err := cgroup.Kill(handoff.Cgroup); cgroupKillFailed(handoff.Cgroup, err) {
+				messages.send(messageOfReport(gitWatchReport{line: fmt.Errorf(
+					"tenter: the git check's watcher could not kill the start's cgroup %s: %w", handoff.Cgroup, err)}))
+			}
+		},
+		report: func(report gitWatchReport) { messages.send(messageOfReport(report)) },
 	}
 	if err := watch.arm(); err != nil {
 		return refuse(err)
@@ -384,18 +330,9 @@ func runGitWatcher(at mountPoint) int {
 	}
 	go func() {
 		for {
-			command, err := incoming.next()
-			if err != nil {
-				// The parent's end has closed, so no stop will come.
-				stopLoop()
-				return
-			}
-			switch command.Kind {
-			case commandPidfd:
-				if pidfd := incoming.takeDescriptor(); pidfd >= 0 {
-					pidfds <- pidfd
-				}
-			case commandStop:
+			command, err := readWatcherCommand(incoming)
+			// A closed end of the parent sends no stop.
+			if err != nil || command.Kind == commandStop {
 				stopLoop()
 				return
 			}
@@ -405,21 +342,4 @@ func runGitWatcher(at mountPoint) int {
 	watch.run(readGitEvents(events, stop))
 	messages.close()
 	return 0
-}
-
-// endThroughPidfd ends the start through the pidfd that arrives on pidfds, on a duplicate of it.
-// It drops the end when stop closes first, as for a child that never started.
-func endThroughPidfd(pidfds <-chan int, stop <-chan struct{}, namespaces bool) {
-	select {
-	case pidfd := <-pidfds:
-		duplicate, err := unix.FcntlInt(uintptr(pidfd), unix.F_DUPFD_CLOEXEC, 0)
-		if err != nil {
-			// Past the process's limit on open files the pidfd itself serves.
-			endStart(pidfd, namespaces)
-			return
-		}
-		unix.Close(pidfd)
-		endStart(duplicate, namespaces)
-	case <-stop:
-	}
 }

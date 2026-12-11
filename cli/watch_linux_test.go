@@ -2,6 +2,7 @@
 
 // watch_linux_test.go covers the rename of a path aside beneath a git_check entry's tree, as watch_linux.go does it.
 // It also covers the git watch loop, which renames what the program makes in those trees while the start runs.
+// The loop ends the start before it renames, so a program that would undo a rename never gets the chance.
 
 package cli
 
@@ -253,6 +254,11 @@ type gitWatchRow struct {
 	appearing func(tree string) []tenter.ForbiddenPath
 	// refuseRenames makes every rename of the watcher fail.
 	refuseRenames bool
+	// program stands in for the program, which runs until the watcher ends the start.
+	// It acts after each rename the watcher makes while the program runs, given the path renamed.
+	program func(t *testing.T, layout gitWatchLayout, path string)
+	// after checks the trees once the check after the start has run.
+	after func(t *testing.T, layout gitWatchLayout)
 	// permissions marks a row that rests on directory permissions, which root passes over.
 	permissions bool
 	// needsGit marks a row that runs git.
@@ -272,6 +278,7 @@ type gitWatchRow struct {
 func TestGitWatchRenamesEachChangeOnceAndEndsTheStart(t *testing.T) {
 	t.Parallel()
 	const submoduleGitFile = "gitdir: ../.git/modules/sub\n"
+	const plantedHEAD = "ref: refs/heads/planted\n"
 	// makeSuperWithSubmodule lays out a repository at tree/super with a populated submodule sub.
 	makeSuperWithSubmodule := func(t *testing.T, layout gitWatchLayout) {
 		super := filepath.Join(layout.tree, "super")
@@ -547,6 +554,41 @@ func TestGitWatchRenamesEachChangeOnceAndEndsTheStart(t *testing.T) {
 			want: append(gitDirectoryRenamedLines("d/.git"), renamedLine("{tree}/d/.git.tenter-forbidden-HEX/HEAD")),
 		},
 		{
+			name:  "AProgramThatMovesTheRenamedDotGitBackAndWritesAHEADIntoItIsEndedBeforeTheRename",
+			build: stageGitDirectory(".git"),
+			change: func(t *testing.T, layout gitWatchLayout) {
+				moveTo(t, filepath.Join(layout.stage, ".git"), filepath.Join(layout.tree, "d", ".git"))
+			},
+			// Once the watcher has renamed the .git and the HEAD inside it, the program writes a HEAD in its place.
+			// It then moves the renamed directory back.
+			program: func(t *testing.T, layout gitWatchLayout, path string) {
+				if filepath.Base(path) != "HEAD" {
+					return
+				}
+				if err := os.WriteFile(path, []byte(plantedHEAD), 0o600); err != nil {
+					t.Error(err)
+				}
+				if err := os.Rename(filepath.Dir(path), filepath.Join(layout.tree, "d", ".git")); err != nil {
+					t.Error(err)
+				}
+			},
+			after: func(t *testing.T, layout gitWatchLayout) {
+				if _, err := os.Lstat(filepath.Join(layout.tree, "d", ".git")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a .git stands at {tree}/d/.git after the start (%v); want none", err)
+				}
+				_ = filepath.WalkDir(layout.tree, func(path string, entry fs.DirEntry, err error) error {
+					if err != nil || !entry.Type().IsRegular() {
+						return nil
+					}
+					if content, _ := os.ReadFile(path); string(content) == plantedHEAD {
+						t.Errorf("%s holds the HEAD the program wrote into the renamed .git; want none written", path)
+					}
+					return nil
+				})
+			},
+			wantReports: 1, wantEnds: 1, want: gitDirectoryRenamedLines("d/.git"),
+		},
+		{
 			name: "AWatchedForbiddenElementAppearingRenamesNothingReportsNothingAndEndsTheStart",
 			build: func(t *testing.T, layout gitWatchLayout) {
 				writeLayoutFile(t, filepath.Join(layout.tree, "f"), "f\n")
@@ -707,9 +749,25 @@ func runGitWatchRow(t *testing.T, row gitWatchRow) {
 	if row.refuseRenames {
 		rename = func(string, string) (string, error) { return "", errors.New("refused") }
 	}
+	// programEnded is set once the watcher ends the start, after which the row's program no longer acts.
+	var programEnded atomic.Bool
+	if row.program != nil {
+		renameAside := rename
+		rename = func(root, path string) (string, error) {
+			aside, err := renameAside(root, path)
+			if err == nil && !programEnded.Load() {
+				row.program(t, layout, path)
+			}
+			return aside, err
+		}
+	}
 	watch := gitWatch{
 		record: watcherRecord, entries: []string{"tree"}, addWatch: addWatch, rename: rename,
-		end: func() { ends.Add(1) }, report: func(report gitWatchReport) { reports <- report },
+		end: func() {
+			programEnded.Store(true)
+			ends.Add(1)
+		},
+		report: func(report gitWatchReport) { reports <- report },
 	}
 	if row.appearing != nil {
 		watch.appearing = row.appearing(layout.tree)
@@ -806,5 +864,8 @@ func runGitWatchRow(t *testing.T, row gitWatchRow) {
 	}
 	if got := int(ends.Load()); got != row.wantEnds {
 		t.Errorf("the watch ended the start %d times; want %d", got, row.wantEnds)
+	}
+	if row.after != nil {
+		row.after(t, layout)
 	}
 }

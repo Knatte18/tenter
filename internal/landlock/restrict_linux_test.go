@@ -1,6 +1,7 @@
 //go:build linux && (amd64 || arm64)
 
 // restrict_linux_test.go covers the restriction in a child process, which it leaves restricted.
+// It covers the filter's refusal of io_uring_setup, which a Filter asks for.
 
 package landlock_test
 
@@ -32,9 +33,64 @@ const probeCallChild = "probe-call"
 // probeRestrictionEnv names how the probe-call child restricts itself: `none`, `restrict` or `without-landlock`.
 const probeRestrictionEnv = "TENTER_PROBE_RESTRICTION"
 
+// ioURingSetupChild names the child body that installs the filter as refuseIOURingEnv says and calls io_uring_setup.
+const ioURingSetupChild = "io-uring-setup"
+
+// refuseIOURingEnv names whether the io-uring-setup child's filter refuses io_uring_setup: `refuse` or `allow`.
+const refuseIOURingEnv = "TENTER_REFUSE_IO_URING"
+
 func init() {
 	childBodies[writeInheritedChild] = writeThroughInheritedDescriptor
 	childBodies[probeCallChild] = callProbeOption
+	childBodies[ioURingSetupChild] = callIOURingSetupUnderTheFilter
+}
+
+// callIOURingSetupUnderTheFilter installs the filter alone, refusing io_uring_setup as refuseIOURingEnv says.
+// It then prints the name of the errno io_uring_setup answers.
+func callIOURingSetupUnderTheFilter() int {
+	filter := landlock.Filter{RefuseIOURingSetup: os.Getenv(refuseIOURingEnv) == "refuse"}
+	if err := landlock.RestrictWithoutLandlock(filter); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Println(ioURingSetupErrno())
+	return 0
+}
+
+// ioURingSetupErrno calls io_uring_setup without its parameters, which sets up no ring, and answers the errno's name.
+func ioURingSetupErrno() string {
+	_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 1, 0, 0)
+	return unix.ErrnoName(errno)
+}
+
+func TestTheFilterRefusesIOURingSetupWithENOSYSOnlyWhenAskedTo(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		filter string
+		want   string
+	}{
+		{filter: "refuse", want: "ENOSYS\n"},
+		// Without the refusal the kernel answers the call itself, as it answers this process.
+		{filter: "allow", want: ioURingSetupErrno() + "\n"},
+	}
+	for _, row := range rows {
+		t.Run(row.filter, func(t *testing.T) {
+			t.Parallel()
+			child := exec.Command(self)
+			child.Env = append(os.Environ(), childEnv+"="+ioURingSetupChild, refuseIOURingEnv+"="+row.filter)
+			output, err := child.Output()
+			if err != nil {
+				t.Fatalf("the child: %v: %s", err, output)
+			}
+			if string(output) != row.want {
+				t.Errorf("io_uring_setup under the filter answered %q; want %q", output, row.want)
+			}
+		})
+	}
 }
 
 // callProbeOption restricts the process as probeRestrictionEnv names and calls prctl with the probe's option.
@@ -48,9 +104,9 @@ func callProbeOption() int {
 	var err error
 	switch os.Getenv(probeRestrictionEnv) {
 	case "restrict":
-		err = landlock.Restrict(nil, landlock.TCPUnfenced)
+		err = landlock.Restrict(nil, landlock.TCPUnfenced, landlock.Filter{})
 	case "without-landlock":
-		err = landlock.RestrictWithoutLandlock()
+		err = landlock.RestrictWithoutLandlock(landlock.Filter{})
 	}
 	if err != nil {
 		fmt.Println(err)
@@ -112,7 +168,7 @@ func TestProbeCallKillsARestrictedProcessAndAnswersEINVALOutside(t *testing.T) {
 // writeThroughInheritedDescriptor restricts the process with no rule granted and writes through inheritedFD.
 // It prints `ok` or the name of the errno the write got.
 func writeThroughInheritedDescriptor() int {
-	if err := landlock.Restrict(nil, landlock.TCPUnfenced); err != nil {
+	if err := landlock.Restrict(nil, landlock.TCPUnfenced, landlock.Filter{}); err != nil {
 		fmt.Println(err)
 		return 1
 	}

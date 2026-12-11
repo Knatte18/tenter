@@ -2,6 +2,7 @@
 // It also covers the expansion of a grant's path, the filling of placeholders and the rules a resolved list yields.
 // It covers the files a policy protects, the refusal of a grant that reaches one, and the read of a credential.
 // It covers the refusal of a grant that writes over or inside the approval store.
+// It covers the refusal of a grant on tenter's own cgroup, or with write near a cgroup v2 mount, for a git_check start.
 // It covers whether a grant reaches /dev/pts, and the refusal of a grant on one entry under it.
 // It covers the read-only paths' resolution into a start's mounts and pins, and the refusals a mount lifts.
 // It covers the git_check entries' resolution into the directories a start checks.
@@ -845,6 +846,59 @@ func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T
 			}
 			if got := errorText(grants.CheckApprovalStore(resolved, tt.store)); got != tt.wantErr {
 				t.Errorf("CheckApprovalStore() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCheckCgroupGrantsRefusesAnyGrantOnTheOwnCgroupAndWriteNearACgroupMount(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount := filepath.Join(base, "cgroup")
+	own := filepath.Join(mount, "user.slice", "pane.scope")
+	start, sibling := filepath.Join(own, "tenter-0123"), filepath.Join(base, "other")
+	for _, made := range []string{start, sibling} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkToOwn := filepath.Join(base, "own-link")
+	if err := os.Symlink(own, linkToOwn); err != nil {
+		t.Fatal(err)
+	}
+	onOwn := "tenter: the grant g lies at or below tenter's own cgroup " + own + ", which holds the cgroup " +
+		"a git_check start runs the program in, so the program could leave that cgroup; " +
+		"way forward: drop the grant, or drop git_check"
+	nearMount := "tenter: the grant g gives write at, above or below the cgroup v2 mount " + mount + ", " +
+		"so the program of a git_check start could move itself into another cgroup; " +
+		"way forward: narrow the grant, or drop git_check"
+	tests := []struct {
+		name    string
+		grant   grants.Grant
+		wantErr string
+	}{
+		{"ReadOnTheOwnCgroupIsRefused", pathGrant(own, "read"), onOwn},
+		{"ExecBelowTheOwnCgroupOnTheStartsCgroupIsRefused", pathGrant(start, "exec"), onOwn},
+		{"ReadThroughALinkToTheOwnCgroupIsRefused", pathGrant(linkToOwn, "read"), onOwn},
+		{"ReadAboveTheOwnCgroupIsAccepted", pathGrant(filepath.Dir(own), "read"), ""},
+		{"WriteBelowTheMountAboveTheOwnCgroupIsRefused", pathGrant(filepath.Dir(own), "write"), nearMount},
+		{"WriteOnTheMountIsRefused", pathGrant(mount, "write"), nearMount},
+		{"WriteAboveTheMountIsRefused", pathGrant(base, "write"), nearMount},
+		{"ReadAboveTheMountIsAccepted", pathGrant(base, "read"), ""},
+		{"WriteBesideTheMountIsAccepted", pathGrant(sibling, "write"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant}, grants.GrantPlaces{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := errorText(grants.CheckCgroupGrants(resolved, own, []string{mount})); got != tt.wantErr {
+				t.Errorf("CheckCgroupGrants() = %q; want %q", got, tt.wantErr)
 			}
 		})
 	}

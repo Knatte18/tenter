@@ -13,19 +13,27 @@
 // It ends the start when a host process replaces a read-only path or pin.
 // It also ends it when a forbidden path appears.
 // It ends it through a pidfd of the child that reaches the program's group without the namespaces layer too.
-// Under a git_check entry it starts the git check's watcher before the child, and a finding during the start ends it.
-// Once the start has ended it renames aside each forbidden path that exists, then what the git check finds changed.
+// Under a git_check entry it starts the child in a cgroup of the start's own, below tenter's own cgroup.
+// It ends that start through the cgroup's kill.
+// It times that start's termination grace itself, and kills the cgroup once the grace passes.
+// It starts the git check's watcher before the child, and a finding during the start ends it.
+// Once the start has ended it kills the cgroup and waits for the watcher.
+// It then renames aside each forbidden path that exists, then what the git check finds changed.
 
 package cli
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -36,6 +44,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/cgroup"
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
 	"github.com/Knatte18/tenter/tenter"
@@ -117,6 +126,12 @@ type childSpec struct {
 	WithoutNamespaces bool
 	// TerminationGrace is how long the program may run on after SIGHUP, SIGINT or SIGTERM before its group is killed.
 	TerminationGrace time.Duration
+	// ParentTimesGrace is set when the parent times the termination grace and kills the start's cgroup once it passes.
+	// The child then keeps no grace timer of its own until its parent has died.
+	ParentTimesGrace bool
+	// Filter is what the child's seccomp filter refuses beyond what every restriction's filter refuses.
+	// A git_check start's refuses io_uring_setup.
+	Filter landlock.Filter
 }
 
 // mountPlan is what the parent hands the child's first role to make in the program's mount namespace.
@@ -229,8 +244,6 @@ func init() {
 type gitWatcher struct {
 	// reports carries what the watcher reports, and closes once the watcher's channel closes.
 	reports <-chan gitWatchReport
-	// sendPidfd passes the watcher a pidfd of the started child, which the watcher ends the start through.
-	sendPidfd func(pidfd int) error
 	// stop tells the watcher that the program has ended.
 	stop func()
 	// kill ends the watcher with SIGKILL.
@@ -276,6 +289,42 @@ func (watcher *gitWatcher) finish() ([]error, []tenter.GitFinding) {
 	return watcher.lines, watcher.findings
 }
 
+// startCgroup is the cgroup a git_check start runs its program in, below tenter's own cgroup.
+type startCgroup struct {
+	// dir is the cgroup's directory.
+	dir string
+	// file is the directory opened, which the start of the child hands clone3.
+	file *os.File
+}
+
+// createStartCgroup creates the cgroup tenter-<16 random hex digits> below parent, tenter's own cgroup's directory.
+// A cgroup that cannot be created refuses the start, naming its path and the way forward.
+func createStartCgroup(parent string) (*startCgroup, error) {
+	random := make([]byte, 8)
+	// crypto/rand's Read never fails.
+	_, _ = rand.Read(random)
+	dir := filepath.Join(parent, "tenter-"+hex.EncodeToString(random))
+	file, err := cgroup.Create(dir)
+	if err != nil {
+		return nil, cgroupRefusal("create the start's cgroup "+dir, err)
+	}
+	return &startCgroup{dir: dir, file: file}, nil
+}
+
+// settleStartCgroup kills the start's cgroup at dir, waits for it to hold no process, and then removes it.
+// It answers the line of a cgroup still holding a process, which stays, or of one it cannot remove.
+func settleStartCgroup(dir string) []error {
+	if err := cgroup.Kill(dir); err != nil {
+		return []error{fmt.Errorf("tenter: the start is unsettled, since the kill of its cgroup %s failed: %w; "+
+			"a process of the program may still run, so the cgroup stays; "+
+			"run no git in the git_check trees until it holds no process", dir, err)}
+	}
+	if err := cgroup.Remove(dir); err != nil {
+		return []error{fmt.Errorf("tenter: remove the start's cgroup %s: %w", dir, err)}
+	}
+	return nil
+}
+
 // startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
 // A failure of the proxy that leaves the run going is printed at the mount point.
@@ -296,6 +345,8 @@ func startConfined(
 		WithoutLandlock:   start.withoutLandlock,
 		WithoutNamespaces: start.withoutNamespaces,
 		TerminationGrace:  steps.terminationGrace,
+		ParentTimesGrace:  len(start.gitCheck) > 0,
+		Filter:            landlock.Filter{RefuseIOURingSetup: len(start.gitCheck) > 0},
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil && !start.nested {
@@ -326,14 +377,20 @@ func startConfined(
 // A record that fails, and a watch refused at an inotify limit, answer exitRefused.
 // It then watches the directories of start's read-only mounts and pins, and those of its watched forbidden paths.
 // A watch the kernel refuses answers exitRefused.
-// With a git_check tree it starts the git check's watcher through steps before the child, handing it the record.
+// With a git_check tree it creates the start's cgroup below start's cgroup parent, in which the child starts.
+// A cgroup that cannot be created answers exitRefused.
+// It then starts the git check's watcher through steps before the child, handing it the record and the cgroup.
 // A watcher that fails to start answers exitRefused.
-// Once the start has ended, however it ended, it has the watcher stop and receives its last reports.
+// Once the start has ended, however it ended, it kills the cgroup and waits up to cgroup.KillWait for it to empty.
+// A cgroup still holding a process then leaves the start unsettled with a line, and stays; otherwise it is removed.
+// It then has the watcher stop and receives its last reports.
 // It then renames aside each of start's forbidden paths that exists.
 // It then checks the git_check trees against their record, renaming aside what the program wrote or changed.
 // The check passes over a path at or below a name the watcher renamed to.
-// A path renamed aside, a watcher line, or one it cannot check or rename, makes the answer exitRefused.
-// The lines run: the forbidden paths', the watcher's, the git check's for the watcher's findings and then its own.
+// A path renamed aside, a watcher line or the cgroup's line makes the answer exitRefused.
+// So does a path it cannot check or rename.
+// The lines run: the forbidden paths', the cgroup's and the watcher's.
+// The git check's lines for the watcher's findings follow, and then its own.
 // The last of them is the error it answers, and the others are printed at at.
 // Otherwise it answers as superviseWatchedChild does.
 func superviseChild(
@@ -359,16 +416,28 @@ func superviseChild(
 		return exitRefused, err
 	}
 	defer watch.close()
+	var group *startCgroup
 	var watcher *gitWatcher
 	if events != nil {
+		if group, err = createStartCgroup(start.cgroupParent); err != nil {
+			return exitRefused, err
+		}
+		defer group.file.Close()
 		appearing := slices.DeleteFunc(slices.Clone(start.readOnly.Forbidden), func(element tenter.ForbiddenPath) bool {
 			return !element.Watched
 		})
-		if watcher, err = steps.startGitWatcher(at, gitRecord, appearing, !mounts.WithoutNamespaces, events); err != nil {
+		if watcher, err = steps.startGitWatcher(at, gitRecord, appearing, group.dir, events); err != nil {
+			// No process has started in the cgroup.
+			_ = cgroup.Remove(group.dir)
 			return exitRefused, fmt.Errorf("tenter: start the git check's watcher: %s", strings.TrimPrefix(err.Error(), "tenter: "))
 		}
 	}
-	status, err := superviseWatchedChild(spec, watch, watcher, mounts, proxy, steps, at)
+	status, err := superviseWatchedChild(spec, watch, watcher, group, mounts, proxy, steps, at)
+	// Every process of the start ends here: the cgroup's kill ends a git_check start's, a PID namespace's end the rest.
+	var settled []error
+	if group != nil {
+		settled = settleStartCgroup(group.dir)
+	}
 	var lines []error
 	var handed []string
 	var watcherFindings []tenter.GitFinding
@@ -380,8 +449,7 @@ func superviseChild(
 			}
 		}
 	}
-	// The child has exited or never started, and every process of its PID namespace ended with it.
-	lines = append(renameForbiddenAside(start.readOnly.Forbidden), lines...)
+	lines = append(slices.Concat(renameForbiddenAside(start.readOnly.Forbidden), settled), lines...)
 	lines = append(lines, gitCheckLines(watcherFindings)...)
 	if gitRecord != nil {
 		lines = append(lines, gitCheckLines(tenter.CheckGitPlaces(gitRecord, handed, renameAsideBeneath))...)
@@ -408,19 +476,21 @@ func superviseChild(
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter, which it forwards too.
 // Unless mounts is without namespaces the child starts in new ones and dies by SIGKILL with tenter;
 // without, it leads a process group and gets SIGTERM when tenter dies, so it can end the program's group.
+// With group, the child starts inside that cgroup through clone3, and every end of the start kills the cgroup.
+// tenter then times the termination grace from the first ending signal it relays, and kills the cgroup once it passes.
 // A refused start answers exitRefused.
-// With namespaces its line names the settings by which the kernel or a security module refuses them.
+// With group its line names the cgroup and the way forward.
+// Otherwise, with namespaces, its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
 // A host process that replaces a read-only path or pin ends the start and answers exitRefused, naming the path.
 // So does a forbidden path that appears, naming the path and the entries that forbid it.
-// It ends the start through a pidfd of the child, which it opens once the child has started.
+// Without group it ends the start through a pidfd of the child, which it opens once the child has started.
 // A pidfd that cannot be opened kills the child and answers exitRefused with the open's line, as no refused namespace.
-// A watcher, unless nil, gets the pidfd too, to end the start through on a finding.
 // The watcher's channel closing before the child exits ends the start, and the watcher's reports are kept on it.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func superviseWatchedChild(
-	spec childSpec, watch *replaceWatch, watcher *gitWatcher, mounts mountPlan, proxy *proxyPlan, steps confinement,
-	at mountPoint,
+	spec childSpec, watch *replaceWatch, watcher *gitWatcher, group *startCgroup, mounts mountPlan, proxy *proxyPlan,
+	steps confinement, at mountPoint,
 ) (int, error) {
 	namespaces := !mounts.WithoutNamespaces
 	channels, err := openChildChannels(proxy != nil)
@@ -436,6 +506,11 @@ func superviseWatchedChild(
 	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM, Setpgid: true}
 	if namespaces {
 		child.SysProcAttr = approval.NamespaceAttributes()
+	}
+	if group != nil {
+		// The child is born inside the cgroup, so no process of the program ever lives outside it.
+		child.SysProcAttr.UseCgroupFD = true
+		child.SysProcAttr.CgroupFD = int(group.file.Fd())
 	}
 	if proxy != nil {
 		child.Args = append(child.Args, strconv.Itoa(proxy.policy.Port))
@@ -459,6 +534,9 @@ func superviseWatchedChild(
 		if begun.pidfdErr != nil {
 			return exitRefused, begun.pidfdErr
 		}
+		if group != nil {
+			return exitRefused, cgroupRefusal("start the confined child in the cgroup "+group.dir, begun.startErr)
+		}
 		if !namespaces {
 			return exitRefused, fmt.Errorf("tenter: start the confined child: %w", begun.startErr)
 		}
@@ -466,9 +544,14 @@ func superviseWatchedChild(
 			namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", begun.startErr)
 	}
 	defer unix.Close(begun.pidfd)
-	if watcher != nil {
-		// A watcher that cannot take the pidfd has closed its channel, which ends the start.
-		_ = watcher.sendPidfd(begun.pidfd)
+	ending := startEnding{end: func() { endStartThrough(child.Process, begun.pidfd, namespaces) }}
+	if group != nil {
+		ending = startEnding{
+			// The kill's wait runs on, and the cgroup's kill once the child has exited settles the start.
+			end:        func() { endStartThroughCgroup(group.dir, child.Process, begun.pidfd, namespaces) },
+			timesGrace: true,
+			grace:      spec.TerminationGrace,
+		}
 	}
 	if spec.Foreground {
 		// The program's group holds the terminal's foreground from its start.
@@ -493,8 +576,7 @@ func superviseWatchedChild(
 		}
 	}
 	status, err := relayUntilChildExits(
-		child.Process, begun.pidfd, namespaces, spec.Foreground, readReports(channels.status), signals, watch, watcher,
-		exited)
+		child.Process, ending, spec.Foreground, readReports(channels.status), signals, watch, watcher, exited)
 	if proxy != nil {
 		stopProxy(server, proxy, status)
 	}
@@ -663,6 +745,46 @@ func endStartThrough(child *os.Process, pidfd int, namespaces bool) {
 	go endStart(duplicate, namespaces)
 }
 
+// cgroupKillFailed reports whether err, the answer of cgroup.Kill of the cgroup at dir, leaves its processes alive.
+// A cgroup that still holds a process after the wait or whose directory is gone is no such failure.
+func cgroupKillFailed(dir string, err error) bool {
+	if err == nil || errors.Is(err, cgroup.ErrPopulated) {
+		return false
+	}
+	_, statErr := os.Stat(dir)
+	return !errors.Is(statErr, fs.ErrNotExist)
+}
+
+// endStartThroughCgroup ends the start by killing the cgroup at dir, without blocking.
+// A kill that fails before it acts has it end the start through a duplicate of pidfd, a pidfd of child, instead.
+// The duplicate is made at once, since the kill outlives the caller's pidfd.
+func endStartThroughCgroup(dir string, child *os.Process, pidfd int, namespaces bool) {
+	duplicate, duplicateErr := unix.FcntlInt(uintptr(pidfd), unix.F_DUPFD_CLOEXEC, 0)
+	go func() {
+		failed := cgroupKillFailed(dir, cgroup.Kill(dir))
+		switch {
+		case duplicateErr != nil:
+			if failed {
+				_ = child.Kill()
+			}
+		case failed:
+			endStart(duplicate, namespaces)
+		default:
+			unix.Close(duplicate)
+		}
+	}()
+}
+
+// startEnding is how tenter itself ends a start: on a watch's cause, or once the termination grace it times passes.
+type startEnding struct {
+	// end ends the start without blocking.
+	end func()
+	// timesGrace is set when tenter times the termination grace and ends the start through end once it passes.
+	timesGrace bool
+	// grace is the termination grace tenter times.
+	grace time.Duration
+}
+
 // holdsTerminalWithNoProcess reports whether the terminal on standard input has a foreground group with no process left.
 func holdsTerminalWithNoProcess() bool {
 	group, err := unix.IoctlGetInt(unix.Stdin, unix.TIOCGPGRP)
@@ -679,20 +801,22 @@ func holdsTerminalWithNoProcess() bool {
 // A stop report, when foreground holds, stops tenter with the program.
 // It first takes the terminal's foreground back when the program was last continued with it.
 // A failure report makes its status and line the answer.
-// An error of watch ends the start through pidfd.
+// An error of watch ends the start through ending.
 // That error is a host replace of a read-only path or pin, or a forbidden path appearing.
-// Without namespaces that ends the program's group, where a kill of child would reach the child alone.
+// Under ending's grace it ends the start through ending once that grace has passed after the first ending signal relayed.
+// Without namespaces or a cgroup, ending's end reaches the program's group, where a kill of child would reach it alone.
 // When foreground holds, the child relays endStart's SIGCONT as a continue that hands the group the terminal.
 // So once the child has exited, the relay takes the terminal's foreground back if its foreground group has no process.
 // That error, with exitRefused, is then the answer, over a failure report and the child's exit status.
 // So is the error of a replace made before the child's end that arrives only after it.
 // It keeps each report of watcher, unless nil, on it.
-// A report ends the start the watcher itself ends, which counts as an end through the pidfd for the foreground above.
-// The watcher's channel closing before tenter has told it to stop ends the start through pidfd.
+// A report ends the start the watcher itself ends, which counts as an end through ending for the foreground above.
+// The first report also has tenter end the start through ending, since the watcher's own kill may have failed.
+// The watcher's channel closing before tenter has told it to stop ends the start through ending.
 // It then keeps the stopped-watch line.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func relayUntilChildExits(
-	child *os.Process, pidfd int, namespaces bool, foreground bool, reports <-chan string, signals <-chan os.Signal,
+	child *os.Process, ending startEnding, foreground bool, reports <-chan string, signals <-chan os.Signal,
 	watch *replaceWatch, watcher *gitWatcher, exited <-chan childExit,
 ) (int, error) {
 	replaced := watch.replacements()
@@ -711,7 +835,15 @@ func relayUntilChildExits(
 	programStarted := false
 	programStopped := false
 	var held []os.Signal
+	// graceEnded fires once the grace tenter times has passed after the first ending signal; nil before that signal.
+	var graceEnded <-chan time.Time
+	graceStarted := false
 	forward := func(received os.Signal) {
+		if ending.timesGrace && !graceStarted &&
+			slices.ContainsFunc(endingSignals, func(ends syscall.Signal) bool { return ends == received }) {
+			graceStarted = true
+			graceEnded = time.After(ending.grace)
+		}
 		if foreground && received == syscall.SIGCONT {
 			// While the program runs in the foreground, tenter's group is a background group.
 			// Only a continue of the stopped program, which tenter stopped with, tells where the shell put it.
@@ -763,20 +895,29 @@ func relayUntilChildExits(
 					stopWithProgram(programInForeground)
 				}
 			}
+		case <-graceEnded:
+			ending.end()
+			startEnded = true
+			graceEnded = nil
 		case err := <-replaced:
-			endStartThrough(child, pidfd, namespaces)
+			ending.end()
 			startEnded = true
 			replacement = err
 			replaced = nil
 		case report, open := <-watcherReports:
+			endedBefore := startEnded
 			startEnded = true
 			if !open {
 				watcherReports = nil
 				watcher.lines = append(watcher.lines, gitWatchStoppedLine(watcher.entries))
-				endStartThrough(child, pidfd, namespaces)
+				ending.end()
 				continue
 			}
 			watcher.keep(report)
+			// A watcher whose kill failed before it acted reports that and leaves the start running.
+			if !endedBefore {
+				ending.end()
+			}
 		case exit := <-exited:
 			ended = &exit
 		}

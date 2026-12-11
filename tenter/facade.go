@@ -105,6 +105,11 @@ type GitRename = gitcheck.Rename
 // GitChange is one inotify event on a watch SnapshotGitPlaces armed.
 type GitChange = gitcheck.Change
 
+// GitJudgment is what JudgeGitChange or WalkWatchedGitDirectory found, before anything is renamed.
+// Its Found method reports whether its Rename method would answer a finding.
+// Rename renames what it found as CheckGitPlaces renames, and records the new names in the record.
+type GitJudgment = gitcheck.Judgment
+
 // EnvPolicy is a grants file's env section: the names of the environment variables the program keeps from its caller,
 // and the variables it is given with their values.
 type EnvPolicy = grants.EnvPolicy
@@ -322,7 +327,7 @@ func CheckLegacyTIOCSTI(value string) error {
 // It fails naming the path of a rule whose path cannot be opened.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
 func Restrict(rules []Rule) error {
-	return landlock.Restrict(rules, landlock.TCPUnfenced)
+	return landlock.Restrict(rules, landlock.TCPUnfenced, landlock.Filter{})
 }
 
 // RestrictWithTCPFence restricts the calling process and all its threads as Restrict does, with the TCP layer tcp.
@@ -332,7 +337,7 @@ func Restrict(rules []Rule) error {
 // The network namespace that keeps the program off the machine's network is the caller's to set up.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
 func RestrictWithTCPFence(rules []Rule, tcp TCPFence, connectPorts ...uint16) error {
-	return landlock.Restrict(rules, tcp, connectPorts...)
+	return landlock.Restrict(rules, tcp, landlock.Filter{}, connectPorts...)
 }
 
 // LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
@@ -546,20 +551,20 @@ func CheckGitPlaces(record *GitRecord, handed []string, rename GitRename) []GitF
 	return gitcheck.Check(record, handed, rename)
 }
 
-// JudgeGitChange judges change against record as CheckGitPlaces judges the trees, and renames each finding at once.
-// It answers the findings, and the directories the caller is to walk with WalkWatchedGitDirectory.
-// A name its own earlier rename made is not judged again; record holds those names.
-// It exists for a watcher that judges each change as it happens.
-func JudgeGitChange(record *GitRecord, change GitChange, addWatch GitAddWatch, rename GitRename) ([]GitFinding, []string) {
-	return gitcheck.JudgeChange(record, change, addWatch, rename)
+// JudgeGitChange judges change against record as CheckGitPlaces judges the trees, and renames nothing.
+// It answers the judgment, and the directories the caller is to walk with WalkWatchedGitDirectory.
+// A name an earlier rename of a judgment made is not judged again; record holds those names.
+// It exists for a watcher that judges each change as it happens and ends the start before it renames.
+func JudgeGitChange(record *GitRecord, change GitChange, addWatch GitAddWatch) (GitJudgment, []string) {
+	return gitcheck.JudgeChange(record, change, addWatch)
 }
 
 // WalkWatchedGitDirectory walks dir as the snapshot walks, arming each directory through addWatch before it lists it.
-// It judges each place and recorded git directory it finds as JudgeGitChange does, and renames each finding at once.
-// It answers the findings so far with any failure of addWatch other than a path gone or no longer a directory.
-// It exists for a watcher that judges each change as it happens.
-func WalkWatchedGitDirectory(record *GitRecord, dir string, addWatch GitAddWatch, rename GitRename) ([]GitFinding, error) {
-	return gitcheck.WalkWatched(record, dir, addWatch, rename)
+// It judges each place and recorded git directory it finds as JudgeGitChange does, and renames nothing.
+// It answers the judgment so far with any failure of addWatch other than a path gone or no longer a directory.
+// It exists for a watcher that judges each change as it happens and ends the start before it renames.
+func WalkWatchedGitDirectory(record *GitRecord, dir string, addWatch GitAddWatch) (GitJudgment, error) {
+	return gitcheck.WalkWatched(record, dir, addWatch)
 }
 
 // NewProxyServer answers a proxy that serves listener by config once its Serve method is called.
