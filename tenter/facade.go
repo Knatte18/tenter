@@ -495,7 +495,12 @@ func ResolveGitCheckTrees(entries map[string]GitCheckEntry, places GrantPlaces, 
 // It records each .git entry and bare layout, the git directories they name and each one's redirect paths.
 // resolved and mounts are the start's resolved grants and read-only mounts.
 // It records a path only where the start can write it.
-// It fails at a directory it cannot list or a path it cannot read, naming the entry.
+// It fails at a tree's root it cannot read, a path it cannot read and a config file it cannot parse.
+// It also fails at a config file larger than 16 MiB and a `~<user>/` path naming an unknown user.
+// So does an include chain that loops or is more than 10 includes deep.
+// So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
+// Each failure names the entry.
+// A directory below a tree's root that it cannot read is not walked, and is recorded where the start can write it.
 func SnapshotGitPlaces(trees []GitCheckTree, resolved []PathGrant, mounts []ReadOnlyMount) (*GitRecord, error) {
 	return gitcheck.Snapshot(trees, resolved, mounts)
 }
@@ -503,6 +508,10 @@ func SnapshotGitPlaces(trees []GitCheckTree, resolved []PathGrant, mounts []Read
 // CheckGitPlaces walks record's trees again once the start has ended and compares them with record.
 // It then renames aside, through rename, each place and redirect path the start can write that is new or changed.
 // rename renames a path aside in its directory and answers the new path.
+// A directory below a tree's root that it cannot read is renamed where the start can write it.
+// One the snapshot recorded unchanged is not.
+// A hook directory it cannot list is renamed where the start can write it.
+// Includes past the snapshot's bounds on their number and size are a finding that renames nothing.
 // It answers a finding for each path renamed, and for each it could not read or rename.
 func CheckGitPlaces(record *GitRecord, rename func(path string) (string, error)) []GitFinding {
 	return gitcheck.Check(record, rename)

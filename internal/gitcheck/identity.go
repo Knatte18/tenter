@@ -15,7 +15,9 @@ import (
 	"github.com/Knatte18/tenter/internal/grants"
 )
 
-// maxHashedSize bounds the regular files whose content identifies them; a larger one is identified by its metadata.
+// maxHashedSize is 16 MiB.
+// It bounds the regular files whose content identifies them, a larger one being identified by its metadata,
+// and the config files that are parsed.
 const maxHashedSize = 16 << 20
 
 // errNotRegular is the failure of reading a file that is no regular file.
@@ -158,7 +160,8 @@ func metadataIdentity(info fs.FileInfo) identity {
 	return identity{kind: kindOther, mode: info.Mode().Type()}
 }
 
-// readSmallRegular answers the content of the regular file at path, up to maxHashedSize, read as identityOf reads.
+// readSmallRegular answers the content of the regular file at path, read as identityOf reads.
+// The content is cut one byte past maxHashedSize, so a longer answer than maxHashedSize tells of a larger file.
 // A path that is no regular file fails with errNotRegular.
 func readSmallRegular(path string) ([]byte, error) {
 	file, err := openNoFollow(path)
@@ -176,7 +179,7 @@ func readSmallRegular(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errNotRegular
 	}
-	return io.ReadAll(io.LimitReader(file, maxHashedSize))
+	return io.ReadAll(io.LimitReader(file, maxHashedSize+1))
 }
 
 // readThroughLink answers the content of the regular file path names, following a link at path, as readSmallRegular does.

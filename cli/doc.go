@@ -53,7 +53,11 @@
 // It resolves the git_check entries, refusing one whose path does not exist or is no directory.
 // It refuses one whose path passes through a link in a directory a write grant covers.
 // It looks the program up on PATH.
-// Before it starts the child, it records the git places of each git_check tree, and refuses where it cannot list one.
+// Before it starts the child, it records the git places of each git_check tree and the paths their config files name.
+// It refuses where it cannot list a tree's root, and where it cannot parse a config file or one is larger than 16 MiB.
+// It also refuses an include chain that loops or is more than 10 includes deep.
+// It refuses one git directory's includes that name more than 10000 files or hold more than 64 MiB.
+// So does it refuse a `~<user>/` path naming an unknown user.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
@@ -73,7 +77,8 @@
 // A host process that replaces a read-only path or pin ends the start, and so does a forbidden element that appears.
 // Once the start has ended, tenter renames aside each forbidden element that exists, with a line for each.
 // It then walks each git_check tree again, and renames aside each git place and redirect path the program changed.
-// It prints a line for each of them too.
+// It also renames aside a directory it cannot read that the program made or changed.
+// It prints a line for each of them too, and one for includes the program grew past those bounds.
 // The program and every process it starts stay inside the grants, and none outlives the child.
 // Without `namespaces` the child runs in the caller's namespaces.
 // It makes no mount read-only and mounts neither /proc nor a read-only path then, the config directory included,

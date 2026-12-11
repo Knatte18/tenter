@@ -27,6 +27,8 @@ const maxCommonDirs = 40
 type Record struct {
 	judge judge
 	trees []grants.GitCheckTree
+	// homes expands the `~` of a path a config file names.
+	homes homeDirectories
 	// places maps the path of each recorded place to its record: the .git entry, or the bare layout's directory.
 	places map[string]recorded
 	// gitDirs are the git directories the trees' places name, each once, in the order they were found.
@@ -36,6 +38,22 @@ type Record struct {
 	// directories maps each directory on the way to a judged path to its identity as the snapshot found it.
 	// A link among them is identified by its target.
 	directories map[string]identity
+	// unreadable maps each directory the walk could not read, and the start can write, to its state.
+	unreadable map[string]unreadableState
+}
+
+// unreadableState is what a directory the walk could not read is recorded and compared by.
+// Its change time moves with each chmod and each entry added to, removed from or renamed in the directory.
+type unreadableState struct {
+	device, inode uint64
+	mode          fs.FileMode
+	changed       int64
+}
+
+// unreadableStateOf answers the state info gives of a directory the walk could not read.
+func unreadableStateOf(info fs.FileInfo) unreadableState {
+	device, inode, changed := fileNumbers(info)
+	return unreadableState{device: device, inode: inode, mode: info.Mode(), changed: changed}
 }
 
 // recorded is a recorded path's identity, with the name of the entry the path was found under or reached from.
@@ -50,6 +68,12 @@ type gitDirectory struct {
 	entry string
 	// path is the git directory's path.
 	path string
+	// bases are the directories a relative core.hooksPath in its config resolves against:
+	// the work tree of each place naming it, or a bare layout's directory, each git directory those places name,
+	// and each work tree the core.worktree of one of those git directories names.
+	bases []string
+	// hookDirectories are its hooks and each directory its config's core.hooksPath names, as the snapshot found them.
+	hookDirectories []string
 	// recorded are its redirect paths the snapshot recorded.
 	recorded []string
 }
@@ -76,15 +100,25 @@ func (found place) target() string {
 // resolved and mounts are the start's resolved grants and read-only mounts, by which it tells what the start can write.
 // It records a place or redirect path only where the start can write it, judging a bare layout by its HEAD.
 // It follows every place's pointers to git directories, those through a path it does not record included.
+// It parses each git directory's config files, whether or not the start can write them, and follows the paths they name.
 // A place or git directory found under several trees is recorded once, under the first tree that holds it.
-// It fails at the first directory it cannot list and the first path it cannot read, naming the tree's entry.
+// It cannot read a directory it cannot list, or one in which it cannot lstat a listed name.
+// Such a directory below a tree's root is not walked.
+// Where the start can write it, it is recorded by its device, inode, mode and change time.
+// It fails at a tree's root it cannot read, at the first path it cannot read and at a config file it cannot parse.
+// It also fails at a config file larger than 16 MiB and at a `~<user>/` path naming an unknown user.
+// So does an include chain that loops or is more than 10 includes deep.
+// So do one git directory's includes that name more than 10000 files or hold more than 64 MiB.
+// Each failure names the tree's entry.
 func Snapshot(trees []grants.GitCheckTree, resolved []grants.PathGrant, mounts []grants.ReadOnlyMount) (*Record, error) {
 	record := &Record{
-		judge: judge{resolved: resolved, mounts: mounts}, trees: trees,
+		judge: judge{resolved: resolved, mounts: mounts}, trees: trees, homes: hostHomeDirectories(),
 		places: map[string]recorded{}, redirects: map[string]recorded{}, directories: map[string]identity{},
+		unreadable: map[string]unreadableState{},
 	}
 	seen := map[string]bool{}
-	named := map[string]bool{}
+	// named maps each git directory a place names to its index in record.gitDirs.
+	named := map[string]int{}
 	for _, tree := range trees {
 		visit := func(dir string, entries []fs.DirEntry, _ bool) (bool, error) {
 			for _, found := range placesIn(dir, entries) {
@@ -98,17 +132,46 @@ func Snapshot(trees []grants.GitCheckTree, resolved []grants.PathGrant, mounts [
 			}
 			return false, nil
 		}
-		fail := func(dir string, err error) error { return fmt.Errorf("list %s: %w", dir, err) }
+		fail := func(dir string, err error) error {
+			listErr := fmt.Errorf("list %s: %w", dir, err)
+			if dir == tree.Path {
+				return listErr
+			}
+			return record.recordUnreadable(dir, listErr)
+		}
 		if err := walkTree(tree.Path, visit, fail); err != nil {
 			return nil, fmt.Errorf("tenter: the git check %s cannot record its tree: %w", tree.Name, err)
+		}
+	}
+	// Every place naming a git directory is known now, so each one's config resolves against all their work trees.
+	for i := range record.gitDirs {
+		if err := record.recordGitDirectory(&record.gitDirs[i]); err != nil {
+			return nil, fmt.Errorf("tenter: the git check %s cannot record its tree: %w", record.gitDirs[i].entry, err)
 		}
 	}
 	return record, nil
 }
 
+// recordUnreadable records dir, a directory the walk could not list or lstat names in, where the start can write it.
+// It answers cause, why the walk could not read dir, where dir is no longer a directory it can lstat.
+func (record *Record) recordUnreadable(dir string, cause error) error {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return cause
+	}
+	writable, err := record.judge.canWrite(dir)
+	if err != nil {
+		return err
+	}
+	if writable {
+		record.unreadable[dir] = unreadableStateOf(info)
+	}
+	return nil
+}
+
 // recordPlace records found, a place in the tree of entry, where the start can write it.
-// It then records each git directory the place names that named lacks.
-func (record *Record) recordPlace(entry string, found place, named map[string]bool) error {
+// It then notes each git directory the place names in record.gitDirs, the first time under entry, with the place's bases.
+func (record *Record) recordPlace(entry string, found place, named map[string]int) error {
 	writable, err := record.judge.canWrite(found.target())
 	if err != nil {
 		return err
@@ -127,30 +190,57 @@ func (record *Record) recordPlace(entry string, found place, named map[string]bo
 	if err != nil {
 		return err
 	}
+	workTree := filepath.Dir(found.path)
+	if found.bare {
+		workTree = found.path
+	}
+	bases := append([]string{workTree}, gitDirs...)
+	// A linked worktree's core.worktree lies in its own git directory, and the core.hooksPath in the common one.
 	for _, gitDir := range gitDirs {
-		if named[gitDir] {
-			continue
+		bases = append(bases, worktreesNamedIn(gitDir)...)
+	}
+	for _, gitDir := range gitDirs {
+		index, known := named[gitDir]
+		if !known {
+			index = len(record.gitDirs)
+			named[gitDir] = index
+			record.gitDirs = append(record.gitDirs, gitDirectory{entry: entry, path: gitDir})
 		}
-		named[gitDir] = true
-		if err := record.recordGitDirectory(entry, gitDir); err != nil {
-			return err
+		for _, base := range bases {
+			if !slices.Contains(record.gitDirs[index].bases, base) {
+				record.gitDirs[index].bases = append(record.gitDirs[index].bases, base)
+			}
 		}
 	}
 	return nil
 }
 
-// recordGitDirectory records gitDir, named from the tree of entry, with each of its redirect paths the start can write.
-func (record *Record) recordGitDirectory(entry, gitDir string) error {
-	paths, err := redirectPaths(gitDir)
+// recordGitDirectory records gitDir's redirect paths the start can write:
+// its config, config.worktree and commondir, each file its config files include,
+// and its hooks and each directory core.hooksPath names, with each entry directly in them.
+func (record *Record) recordGitDirectory(gitDir *gitDirectory) error {
+	named, err := follower{homes: record.homes, strict: true}.namedPaths(gitDir.path, gitDir.bases)
 	if err != nil {
 		return err
 	}
-	directory := gitDirectory{entry: entry, path: gitDir}
-	// hooks may be a link to a directory that holds nothing yet, which no redirect path lies below.
-	if err := record.recordDirectoriesFrom(filepath.Join(gitDir, "hooks")); err != nil {
-		return err
+	paths := slices.Concat([]string{
+		filepath.Join(gitDir.path, "config"), filepath.Join(gitDir.path, "config.worktree"),
+		filepath.Join(gitDir.path, "commondir"),
+	}, named.files)
+	gitDir.hookDirectories = append([]string{filepath.Join(gitDir.path, "hooks")}, named.hookDirectories...)
+	for _, hooks := range gitDir.hookDirectories {
+		// A hooks directory may be a link to a directory that holds nothing yet, which no redirect path lies below.
+		if err := record.recordDirectoriesFrom(hooks); err != nil {
+			return err
+		}
+		listed, err := listHooks(hooks)
+		if err != nil {
+			return err
+		}
+		paths = append(append(paths, hooks), listed...)
 	}
-	for _, path := range paths {
+	slices.Sort(paths)
+	for _, path := range slices.Compact(paths) {
 		// Recorded whether or not the start can write path, so a link on the way that stays as it is passes the check.
 		if err := record.recordDirectoriesAbove(path); err != nil {
 			return err
@@ -166,10 +256,9 @@ func (record *Record) recordGitDirectory(entry, gitDir string) error {
 		if err != nil {
 			return err
 		}
-		record.redirects[path] = recorded{entry: entry, identity: pathIdentity}
-		directory.recorded = append(directory.recorded, path)
+		record.redirects[path] = recorded{entry: gitDir.entry, identity: pathIdentity}
+		gitDir.recorded = append(gitDir.recorded, path)
 	}
-	record.gitDirs = append(record.gitDirs, directory)
 	return nil
 }
 
@@ -306,20 +395,6 @@ func canName(path string) bool {
 	return !errors.Is(err, syscall.ENAMETOOLONG) && !errors.Is(err, syscall.EINVAL)
 }
 
-// redirectPaths answers gitDir's redirect paths: its config, config.worktree, commondir and hooks,
-// and each entry directly in hooks where hooks is a directory or a link to one.
-func redirectPaths(gitDir string) ([]string, error) {
-	hooks := filepath.Join(gitDir, "hooks")
-	paths := []string{
-		filepath.Join(gitDir, "config"), filepath.Join(gitDir, "config.worktree"), filepath.Join(gitDir, "commondir"), hooks,
-	}
-	listed, err := listHooks(hooks)
-	if err != nil {
-		return nil, err
-	}
-	return append(paths, listed...), nil
-}
-
 // listHooks answers the path below hooks of each entry directly in the directory hooks is or links to.
 // It answers none where hooks leads to nothing or to no directory.
 func listHooks(hooks string) ([]string, error) {
@@ -398,6 +473,7 @@ func walkTree(
 
 // listDirectoryNoFollow answers the entries of dir, an absolute path, in name order.
 // A symbolic link at dir or on the way to it fails the listing.
+// So does a directory in which its first name cannot be lstat-ed, as one with read but no search permission.
 func listDirectoryNoFollow(dir string) ([]fs.DirEntry, error) {
 	rel, err := filepath.Rel("/", dir)
 	if err != nil {
@@ -421,8 +497,17 @@ func listDirectoryNoFollow(dir string) ([]fs.DirEntry, error) {
 	}
 	defer file.Close()
 	entries, err := file.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	return entries, err
+	if len(entries) > 0 {
+		// A name removed since the listing says nothing of the directory's permissions.
+		if _, err := os.Lstat(filepath.Join(dir, entries[0].Name())); err != nil && !isMissing(err) {
+			return nil, err
+		}
+	}
+	return entries, nil
 }
 
 // trimLineEnds answers content without trailing newlines and carriage returns: the path git reads from such a file.

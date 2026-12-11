@@ -58,13 +58,15 @@ read_only:
   # git worktree add, git submodule add and git init end the start where the path they create is missing.
   # The git_check entry below checks the rest of the work directory once the start has ended.
   # These entries and that check leave open, to git run outside tenter in a work directory a start has written:
-  # - what git follows while the start runs, such as a gitlink in the index whose path holds a .git the program wrote,
-  #   which git status at the root follows, running that repository's core.fsmonitor;
-  # - a path a key of the repository's own config names, such as include.path, includeIf.*.path or core.hooksPath,
-  #   which the program can write where a write grant covers it: list that path under read_only too;
-  # - a tree reached through a symbolic link in the work directory, which the check does not walk.
-  # git status --ignore-submodules=all at the root follows no gitlink, nor a .gitmodules the program wrote.
-  # Any other git outside tenter in such a work directory may follow what the program left there.
+  # - git run during the start, which follows what is there then, such as a gitlink whose path holds a planted .git;
+  # - a directory reached through a symbolic link, and a git directory or work tree reached only from outside the tree;
+  # - a git directory reached only from a modules/<sub> or worktrees/<name> that no place in the tree names;
+  # - a directory tenter cannot read, and what lies below it;
+  # - a script in the tree that a key of the repository's config names as a command, and a %(prefix)/ include;
+  # - the global and system config, a tenter that ends without reaching the check and a process that outlives it.
+  # While a start is live, run host git in the work directory as
+  #   git -c safe.bareRepository=explicit -c core.fsmonitor=false -c core.hooksPath=/dev/null status --ignore-submodules=all
+  # which still leaves a planted .git file, a core.pager and every other git command open.
   git-file:
     path: "${workdir}/.git"
     type: file
@@ -103,6 +105,10 @@ git_check:
   # included, is renamed aside to <name>.tenter-forbidden-<random hex>, and the start exits 125.
   # So is a config, config.worktree, commondir or hook the program wrote or changed in a git directory
   # such a place names, as the separate git directory a .git file names.
+  # So is a file include.path or includeIf.*.path names in such a git directory's config,
+  # a hook in a directory its core.hooksPath names, and a directory tenter cannot read that the program made or changed.
+  # A config tenter cannot parse or over 16 MiB refuses the start.
+  # So do an include chain that loops or is too deep, and includes too many or too large.
   workdir:
     path: "${workdir}"
 

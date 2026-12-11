@@ -5,8 +5,8 @@
 // A plant of a path that exists at the start is refused, and one of a missing path ends the start and is renamed aside.
 // Each plant is shown to take effect under the template without those entries.
 // It also covers git commit and a checkout without tracking inside such a start.
-// It covers the template's git check: a planted gitlink and a separate git directory's config renamed aside,
-// and a start that writes nothing renaming nothing.
+// It covers the template's git check, which renames aside a planted gitlink and a separate git directory's config.
+// The check renames aside a file the repository's config includes too, and a start that writes nothing renames nothing.
 
 package cli
 
@@ -216,6 +216,20 @@ git add --no-warn-embedded-repo nested && git -C nested config core.fsmonitor "$
 				func(t *testing.T, work string) string {
 					config := filepath.Join(work, "gd", "config")
 					return gitCheckLine(config, renamedAside(t, config))
+				},
+			},
+			{
+				"FsmonitorInAFileTheRepositorysConfigIncludes",
+				func(t *testing.T, root string) string {
+					main := newRepository(t, root, "main")
+					writeTestFile(t, main, "inc.cfg", "[user]\n\tname = a\n", 0o600)
+					hostGit(t, root, "-C", main, "config", "include.path", "../inc.cfg")
+					return main
+				},
+				`printf '[core]\n\tfsmonitor = %s\n' "$1" >"$0/inc.cfg"`,
+				func(t *testing.T, work string) string {
+					include := filepath.Join(work, "inc.cfg")
+					return gitCheckLine(include, renamedAside(t, include))
 				},
 			},
 		}

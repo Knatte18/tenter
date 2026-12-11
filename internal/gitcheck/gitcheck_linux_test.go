@@ -4,6 +4,8 @@ package gitcheck_test
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +103,8 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 		mounts []string
 		// refuseRenames makes every rename fail.
 		refuseRenames bool
+		// permissions marks a row that rests on directory permissions, which root passes over.
+		permissions bool
 		// wantSnapshotErr is the snapshot's refusal, with {root} standing for root, or empty for none.
 		wantSnapshotErr string
 		// want are the check's findings, with {root} standing for root in an error and a path.
@@ -374,25 +378,251 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 			},
 		},
 		{
-			name: "ADirectoryTheCheckCannotListIsAFindingThatRenamesNothing",
-			change: func(t *testing.T, root, _ string) {
-				if err := os.Mkdir(filepath.Join(root, "locked"), 0); err != nil {
-					t.Fatal(err)
-				}
+			name: "PathsTheConfigNamesAreRenamedWhereTheProgramChangedThem",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[core]\n\thooksPath = hooks2\n"+
+					"[include]\n\tpath = ../inc.cfg\n[includeIf \"gitdir:/nowhere/\"]\n\tpath = cond.cfg\n")
+				writeFile(t, filepath.Join(nested, "inc.cfg"), "[include]\n\tpath = inc2.cfg\n")
+				writeFile(t, filepath.Join(nested, "inc2.cfg"), "[user]\n\tname = a\n")
+				writeFile(t, filepath.Join(nested, "hooks2", "pre-commit"), "#!/bin/sh\n")
 			},
-			want: []finding{{
-				Path: "locked", Err: "list {root}/locked: open {root}/locked: permission denied",
-			}},
+			change: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				writeFile(t, filepath.Join(nested, "inc2.cfg"), "[core]\n\tfsmonitor = /tmp/x\n")
+				writeFile(t, filepath.Join(nested, ".git", "cond.cfg"), "[core]\n\tfsmonitor = /tmp/x\n")
+				writeFile(t, filepath.Join(nested, "hooks2", "post-checkout"), "#!/bin/sh\n")
+			},
+			want: []finding{
+				{Path: "nested/.git/cond.cfg", Aside: "nested/.git/cond.cfg.aside"},
+				{Path: "nested/hooks2/post-checkout", Aside: "nested/hooks2/post-checkout.aside"},
+				{Path: "nested/inc2.cfg", Aside: "nested/inc2.cfg.aside"},
+			},
 		},
 		{
-			name: "ADirectoryTheSnapshotCannotListRefusesTheStart",
+			name: "AnExistingFileAChangedConfigNamesIsRenamedWithIt",
 			build: func(t *testing.T, root, _ string) {
-				if err := os.Mkdir(filepath.Join(root, "locked"), 0); err != nil {
-					t.Fatal(err)
+				makeRepository(t, filepath.Join(root, "nested"))
+				writeFile(t, filepath.Join(root, "nested", "other.cfg"), "[user]\n\tname = a\n")
+			},
+			change: func(t *testing.T, root, _ string) {
+				writeFile(t, filepath.Join(root, "nested", ".git", "config"), "[include]\n\tpath = ../other.cfg\n")
+			},
+			want: []finding{
+				{Path: "nested/.git/config", Aside: "nested/.git/config.aside"},
+				{Path: "nested/other.cfg", Aside: "nested/other.cfg.aside"},
+			},
+		},
+		{
+			name: "AConfigTheSnapshotCannotParseRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "nested"))
+				writeFile(t, filepath.Join(root, "nested", ".git", "config"), "[core\n")
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
+				"parse {root}/nested/.git/config: line 1: a section header is not closed",
+		},
+		{
+			name: "AnIncludeChainThatLoopsRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[include]\n\tpath = ../a.cfg\n")
+				writeFile(t, filepath.Join(nested, "a.cfg"), "[include]\n\tpath = b.cfg\n")
+				writeFile(t, filepath.Join(nested, "b.cfg"), "[include]\n\tpath = a.cfg\n")
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
+				"the includes of {root}/nested/a.cfg loop back to it",
+		},
+		{
+			name: "AnIncludeChainThatLoopsThroughLinksToItsDirectoryRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[include]\n\tpath = ../a.cfg\n")
+				writeFile(t, filepath.Join(nested, "a.cfg"), "[include]\n\tpath = l/a.cfg\n\tpath = m/a.cfg\n")
+				link(t, ".", filepath.Join(nested, "l"))
+				link(t, ".", filepath.Join(nested, "m"))
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
+				"the includes of {root}/nested/l/a.cfg loop back to it",
+		},
+		{
+			name: "AnIncludeChainDeeperThanGitFollowsRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				// 5.cfg is followed first through a short chain, which passes the limit only when met again through 1.cfg.
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[include]\n\tpath = ../5.cfg\n\tpath = ../1.cfg\n")
+				for i := 1; i <= 11; i++ {
+					writeFile(t, filepath.Join(nested, fmt.Sprintf("%d.cfg", i)), fmt.Sprintf("[include]\n\tpath = %d.cfg\n", i+1))
 				}
 			},
 			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
-				"list {root}/locked: open {root}/locked: permission denied",
+				"{root}/nested/11.cfg lies more than 10 includes deep",
+		},
+		{
+			name: "AConfigLargerThan16MiBRefusesTheStart",
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "nested"))
+				writeFile(t, filepath.Join(root, "nested", ".git", "config"), "#"+strings.Repeat("a", 16<<20)+"\n")
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
+				"parse {root}/nested/.git/config: is larger than 16 MiB",
+		},
+		{
+			name: "IncludesHoldingMoreThan64MiBRefuseTheStart",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				// One file under five names, none past the size limit of a single file.
+				writeFile(t, filepath.Join(nested, "big.cfg"), "#"+strings.Repeat("a", 15<<20)+"\n")
+				config := "[include]\n"
+				for i := range 5 {
+					name := fmt.Sprintf("l%d.cfg", i)
+					link(t, "big.cfg", filepath.Join(nested, name))
+					config += "\tpath = ../" + name + "\n"
+				}
+				writeFile(t, filepath.Join(nested, ".git", "config"), config)
+			},
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: " +
+				"the includes of {root}/nested/.git/config hold more than 64 MiB",
+		},
+		{
+			name: "IncludesTheProgramGrewPastTheBoundAreAFindingAndTheFileIsStillRenamed",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[include]\n\tpath = ../inc.cfg\n")
+				writeFile(t, filepath.Join(nested, "inc.cfg"), "[user]\n")
+			},
+			change: func(t *testing.T, root, _ string) {
+				writeFile(t, filepath.Join(root, "nested", "planted.cfg"), "[core]\n\tfsmonitor = /tmp/x\n")
+				writeFile(t, filepath.Join(root, "nested", "inc.cfg"),
+					"[include]\n\tpath = planted.cfg\n"+strings.Repeat("\tpath = absent\n", 10000))
+			},
+			want: []finding{
+				{Path: "nested/inc.cfg", Aside: "nested/inc.cfg.aside"},
+				{Path: "nested/planted.cfg", Aside: "nested/planted.cfg.aside"},
+				{Path: "nested/.git/config", Err: "the includes of {root}/nested/.git/config name more than 10000 files"},
+			},
+		},
+		{
+			name: "ARetargetedLinkToAnIncludingFileLeavesTheUnchangedFileItIncludes",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[include]\n\tpath = ../l/b.cfg\n\tpath = ../b.cfg\n")
+				writeFile(t, filepath.Join(nested, "b.cfg"), "[include]\n\tpath = c.cfg\n")
+				writeFile(t, filepath.Join(nested, "c.cfg"), "[user]\n\tname = a\n")
+				link(t, ".", filepath.Join(nested, "l"))
+			},
+			change: func(t *testing.T, root, outside string) { link(t, outside, filepath.Join(root, "nested", "l")) },
+			want:   []finding{{Path: "nested/l", Aside: "nested/l.aside"}},
+		},
+		{
+			name: "AHookAddedUnderTheWorkTreeTheConfigNamesIsRenamed",
+			build: func(t *testing.T, root, _ string) {
+				nested := filepath.Join(root, "nested")
+				makeRepository(t, nested)
+				writeFile(t, filepath.Join(nested, ".git", "config"), "[core]\n\tworktree = ../../wt\n\thooksPath = myhooks\n")
+				writeFile(t, filepath.Join(root, "wt", "myhooks", "pre-commit.sample"), "#!/bin/sh\n")
+				// A linked worktree names its work tree in its own git directory, and takes the hooks path of the common one.
+				linked := filepath.Join(nested, ".git", "worktrees", "linked")
+				writeFile(t, filepath.Join(linked, "HEAD"), "ref: refs/heads/linked\n")
+				writeFile(t, filepath.Join(linked, "commondir"), "../..\n")
+				writeFile(t, filepath.Join(linked, "config.worktree"), "[core]\n\tworktree = ../../../../wt2\n")
+				writeFile(t, filepath.Join(root, "linked", ".git"), "gitdir: "+linked+"\n")
+				writeFile(t, filepath.Join(root, "wt2", "myhooks", "pre-commit.sample"), "#!/bin/sh\n")
+			},
+			change: func(t *testing.T, root, _ string) {
+				writeFile(t, filepath.Join(root, "wt", "myhooks", "pre-commit"), "#!/bin/sh\n")
+				writeFile(t, filepath.Join(root, "wt2", "myhooks", "pre-commit"), "#!/bin/sh\n")
+			},
+			want: []finding{
+				{Path: "wt/myhooks/pre-commit", Aside: "wt/myhooks/pre-commit.aside"},
+				{Path: "wt2/myhooks/pre-commit", Aside: "wt2/myhooks/pre-commit.aside"},
+			},
+		},
+		{
+			name:        "ATreeRootThatIsAHooksDirectoryAndCannotBeListedIsNotRenamed",
+			permissions: true,
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, root)
+				writeFile(t, filepath.Join(root, ".git", "config"), "[core]\n\thooksPath = .\n")
+			},
+			change: func(t *testing.T, root, _ string) { chmod(t, root, 0o300) },
+			want: []finding{
+				{Path: "{root}", Err: "list {root}: open {root}: permission denied"},
+				{Path: "{root}", Err: "open {root}: permission denied"},
+			},
+		},
+		{
+			name:        "AHooksDirectoryTheProgramMadeUnlistableIsRenamed",
+			permissions: true,
+			build:       func(t *testing.T, root, _ string) { makeRepository(t, filepath.Join(root, "nested")) },
+			change: func(t *testing.T, root, _ string) {
+				hooks := filepath.Join(root, "nested", ".git", "hooks")
+				writeFile(t, filepath.Join(hooks, "post-checkout"), "#!/bin/sh\n")
+				chmod(t, hooks, 0o300)
+			},
+			want: []finding{{Path: "nested/.git/hooks", Aside: "nested/.git/hooks.aside"}},
+		},
+		{
+			name:        "ADirectoryWithoutReadPermissionTheProgramCreatedHoldingAGitIsRenamed",
+			permissions: true,
+			change: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "locked"))
+				chmod(t, filepath.Join(root, "locked"), 0o300)
+			},
+			want: []finding{{Path: "locked", Aside: "locked.aside"}},
+		},
+		{
+			name:        "APreExistingDirectoryWithoutReadPermissionLeftUntouchedIsNoFinding",
+			permissions: true,
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "locked"))
+				chmod(t, filepath.Join(root, "locked"), 0o300)
+			},
+		},
+		{
+			name:        "ADirectoryWithoutReadPermissionWhoseModeTheProgramChangedIsRenamed",
+			permissions: true,
+			build: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "locked"))
+				chmod(t, filepath.Join(root, "locked"), 0o300)
+			},
+			change: func(t *testing.T, root, _ string) { chmod(t, filepath.Join(root, "locked"), 0o100) },
+			want:   []finding{{Path: "locked", Aside: "locked.aside"}},
+		},
+		{
+			name:        "ADirectoryWithoutReadPermissionTheStartCannotWriteIsNoFinding",
+			permissions: true,
+			mounts:      []string{"locked"},
+			change: func(t *testing.T, root, _ string) {
+				makeRepository(t, filepath.Join(root, "locked"))
+				chmod(t, filepath.Join(root, "locked"), 0o300)
+			},
+		},
+		{
+			name:        "AnEntryPathTheProgramMadeUnlistableIsAFindingThatRenamesNothing",
+			permissions: true,
+			change:      func(t *testing.T, root, _ string) { chmod(t, root, 0o300) },
+			want:        []finding{{Path: "{root}", Err: "list {root}: open {root}: permission denied"}},
+		},
+		{
+			name:        "AnEntryPathWhoseNamesTheProgramMadeUnreadableIsAFindingThatRenamesNothing",
+			permissions: true,
+			build:       func(t *testing.T, root, _ string) { writeFile(t, filepath.Join(root, "f"), "f\n") },
+			change:      func(t *testing.T, root, _ string) { chmod(t, root, 0o600) },
+			want:        []finding{{Path: "{root}", Err: "list {root}: lstat {root}/f: permission denied"}},
+		},
+		{
+			name:            "AnEntryPathTheSnapshotCannotListRefusesTheStart",
+			permissions:     true,
+			build:           func(t *testing.T, root, _ string) { chmod(t, root, 0o300) },
+			wantSnapshotErr: "tenter: the git check tree cannot record its tree: list {root}: open {root}: permission denied",
 		},
 	}
 	for _, tt := range tests {
@@ -408,9 +638,10 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if strings.Contains(tt.wantSnapshotErr+tt.name, "CannotList") && os.Geteuid() == 0 {
-				t.Skip("root lists a directory without permission")
+			if tt.permissions && os.Geteuid() == 0 {
+				t.Skip("root reads a directory without permission")
 			}
+			t.Cleanup(func() { restorePermissions(t, base) })
 			if tt.build != nil {
 				tt.build(t, root, outside)
 			}
@@ -459,6 +690,32 @@ func TestCheckRenamesAsideWhatTheStartWroteOrChangedInItsTree(t *testing.T) {
 				tt.after(t, root, outside)
 			}
 		})
+	}
+}
+
+// chmod sets the mode of path to mode.
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// restorePermissions gives each directory under base mode 0700, so the temporary directory's removal can list it.
+func restorePermissions(t *testing.T, base string) {
+	t.Helper()
+	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+		// Each directory is changed before it is listed, so a listing error follows only a removed directory.
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			return os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
 	}
 }
 

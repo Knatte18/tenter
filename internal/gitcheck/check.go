@@ -55,8 +55,19 @@ type checker struct {
 // A place the start can write that is new, or whose identity changed, is renamed by its .git entry or its HEAD.
 // So is every place below a recorded directory whose device and inode changed.
 // A redirect path of a recorded git directory that appeared or changed is renamed alone; one that vanished is not.
-// The check lists each recorded git directory's hooks again, and a new entry the start can write counts as appeared.
+// The check lists each recorded git directory's hooks and core.hooksPath directories again.
+// It parses its config files again too, passing over one it can no longer parse.
+// Includes that name more than 10000 files or hold more than 64 MiB are a finding that renames nothing.
+// The paths found up to that bound are still judged.
+// A path they now name that the snapshot lacks counts as appeared where the start can write it.
+// The directories above a path named only by a config read now are not judged:
+// the snapshot did not record them, so a link there may predate the start.
 // A place found only now contributes no redirect path.
+// The check cannot read a directory it cannot list, or one in which it cannot lstat a listed name.
+// Such a directory below a tree's root is renamed where the start can write it.
+// One the snapshot recorded with the same device, inode, mode and change time is not.
+// A tree's root the check cannot read is a finding that renames nothing.
+// A hook directory it cannot list is renamed where the start can write it, and is a finding otherwise.
 // Above a recorded place or a redirect path, a new symbolic link is renamed where the start can write it.
 // So is a link there whose target changed.
 // Nothing below such a link is judged.
@@ -95,11 +106,42 @@ func (c *checker) walk(tree grants.GitCheckTree) {
 		return replaced, nil
 	}
 	fail := func(dir string, err error) error {
-		c.fail(tree.Name, dir, fmt.Errorf("list %s: %w", dir, err))
+		listErr := fmt.Errorf("list %s: %w", dir, err)
+		if dir == tree.Path {
+			c.fail(tree.Name, dir, listErr)
+		} else {
+			c.judgeUnreadable(tree.Name, dir, listErr)
+		}
 		return nil
 	}
 	// Neither callback stops the walk, so it answers no error.
 	_ = walkTree(tree.Path, visit, fail)
+}
+
+// judgeUnreadable judges dir, a directory below the root of entry's tree that the walk could not read for cause.
+// It is a candidate where the start can write it, unless the snapshot recorded it in the state it is in now.
+// One that is no longer a directory is a finding that renames nothing.
+func (c *checker) judgeUnreadable(entry, dir string, cause error) {
+	if c.judged[dir] {
+		return
+	}
+	c.judged[dir] = true
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		c.fail(entry, dir, cause)
+		return
+	}
+	if was, recorded := c.record.unreadable[dir]; recorded && was == unreadableStateOf(info) {
+		return
+	}
+	writable, err := c.record.judge.canWrite(dir)
+	if err != nil {
+		c.fail(entry, dir, err)
+		return
+	}
+	if writable {
+		c.candidates = append(c.candidates, candidate{entry: entry, path: dir})
+	}
 }
 
 // holdsRoot reports whether tree's root is a directory to walk, and records a finding where it is not.
@@ -170,24 +212,49 @@ func (c *checker) judgePlace(entry string, found place, replaced bool) {
 	c.candidates = append(c.candidates, candidate{entry: entry, path: target, gitDirectory: gitDirectory})
 }
 
-// judgeRedirectPaths judges each redirect path of gitDir the snapshot recorded, and each entry its hooks hold now.
+// judgeRedirectPaths judges each redirect path of gitDir the snapshot recorded, each entry its hook directories hold now,
+// and each path its config files name now.
 func (c *checker) judgeRedirectPaths(gitDir gitDirectory) {
-	paths := slices.Clone(gitDir.recorded)
-	hooks := filepath.Join(gitDir.path, "hooks")
-	if c.holdsAbove(gitDir.entry, hooks) {
+	// above maps each path to judge to whether the directories above it are judged first, by holdsAbove.
+	above := map[string]bool{}
+	for _, path := range gitDir.recorded {
+		above[path] = true
+	}
+	named, err := follower{homes: c.record.homes}.namedPaths(gitDir.path, gitDir.bases)
+	if err != nil {
+		c.fail(gitDir.entry, filepath.Join(gitDir.path, "config"), err)
+	}
+	for _, path := range named.files {
+		if _, held := above[path]; !held {
+			above[path] = false
+		}
+	}
+	hookDirectories := slices.Concat(gitDir.hookDirectories, named.hookDirectories)
+	slices.Sort(hookDirectories)
+	for _, hooks := range slices.Compact(hookDirectories) {
+		known := slices.Contains(gitDir.hookDirectories, hooks)
+		if known && !c.holdsAbove(gitDir.entry, hooks) {
+			continue
+		}
+		if _, held := above[hooks]; !held {
+			above[hooks] = known
+		}
 		listed, err := listHooks(hooks)
 		if err != nil {
-			c.fail(gitDir.entry, hooks, err)
+			c.judgeUnlistableHooks(gitDir.entry, hooks, err)
 		}
-		paths = append(paths, listed...)
+		for _, path := range listed {
+			if _, held := above[path]; !held {
+				above[path] = known
+			}
+		}
 	}
-	slices.Sort(paths)
-	for _, path := range slices.Compact(paths) {
+	for _, path := range slices.Sorted(maps.Keys(above)) {
 		if c.judged[path] {
 			continue
 		}
 		c.judged[path] = true
-		if !c.holdsAbove(gitDir.entry, path) {
+		if above[path] && !c.holdsAbove(gitDir.entry, path) {
 			continue
 		}
 		now, err := c.record.judge.identityOf(path)
@@ -213,6 +280,24 @@ func (c *checker) judgeRedirectPaths(gitDir gitDirectory) {
 			}
 		}
 		c.candidates = append(c.candidates, candidate{entry: gitDir.entry, path: path})
+	}
+}
+
+// judgeUnlistableHooks judges hooks, a hook directory the check could not list for cause.
+// git opens a hook by its name, so one that cannot be listed still runs.
+// hooks is a candidate where the start can write it, unless it is a tree's root, which is never renamed for this.
+// Otherwise it is a finding that renames nothing.
+func (c *checker) judgeUnlistableHooks(entry, hooks string, cause error) {
+	root := slices.ContainsFunc(c.record.trees, func(tree grants.GitCheckTree) bool { return tree.Path == hooks })
+	writable, err := c.record.judge.canWrite(hooks)
+	switch {
+	case err != nil:
+		c.fail(entry, hooks, err)
+	case writable && !root:
+		c.judged[hooks] = true
+		c.candidates = append(c.candidates, candidate{entry: entry, path: hooks})
+	default:
+		c.fail(entry, hooks, cause)
 	}
 }
 
