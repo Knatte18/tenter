@@ -44,6 +44,7 @@ func runTenterInNewSession(t *testing.T, env []string, args ...string) tenterRes
 }
 
 func TestApproveShowsTheDiffAndWritesTheEntryOnYesAlone(t *testing.T) {
+	skipInNestedStart(t)
 	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -117,6 +118,7 @@ func TestApproveShowsTheDiffAndWritesTheEntryOnYesAlone(t *testing.T) {
 }
 
 func TestApproveRunsNoCommandOfAPlantedPartialCloneConfig(t *testing.T) {
+	skipInNestedStart(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}

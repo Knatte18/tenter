@@ -1,0 +1,159 @@
+//go:build linux
+
+// nested_linux_test.go covers a start nested in another tenter start:
+// the read of the outer proxy's port, and a nested start's approval, line, environment and TCP fence.
+
+package cli
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/configdir"
+	"github.com/Knatte18/tenter/tenter"
+)
+
+func TestOuterProxyPortTakesHTTPOn127001Alone(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		value string
+		// want is the port answered, or 0 for a refused value.
+		want int
+	}{
+		{"PortOnLoopbackIsTaken", "http://127.0.0.1:3128", 3128},
+		{"HighestPortIsTaken", "http://127.0.0.1:65535", 65535},
+		{"EmptyValueIsRefused", "", 0},
+		{"HostNameIsRefused", "http://localhost:3128", 0},
+		{"HTTPSIsRefused", "https://127.0.0.1:3128", 0},
+		{"TrailingSlashIsRefused", "http://127.0.0.1:3128/", 0},
+		{"LeadingZeroIsRefused", "http://127.0.0.1:03128", 0},
+		{"PortZeroIsRefused", "http://127.0.0.1:0", 0},
+		{"PortPastTheLastIsRefused", "http://127.0.0.1:65536", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := outerProxyPort(tt.value)
+			if got != tt.want {
+				t.Errorf("outerProxyPort(%q) = %d; want %d", tt.value, got, tt.want)
+			}
+			if refused := err != nil; refused != (tt.want == 0) {
+				t.Errorf("outerProxyPort(%q) error = %v; want refused %t", tt.value, err, tt.want == 0)
+			}
+		})
+	}
+}
+
+func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The listeners stand in for the outer start's proxy and another loopback port; the kernel accepts each connect.
+	outer, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The rows run in parallel after this function returns, so the listeners close in cleanups.
+	t.Cleanup(func() { outer.Close() })
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	outerAddress, otherAddress := outer.Addr().String(), other.Addr().String()
+	outerProxy := "http://" + outerAddress
+	namedProxy := "http://localhost:" + strconv.Itoa(outer.Addr().(*net.TCPAddr).Port)
+	// A connect to a port no listener holds would fail with no fence as well, so each row connects to a listener.
+	connect := func(address string) string { return self + " " + connectTCPProbe + " " + address }
+	const keep = "PATH, GOCOVERDIR"
+	proxied := func(events string) string {
+		return "required: true\n" + systemGrants + pathGrant("probe", self, "exec") +
+			proxyPolicySections(tenter.LocalTCPDeny, events, strings.Split(keep, ", ")...)
+	}
+	closed := func(string) string {
+		return "required: true\n" + systemGrants + pathGrant("probe", self, "exec") +
+			policySections(tenter.LocalTCPDeny, strings.Split(keep, ", ")...)
+	}
+	refusedProxy := func(value string) string {
+		return nestedLine + "\ntenter: this start is nested and sets network.access: proxy, so it reaches the outer " +
+			"start's proxy through HTTPS_PROXY, which is " + strconv.Quote(value) + ", not http://127.0.0.1:<port>; " +
+			"way forward: run it under an outer start with network.access: proxy, " +
+			"or set network.access: none and approve again\n"
+	}
+	tests := []struct {
+		name string
+		// grants answers the grants file's body, given the file a proxy would write its events to.
+		grants func(events string) string
+		// httpsProxy is the HTTPS_PROXY tenter is given, or empty for none.
+		httpsProxy string
+		script     string
+		want       tenterResult
+	}{
+		{
+			name: "ProxyStartPassesTheOuterProxyAndConnectsToItsPortAlone", grants: proxied, httpsProxy: outerProxy,
+			script: `echo "$HTTP_PROXY $HTTPS_PROXY $http_proxy $https_proxy"; ` +
+				connect(outerAddress) + "; " + connect(otherAddress),
+			want: tenterResult{
+				stdout: strings.Repeat(outerProxy+" ", 3) + outerProxy + "\nconnected\nEACCES\n", stderr: nestedLine + "\n",
+			},
+		},
+		{
+			name: "ProxyStartWithoutHTTPSProxyExits125", grants: proxied, script: "true",
+			want: tenterResult{stderr: refusedProxy(""), status: exitRefused},
+		},
+		{
+			name: "ProxyStartWithAnotherHTTPSProxyExits125", grants: proxied, httpsProxy: namedProxy, script: "true",
+			want: tenterResult{stderr: refusedProxy(namedProxy), status: exitRefused},
+		},
+		{
+			name: "AccessNoneConnectsToNoPort", grants: closed, httpsProxy: outerProxy, script: connect(outerAddress),
+			want: tenterResult{stdout: "EACCES\n", stderr: nestedLine + "\n"},
+		},
+	}
+	// The caller's proxy variables are dropped, so each row's HTTPS_PROXY alone reaches tenter.
+	base := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(name, "HTTP_PROXY") || strings.EqualFold(name, "HTTPS_PROXY")
+	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			config, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := filepath.Join(dir, "events.jsonl")
+			writeTestFile(t, config, configdir.GrantsFileName, tt.grants(events), 0o600)
+			// The approval had every layer, and the nested start's own probe finds namespaces and proc missing.
+			approveConfigDir(t, approvalStoreForTests, config, "", injectedReport(""))
+			env := append(base[:len(base):len(base)],
+				reportEnv+"="+approval.LayerNamespaces+","+approval.LayerProc, nestedEnv+"=1")
+			if tt.httpsProxy != "" {
+				env = append(env, "HTTPS_PROXY="+tt.httpsProxy)
+			}
+
+			got := runTenterChild(t, withConfigDir(env, config), "run", "--", "sh", "-c", tt.script)
+
+			if got != tt.want {
+				t.Errorf("tenter run left %+v; want %+v", got, tt.want)
+			}
+			if _, err := os.Lstat(events); err == nil {
+				t.Errorf("the events file %s exists after the run; want it absent", events)
+			}
+		})
+	}
+}

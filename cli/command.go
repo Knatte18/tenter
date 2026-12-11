@@ -79,6 +79,9 @@ type confinement struct {
 	// report answers what the machine enforces.
 	// It takes the command path a probe reaches its role through and the file of the terminal setting.
 	report func(commandPath []string, settingPath string) approval.Report
+	// nested reports whether the start runs nested in another tenter start.
+	// It takes the command path a probe reaches its role through.
+	nested func(commandPath []string) bool
 	// proxyNetwork is how the proxy reaches the machine's network.
 	proxyNetwork tenter.ProxyNetwork
 	// terminationGrace is how long the program may run on after SIGHUP, SIGINT or SIGTERM before its group is killed.
@@ -91,9 +94,32 @@ var realConfinement = confinement{
 	restrict:                tenter.RestrictWithTCPFence,
 	restrictWithoutLandlock: landlock.RestrictWithoutLandlock,
 	report:                  approval.CurrentReport,
+	nested:                  approval.Nested,
 	proxyNetwork:            tenter.SystemProxyNetwork(),
 	terminationGrace:        5 * time.Second,
 }
+
+// nestedLine is the line a start nested in another tenter start prints.
+const nestedLine = "tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, " +
+	"and this start adds its grants under Landlock and seccomp"
+
+// outerProxyVariable is the variable a nested start reads the outer start's proxy port from.
+const outerProxyVariable = "HTTPS_PROXY"
+
+// outerProxyOpening opens the value outerProxyVariable holds under an outer start's proxy, the port following it.
+const outerProxyOpening = "http://127.0.0.1:"
+
+// startLayout is how a start sets the program up around its restriction.
+type startLayout int
+
+const (
+	// layoutNamespaces starts the program in namespaces of its own, under read-only mounts and its own proxy.
+	layoutNamespaces startLayout = iota
+	// layoutWithoutNamespaces starts the program in the caller's namespaces, its proxy on the host's loopback.
+	layoutWithoutNamespaces
+	// layoutNested starts the program in the caller's namespaces under an outer tenter start, which serves its network.
+	layoutNested
+)
 
 // approvalStoreForTests, when not empty, is the approval store's directory in place of the one under the user's home.
 // Only test code sets it.
@@ -353,6 +379,9 @@ func parseSetValues(given []string) (map[string]string, error) {
 // runTenter runs the program's command line command through the confinement steps.
 // The start's policy is the grants file of its config directory, with placeholderValues given to its placeholders.
 // The directory's files, and what the machine enforces now, must pass the directory's approval before they are parsed.
+// Before that check it decides through steps whether the start is nested in another tenter start.
+// A nested start counts the namespaces and proc layers as provided by the outer start, and prints one line saying so.
+// It takes the layout layoutNested.
 // A layer the machine lacks refuses the start under required: true, and is otherwise printed in one line.
 // It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
 // A value for a placeholder the grants file does not declare is a usage error, printed with useLine.
@@ -370,6 +399,10 @@ func runTenter(
 		return fail(at, exitRefused, err)
 	}
 	report := steps.report(at.path, settingPath)
+	nested := steps.nested(at.path)
+	if nested {
+		report = report.WithOuterStartLayers()
+	}
 	store, err := approvalStore()
 	if err != nil {
 		return fail(at, exitRefused, err)
@@ -395,7 +428,15 @@ func runTenter(
 	if len(missing) > 0 {
 		at.printLine(notEnforcedLine(missing, store))
 	}
-	start, err := prepareStart(config, policy, placeholderValues, namespaces)
+	layout := layoutNamespaces
+	switch {
+	case nested:
+		layout = layoutNested
+		at.printLine(errors.New(nestedLine))
+	case !namespaces:
+		layout = layoutWithoutNamespaces
+	}
+	start, err := prepareStart(config, policy, placeholderValues, layout)
 	if errors.Is(err, tenter.ErrUndeclaredPlaceholder) {
 		err = fmt.Errorf("%w; usage: %s", err, useLine)
 	}
@@ -403,8 +444,10 @@ func runTenter(
 		return fail(at, exitRefused, err)
 	}
 	start.withoutLandlock = containsLayer(missing, approval.LayerLandlock)
-	start.withoutPrivateProc = containsLayer(missing, approval.LayerProc)
+	start.withoutPrivateProc = nested || containsLayer(missing, approval.LayerProc)
 	// Without Landlock the child opens no rule's path.
+	// A start without namespaces keeps the /proc it finds.
+	// A nested start's is the outer start's, which holds an entry for every pid of the outer PID namespace.
 	if !start.withoutNamespaces && !start.withoutPrivateProc && !start.withoutLandlock {
 		if err := checkRulesInPrivateProc(start.rules); err != nil {
 			return fail(at, exitRefused, err)
@@ -489,6 +532,9 @@ type preparedStart struct {
 	routes []tenter.ProxyRoute
 	// withoutNamespaces is set when the child starts in no namespaces of its own.
 	withoutNamespaces bool
+	// nested is set for a start nested in another tenter start, which serves no proxy of its own.
+	// Its policy's proxy port is then the outer start's.
+	nested bool
 	// withoutLandlock is set when the child restricts itself without Landlock.
 	withoutLandlock bool
 	// withoutPrivateProc is set when the child keeps the host's /proc.
@@ -496,11 +542,14 @@ type preparedStart struct {
 }
 
 // prepareStart prepares the start that policy, the grants file of the config directory config, allows.
+// layout says how the start sets the program up.
 // It fills the grants file's placeholders from placeholderValues, else the start root.
 // It refuses a value for a placeholder the file does not declare, with an error matching tenter.ErrUndeclaredPlaceholder.
 // It expands the `~/` opening an env.set value with the home directory.
-// Under network.access proxy it first opens and creates the proxy's files and binds its unix listener.
+// Under network.access proxy a start that is not nested first opens and creates the proxy's files and binds its listener.
 // A grant on one of them then resolves.
+// A nested start instead takes the outer start's proxy port from its own HTTPS_PROXY, http://127.0.0.1:<port>.
+// The policy it answers names that port.
 // It then resolves the grants and the read-only paths.
 // In their paths `~` stands for the home directory, and a placeholder for its value.
 // With namespaces the config directory is a read-only path too, whatever the grants say.
@@ -515,13 +564,14 @@ type preparedStart struct {
 // A read-only mount over the events file or a token file lifts those two refusals.
 // Without namespaces nothing can be mounted: it resolves none of the file's read-only paths, and none lifts a refusal.
 // It refuses one that covers a lock file or a credential file with any access.
+// A nested start creates none of those files, and checks only those that exist.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
 // The rules let the program read the config directory and the approval store beside what the grants give.
-// It then reads each trusted route's credential.
+// It then reads each trusted route's credential, unless the start is nested.
 // The events file stays open until tenter exits,
 // and the files and the socket file stay on disk when a later step refuses the start.
 func prepareStart(
-	config configdir.Directory, policy tenter.Policy, placeholderValues map[string]string, namespaces bool,
+	config configdir.Directory, policy tenter.Policy, placeholderValues map[string]string, layout startLayout,
 ) (preparedStart, error) {
 	filled, err := tenter.FillPlaceholders(policy.Placeholders, placeholderValues, config.StartRoot)
 	if err != nil {
@@ -533,9 +583,20 @@ func prepareStart(
 	}
 	places := tenter.GrantPlaces{Home: home, Placeholders: filled}
 	policy.Env = tenter.ExpandEnvSet(policy.Env, places)
-	start := preparedStart{policy: policy, withoutNamespaces: !namespaces}
+	start := preparedStart{
+		policy: policy, withoutNamespaces: layout != layoutNamespaces, nested: layout == layoutNested,
+	}
 	proxy := policy.Network.Proxy
-	if proxy != nil {
+	switch {
+	case proxy != nil && start.nested:
+		port, err := outerProxyPort(os.Getenv(outerProxyVariable))
+		if err != nil {
+			return preparedStart{}, err
+		}
+		outer := *proxy
+		outer.Port = port
+		start.policy.Network.Proxy = &outer
+	case proxy != nil:
 		if err := start.openProxyFiles(*proxy, places); err != nil {
 			return preparedStart{}, err
 		}
@@ -543,6 +604,9 @@ func prepareStart(
 	protected, err := tenter.ProtectedFiles(policy, places)
 	if err != nil {
 		return preparedStart{}, err
+	}
+	if start.nested {
+		protected = existingProtectedFiles(protected)
 	}
 	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
 	if err != nil {
@@ -552,7 +616,7 @@ func prepareStart(
 		return preparedStart{}, err
 	}
 	// The entry takes the path the directory was found at, so that resolving it meets every link on the way.
-	if namespaces {
+	if layout == layoutNamespaces {
 		readOnly := withConfigDirectory(policy.ReadOnly, config.Named)
 		if start.readOnly, err = tenter.ResolveReadOnlyPaths(readOnly, places, resolved); err != nil {
 			return preparedStart{}, err
@@ -579,12 +643,35 @@ func prepareStart(
 	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
 	start.rules = append(tenter.RulesFromPathGrants(resolved),
 		readRule(config.Path, "the config directory"), readRule(store, "the approval store"))
-	if proxy != nil {
+	if proxy != nil && !start.nested {
 		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
 			return preparedStart{}, err
 		}
 	}
 	return start, nil
+}
+
+// outerProxyPort answers the port of value, a nested start's HTTPS_PROXY, which must be http://127.0.0.1:<port>.
+// The port is decimal, without a leading zero, from 1 to 65535.
+// It refuses a value of any other shape, an empty one included, naming the variable.
+func outerProxyPort(value string) (int, error) {
+	text, opens := strings.CutPrefix(value, outerProxyOpening)
+	port, err := strconv.Atoi(text)
+	if !opens || err != nil || strconv.Itoa(port) != text || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("tenter: this start is nested and sets network.access: proxy, so it reaches the outer start's "+
+			"proxy through %s, which is %q, not %s<port>; way forward: run it under an outer start with "+
+			"network.access: proxy, or set network.access: none and approve again",
+			outerProxyVariable, value, outerProxyOpening)
+	}
+	return port, nil
+}
+
+// existingProtectedFiles answers the files of protected that exist, links included, for a start that creates none.
+func existingProtectedFiles(protected []tenter.ProtectedFile) []tenter.ProtectedFile {
+	return slices.DeleteFunc(protected, func(file tenter.ProtectedFile) bool {
+		_, err := os.Lstat(file.Path)
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // configDirectoryEntry names the read-only path a start adds for its config directory.

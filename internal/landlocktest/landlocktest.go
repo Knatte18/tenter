@@ -1,6 +1,6 @@
 // Package landlocktest decides whether a test that needs a working restriction runs, skips or fails.
 // Such a test skips on a kernel that refuses the restriction, and fails there when TENTER_REQUIRE_LANDLOCK is 1.
-// On a machine meant to run the restriction, that value keeps every such test from passing by skipping.
+// On a machine meant to run the restriction, that value keeps every such refusal from passing as a skip.
 package landlocktest
 
 import (

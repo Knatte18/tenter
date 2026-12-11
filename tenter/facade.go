@@ -35,7 +35,7 @@ type Grant = grants.Grant
 type GrantPlaces = grants.GrantPlaces
 
 // Placeholder is a grants file's declaration of a placeholder: its kind, and whether the start root fills it by default.
-// A grant's or read-only path's path may open with it as `${<name>}`.
+// A grant's or read-only path's path, or a trusted route's token file, may open with it as `${<name>}`.
 type Placeholder = grants.Placeholder
 
 // PathGrant is a path grant resolved on the machine: one existing path and the Landlock rights it takes.
@@ -307,8 +307,8 @@ func LoadPolicy(path string) (Policy, error) {
 // ParsePolicy answers the checked policy of data, the content of the grants file at path, which names it in a refusal.
 // It refuses data that is not valid YAML, and data holding more than one YAML document.
 // It refuses an unknown key at any level, a key of a network section this tenter does not serve included.
-// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path, a key included,
-// and a placeholder declaration that is not valid.
+// It refuses a `${` anywhere but at the opening of a grant's or read-only path's path or a token file's path.
+// It refuses one in a key too, and a placeholder declaration that is not valid.
 // It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
 // It refuses a read-only path that is not valid, naming the entry.
 // It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
@@ -354,7 +354,9 @@ func LoadGrants(path string) (map[string]Grant, error) {
 }
 
 // CheckEnv refuses an env section that keeps or sets a name which is empty or holds `=`, since neither names a variable.
-// It refuses a name the section both keeps and sets.
+// A kept name may end in `*`, and is then checked without it.
+// It refuses a kept name holding `*` anywhere else, and a bare `*`, which keeps no prefix.
+// It refuses a name the section both keeps and sets; a set name a kept prefix matches is no such name.
 // The refusal reads as a predicate on the section's file, such as `lists "A=B" under env.keep, ...`.
 func CheckEnv(env EnvPolicy) error {
 	return grants.CheckEnv(env)
@@ -374,12 +376,13 @@ func CheckEnv(env EnvPolicy) error {
 // It refuses one without a credential header and file, unless it sets authorization_tokens and no credential at all.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
 // It refuses authorization_tokens on a route that does not forward the program's own Authorization,
-// and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
+// and a token entry with a malformed field path.
+// It refuses one without a file that is absolute or opens with `~` or a placeholder declared declares.
 // It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
-func CheckNetwork(network NetworkPolicy) error {
-	return grants.CheckNetwork(network)
+func CheckNetwork(network NetworkPolicy, declared map[string]Placeholder) error {
+	return grants.CheckNetwork(network, declared)
 }
 
 // ReadCredential answers the credential the file at path holds: the file's content, trimmed of its final newline.
@@ -390,7 +393,8 @@ func ReadCredential(path string) (string, error) {
 }
 
 // KeptEnvironment answers the NAME=value entries of environ, a process's environment, whose names keep lists.
-// The entries follow keep's order, and a name keep lists twice is kept once.
+// A name keep lists ending in `*` stands for every name environ sets with the prefix before the `*`, in name order.
+// The entries follow keep's order, and a name keep lists twice, or matches twice, is kept once.
 // A name environ does not set is skipped, and one environ sets twice keeps its first value, as getenv answers it.
 func KeptEnvironment(environ, keep []string) []string {
 	return grants.KeptEnvironment(environ, keep)
@@ -398,7 +402,8 @@ func KeptEnvironment(environ, keep []string) []string {
 
 // ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
 // It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
-// The variables env sets follow them in the order of their names, their values taken as they are.
+// The variables env sets follow them in the order of their names, their values taken as they are;
+// each replaces a value a kept prefix keeps under its name.
 // Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
 // There it also sets NO_PROXY and no_proxy to the loopback names;
 // each of the six replaces a value kept or set under its name.
@@ -548,6 +553,7 @@ func GrantAccess(names []string) uint64 {
 }
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
+// placeholders are the grants file's declared placeholders, which a token file's path may open with.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp;
@@ -561,8 +567,8 @@ func GrantAccess(names []string) uint64 {
 // It reads the rules alone, so a path under a read-only path of a start shows under Write when a rule grants write there.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy CheckNetwork refuses.
-func ContractOf(rules []Rule, network NetworkPolicy) Contract {
-	return contract.ContractOf(rules, network)
+func ContractOf(rules []Rule, network NetworkPolicy, placeholders map[string]Placeholder) Contract {
+	return contract.ContractOf(rules, network, placeholders)
 }
 
 // OpenBeneath opens rel under root with flags and mode, and follows no symbolic link on the way.

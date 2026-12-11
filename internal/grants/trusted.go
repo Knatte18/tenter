@@ -44,7 +44,7 @@ type TrustedRoute struct {
 
 // TokenFile is a file holding a token the program's own Authorization header may carry on a trusted route.
 type TokenFile struct {
-	// File is the path of the file, absolute or opening with `~`.
+	// File is the path of the file, absolute or opening with `~` or a declared placeholder `${<name>}`.
 	File string `yaml:"file"`
 	// Field is the path of the JSON string member holding the token, nested member names joined by `.`.
 	// Without it the token is the whole file, trimmed of the white space around it.
@@ -59,9 +59,10 @@ type CredentialPolicy struct {
 	File string `yaml:"file"`
 }
 
-// checkTrusted refuses a unix_socket path neither absolute nor opening with `~`, and a route checkTrustedRoute refuses.
+// checkTrusted refuses a unix_socket path neither absolute nor opening with `~`,
+// and a route checkTrustedRoute refuses against declared, the grants file's placeholders.
 // It refuses two routes naming one upstream, case-folded, in a proxy section that sets unix_socket.
-func checkTrusted(proxyPolicy ProxyPolicy) error {
+func checkTrusted(proxyPolicy ProxyPolicy, declared map[string]Placeholder) error {
 	if proxyPolicy.UnixSocket != "" {
 		if _, err := ExpandGrantPath(proxyPolicy.UnixSocket, GrantPlaces{Home: "/h"}); err != nil {
 			return fmt.Errorf("sets network.proxy.unix_socket to %q, which is neither absolute nor opens with %s",
@@ -71,7 +72,7 @@ func checkTrusted(proxyPolicy ProxyPolicy) error {
 	routeOfUpstream := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(proxyPolicy.Trusted)) {
 		route := proxyPolicy.Trusted[name]
-		if err := checkTrustedRoute(name, route); err != nil {
+		if err := checkTrustedRoute(name, route, declared); err != nil {
 			return err
 		}
 		upstream := strings.ToLower(route.Upstream)
@@ -90,8 +91,9 @@ func checkTrusted(proxyPolicy ProxyPolicy) error {
 // It refuses one without a credential header or file, unless it sets authorization_tokens and no credential at all.
 // It refuses an upstream that is no host name, a header name that is no HTTP token,
 // and a credential file that is neither absolute nor opens with `~`.
-// It refuses a malformed allow pattern or body selector, and authorization_tokens checkAuthorizationTokens refuses.
-func checkTrustedRoute(name string, route TrustedRoute) error {
+// It refuses a malformed allow pattern or body selector.
+// It refuses authorization_tokens checkAuthorizationTokens refuses against declared, the grants file's placeholders.
+func checkTrustedRoute(name string, route TrustedRoute, declared map[string]Placeholder) error {
 	key := "network.proxy.trusted." + name
 	credentialless := route.Credential == CredentialPolicy{} && len(route.AuthorizationTokens) > 0
 	switch {
@@ -133,14 +135,16 @@ func checkTrustedRoute(name string, route TrustedRoute) error {
 			return fmt.Errorf("lists %q under %s.deny_body: %w", selector, key, err)
 		}
 	}
-	return checkAuthorizationTokens(key, route)
+	return checkAuthorizationTokens(key, route, declared)
 }
 
 // checkAuthorizationTokens refuses route's authorization_tokens unless route forwards the program's own Authorization.
 // A route forwards it when its headers list Authorization and its credential header is another.
-// It refuses an entry without a file, a file neither absolute nor opening with `~`, and a malformed field path.
+// It refuses an entry without a file, and a malformed field path.
+// It refuses a file neither absolute nor opening with `~` or a placeholder declared declares,
+// and a `${` anywhere but at the file's opening.
 // A refusal names the route by key.
-func checkAuthorizationTokens(key string, route TrustedRoute) error {
+func checkAuthorizationTokens(key string, route TrustedRoute, declared map[string]Placeholder) error {
 	if len(route.AuthorizationTokens) == 0 {
 		return nil
 	}
@@ -153,13 +157,22 @@ func checkAuthorizationTokens(key string, route TrustedRoute) error {
 		return fmt.Errorf("sets %s.authorization_tokens with Authorization as %s.credential.header, "+
 			"which replaces the Authorization the tokens pin", key, key)
 	}
+	stand := placeholderStand(declared)
 	for i, token := range route.AuthorizationTokens {
 		entry := fmt.Sprintf("%s.authorization_tokens[%d]", key, i)
 		if token.File == "" {
 			return fmt.Errorf("sets no %s.file", entry)
 		}
-		if _, err := ExpandGrantPath(token.File, GrantPlaces{Home: "/h"}); err != nil {
-			return fmt.Errorf("sets %s.file to %q, which is neither absolute nor opens with %s",
+		name, _, err := splitPlaceholder(token.File)
+		if err != nil {
+			return fmt.Errorf("sets %s.file, which %w", entry, err)
+		}
+		if _, known := declared[name]; name != "" && !known {
+			return fmt.Errorf("sets %s.file to %q, whose placeholder ${%s} the grants file does not declare under placeholders",
+				entry, token.File, name)
+		}
+		if _, err := ExpandGrantPath(token.File, stand); err != nil {
+			return fmt.Errorf("sets %s.file to %q, which is neither absolute nor opens with %s or a declared placeholder",
 				entry, token.File, homePlaceholder)
 		}
 		if err := proxy.CheckTokenField(token.Field); err != nil {

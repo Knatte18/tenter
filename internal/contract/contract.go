@@ -80,6 +80,7 @@ type OutsideContract struct {
 }
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
+// placeholders are the grants file's declared placeholders, which a token file's path may open with.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
@@ -91,12 +92,12 @@ type OutsideContract struct {
 // Inside, Connect, the TCP clauses of Network and Signals hold only while the landlock layer is enforced.
 // The signals are the same for every ruleset the restriction applies.
 // It panics on a network policy the network check refuses.
-func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
+func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholders map[string]grants.Placeholder) Contract {
 	contract := Contract{
 		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
 		Outside: OutsideContract{
 			Connect: []string{},
-			Network: networkReachOf(network),
+			Network: networkReachOf(network, placeholders),
 			Signals: scopedReach,
 		},
 	}
@@ -121,9 +122,9 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy) Contract {
 }
 
 // networkReachOf answers the network reach the contract states for network.
-// It panics on a network policy the network check refuses.
-func networkReachOf(network grants.NetworkPolicy) string {
-	if err := grants.CheckNetwork(network); err != nil {
+// It panics on a network policy the network check refuses under placeholders, the declared placeholders.
+func networkReachOf(network grants.NetworkPolicy, placeholders map[string]grants.Placeholder) string {
+	if err := grants.CheckNetwork(network, placeholders); err != nil {
 		panic(fmt.Sprintf("tenter: no contract states the network policy %+v, which the network check refuses: %v", network, err))
 	}
 	reach := networkReach[network.Access][network.LocalTCP]

@@ -120,6 +120,7 @@ The rest of the confinement is four layers, each of which a machine enforces or 
 A start goes on without a missing layer only when the directory's approval shows it missing,
 and never under `required: true`.
 It prints one line, `tenter: not enforced: <layer> (<reason>)[, ...]`.
+A [nested start](#nested-starts) counts `namespaces` and `proc` as provided by the outer start.
 After a start without `landlock` or `terminal`, clear the [approval store](#the-approval-store).
 
 ## Running a program
@@ -140,6 +141,7 @@ tenter takes these steps in order:
 
 1. It finds the [config directory](#config-directory) and reads its files once.
    It finds which [layers](#requirements) the machine enforces; a `legacy_tiocsti` setting it cannot read counts as not `0`.
+   It decides whether the start is [nested](#nested-starts) in another tenter start.
    It refuses a directory whose files are not [approved](#the-approval-store),
    and a layer the approval shows enforced that is missing now.
 2. It loads the grants file from the bytes it read.
@@ -205,6 +207,9 @@ No process can lift it.
 While `namespaces` is enforced, the kernel ends every process left in the program's namespace when the program ends,
 a process that left the program's group or session included;
 when tenter itself is killed, its child dies with it, and the namespace's processes with the child.
+So a daemon the program starts, one started with `setsid` included, dies when the start ends;
+tenter offers no way to keep one, and a caller starts a long-lived daemon outside tenter.
+In a [nested start](#nested-starts) the program's processes die when the outer start ends.
 Without `namespaces`, the child kills what is left of the program's group when the program ends;
 a process that left the group runs on.
 A killed tenter has its child end the program's group as SIGTERM does, below;
@@ -246,7 +251,7 @@ The line opens with the command's name: `tenter:` standalone, and the mounted pa
 
 | Status | Failure |
 | --- | --- |
-| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed |
+| 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a grant that does not resolve, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory, a refused namespace or `lo` that does not come up, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
 | 126 | a program that exists but cannot be run, such as a directory, a file without permission, or a program outside every `exec` grant |
@@ -261,6 +266,72 @@ A watch refused at an inotify limit names the settings `fs.inotify.max_user_watc
 A mount step the child cannot make, such as a grant clone, the read-only root or a pin, names the step, path and error.
 
 A program that a signal ends makes tenter's exit status 128 plus the signal's number, as a shell reports it.
+
+## Nested starts
+
+A `tenter run` inside another start stacks under it.
+tenter takes a start as nested when both hold:
+
+- the confinement probe that [`tenter approve`](#approving-a-config-directory) runs finds a tenter restriction;
+- `/proc/self/uid_map` holds anything but the initial user namespace's identity map, `0 0 4294967295`.
+  Inside a start it reads `<uid> <uid> 1`.
+
+tenter decides this before the approval check, and a nested start:
+
+- makes no namespace and no mount, and starts the program in a process group of its own,
+  as a start without the `namespaces` layer does;
+- applies its own grants as a Landlock domain, and its seccomp filter, on top of the outer start's,
+  so the program gets an access only where both starts allow it;
+- counts the `namespaces` and `proc` layers as provided by the outer start:
+  neither counts as dropped against its approval, neither appears in the `not enforced` line,
+  and `required: true` passes on them;
+- resolves no `read_only` entry, and still refuses a config directory reached through a link
+  in a directory a `write` grant covers, and a grant over a protected file that exists;
+- refuses a `write` or `socket` grant over or inside the [approval store](#the-approval-store) with 125, as every start does;
+- opens and creates no events, daily state or lock file, binds no unix listener and reads no credential file;
+- skips the refusal of a grant on another process's `/proc` entry, since its `/proc` is the outer start's,
+  which holds an entry for every process of the outer start;
+- prints one line: `tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, and this start adds its grants under Landlock and seccomp`.
+
+A nested start serves no proxy.
+Under `network.access: proxy` it reads the outer start's proxy port from its own `HTTPS_PROXY`,
+which must be `http://127.0.0.1:<port>`;
+a missing value, or any other shape, refuses the start with 125, naming the variable.
+The program gets `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase forms naming that port,
+and under `local_tcp: deny` connects to no other TCP port.
+Under `access: none` and `local_tcp: deny` it connects to no TCP port.
+Under `local_tcp: allow` the nested start adds no TCP rule of its own,
+so the outer start's fence alone decides what the program binds and connects to;
+the program shares the outer start's loopback, since a nested start makes no network namespace.
+
+A start whose probe finds a restriction while `uid_map` shows the initial user namespace is no nested start:
+it runs as any other start, its missing layers refused or reported as usual.
+
+What a nested start leaves to the outer one:
+
+- Its `read_only` entries, its config directory's read-only mount and its proxy's routes, budgets and events do not apply.
+  Its read-only paths hold only where the outer start keeps them read-only,
+  and the outer proxy's routes and budgets apply to the program instead.
+- A grant that writes its events, daily state or token file is still refused where the file exists,
+  though the nested start serves no proxy, since no read-only path lifts the refusal.
+- A nested config whose `write` grant covers the approval store, such as one on `/` or the home directory, is refused.
+- Under `local_tcp: allow` the program reaches every loopback port the outer start's fence allows.
+- The program and its children live in the outer start's PID namespace.
+  The nested tenter ends the program's process group as a start without `namespaces` does,
+  so a process that left the group, or the whole program once the nested tenter is killed, runs until the outer start ends.
+- [`tenter approve`](#approving-a-config-directory) refuses inside a start,
+  so a nested start runs only a config directory approved outside every start.
+
+The two conditions prove no outer tenter start.
+Unprivileged user and PID namespaces make the `uid_map` condition true,
+and a seccomp filter of the caller's own that kills the probe's `prctl` makes the probe find a restriction.
+So does the Landlock domain of an outer start without `namespaces` inside a user namespace below the initial one,
+such as a rootless container's.
+Outside every start, tenter then counts `namespaces` and `proc` as provided, leaves them out of the `not enforced` line,
+passes `required: true`, and lets the program connect to whatever port `HTTPS_PROXY` names.
+For a start taken as nested, `required: true` and the approval guarantee only the Landlock domain and seccomp filter
+the nested start applies itself;
+its namespaces, mounts, network and proxy are whatever the caller's environment provides, a foreign sandbox included.
 
 ## Config directory
 
@@ -455,7 +526,8 @@ a program outside every `exec` grant does not start.
 
 ### `placeholders`
 
-`placeholders` declares names a grant's `path` and a `read_only` entry's `path` may open with,
+`placeholders` declares names a grant's `path`, a `read_only` entry's `path`
+and a trusted route's [`authorization_tokens`](#the-programs-own-authorization) `file` may open with,
 so one grants file serves every checkout or file a start names:
 
 ```yaml
@@ -484,6 +556,12 @@ It must be absolute, hold no `${`, no line break and none of `*`, `?`, `[` and `
 A checkout whose path holds one of those four characters is refused as a value, even where no grant holds a `*`.
 It must resolve, through every link, to an existing entry of the declared kind and not to `/`.
 The protected-file check runs after the values are filled.
+
+A token file that opens with a placeholder follows the value the start gives,
+such as `${account_dir}/.credentials.json` for a caller that runs each start under a login directory of its own.
+The route then trusts the token of whatever file the caller's `--set` names, as the caller names every grant's path.
+The file must exist at the start,
+and a `write` grant covering it refuses the start unless a read-only path covers it, as for any token file.
 
 ### `read_only`
 
@@ -589,10 +667,14 @@ The program's environment holds each name under `keep` that tenter's own environ
 It holds nothing else.
 The process that starts the program holds the caller's whole environment,
 and it makes itself undumpable, so the program cannot read that environment through `/proc`.
-Names are exact, and a name tenter's environment does not set is skipped.
+A name is exact, or ends in `*` to keep every name with the prefix before the `*`, such as `LYM_*`.
+A `*` anywhere else in a name, or a bare `*`, refuses the load.
+A name tenter's environment does not set is skipped.
 `env: {}` keeps no variable.
 
 A kept name carries whatever the caller's environment holds, a token included; keeping it is the caller's choice.
+A prefix keeps every name it matches, one the caller adds later included,
+so the caller unsets a name the program must not get before it runs tenter.
 
 `env.set` maps a variable's name to the value the program is given, whatever the caller's environment holds:
 
@@ -604,7 +686,8 @@ env:
 
 The set variables follow the kept ones, and the proxy variables, which win, follow them.
 A value opening with `~/` has the `~` expanded with the home directory; any other value is literal.
-A name under both `keep` and `set` refuses the load.
+A name under both `keep` and `set` refuses the load;
+a name under `set` that a kept prefix matches takes its `set` value.
 
 ### `network`
 
@@ -755,7 +838,7 @@ and the events show only ordinary requests to the trusted host.
 
 | Key | Meaning |
 | --- | --- |
-| `file`, required | the file holding the token, absolute or opening with `~` |
+| `file`, required | the file holding the token, absolute or opening with `~` or a [placeholder](#placeholders) |
 | `field` | the path of the JSON string member holding the token, nested member names joined by `.`; without it the token is the whole file, trimmed of the white space around it |
 
 With the list set, the proxy forwards a request only when it carries one `Authorization` header,
@@ -860,10 +943,12 @@ or a grant it cannot check, naming the grant.
 It refuses a file without its `env` or `network` section, naming the section,
 and one without `network.access` or `network.local_tcp`, naming the key.
 It refuses a name under `env.keep` or `env.set` that is empty or holds `=`, a name under both,
+an `env.keep` name holding `*` other than at its end, a bare `*`,
 and a value of `access` or `local_tcp` it does not take.
 It refuses a placeholder whose name does not match `[a-z][a-z0-9_]*`, whose `kind` is missing or neither `dir` nor `file`,
 or whose `default` is other than `start-root`.
-It refuses a `${` anywhere but at the opening of a grant's or a `read_only` entry's `path`,
+It refuses a `${` anywhere but at the opening of a grant's or a `read_only` entry's `path`
+or an `authorization_tokens` entry's `file`,
 a `${<name>}` followed by anything but `/` and more path, or by a path holding a `.` or `..` element,
 and a placeholder the file does not declare.
 It refuses `proxy` under `access: none`, `access: proxy` without `proxy`, a `proxy` section without `port` or `events`,
@@ -880,7 +965,8 @@ a header name that is no HTTP token, a `credential.file` neither absolute nor op
 an `allow` pattern that is not a method, one space and a path opening with `/`, and a malformed selector.
 It refuses `authorization_tokens` on a route without `Authorization` under `headers`
 or with `Authorization` as `credential.header`,
-an entry without `file` or with a `file` neither absolute nor opening with `~`, and a `field` holding an empty member name.
+an entry without `file` or with a `file` neither absolute nor opening with `~` or a declared placeholder,
+and a `field` holding an empty member name.
 It refuses a `read_only` entry with an empty name, a key other than `path` and `missing`, no `path`,
 a `path` a grant's `path` may not hold, or a `missing` other than `refuse` or `skip`, naming the entry.
 

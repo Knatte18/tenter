@@ -35,7 +35,7 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		{Path: "/run/shared", Access: readFile | readDir | resolveUnix, Dir: true},
 		{Path: "/run/served", Access: readFile | readDir | makeSocket | removeFile, Dir: true},
 	}
-	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"})
+	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}, nil)
 
 	wantInside := contract.InsideContract{
 		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared", "/run/served"},
@@ -66,6 +66,12 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 			Allow:      []string{"GET /**"},
 		}
 	}
+	// The claude route's token file opens with a placeholder the grants file declares.
+	declared := map[string]grants.Placeholder{"account_dir": {Kind: grants.PlaceholderKindDir}}
+	claude := grants.TrustedRoute{
+		Upstream: "api.anthropic.com", Headers: []string{"Authorization"}, Allow: []string{"POST /v1/messages"},
+		AuthorizationTokens: []grants.TokenFile{{File: "${account_dir}/.credentials.json"}},
+	}
 	const tunnels = "beyond it the process reaches outside hosts only through CONNECT tunnels the proxy opens " +
 		"to the ports [443 8443] of global unicast addresses that are not the machine's own, " +
 		"and the proxy logs each tunnel and refusal until session_bytes is spent under enforce"
@@ -91,7 +97,7 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 			Trusted: map[string]grants.TrustedRoute{
 				"gh":      trustedRoute("github.com"),
 				"gh-push": trustedRoute("github.com"),
-				"claude":  trustedRoute("api.anthropic.com"),
+				"claude":  claude,
 			},
 		}},
 			"proxy only: while the namespaces layer is enforced, the process runs in a network namespace of its own that holds the loopback interface alone, " +
@@ -102,7 +108,7 @@ func TestContractOfStatesTheNetworkReachOfItsPolicy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := contract.ContractOf(nil, tt.network)
+			got := contract.ContractOf(nil, tt.network, declared)
 			if got.Outside.Network != tt.want {
 				t.Errorf("ContractOf().Outside.Network = %q; want %q", got.Outside.Network, tt.want)
 			}

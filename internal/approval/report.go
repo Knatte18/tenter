@@ -5,6 +5,7 @@ package approval
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -98,6 +99,19 @@ func CurrentReport(commandPath []string, settingPath string) Report {
 		layer(LayerProc, procError, procConsequence),
 		layer(LayerTerminal, landlock.CheckLegacyTIOCSTI(ReadLegacyTIOCSTI(settingPath)), withoutTerminal),
 	}}
+}
+
+// WithOuterStartLayers answers r with LayerNamespaces and LayerProc enforced and their reasons cleared.
+// A start nested in another tenter start counts both as provided by the outer start:
+// for its approval check, its not-enforced line and required: true.
+func (r Report) WithOuterStartLayers() Report {
+	layers := slices.Clone(r.Layers)
+	for i, layer := range layers {
+		if layer.Name == LayerNamespaces || layer.Name == LayerProc {
+			layers[i] = Layer{Name: layer.Name, Enforced: true}
+		}
+	}
+	return Report{Layers: layers}
 }
 
 // Missing answers the layers that are not enforced, in the report's order.

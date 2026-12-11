@@ -165,6 +165,7 @@ type childExit struct {
 // startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
 // A failure of the proxy that leaves the run going is printed at the mount point.
+// A nested start serves no proxy: its program reaches the outer start's.
 func startConfined(
 	start preparedStart, program string, command []string, steps confinement, at mountPoint,
 ) (int, error) {
@@ -182,7 +183,7 @@ func startConfined(
 		TerminationGrace:  steps.terminationGrace,
 	}
 	var proxy *proxyPlan
-	if network.Proxy != nil {
+	if network.Proxy != nil && !start.nested {
 		proxy = newProxyPlan(*network.Proxy, start, at)
 	}
 	mounts := mountPlanOf(start.readOnly)

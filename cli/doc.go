@@ -21,6 +21,14 @@
 // Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
 // A file with required: true refuses any missing layer, and one with network.local_tcp allow a missing `namespaces`.
 // Otherwise tenter prints one `not enforced` line naming the missing layers and goes on without them.
+// Before the approval check tenter decides whether the start is nested in another tenter start.
+// A start is nested when the confinement probe finds a tenter restriction.
+// /proc/self/uid_map must then show a user namespace below the initial one.
+// A nested start counts `namespaces` and `proc` as provided by the outer start and prints one line saying it is nested.
+// It starts the program as a start without `namespaces` does, under a Landlock domain and seccomp filter of its own.
+// It creates no proxy file, serves no proxy, reads no credential and skips the /proc entry check.
+// Under network.access proxy it takes the outer start's proxy port from HTTPS_PROXY, http://127.0.0.1:<port>.
+// The program gets the outer proxy variables, and under network.local_tcp deny connects to that port alone.
 // tenter fills the file's placeholders from --set or the start root and checks each value.
 // It expands the `~/` opening an env.set value with the home directory.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
@@ -74,6 +82,7 @@
 // So is a start after which a forbidden element cannot be checked or renamed.
 // A refused start includes one not approved and one whose approval had a layer now missing.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
+// So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.
 // A --set for a placeholder the grants file does not declare is a usage error.
 // It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.

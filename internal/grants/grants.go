@@ -110,11 +110,7 @@ func checkGrantPath(path string, declared map[string]Placeholder) error {
 		return fmt.Errorf("holds the path %q, whose placeholder ${%s} the grants file does not declare under placeholders",
 			path, name)
 	}
-	stand := GrantPlaces{Home: "/h", Placeholders: map[string]string{}}
-	for name := range declared {
-		stand.Placeholders[name] = "/p"
-	}
-	expanded, err := ExpandGrantPath(path, stand)
+	expanded, err := ExpandGrantPath(path, placeholderStand(declared))
 	if err != nil {
 		return err
 	}
@@ -124,6 +120,16 @@ func checkGrantPath(path string, declared map[string]Placeholder) error {
 		}
 	}
 	return nil
+}
+
+// placeholderStand answers places that fill `~` and each placeholder declared declares with an absolute stand-in,
+// so a path's form can be checked before any start gives the values.
+func placeholderStand(declared map[string]Placeholder) GrantPlaces {
+	stand := GrantPlaces{Home: "/h", Placeholders: map[string]string{}}
+	for name := range declared {
+		stand.Placeholders[name] = "/p"
+	}
+	return stand
 }
 
 // checkPattern refuses a pattern that filepath.Match finds malformed in any of its chunks.

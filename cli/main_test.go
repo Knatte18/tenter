@@ -63,6 +63,10 @@ const defaultProgramEnv = "TENTER_COMMAND_DEFAULT_PROGRAM"
 // reportEnv names the variable that, when set, lists comma-separated the layers the child copy's report shows missing.
 const reportEnv = "TENTER_COMMAND_REPORT"
 
+// nestedEnv names the variable that, set to 1, makes the child copy's start nested in another tenter start.
+// While reportEnv is set and this one is not, the start is not nested, whatever the machine shows.
+const nestedEnv = "TENTER_COMMAND_NESTED"
+
 // terminationGraceEnv names the variable that, when set, holds the child copy's termination grace as a Go duration.
 const terminationGraceEnv = "TENTER_COMMAND_TERMINATION_GRACE"
 
@@ -220,12 +224,18 @@ func newHostRoot(tenter *cobra.Command) *cobra.Command {
 // When restrictionFailureEnv is set, its restriction fails with that variable's text instead.
 // When upstreamEnv is set, its proxy reaches the fake network fakeUpstreamNetwork answers for that variable's address.
 // When outsideHostEnv is set, its proxy reaches the network outsideHostNetwork answers for it and realHostsEnv.
-// When reportEnv is set, its report is the one injectedReport answers for that variable's layers.
+// When reportEnv is set, its report is the one injectedReport answers for that variable's layers,
+// and its start is not nested.
+// When nestedEnv is 1, its start is nested.
 // When terminationGraceEnv is set, its termination grace is that variable's duration.
 func confinementUnderTest() confinement {
 	steps := realConfinement
 	if missing := os.Getenv(reportEnv); missing != "" {
 		steps.report = func([]string, string) approval.Report { return injectedReport(missing) }
+		steps.nested = func([]string) bool { return false }
+	}
+	if os.Getenv(nestedEnv) == "1" {
+		steps.nested = func([]string) bool { return true }
 	}
 	if grace := os.Getenv(terminationGraceEnv); grace != "" {
 		parsed, err := time.ParseDuration(grace)
@@ -331,9 +341,21 @@ func runTenterChild(t *testing.T, env []string, args ...string) tenterResult {
 }
 
 // requireRestriction skips or fails t unless the kernel and its terminal input setting let tenter restrict a program.
+// It skips t in a test process that runs nested in a tenter start.
 func requireRestriction(t *testing.T) {
 	t.Helper()
+	skipInNestedStart(t)
 	landlocktest.Require(t, tenter.CheckLegacyTIOCSTI(approval.ReadLegacyTIOCSTI(legacyTIOCSTIPath)))
+}
+
+// skipInNestedStart skips t when the test process runs nested in a tenter start.
+// A start run there takes the outer start's namespaces and /proc and prints a line saying so, and approve refuses.
+// The outer start may also refuse a loopback bind.
+func skipInNestedStart(t *testing.T) {
+	t.Helper()
+	if approval.Nested(nil) {
+		t.Skip("the test runs nested in a tenter start; run it outside every start")
+	}
 }
 
 // readOnlyEntry answers the lines of the entry name of a grants file's read_only section, naming path.

@@ -55,10 +55,14 @@ const maxPort = 65535
 // loopbackNames is what NO_PROXY holds under a proxy, so a client reaches loopback without the proxy.
 const loopbackNames = "127.0.0.1,localhost,::1"
 
+// keepPrefixMark ends an env.keep name that keeps every variable with the prefix before it.
+const keepPrefixMark = "*"
+
 // EnvPolicy is a grants file's env section: the environment variables the program keeps from its caller,
 // and those it is given.
 type EnvPolicy struct {
 	// Keep lists the names of the variables the program keeps; the program gets no other but Set's and the proxy's.
+	// A name ending in `*` keeps every variable whose name opens with the prefix before the `*`.
 	Keep []string `yaml:"keep"`
 	// Set maps the name of each variable the program is given to its value.
 	// A value opening with `~/` lies under the home directory; any other is taken as it is.
@@ -148,11 +152,19 @@ func (network NetworkPolicy) TCPConnectPorts() []uint16 {
 }
 
 // CheckEnv refuses an env section that keeps or sets a name which is empty or holds `=`, since neither names a variable.
-// It refuses a name the section both keeps and sets.
+// A kept name may end in `*`, and is then checked without it.
+// It refuses a kept name holding `*` anywhere else, and a bare `*`, which keeps no prefix.
+// It refuses a name the section both keeps and sets; a set name a kept prefix matches is no such name.
 // The refusal reads as a predicate on the section's file, such as `lists "A=B" under env.keep, ...`.
 func CheckEnv(env EnvPolicy) error {
 	for _, name := range env.Keep {
-		if !namesVariable(name) {
+		prefix, isPrefix := strings.CutSuffix(name, keepPrefixMark)
+		switch {
+		case strings.Contains(prefix, keepPrefixMark):
+			return fmt.Errorf("lists %q under env.keep, which holds * other than at its end", name)
+		case isPrefix && prefix == "":
+			return fmt.Errorf("lists %q under env.keep, which keeps no prefix before its *", name)
+		case !namesVariable(prefix):
 			return fmt.Errorf("lists %q under env.keep, which names no environment variable", name)
 		}
 	}
@@ -203,11 +215,12 @@ func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 // It refuses one without a credential header and file, unless it sets authorization_tokens and no credential at all.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
 // It refuses authorization_tokens on a route that does not forward the program's own Authorization,
-// and a token entry without a file that is absolute or opens with `~`, or with a malformed field path.
+// and a token entry with a malformed field path.
+// It refuses one without a file that is absolute or opens with `~` or a placeholder declared declares.
 // It refuses two trusted routes naming one upstream in a proxy section that sets unix_socket.
 // An empty value counts as a key the section does not set.
 // The refusal reads as a predicate on the section's file, such as `sets no network.access; must be one of [none proxy]`.
-func CheckNetwork(network NetworkPolicy) error {
+func CheckNetwork(network NetworkPolicy, declared map[string]Placeholder) error {
 	switch network.Access {
 	case NetworkAccessNone:
 		if network.Proxy != nil {
@@ -217,7 +230,7 @@ func CheckNetwork(network NetworkPolicy) error {
 		if network.Proxy == nil {
 			return errors.New("sets network.access to proxy without a network.proxy section")
 		}
-		if err := checkProxy(*network.Proxy); err != nil {
+		if err := checkProxy(*network.Proxy, declared); err != nil {
 			return err
 		}
 	case "":
@@ -237,8 +250,8 @@ func CheckNetwork(network NetworkPolicy) error {
 
 // checkProxy refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
 // It refuses an events path neither absolute nor opening with `~`, and an untrusted section checkUntrusted refuses.
-// It refuses trusted routes or a unix_socket path checkTrusted refuses.
-func checkProxy(proxy ProxyPolicy) error {
+// It refuses trusted routes or a unix_socket path checkTrusted refuses against declared, the grants file's placeholders.
+func checkProxy(proxy ProxyPolicy, declared map[string]Placeholder) error {
 	switch {
 	case proxy.Port == 0:
 		return errors.New("sets no network.proxy.port")
@@ -258,7 +271,7 @@ func checkProxy(proxy ProxyPolicy) error {
 	if err := checkUntrusted(proxy.Untrusted); err != nil {
 		return err
 	}
-	return checkTrusted(proxy)
+	return checkTrusted(proxy, declared)
 }
 
 // checkUntrusted refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
@@ -311,37 +324,58 @@ func isTCPPort(port int) bool {
 }
 
 // KeptEnvironment answers the NAME=value entries of environ, a process's environment, whose names keep lists.
-// The entries follow keep's order, and a name keep lists twice is kept once.
+// A name keep lists ending in `*` stands for every name environ sets with the prefix before the `*`, in name order.
+// The entries follow keep's order, and a name keep lists twice, or matches twice, is kept once.
 // A name environ does not set is skipped, and one environ sets twice keeps its first value, as getenv answers it.
 func KeptEnvironment(environ, keep []string) []string {
 	values := make(map[string]string, len(environ))
+	var names []string
 	for _, entry := range environ {
 		name, value, found := strings.Cut(entry, "=")
 		if _, seen := values[name]; found && !seen {
 			values[name] = value
+			names = append(names, name)
 		}
 	}
+	slices.Sort(names)
 	var kept []string
 	added := make(map[string]bool, len(keep))
-	for _, name := range keep {
+	keepName := func(name string) {
 		value, set := values[name]
 		if !set || added[name] {
-			continue
+			return
 		}
 		added[name] = true
 		kept = append(kept, name+"="+value)
+	}
+	for _, listed := range keep {
+		prefix, isPrefix := strings.CutSuffix(listed, keepPrefixMark)
+		if !isPrefix {
+			keepName(listed)
+			continue
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, prefix) {
+				keepName(name)
+			}
+		}
 	}
 	return kept
 }
 
 // ProgramEnvironment answers the NAME=value entries of a program's environment under env and network.
 // It builds them from environ, the caller's environment, and holds the entries KeptEnvironment keeps under env.
-// The variables env sets follow them in the order of their names, their values taken as they are.
+// The variables env sets follow them in the order of their names, their values taken as they are;
+// each replaces a value a kept prefix keeps under its name.
 // Under NetworkAccessProxy it sets HTTP_PROXY, HTTPS_PROXY, http_proxy and https_proxy to the proxy's URL on 127.0.0.1.
 // There it also sets NO_PROXY and no_proxy to the loopback names;
 // each of the six replaces a value kept or set under its name.
 func ProgramEnvironment(environ []string, env EnvPolicy, network NetworkPolicy) []string {
-	kept := KeptEnvironment(environ, env.Keep)
+	kept := slices.DeleteFunc(KeptEnvironment(environ, env.Keep), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		_, set := env.Set[name]
+		return set
+	})
 	for _, name := range slices.Sorted(maps.Keys(env.Set)) {
 		kept = append(kept, name+"="+env.Set[name])
 	}

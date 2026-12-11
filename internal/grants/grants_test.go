@@ -486,7 +486,7 @@ func TestLoadPolicy(t *testing.T) {
 			{"TokenFileRelative", oneGrant + envSection + trustedOpening +
 				pinnedRouteLines("        authorization_tokens: [{file: token}]\n"), "",
 				`tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].file to "token", ` +
-					"which is neither absolute nor opens with ~"},
+					"which is neither absolute nor opens with ~ or a declared placeholder"},
 			{"TokenFieldWithAnEmptyMember", oneGrant + envSection + trustedOpening +
 				pinnedRouteLines("        authorization_tokens: [{file: /srv/a, field: 'oauth..token'}]\n"), "",
 				`tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].field to "oauth..token": ` +
@@ -568,6 +568,93 @@ func TestProgramEnvironmentGivesTheSetVariablesAndTheProxyVariablesOverKeptOrSet
 			t.Parallel()
 			if diff := cmp.Diff(tt.want, grants.ProgramEnvironment(environ, env, tt.network)); diff != "" {
 				t.Errorf("ProgramEnvironment() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
+	t.Parallel()
+	accountDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	environ := []string{"PATH=/usr/bin", "LYM_B=b", "LYMX=x", "LYM_A=a", "XLYM_C=c"}
+	const accountPlaceholder = "placeholders:\n  account_dir: {kind: dir}\n"
+	tokenRoute := func(file string) string {
+		return accountPlaceholder + oneGrant + envSection + trustedOpening +
+			pinnedRouteLines("        authorization_tokens: [{file: '"+file+"', field: claudeAiOauth.accessToken}]\n")
+	}
+	keep := func(keep, set string) string {
+		return oneGrant + "env:\n  keep: [" + keep + "]\n" + set + networkSection
+	}
+	tests := []struct {
+		name string
+		body string
+		// wantErr opens the refusal, with {file} standing for the grants file's path; empty for a file that loads.
+		wantErr string
+		// wantTokenFile is the token file the start protects once --set fills account_dir, or empty for no route.
+		wantTokenFile string
+		// wantEnv is the program's environment, or nil for a row whose environment the test does not read.
+		wantEnv []string
+	}{
+		{name: "TokenFileFollowsAPlaceholderFilledFromSet", body: tokenRoute("${account_dir}/.credentials.json"),
+			wantTokenFile: accountDir + "/.credentials.json"},
+		{name: "UndeclaredPlaceholderInATokenFileIsRefused", body: tokenRoute("${other}/.credentials.json"),
+			wantErr: "tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].file to " +
+				`"${other}/.credentials.json", whose placeholder ${other} the grants file does not declare under placeholders`},
+		{name: "PlaceholderInACredentialFileStaysRefused", body: accountPlaceholder + oneGrant + envSection + trustedOpening +
+			"      gh:\n        upstream: github.com\n" +
+			"        credential: {header: Authorization, file: '${account_dir}/key'}\n        allow: ['GET /**']\n",
+			wantErr: "tenter: the grants file {file} sets network.proxy.trusted.gh.credential.file to " +
+				`"${account_dir}/key", where no placeholder may stand; `},
+		{name: "KeptPrefixKeepsEveryNameWithItAndNoOther", body: keep("PATH, 'LYM_*'", ""),
+			wantEnv: []string{"PATH=/usr/bin", "LYM_A=a", "LYM_B=b"}},
+		{name: "SetNameAKeptPrefixMatchesTakesItsSetValue", body: keep("'LYM_*'", "  set: {LYM_B: set}\n"),
+			wantEnv: []string{"LYM_A=a", "LYM_B=set"}},
+		{name: "StarInsideANameIsRefused", body: keep("'L*M'", ""),
+			wantErr: `tenter: the grants file {file} lists "L*M" under env.keep, which holds * other than at its end`},
+		{name: "BareStarIsRefused", body: keep("'*'", ""),
+			wantErr: `tenter: the grants file {file} lists "*" under env.keep, which keeps no prefix before its *`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeGrantsFile(t, tt.body)
+
+			policy, err := grants.LoadPolicy(path)
+
+			wantErr := strings.ReplaceAll(tt.wantErr, "{file}", path)
+			if (wantErr == "") != (err == nil) || !strings.HasPrefix(errorText(err), wantErr) {
+				t.Fatalf("LoadPolicy() error = %q; want one opening %q", errorText(err), wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if tt.wantTokenFile != "" {
+				filled, err := grants.FillPlaceholders(policy.Placeholders, map[string]string{"account_dir": accountDir}, "/")
+				if err != nil {
+					t.Fatalf("FillPlaceholders() error = %v; want nil", err)
+				}
+				files, err := grants.ProtectedFiles(policy, grants.GrantPlaces{Home: "/h", Placeholders: filled})
+				if err != nil {
+					t.Fatalf("ProtectedFiles() error = %v; want nil", err)
+				}
+				var tokenFiles []string
+				for _, file := range files {
+					if file.Name == "a token file of the trusted route claude" {
+						tokenFiles = append(tokenFiles, file.Path)
+					}
+				}
+				if diff := cmp.Diff([]string{tt.wantTokenFile}, tokenFiles); diff != "" {
+					t.Errorf("ProtectedFiles() token files mismatch (-want +got):\n%s", diff)
+				}
+			}
+			if tt.wantEnv != nil {
+				got := grants.ProgramEnvironment(environ, policy.Env, policy.Network)
+				if diff := cmp.Diff(tt.wantEnv, got); diff != "" {
+					t.Errorf("ProgramEnvironment() mismatch (-want +got):\n%s", diff)
+				}
 			}
 		})
 	}
