@@ -10,6 +10,7 @@ The [README](../README.md) covers the command line, the grants file format and t
 [research/tenter-prior-art.md](research/tenter-prior-art.md) compares tenter with existing sandboxing tools.
 [research/tenter-breakout-tests.md](research/tenter-breakout-tests.md) reports the escape routes tried on tenter.
 [research/tenter-claude-breakout.md](research/tenter-claude-breakout.md) reports the attacks tried on a live Claude Code session under it.
+[research/lym-agent-live-run.md](research/lym-agent-live-run.md) reports one live run of the attacks on a hub agent session's policy.
 
 ## Layout
 
