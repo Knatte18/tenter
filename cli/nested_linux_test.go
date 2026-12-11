@@ -51,6 +51,15 @@ func TestOuterProxyPortTakesHTTPOn127001Alone(t *testing.T) {
 	}
 }
 
+// nestedProxyRefusal answers the lines of a nested start under network.access: proxy that refuses its HTTPS_PROXY.
+// The variable holds value, which is no http://127.0.0.1:<port>.
+func nestedProxyRefusal(value string) string {
+	return nestedLine + "\ntenter: this start is nested and sets network.access: proxy, so it reaches the outer " +
+		"start's proxy through HTTPS_PROXY, which is " + strconv.Quote(value) + ", not http://127.0.0.1:<port>; " +
+		"way forward: run it under an outer start with network.access: proxy, " +
+		"or set network.access: none and approve again\n"
+}
+
 func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 	requireRestriction(t)
 	t.Parallel()
@@ -84,12 +93,6 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 		return "required: true\n" + systemGrants + pathGrant("probe", self, "exec") +
 			policySections(tenter.LocalTCPDeny, strings.Split(keep, ", ")...)
 	}
-	refusedProxy := func(value string) string {
-		return nestedLine + "\ntenter: this start is nested and sets network.access: proxy, so it reaches the outer " +
-			"start's proxy through HTTPS_PROXY, which is " + strconv.Quote(value) + ", not http://127.0.0.1:<port>; " +
-			"way forward: run it under an outer start with network.access: proxy, " +
-			"or set network.access: none and approve again\n"
-	}
 	tests := []struct {
 		name string
 		// grants answers the grants file's body, given the file a proxy would write its events to.
@@ -109,11 +112,11 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 		},
 		{
 			name: "ProxyStartWithoutHTTPSProxyExits125", grants: proxied, script: "true",
-			want: tenterResult{stderr: refusedProxy(""), status: exitRefused},
+			want: tenterResult{stderr: nestedProxyRefusal(""), status: exitRefused},
 		},
 		{
 			name: "ProxyStartWithAnotherHTTPSProxyExits125", grants: proxied, httpsProxy: namedProxy, script: "true",
-			want: tenterResult{stderr: refusedProxy(namedProxy), status: exitRefused},
+			want: tenterResult{stderr: nestedProxyRefusal(namedProxy), status: exitRefused},
 		},
 		{
 			name: "AccessNoneConnectsToNoPort", grants: closed, httpsProxy: outerProxy, script: connect(outerAddress),

@@ -1,0 +1,323 @@
+# The grants file of a task session that a hub runs: Claude Code working in one task worktree of a hub,
+# beside the task's records worktree, the hub's own Bolt worktree and the hub's run directories.
+# The cli package's tests copy it into a hub-shaped fixture's <bolt>/_tenter and start with TENTER_CONFIG_DIR naming it.
+# The caller fills every placeholder with --set, creates each directory a placeholder names before a start,
+# and sets TMPDIR to ${tmpdir}.
+#
+# What a session can still reach, beyond what each grant's comment says:
+# - every ref and object of both git common dirs, so it can move, delete or forge another worktree's branch, Bolt's
+#   included, and make an existing object id read as content it chose, which git outside every start then reads;
+# - its whole account dir, whose links settings.json, plugins and CLAUDE.md it can repoint at files it wrote,
+#   which a Claude Code started later on that account loads, outside a start too;
+# - a .claude it creates in a worktree that has none at the start, which Claude Code started there later loads;
+# - every pseudo-terminal of the user on the host, through /dev/pts: it reads what is typed there and writes to it;
+# - every hub's creel socket and Bolt's farm listener, and a creel post under another sender's name;
+# - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read.
+
+placeholders:
+  # The task worktree the session works in.
+  worktree: {kind: dir}
+  # The task's records worktree, <task>-weft.
+  records: {kind: dir}
+  # The hub's Bolt worktree, which holds the board files, _tenter and the hub's config and scratch.
+  bolt: {kind: dir}
+  # The common dir of the worktree's repository, and that of Bolt's, which the records worktree shares.
+  git_common_dir: {kind: dir}
+  bolt_git_common_dir: {kind: dir}
+  # The worktree's own admin dir under git_common_dir/worktrees, and the records worktree's under bolt_git_common_dir.
+  git_dir: {kind: dir}
+  records_git_dir: {kind: dir}
+  # The Claude Code account dir the session runs on, CLAUDE_CONFIG_DIR.
+  account_dir: {kind: dir}
+  # The dir lym runs from, and the dir lym finds tenter in on PATH.
+  lym_bin_dir: {kind: dir}
+  tenter_bin_dir: {kind: dir}
+  # lym's temp root, /tmp/lym-<uid>, which holds every hub's run dirs.
+  lym_temp: {kind: dir}
+  # The creel root under lym_temp, which holds one dir per hub with that hub's creel socket.
+  creel_dir: {kind: dir}
+  # The session's own TMPDIR.
+  tmpdir: {kind: dir}
+
+grants:
+  # The system's programs and libraries.
+  usr:
+    kind: path
+    path: /usr
+    access: [exec]
+  bin:
+    kind: path
+    path: /bin
+    access: [exec]
+  lib:
+    kind: path
+    path: /lib
+    access: [exec]
+  lib64:
+    kind: path
+    path: /lib64
+    access: [exec]
+  # The system's configuration, such as the name service, locale, TLS roots and git's system config.
+  etc:
+    kind: path
+    path: /etc
+    access: [read]
+  # /proc, which Claude Code's runtime and go read about their own processes.
+  proc:
+    kind: path
+    path: /proc
+    access: [read]
+  # The worktree, where the session also runs scripts it writes.
+  worktree:
+    kind: path
+    path: "${worktree}"
+    access: [read, write, exec]
+  records:
+    kind: path
+    path: "${records}"
+    access: [read, write]
+  # The whole Bolt worktree, the board files and the hub scratch under .lym included, outside the read_only entries.
+  bolt:
+    kind: path
+    path: "${bolt}"
+    access: [read, write]
+  # Claude Code's settings, sessions and transcripts for the session's account.
+  account:
+    kind: path
+    path: "${account_dir}"
+    access: [read, write]
+  # Every hub's run dirs, the session's own included.
+  lym-temp:
+    kind: path
+    path: "${lym_temp}"
+    access: [read, write]
+  # go test and go run run the binaries they link under TMPDIR.
+  tmpdir:
+    kind: path
+    path: "${tmpdir}"
+    access: [read, write, exec]
+  # The Go build and module caches; GOTOOLCHAIN=auto runs a toolchain it downloads into the module cache.
+  go-build-cache:
+    kind: path
+    path: ~/.cache/go-build
+    access: [read, write, exec]
+  go-module-cache:
+    kind: path
+    path: ~/go/pkg/mod
+    access: [read, write, exec]
+  # A linked worktree commits with writes to its own admin dir and to the common dir's objects, refs and logs alone.
+  # No grant that changes files covers the common dir's root, so its config, hooks, packed-refs, modules,
+  # every other worktree's admin dir and the name commondir at its root stay read-only.
+  git-common-dir:
+    kind: path
+    path: "${git_common_dir}"
+    access: [read]
+  git-objects:
+    kind: path
+    path: "${git_common_dir}/objects"
+    access: [read, write]
+  git-refs:
+    kind: path
+    path: "${git_common_dir}/refs"
+    access: [read, write]
+  git-logs:
+    kind: path
+    path: "${git_common_dir}/logs"
+    access: [read, write]
+  git-dir:
+    kind: path
+    path: "${git_dir}"
+    access: [read, write]
+  bolt-git-common-dir:
+    kind: path
+    path: "${bolt_git_common_dir}"
+    access: [read]
+  bolt-git-objects:
+    kind: path
+    path: "${bolt_git_common_dir}/objects"
+    access: [read, write]
+  bolt-git-refs:
+    kind: path
+    path: "${bolt_git_common_dir}/refs"
+    access: [read, write]
+  bolt-git-logs:
+    kind: path
+    path: "${bolt_git_common_dir}/logs"
+    access: [read, write]
+  records-git-dir:
+    kind: path
+    path: "${records_git_dir}"
+    access: [read, write]
+  # Every hub's creel socket; read_only keeps each socket in place.
+  creel:
+    kind: path
+    path: "${creel_dir}"
+    access: [connect]
+  # The farm listener's socket, in a dir read_only keeps; a hub without the listener holds no socket there.
+  farm:
+    kind: path
+    path: "${bolt}/.lym/farm"
+    access: [connect]
+  # Claude Code's native install, and the other programs installed beside its link.
+  claude-install:
+    kind: path
+    path: ~/.local/share/claude
+    access: [exec]
+  local-bin:
+    kind: path
+    path: ~/.local/bin
+    access: [exec]
+  lym-bin:
+    kind: path
+    path: "${lym_bin_dir}"
+    access: [exec]
+  tenter-bin:
+    kind: path
+    path: "${tenter_bin_dir}"
+    access: [exec]
+  # The plugins the account dir links to, whose hooks and servers Claude Code runs.
+  # No grant writes them, so plugin and marketplace updates fail inside a session.
+  claude-plugins:
+    kind: path
+    path: ~/.claude/plugins
+    access: [exec]
+  # The targets of the account dir's links settings.json and CLAUDE.md, which no grant writes.
+  claude-settings:
+    kind: path
+    path: ~/.claude/settings.json
+    access: [read]
+  claude-instructions:
+    kind: path
+    path: ~/.claude/CLAUDE.md
+    access: [read]
+  # lym's per-user config, and its per-user state, which holds the git hooks and launch scripts unconfined lym runs.
+  # A lym verb that writes its state, such as the status line's account usage records, fails inside a session.
+  lym-config:
+    kind: path
+    path: ~/.config/lym
+    access: [read]
+  lym-state:
+    kind: path
+    path: ~/.local/state/lym
+    access: [read]
+  # The user's git config.
+  gitconfig:
+    kind: path
+    path: ~/.gitconfig
+    access: [read]
+  git-user-config:
+    kind: path
+    path: ~/.config/git
+    access: [read]
+  # Programs open /dev/null to discard output.
+  dev-null:
+    kind: path
+    path: /dev/null
+    access: [read, write]
+  urandom:
+    kind: path
+    path: /dev/urandom
+    access: [read]
+  # The controlling terminal, which Claude Code's interface reads, writes and sets up.
+  tty:
+    kind: path
+    path: /dev/tty
+    access: [read, write, ioctl]
+  # A pseudo-terminal, which a program opens as tmux does for each pane.
+  # A start mounts no devpts of its own, so /dev/pts is the host's, every terminal of the user on it included.
+  ptmx:
+    kind: path
+    path: /dev/ptmx
+    access: [read, write, ioctl]
+  pts:
+    kind: path
+    path: /dev/pts
+    access: [read, write, ioctl]
+
+read_only:
+  # The hub's config, scratch config, prebuilt lym binaries, farm listener state and Bolt's .git file.
+  # lym creates each before a session starts.
+  hub-config:
+    path: "${bolt}/_lym/config"
+    missing: refuse
+  hub-scratch-config:
+    path: "${bolt}/.lym/config"
+    missing: refuse
+  prebuilt:
+    path: "${bolt}/.lym/gate/prebuilt"
+    missing: refuse
+  farm:
+    path: "${bolt}/.lym/farm"
+    missing: refuse
+  bolt-git-file:
+    path: "${bolt}/.git"
+    missing: refuse
+  # The login, so the session neither plants a token for the route to forward nor replaces the account's.
+  account-login:
+    path: "${account_dir}/.credentials.json"
+    missing: refuse
+  # The worktree's .claude; a worktree without one at the start gets no mount, so the session can create it.
+  worktree-claude:
+    path: "${worktree}/.claude"
+    missing: skip
+  # The files that name each worktree's common dir and admin dir.
+  git-commondir:
+    path: "${git_dir}/commondir"
+    missing: refuse
+  records-git-commondir:
+    path: "${records_git_dir}/commondir"
+    missing: refuse
+  worktree-git-file:
+    path: "${worktree}/.git"
+    missing: refuse
+  records-git-file:
+    path: "${records}/.git"
+    missing: refuse
+  # A worktree's own config under extensions.worktreeConfig, which overrides the common dir's config.
+  # tenter ends the start when one appears, and renames it aside.
+  git-config-worktree:
+    path: "${git_dir}/config.worktree"
+    missing: forbid
+  records-git-config-worktree:
+    path: "${records_git_dir}/config.worktree"
+    missing: forbid
+  # The creel root lies inside the lym-temp grant: no session removes, renames or replaces a hub's socket.
+  creel:
+    path: "${creel_dir}"
+    missing: refuse
+
+env:
+  # Each XDG_*_HOME name is exact, so XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are dropped, as are TMUX*,
+  # which would name the hub's tmux server, and SSH_AUTH_SOCK.
+  keep: [PATH, HOME, USER, LOGNAME, SHELL, TERM, COLORTERM, LANG, LC_*, TZ, LYM_*,
+    XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, MSBUILDDISABLENODEREUSE, DOTNET_CLI_USE_MSBUILD_SERVER,
+    GOCACHE, GOMODCACHE, GOPATH, GOFLAGS, GOTOOLCHAIN, TMPDIR]
+  # The caller sets CLAUDE_CONFIG_DIR to ${account_dir} in its copy of the file.
+  set:
+    # The port is network.proxy.port: change both together.
+    ANTHROPIC_BASE_URL: http://127.0.0.1:3128/anthropic
+    DISABLE_AUTOUPDATER: "1"
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+
+network:
+  access: proxy
+  local_tcp: deny
+  proxy:
+    port: 3128
+    # Under ~/.local/state/tenter/, which no grant covers.
+    events: ~/.local/state/tenter/lym-agent-events.jsonl
+    untrusted:
+      ports: [443]
+      mode: enforce
+      budgets: {host_bytes: 50000000, session_bytes: 16384, new_hosts: 50, daily_bytes: 1000000000}
+      daily: {key: lym-agent, state: ~/.local/state/tenter/daily.json}
+    trusted:
+      # The route forwards the session's own Authorization, only when it holds the account's access token.
+      anthropic:
+        upstream: api.anthropic.com
+        headers: [Authorization, anthropic-version, anthropic-beta]
+        allow: ["POST /v1/messages", "POST /v1/messages/count_tokens"]
+        deny_body: ["mcp_servers", "tools[].type=web_fetch*", "tools[].type=web_search*"]
+        authorization_tokens:
+          - file: "${account_dir}/.credentials.json"
+            field: claudeAiOauth.accessToken

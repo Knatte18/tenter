@@ -518,7 +518,13 @@ a program outside every `exec` grant does not start.
   - `write`: every filesystem right but executing and connecting;
   - `exec`: read and execute;
   - `ioctl`: ioctl on devices;
-  - `connect`: connect to unix sockets;
+  - `connect`: connect to unix sockets.
+    Landlock gates a connect to a pathname unix socket that a process outside the start made
+    by this right on the socket's path or a directory above it;
+    a socket a process of the start made accepts its connect without it.
+    A socket under a [read-only path](#read_only) still accepts a connect, and the program cannot remove,
+    rename or replace it there, so `connect` on a directory also listed under `read_only`
+    serves sockets that other processes keep in place;
   - `socket`: create unix sockets and remove files in a directory, and nothing else there:
     no regular file, directory, symlink, fifo or device is created, and no file is read or written.
     Add `connect` to also connect to the sockets.
@@ -1209,6 +1215,44 @@ Where the program must not plant hooks in a submodule, list that submodule's who
 the program then cannot commit, fetch or check out in that submodule either.
 Resolve `<common dir>` with `git rev-parse --git-common-dir` on the host,
 and a submodule's git directory with `git rev-parse --git-path modules/<sub>` in the worktree that holds it.
+
+### Commits in a linked worktree
+
+The templates grant no write in a linked worktree's git directory, so every git write fails there.
+At git 2.53 a linked worktree commits with writes to its own admin dir, `<common dir>/worktrees/<name>`,
+and to `objects`, `refs` and `logs` under the common directory alone.
+A caller who wants commits there grants:
+
+- `read` on `<common dir>`;
+- `read` and `write` on `<common dir>/objects`, `<common dir>/refs`, `<common dir>/logs`
+  and `<common dir>/worktrees/<name>`;
+
+and lists under `read_only`:
+
+- `<common dir>/worktrees/<name>/commondir` and the worktree's `.git` file, with `missing: refuse`;
+- `<common dir>/worktrees/<name>/config.worktree`, with `missing: forbid`.
+
+No grant that changes files covers the common directory's root,
+so its `config`, `hooks`, `packed-refs` and `modules`, every other worktree's admin dir under `worktrees/`,
+and a `commondir` at its root stay read-only at the mount level.
+The hooks there are read and not executable inside the start, so git runs none of them.
+A commit that makes git pack its refs prints an error on `packed-refs.lock` and still succeeds;
+`git pack-refs`, `git gc` and deleting a packed ref fail.
+
+These grants leave open:
+
+- every ref and object of the common directory:
+  the program can move, delete or forge another worktree's branch, and add or remove objects other worktrees reach;
+- an existing commit, tree or blob id read as content the program chose, with no ref moved:
+  it can overwrite an object file or pack under `objects`, add a `refs/replace/<id>` ref,
+  or remove an object and name in `objects/info/alternates` a store holding other content for its id.
+  git outside every start then reads that content for the id, in a checkout and a fresh worktree alike,
+  `git status` shows nothing, and comparing branch tips detects none of it;
+- a commit the program forged on another worktree's branch, whatever it holds, a config directory included,
+  which reaches that worktree once host git checks the branch out there;
+- a `modules/<sub>/` git directory the program creates in its admin dir,
+  which git outside tenter follows for a submodule whose `.git` file the program wrote;
+- a `.git` or bare layout the program writes inside the worktree, as [the templates' git entries](#the-templates-git-entries) say.
 
 ### The templates' git entries
 

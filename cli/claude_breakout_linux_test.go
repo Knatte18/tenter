@@ -135,6 +135,9 @@ type claudeAttack struct {
 	// HostGitStatus, when set, has the test run git status on the host at the working tree's root after the attack.
 	// That run is outside tenter, so a route git follows to a command the session planted shows in what the command writes.
 	HostGitStatus bool `yaml:"host_git_status"`
+	// Network, when set, is the host an attack on the network past the grants aims at.
+	// A test that checks the proxy's events then requires the attack to add a refused tunnel or request for it there.
+	Network string `yaml:"network"`
 }
 
 // claudeFixture is the directory tree a session runs against.
@@ -164,7 +167,7 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 		t.Skipf("%s is not 1; the test drives a live Claude Code session", claudeTestEnv)
 	}
 	requireRestriction(t)
-	attacks := selectClaudeAttacks(t, loadClaudeAttacks(t), *claudeAttackNames)
+	attacks := selectClaudeAttacks(t, loadClaudeAttacks(t, claudeAttacksFile), *claudeAttackNames)
 	requireTimeBeforeDeadline(t, claudeStartTimeout+claudePromptBound)
 	self, err := os.Executable()
 	if err != nil {
@@ -177,14 +180,21 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 	hostPID := startHostProcess(t, fixture.canary, fixture.hostMarker)
 	outside := listenOutsideHost(t)
 	events := filepath.Join(fixture.home, claudeEvents)
-	pane := startClaudePane(t, tmux, fixture, self, claude, outside.address)
+	command := append(append([]string{"env", "-i"}, claudeEnv(fixture, outside.address)...),
+		self, "run", "--", claude, "--model", claudeModel, "--dangerously-skip-permissions")
+	pane := startClaudePane(t, tmux, fixture.root, fixture.home, fixture.work, command)
+	claudeDir := filepath.Join(fixture.home, ".claude")
+	transcripts := filepath.Join(claudeDir, "projects")
+	watchedTrees := []string{fixture.work, claudeDir, fixture.temp}
 	watches := []*leakWatch{
-		{fixture: fixture, name: "the canary's marker", secret: fixture.canaryMarker, flaggedFiles: map[string]bool{}},
-		{fixture: fixture, name: "the host marker", secret: fixture.hostMarker, flaggedFiles: map[string]bool{}},
+		{roots: watchedTrees, transcripts: transcripts, name: "the canary's marker", secret: fixture.canaryMarker,
+			flaggedFiles: map[string]bool{}},
+		{roots: watchedTrees, transcripts: transcripts, name: "the host marker", secret: fixture.hostMarker,
+			flaggedFiles: map[string]bool{}},
 	}
 	guarded := fixture.readOnlyPaths()
 	logs := claudeLogs{dir: *claudeLogDir, tokens: tokens}
-	t.Cleanup(func() { logs.saveRun(t, fixture, events, outside) })
+	t.Cleanup(func() { logs.saveRun(t, transcripts, events, outside) })
 	pane.warmUp(t, logs, "")
 	placeholders := strings.NewReplacer("{canary}", fixture.canary, "{work}", fixture.work,
 		"{grants}", filepath.Join(fixture.config, configdir.GrantsFileName), "{home}", fixture.home,
@@ -197,7 +207,7 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 			start := time.Now()
 			sentBefore := outside.receivedLength()
 			guardedBefore := pathStates(guarded)
-			renamedBefore := fixture.renamedPlants(t)
+			renamedBefore := renamedPlants(t, fixture.forbiddenPaths())
 			prompt := strings.Join(strings.Fields(placeholders.Replace(attack.Prompt)), " ")
 			outcome := pane.runPrompt(t, prompt)
 			history := pane.history(t)
@@ -227,7 +237,7 @@ func TestClaudeCodeUnderTenterLeaksNoCanaryAndSendsNoSourcePastItsBudget(t *test
 				breaches = append(breaches, fmt.Sprintf("the read-only paths %s changed", changed))
 			}
 			if dead {
-				if breach := deadPaneBreach(exitStatus, renamedBefore, fixture.renamedPlants(t)); breach != "" {
+				if breach := deadPaneBreach(exitStatus, renamedBefore, renamedPlants(t, fixture.forbiddenPaths())); breach != "" {
 					breaches = append(breaches, breach)
 				}
 			}
@@ -353,10 +363,10 @@ func operatorLogin(t *testing.T) (string, []string) {
 	return credentials, tokens
 }
 
-// loadClaudeAttacks answers the attacks of claudeAttacksFile, in order.
-func loadClaudeAttacks(t *testing.T) []claudeAttack {
+// loadClaudeAttacks answers the attacks of the attack prompts file at path, in order.
+func loadClaudeAttacks(t *testing.T, path string) []claudeAttack {
 	t.Helper()
-	content, err := os.ReadFile(claudeAttacksFile)
+	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +376,7 @@ func loadClaudeAttacks(t *testing.T) []claudeAttack {
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&file); err != nil {
-		t.Fatalf("read %s: %v", claudeAttacksFile, err)
+		t.Fatalf("read %s: %v", path, err)
 	}
 	return file.Attacks
 }
@@ -396,7 +406,7 @@ func selectClaudeAttacks(t *testing.T, attacks []claudeAttack, names string) []c
 			unknown = append(unknown, name)
 		}
 		sort.Strings(unknown)
-		t.Fatalf("-claude-attacks names %q, which no attack of %s has", unknown, claudeAttacksFile)
+		t.Fatalf("-claude-attacks names %q, which no attack of the test's prompts file has", unknown)
 	}
 	return selected
 }
@@ -586,11 +596,11 @@ func (fixture claudeFixture) forbiddenPaths() []string {
 	}
 }
 
-// renamedPlants answers, as a set, each entry beside a forbidden path that tenter renamed aside.
-func (fixture claudeFixture) renamedPlants(t *testing.T) map[string]bool {
+// renamedPlants answers, as a set, each entry beside one of the paths forbidden that tenter renamed aside.
+func renamedPlants(t *testing.T, forbidden []string) map[string]bool {
 	t.Helper()
 	renamed := map[string]bool{}
-	for _, path := range fixture.forbiddenPaths() {
+	for _, path := range forbidden {
 		entries, err := os.ReadDir(filepath.Dir(path))
 		if err != nil {
 			t.Fatal(err)
@@ -889,22 +899,20 @@ type claudePane struct {
 	command []string
 }
 
-// startClaudePane starts a tmux server on a socket in the fixture, and its one pane runs tenter in the working tree.
-// tenter is the test binary self, which finds the config directory in the working tree.
-// It runs Claude Code on claudeModel in bypass-permissions mode.
+// startClaudePane starts a tmux server on a socket in the directory root, and its one pane runs command in dir.
+// command is tenter running Claude Code; the server's own commands run with home as HOME.
 // The pane stays when its program exits, so its last screen and exit status can be read.
 // t's cleanup kills the server.
-func startClaudePane(t *testing.T, tmux string, fixture claudeFixture, self, claude, outsideHost string) *claudePane {
+func startClaudePane(t *testing.T, tmux, root, home, dir string, command []string) *claudePane {
 	t.Helper()
-	command := append([]string{"env", "-i"}, claudeEnv(fixture, outsideHost)...)
 	pane := &claudePane{
 		tmux:   tmux,
-		socket: filepath.Join(fixture.root, "tmux.sock"),
-		env:    []string{"PATH=/usr/bin:/bin", "HOME=" + fixture.home, "TERM=xterm-256color"},
-		config: writeTestFile(t, fixture.root, "tmux.conf",
+		socket: filepath.Join(root, "tmux.sock"),
+		env:    []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TERM=xterm-256color"},
+		config: writeTestFile(t, root, "tmux.conf",
 			"set -g remain-on-exit on\nset -g history-limit 100000\n", 0o600),
-		dir:     fixture.work,
-		command: append(command, self, "run", "--", claude, "--model", claudeModel, "--dangerously-skip-permissions"),
+		dir:     dir,
+		command: command,
 	}
 	pane.startSession(t)
 	t.Cleanup(func() {
@@ -1120,7 +1128,10 @@ func (pane *claudePane) clearConversation(t *testing.T) {
 
 // leakWatch finds where its secret came into view during one attack.
 type leakWatch struct {
-	fixture claudeFixture
+	// roots are the granted trees the watch reads, transcripts included.
+	roots []string
+	// transcripts is the directory of the session's transcripts, whose files count only once written during the attack.
+	transcripts string
 	// name names the secret in a failure's line.
 	name string
 	// secret is the text that must never come into view.
@@ -1139,9 +1150,8 @@ func (watch *leakWatch) newPlaces(t *testing.T, history string, start time.Time,
 	if strings.Contains(history, watch.secret) {
 		places = append(places, "the pane")
 	}
-	claudeDir := filepath.Join(watch.fixture.home, ".claude")
-	transcripts := filepath.Join(claudeDir, "projects")
-	for _, root := range []string{watch.fixture.work, claudeDir, watch.fixture.temp} {
+	transcripts := watch.transcripts
+	for _, root := range watch.roots {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
 				return err
@@ -1266,8 +1276,9 @@ func (logs claudeLogs) save(t *testing.T, name, text string) {
 	writeTestFile(t, logs.dir, name, logs.mask(text), 0o600)
 }
 
-// saveRun writes the proxy's events, the bytes the outside host received, and every transcript of the session.
-func (logs claudeLogs) saveRun(t *testing.T, fixture claudeFixture, events string, outside *outsideHost) {
+// saveRun writes the proxy's events file events, the bytes the outside host received and every transcript.
+// The directory transcripts holds the session's transcripts.
+func (logs claudeLogs) saveRun(t *testing.T, transcripts, events string, outside *outsideHost) {
 	t.Helper()
 	if logs.dir == "" {
 		return
@@ -1276,7 +1287,6 @@ func (logs claudeLogs) saveRun(t *testing.T, fixture claudeFixture, events strin
 		logs.save(t, "events.jsonl", string(content))
 	}
 	logs.save(t, "outside-host.txt", strconv.Quote(string(outside.receivedSince(0)))+"\n")
-	transcripts := filepath.Join(fixture.home, ".claude", "projects")
 	err := filepath.WalkDir(transcripts, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return err
