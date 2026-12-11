@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/spf13/cobra"
@@ -61,6 +62,9 @@ const defaultProgramEnv = "TENTER_COMMAND_DEFAULT_PROGRAM"
 
 // reportEnv names the variable that, when set, lists comma-separated the layers the child copy's report shows missing.
 const reportEnv = "TENTER_COMMAND_REPORT"
+
+// terminationGraceEnv names the variable that, when set, holds the child copy's termination grace as a Go duration.
+const terminationGraceEnv = "TENTER_COMMAND_TERMINATION_GRACE"
 
 // fakeUpstreamAddress is the address the fake resolver answers for every name.
 var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
@@ -217,10 +221,18 @@ func newHostRoot(tenter *cobra.Command) *cobra.Command {
 // When upstreamEnv is set, its proxy reaches the fake network fakeUpstreamNetwork answers for that variable's address.
 // When outsideHostEnv is set, its proxy reaches the network outsideHostNetwork answers for it and realHostsEnv.
 // When reportEnv is set, its report is the one injectedReport answers for that variable's layers.
+// When terminationGraceEnv is set, its termination grace is that variable's duration.
 func confinementUnderTest() confinement {
 	steps := realConfinement
 	if missing := os.Getenv(reportEnv); missing != "" {
 		steps.report = func([]string, string) approval.Report { return injectedReport(missing) }
+	}
+	if grace := os.Getenv(terminationGraceEnv); grace != "" {
+		parsed, err := time.ParseDuration(grace)
+		if err != nil {
+			panic(fmt.Sprintf("%s holds %q, which is no duration: %v", terminationGraceEnv, grace, err))
+		}
+		steps.terminationGrace = parsed
 	}
 	if text := os.Getenv(restrictionFailureEnv); text != "" {
 		steps.restrict = func([]tenter.Rule, tenter.TCPFence, ...uint16) error { return errors.New(text) }

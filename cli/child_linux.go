@@ -21,7 +21,9 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -157,9 +159,13 @@ func reportFailure(at mountPoint, status io.Writer, exitStatus int, err error) i
 	return exitStatus
 }
 
+// endingSignals are the forwarded signals that ask the program to end.
+var endingSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM}
+
 // runProgramAsInit starts the program in a process group of its own and stays as its parent until it ends.
 // As the init of a PID namespace it reaps every process of the namespace, and otherwise its own children alone.
 // It relays each forwarded signal to the program's group.
+// Once spec's termination grace has passed after the first of endingSignals, it kills that group with SIGKILL.
 // With spec without namespaces, it kills what is left of that group once the program has ended.
 // It reports the program's start and each of its stops on status.
 // With spec's terminal foreground, the program's group takes the foreground at its start and again at each SIGCONT;
@@ -182,8 +188,21 @@ func runProgramAsInit(spec childSpec, status io.Writer, at mountPoint) int {
 		// The child gives the foreground back to the program's group from its own background group.
 		signal.Ignore(syscall.SIGTTOU)
 	}
+	// graceEnded fires once the termination grace after the first ending signal has passed; nil before that signal.
+	var graceEnded <-chan time.Time
 	for {
-		received := (<-signals).(syscall.Signal)
+		var received syscall.Signal
+		select {
+		case <-graceEnded:
+			// The SIGCHLD of the program's end follows.
+			_ = syscall.Kill(-program, syscall.SIGKILL)
+			continue
+		case next := <-signals:
+			received = next.(syscall.Signal)
+		}
+		if graceEnded == nil && slices.Contains(endingSignals, received) {
+			graceEnded = time.After(spec.TerminationGrace)
+		}
 		// A relay to a group that has ended fails, and the SIGCHLD of the program's end follows.
 		switch {
 		case received == syscall.SIGCHLD:

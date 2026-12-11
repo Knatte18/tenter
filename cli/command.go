@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -80,6 +81,8 @@ type confinement struct {
 	report func(commandPath []string, settingPath string) approval.Report
 	// proxyNetwork is how the proxy reaches the machine's network.
 	proxyNetwork tenter.ProxyNetwork
+	// terminationGrace is how long the program may run on after SIGHUP, SIGINT or SIGTERM before its group is killed.
+	terminationGrace time.Duration
 }
 
 // realConfinement is the confinement every start of the command takes.
@@ -89,6 +92,7 @@ var realConfinement = confinement{
 	restrictWithoutLandlock: landlock.RestrictWithoutLandlock,
 	report:                  approval.CurrentReport,
 	proxyNetwork:            tenter.SystemProxyNetwork(),
+	terminationGrace:        5 * time.Second,
 }
 
 // approvalStoreForTests, when not empty, is the approval store's directory in place of the one under the user's home.

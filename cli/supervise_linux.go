@@ -6,6 +6,7 @@
 // It hands the child the paths to keep writable when it makes every other mount read-only.
 // It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
+// While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
 // It ends the start when a host process replaces a read-only path or pin, and when a forbidden path appears.
 // Once the start has ended it renames aside each forbidden path that exists.
@@ -25,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -69,6 +71,11 @@ var forwardedSignals = []os.Signal{
 // It is a real-time signal above those the C library reserves, so no forwarded signal shares it.
 const continueInBackgroundSignal = syscall.Signal(40)
 
+// parentDeathSignal is the signal tenter has the kernel send it when the thread that started tenter exits.
+// That thread can exit while its process lives on, so the signal alone does not say that the parent died.
+// It is a real-time signal that is not forwarded, so no SIGTERM sent to tenter is taken for it.
+const parentDeathSignal = syscall.Signal(41)
+
 // childSpec is what the parent hands the child: all the child needs to restrict itself and start the program.
 type childSpec struct {
 	// Rules are the Landlock rules the grants give.
@@ -91,6 +98,8 @@ type childSpec struct {
 	// WithoutNamespaces is set for a child in no namespaces of its own.
 	// Such a child kills what is left of the program's group when the program ends.
 	WithoutNamespaces bool
+	// TerminationGrace is how long the program may run on after SIGHUP, SIGINT or SIGTERM before its group is killed.
+	TerminationGrace time.Duration
 }
 
 // mountPlan is what the parent hands the child's first role to make in the program's mount namespace.
@@ -170,6 +179,7 @@ func startConfined(
 		Foreground:        holdsTerminalForeground(),
 		WithoutLandlock:   start.withoutLandlock,
 		WithoutNamespaces: start.withoutNamespaces,
+		TerminationGrace:  steps.terminationGrace,
 	}
 	var proxy *proxyPlan
 	if network.Proxy != nil {
@@ -226,8 +236,9 @@ func superviseChild(
 // It serves the listener through steps' proxy network until the child exits.
 // It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
-// Unless mounts is without namespaces the child starts in new ones;
-// without, it only dies with tenter and leads a process group.
+// While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter, which it forwards too.
+// Unless mounts is without namespaces the child starts in new ones and dies by SIGKILL with tenter;
+// without, it leads a process group and gets SIGTERM when tenter dies, so it can end the program's group.
 // A refused start answers exitRefused.
 // With namespaces its line names the settings by which the kernel or a security module refuses them.
 // A failure the child reports answers the status the child chose, with the child's line.
@@ -247,7 +258,8 @@ func superviseWatchedChild(
 	child.Args = at.roleCommand(childRole)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.ExtraFiles = channels.childEnds
-	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
+	// A namespace's init ignores SIGTERM until it installs a handler, so only a child without namespaces takes it.
+	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM, Setpgid: true}
 	if namespaces {
 		child.SysProcAttr = approval.NamespaceAttributes()
 	}
@@ -257,8 +269,8 @@ func superviseWatchedChild(
 		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Mode, proxy.policy.Untrusted.Ports)
 	}
 
-	signals := make(chan os.Signal, len(forwardedSignals))
-	signal.Notify(signals, forwardedSignals...)
+	signals := make(chan os.Signal, len(forwardedSignals)+1)
+	signal.Notify(signals, append([]os.Signal{parentDeathSignal}, forwardedSignals...)...)
 	defer signal.Stop(signals)
 	started := make(chan error)
 	exited := make(chan childExit, 1)
@@ -374,23 +386,48 @@ func (channels childChannels) closeParentEnds() {
 	}
 }
 
+// startingParent is the pid of tenter's parent when tenter started.
+var startingParent = os.Getppid()
+
+// signalOnParentDeath has the kernel send tenter parentDeathSignal when the thread that started tenter exits.
+// The setting belongs to the calling thread, and holds until that thread exits or clears it.
+// A parent that died before the call left tenter with another parent, and tenter then sends itself SIGTERM.
+func signalOnParentDeath() {
+	// The call refuses only a signal number outside the valid range.
+	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(parentDeathSignal), 0, 0, 0)
+	if os.Getppid() != startingParent {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	}
+}
+
+// parentDied reports whether tenter's parent has died, as asked on a parentDeathSignal.
+// A parent outside tenter's PID namespace reads as pid 0 before and after its death, so it counts as dead.
+func parentDied() bool {
+	return startingParent == 0 || os.Getppid() != startingParent
+}
+
 // startAndWait starts child with start and sends the start's error on started.
 // Once the child has started, it waits for the child and sends how it ended on exited.
 // The kernel sends the child's death signal when the thread that started the child exits.
 // The goroutine therefore keeps that thread locked to itself, and alive, until the child has exited.
+// Tenter's own parent-death signal is set on the same thread, and only while the child runs.
 func startAndWait(child *exec.Cmd, start func(*exec.Cmd) error, started chan<- error, exited chan<- childExit) {
 	runtime.LockOSThread()
 	if err := start(child); err != nil {
 		started <- err
 		return
 	}
+	signalOnParentDeath()
 	started <- nil
 	err := child.Wait()
+	// Cleared before the exit is sent: once signals are no longer caught, parentDeathSignal would kill the process.
+	_ = unix.Prctl(unix.PR_SET_PDEATHSIG, 0, 0, 0, 0)
 	exited <- childExit{state: child.ProcessState, err: err}
 }
 
 // relayUntilChildExits forwards each signal on signals to child and acts on each report on reports.
 // It holds the signals that arrive before the program starts, and forwards them once it has.
+// It takes parentDeathSignal as SIGTERM when tenter's parent has died, and drops it otherwise.
 // It returns once the child has exited and its reports have ended.
 // When foreground holds, a SIGCONT of the stopped program gives it the foreground only when tenter holds it.
 // Any other SIGCONT leaves the foreground where it was.
@@ -435,6 +472,13 @@ func relayUntilChildExits(
 	for reports != nil || ended == nil {
 		select {
 		case received := <-signals:
+			if received == parentDeathSignal {
+				// A thread of a living parent exited; the setting stays armed for the parent's death.
+				if !parentDied() {
+					continue
+				}
+				received = syscall.SIGTERM
+			}
 			// The child relays signals only once the program has started.
 			if !programStarted {
 				held = append(held, received)

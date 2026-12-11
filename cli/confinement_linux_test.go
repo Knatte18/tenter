@@ -73,6 +73,9 @@ const (
 	readOnlyProbe = "probe-read-only"
 	// procProbe prints the pid /proc/self names and the pids /proc lists, with its own pid printed as program.
 	procProbe = "probe-proc"
+	// parentProbe runs the test binary with its arguments as its child, sharing its environment and output.
+	// It waits for the child.
+	parentProbe = "probe-parent"
 )
 
 // procNotEnforcedLine is the line of a start whose injected report shows the proc layer alone missing.
@@ -96,6 +99,7 @@ func init() {
 	probes[socketDirectoryProbe] = exerciseSocketDirectory
 	probes[readOnlyProbe] = exerciseReadOnlyPaths
 	probes[procProbe] = printProcView
+	probes[parentProbe] = runAsParent
 	if submount := os.Getenv(submountEnv); submount != "" {
 		runWrapper = func(root *cobra.Command) int { return runOverASubmount(root, submount) }
 	}
@@ -872,6 +876,82 @@ func TestNoProcessOfTheProgramOutlivesTenter(t *testing.T) {
 		t.Errorf("after tenter was killed the output read %q and failed: %v; want its end, every process of the program gone",
 			rest, err)
 	}
+}
+
+func TestTheProgramsGroupEndsWhenTenterIsSignalledOrOrphaned(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	config := writeConfigDir(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))
+	// The program and the sleeper it leaves in its group ignore every signal that asks them to end.
+	const script = `trap '' HUP INT TERM; sleep 100 & echo ready; wait`
+	const killedStatus = exitSignalBase + int(syscall.SIGKILL)
+	tests := []struct {
+		name string
+		// missing lists the layers the start's report shows missing; empty for the machine's own report.
+		missing string
+		// killParent starts tenter under a parent, which takes the signal in tenter's place.
+		killParent bool
+		signal     syscall.Signal
+		// wantStatus is the exit status of the process the signal reached, -1 for one the signal killed.
+		wantStatus int
+	}{
+		{name: "SIGTERMWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGTERM,
+			wantStatus: killedStatus},
+		{name: "SIGINTWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGINT,
+			wantStatus: killedStatus},
+		{name: "SIGHUPWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGHUP,
+			wantStatus: killedStatus},
+		{name: "SIGKILLWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGKILL, wantStatus: -1},
+		{name: "KilledParentWithoutNamespaces", missing: approval.LayerNamespaces, killParent: true,
+			signal: syscall.SIGKILL, wantStatus: -1},
+		{name: "SIGTERM", signal: syscall.SIGTERM, wantStatus: killedStatus},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := withConfigDir(append(os.Environ(), terminationGraceEnv+"=100ms"), config)
+			if tt.missing != "" {
+				env = append(env, reportEnv+"="+tt.missing)
+			}
+			args := []string{"run", "--", "sh", "-c", script}
+			if tt.killParent {
+				args = append([]string{parentProbe}, args...)
+			}
+			running, output := startTenterChild(t, env, args...)
+			readReady(t, output)
+			if err := running.Process.Signal(tt.signal); err != nil {
+				t.Fatal(err)
+			}
+			// Every process that holds the output pipe has ended once the read reaches the output's end.
+			if rest, err := io.ReadAll(output); err != nil {
+				t.Errorf("after %v the output read %q and failed: %v; want its end, every process of the program gone",
+					tt.signal, rest, err)
+			}
+			var exitErr *exec.ExitError
+			if err := running.Wait(); err != nil && !errors.As(err, &exitErr) {
+				t.Fatal(err)
+			}
+			if status := running.ProcessState.ExitCode(); status != tt.wantStatus {
+				t.Errorf("after %v the process exited %d; want %d", tt.signal, status, tt.wantStatus)
+			}
+		})
+	}
+}
+
+// runAsParent runs the test binary with args as its child, sharing its environment and output, and waits for it.
+func runAsParent(args []string) int {
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	child := exec.Command(self, args...)
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err := child.Run(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	return 0
 }
 
 // startTenterChild starts tenter with args in a child copy of the test binary, with the environment env and childEnv set.

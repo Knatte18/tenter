@@ -62,9 +62,12 @@
 // and keeps the refusals of the config directory.
 // The proxy then listens on the host's loopback.
 // The child kills what is left of the program's group when the program ends.
-// A process that leaves the group can outlive tenter, and a killed tenter or child leaves the whole program running.
+// A process that leaves the group can outlive tenter, and a killed child leaves the whole program running.
 // Without `landlock` the child installs the seccomp filter alone, and the grants confine nothing.
 // tenter stays as the child's parent: it forwards signals to the child and exits with the program's exit status.
+// After SIGHUP, SIGINT or SIGTERM the child kills the program's group once a grace period has passed.
+// While the child runs, the death of tenter's parent counts as a SIGTERM to tenter.
+// tenter's death reaches a child without namespaces as a SIGTERM.
 // A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
 // It is 125 as well for a start a forbidden element ends, and for one after which a forbidden element is renamed aside.

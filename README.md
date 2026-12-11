@@ -113,7 +113,7 @@ The rest of the confinement is four layers, each of which a machine enforces or 
 | Layer | Needs | A start without it lets through |
 | --- | --- | --- |
 | `landlock` | Landlock ABI 9 or later (Linux 7.1 or later) | The program reaches every file you can, the [approval store](#the-approval-store) included, so it can approve its own change. Without `namespaces` too, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
-| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. The user namespace must be allowed to run `open_tree`, a recursive `mount_setattr` on `/` and `move_mount`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed tenter or child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
+| `namespaces` | Unprivileged user namespaces: `kernel.unprivileged_userns_clone` at `1` where the kernel has it, `user.max_user_namespaces` above `0`, and on Ubuntu `kernel.apparmor_restrict_unprivileged_userns` at `0`. The user namespace must be allowed to run `open_tree`, a recursive `mount_setattr` on `/` and `move_mount`. Mount namespaces: `user.max_mnt_namespaces` above `0`. | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed child leaves the whole program running. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
 | `proc` | `namespaces`, and a `/proc` that is not partly overmounted, as a container runtime leaves it with `/proc/kcore` and `/proc/sys` masked: the kernel refuses a new `proc` mount in a user namespace that would show what an overmount hides | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The kernel setting `dev.tty.legacy_tiocsti` at `0`, set as root with `sysctl dev.tty.legacy_tiocsti=0` | The program can push input into your shell through TIOCSTI. |
 
@@ -206,7 +206,9 @@ While `namespaces` is enforced, the kernel ends every process left in the progra
 a process that left the program's group or session included;
 when tenter itself is killed, its child dies with it, and the namespace's processes with the child.
 Without `namespaces`, the child kills what is left of the program's group when the program ends;
-a process that left the group runs on, and a killed tenter or child leaves the whole program running.
+a process that left the group runs on.
+A killed tenter has its child end the program's group as SIGTERM does, below;
+a killed child leaves the whole program running.
 The mounts and pins live in the program's mount namespace and propagate to no other,
 so the host's mount table holds none of them, during the start or after it.
 
@@ -220,7 +222,11 @@ A name a [`missing: forbid`](#missing-forbid) entry keeps from appearing ends th
 and once the start has ended tenter renames it aside and exits 125.
 
 tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SIGCONT and SIGTSTP
-to the program's process group, and sends the program no other signal.
+to the program's process group, and sends the program no other signal but the SIGKILL that follows.
+When the program still runs five seconds after the first SIGHUP, SIGINT or SIGTERM, its group is killed with SIGKILL,
+and tenter exits 137.
+When tenter's parent dies, tenter takes it as a SIGTERM and ends the program the same way,
+also when the parent died before tenter could ask the kernel to be told.
 When tenter's standard input is a terminal whose foreground group is tenter's,
 the program's group takes the terminal's foreground.
 The keys the terminal turns into signals, such as Ctrl-C, then reach the program alone.
@@ -230,7 +236,8 @@ and continuing tenter in the foreground gives the program the foreground again.
 When tenter starts as a background job on a terminal, the program never takes the terminal's foreground:
 a program that reads the terminal stops, tenter does not stop with it,
 and bringing tenter to the foreground does not hand the program the terminal,
-so the program stays stopped until tenter is killed with SIGKILL.
+so the program stays stopped until tenter takes SIGHUP, SIGINT or SIGTERM,
+whose grace then ends the program's group as above, or is killed.
 
 ### Exit statuses
 
