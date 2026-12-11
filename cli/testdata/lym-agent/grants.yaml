@@ -10,7 +10,8 @@
 # - its whole account dir, whose links settings.json, plugins and CLAUDE.md it can repoint at files it wrote,
 #   which a Claude Code started later on that account loads, outside a start too;
 # - a .claude it creates in a worktree that has none at the start, which Claude Code started there later loads;
-# - every pseudo-terminal of the user on the host, through /dev/pts: it reads what is typed there and writes to it;
+# - in a start without the landlock layer, every pseudo-terminal of the user on the host, through /dev/pts:
+#   it reads what is typed there and writes to it;
 # - every hub's creel socket and Bolt's farm listener, and a creel post under another sender's name;
 # - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read.
 
@@ -224,7 +225,9 @@ grants:
     path: /dev/tty
     access: [read, write, ioctl]
   # A pseudo-terminal, which a program opens as tmux does for each pane.
-  # A start mounts no devpts of its own, so /dev/pts is the host's, every terminal of the user on it included.
+  # A start with the namespaces and landlock layers shows a private devpts instance at /dev/pts and /dev/ptmx,
+  # so the program reaches only the pseudo-terminals it opens itself, and its own terminal.
+  # The start without namespaces refuses the pts grant.
   ptmx:
     kind: path
     path: /dev/ptmx
