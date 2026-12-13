@@ -5,6 +5,8 @@
 # creates the Go caches ~/.cache/lym-agent/go-build and ~/.cache/lym-agent/go-mod, and sets TMPDIR to ${tmpdir}.
 #
 # What a session can still reach, beyond what each grant's comment says:
+# - every file under ${hub_dir}, the prime and other task worktrees included;
+#   the read_only and forbid entries keep their force under that read;
 # - every ref and object of both git common dirs, so it can move, delete or forge another worktree's branch, Bolt's
 #   included, and make an existing object id read as content it chose, which git outside every start then reads;
 # - its whole account dir, whose links settings.json, plugins and CLAUDE.md it can repoint at files it wrote,
@@ -31,6 +33,8 @@ placeholders:
   # a linked worktree's admin dir under its common dir's worktrees, or the common dir itself in a main checkout.
   git_dir: {kind: dir}
   records_git_dir: {kind: dir}
+  # The dir that holds the hub's prime, its Bolt worktree and every task worktree.
+  hub_dir: {kind: dir}
   # The Claude Code account dir the session runs on, CLAUDE_CONFIG_DIR.
   account_dir: {kind: dir}
   # The dir lym runs from, and the dir lym finds tenter in on PATH.
@@ -210,6 +214,11 @@ grants:
   claude-instructions:
     kind: path
     path: ~/.claude/CLAUDE.md
+    access: [read]
+  # The whole hub, so Claude Code reads the settings it looks for anywhere in it, the main checkout's among them.
+  hub-dir:
+    kind: path
+    path: "${hub_dir}"
     access: [read]
   # lym's per-user config.
   lym-config:

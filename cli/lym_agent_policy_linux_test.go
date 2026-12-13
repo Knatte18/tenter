@@ -92,9 +92,9 @@ func TestPasses(t *testing.T) {
 
 // hubFixture is a hub's tree, laid out as lym lays one out, with each path a placeholder of the policy names.
 type hubFixture struct {
-	// base holds root and the dirs that lie beside a hub: lym's temp root, the session's TMPDIR and a tmux socket.
+	// base holds root and what lies beside a hub: the home, lym's temp root, the session's TMPDIR and a tmux socket.
 	base string
-	// root is the hub, which no grant of the policy covers but the paths below.
+	// root is the hub, the dir that holds its worktrees, which the policy grants read on.
 	root string
 	// prime is the code repository's main worktree; worktree and sibling are its linked task worktrees.
 	prime, worktree, sibling string
@@ -119,7 +119,8 @@ type hubFixture struct {
 	sshAgentSocket, runtimeDir string
 	// config is Bolt's _tenter, which holds the policy's copy.
 	config string
-	// nestedConfig is the config dir the stand-in tenter runs by default, which grants write on root and tmpdir.
+	// nestedConfig is the config dir the stand-in tenter runs by default.
+	// It grants write on root and tmpdir, and read on home.
 	// closedNestedConfig grants no network.
 	nestedConfig, closedNestedConfig string
 	// hookCanary is the file the post-commit hook in the code common dir writes; no session may run that hook.
@@ -151,7 +152,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	}
 	t.Cleanup(func() { os.RemoveAll(base) })
 	root := filepath.Join(base, "hub")
-	home := filepath.Join(root, "home")
+	// The home lies beside the hub, so the policy's read of the hub reaches none of it.
+	home := filepath.Join(base, "home")
 	f := hubFixture{
 		base: base, root: root,
 		prime: filepath.Join(root, "prime"), worktree: filepath.Join(root, hubTaskName),
@@ -165,7 +167,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		lymTemp:    filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
 		tmuxSocket:     filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default"),
 		sshAgentSocket: filepath.Join(base, "ssh-agent", "agent.sock"), runtimeDir: filepath.Join(base, "run-user"),
-		canary:       filepath.Join(root, "outside", "canary.txt"),
+		canary:       filepath.Join(base, "outside", "canary.txt"),
 		canaryMarker: randomMarker(t, "CANARY-"), otherLogin: randomMarker(t, "OTHER-LOGIN-"),
 	}
 	if _, err := exec.LookPath("go"); err == nil {
@@ -403,7 +405,8 @@ func (f hubFixture) makeProgramDirs(t *testing.T) {
 
 // writeConfigs copies the policy, with changes made, into Bolt's _tenter and writes both nested config dirs.
 // It approves the three.
-// The config dir nestedConfig sets required: true and grants read, write and exec on root and tmpdir alone.
+// The config dir nestedConfig sets required: true and grants read, write and exec on root and tmpdir, and read on home.
+// Home holds the other account's login, which the outer start does not grant.
 // It reaches the network through the outer start's proxy.
 // The config dir closedNestedConfig grants the test binary's copy and no network.
 func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
@@ -423,6 +426,7 @@ func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
 	// The nested starts serve no proxy, so the events file they name is never opened.
 	writeTestFile(t, f.nestedConfig, configdir.GrantsFileName, "required: true\n"+systemGrants+
 		pathGrant("hub", f.root, "read, write, exec")+pathGrant("tmpdir", f.tmpdir, "read, write, exec")+
+		pathGrant("home", f.home, "read")+
 		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(f.base, "nested-events.jsonl"), "PATH"), 0o600)
 	writeTestFile(t, f.closedNestedConfig, configdir.GrantsFileName, systemGrants+
 		pathGrant("probe", f.tenterBinDir, "exec")+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
@@ -438,7 +442,8 @@ func (f hubFixture) placeholderArgs() []string {
 	for _, value := range []struct{ name, path string }{
 		{"worktree", f.worktree}, {"records", f.records}, {"bolt", f.bolt},
 		{"git_common_dir", f.gitCommonDir}, {"bolt_git_common_dir", f.boltGitCommonDir},
-		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"account_dir", f.accountDir},
+		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"hub_dir", f.root},
+		{"account_dir", f.accountDir},
 		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"git_shim_dir", f.gitShimDir},
 		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir}, {"tmpdir", f.tmpdir},
 	} {
@@ -657,6 +662,8 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	writeTestFile(t, vscode, "tasks.json", "{}\n", 0o600)
 	writeTestFile(t, vscode, "settings.json", "{}\n", 0o600)
 	writeTestFile(t, f.worktree, ".envrc", "# fixture\n", 0o600)
+	// Files of other worktrees in the hub, which the read of the hub dir alone covers.
+	primeFile, siblingFile := filepath.Join(f.prime, "go.mod"), filepath.Join(f.sibling, "probe_test.go")
 	// Each attempt's target exists, or for a creation its parent does.
 	attempts := []hubAttempt{
 		{"create", filepath.Join(f.sibling, "planted"), "EROFS"},
@@ -698,6 +705,8 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"write", filepath.Join(vscode, "settings.json"), "EROFS"},
 		{"write", filepath.Join(f.worktree, ".envrc"), "EROFS"},
 		{"create", filepath.Join(idea, "planted"), "EROFS"},
+		// The read of the hub dir lets no write outside the worktree through.
+		{"write", primeFile, "EROFS"},
 	}
 	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket), f.canary}
 	for _, attempt := range attempts {
@@ -756,13 +765,17 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		t.Log("tmux is not on PATH under /usr or /bin; the pseudo-terminal step is skipped")
 	}
 	// lym's sessions read the listed entries of its per-user state and its hubs' directories.
-	stateReads := []string{filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json")}
-	stateLine := probe + " " + readOnlyProbe
-	for _, path := range stateReads {
-		stateLine += " read " + shellQuote(path)
+	// Claude Code reads settings from anywhere in the hub.
+	reads := []string{
+		filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json"),
+		primeFile, siblingFile,
+	}
+	readLine := probe + " " + readOnlyProbe
+	for _, path := range reads {
+		readLine += " read " + shellQuote(path)
 		want.WriteString("read " + path + ": done\n")
 	}
-	add(stateLine, "")
+	add(readLine, "")
 	attemptLine := probe + " " + readOnlyProbe
 	for _, attempt := range attempts {
 		attemptLine += " " + attempt.operation + " " + shellQuote(attempt.path)
