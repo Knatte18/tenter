@@ -1,5 +1,5 @@
 // contract.go states a Landlock ruleset and a network policy as a plain contract:
-// the paths a restricted process may read, execute and write, and what it reaches beyond them.
+// the paths a restricted process may read, execute, write or only list, and what it reaches beyond them.
 
 package contract
 
@@ -55,18 +55,25 @@ type Contract struct {
 
 // InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
 // A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
-// A directory the process may list and nothing more is named by no list, while each path granted below it is.
+// A directory the process may list and nothing more lands in List.
+// The right to list it reaches every directory beneath it too.
+// Each path granted below such a directory lands by its own access.
 // A path is neither read nor written unless Read, Execute or Write names it or a directory above it.
 type InsideContract struct {
 	// Read lists the paths the process may read, and list when a path is a directory, and nothing more.
 	// A path Sockets also names allows what Sockets states as well.
-	// A directory the process may list and nothing more is not among them.
+	// A directory the process may list and nothing more is in List instead.
 	Read []string `json:"read"`
 	// Execute lists the paths the process may read and execute, and not write.
 	// A path Sockets also names allows what Sockets states as well.
 	Execute []string `json:"execute"`
 	// Write lists the paths the process may write to.
 	Write []string `json:"write"`
+	// List lists the directories the process may list the names in, and nothing more.
+	// A path Sockets also names allows what Sockets states as well.
+	// The right to list reaches every directory beneath them too, which List does not have to name.
+	// A path below one of them is read, executed or written only where another list names it or a directory above it.
+	List []string `json:"list"`
 	// Sockets lists the directories the process may create its own sockets in and remove files from, writing nothing else.
 	Sockets []string `json:"sockets"`
 }
@@ -84,7 +91,7 @@ type OutsideContract struct {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
-// A directory rule that grants listing and none of those is in none of the three.
+// A directory rule that grants listing and none of those lands in List.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
 // Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
@@ -97,7 +104,7 @@ type OutsideContract struct {
 // It panics on a network policy the network check refuses.
 func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholders map[string]grants.Placeholder) Contract {
 	contract := Contract{
-		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, Sockets: []string{}},
+		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, List: []string{}, Sockets: []string{}},
 		Outside: OutsideContract{
 			Connect: []string{},
 			Network: networkReachOf(network, placeholders),
@@ -113,6 +120,8 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholder
 			inside.Execute = append(inside.Execute, rule.Path)
 		case rule.Access&landlock.AccessReadFile != 0:
 			inside.Read = append(inside.Read, rule.Path)
+		case rule.Access&landlock.AccessReadDir != 0:
+			inside.List = append(inside.List, rule.Path)
 		}
 		if rule.Access&landlock.AccessWriteFile == 0 && rule.Access&landlock.AccessMakeSocket != 0 {
 			inside.Sockets = append(inside.Sockets, rule.Path)

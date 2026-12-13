@@ -3,6 +3,8 @@
 package contract_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -42,6 +44,7 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared", "/run/served"},
 		Execute: []string{"/usr"},
 		Write:   []string{"/srv/write"},
+		List:    []string{"/srv/listed"},
 		Sockets: []string{"/run/sockets", "/run/served"},
 	}
 	if diff := cmp.Diff(wantInside, got.Inside); diff != "" {
@@ -53,6 +56,41 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 	}
 	if got.Outside.Signals == "" {
 		t.Errorf("ContractOf().Outside states no signals; want them stated")
+	}
+}
+
+func TestContractOfNamesTheDirectoryOfAGrantWithExceptUnderListAndEachReachableChildByItsAccess(t *testing.T) {
+	t.Parallel()
+	// The contract names resolved paths, so the expected ones start from the temp directory's own.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "secret"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := grants.Grant{Kind: grants.GrantKindPath, Path: dir, Access: []string{"read"}, Except: []string{"secret"}}
+	resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"state": state}, grants.GrantPlaces{})
+	if err != nil {
+		t.Fatalf("ResolvePathGrants() error = %v; want nil", err)
+	}
+
+	got := contract.ContractOf(grants.RulesFromPathGrants(resolved), grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}, nil)
+
+	want := contract.InsideContract{
+		Read:    []string{filepath.Join(dir, "a"), filepath.Join(dir, "sub")},
+		Execute: []string{},
+		Write:   []string{},
+		List:    []string{dir},
+		Sockets: []string{},
+	}
+	if diff := cmp.Diff(want, got.Inside); diff != "" {
+		t.Errorf("ContractOf().Inside mismatch (-want +got):\n%s", diff)
 	}
 }
 

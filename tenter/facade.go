@@ -207,7 +207,9 @@ type Contract = contract.Contract
 
 // InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
 // A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
-// A directory the process may list and nothing more is named by no list, while each path granted below it is.
+// A directory the process may list and nothing more lands in List.
+// The right to list it reaches every directory beneath it too.
+// Each path granted below such a directory lands by its own access.
 type InsideContract = contract.InsideContract
 
 // OutsideContract lists what a restricted process reaches beyond the paths its ruleset grants.
@@ -730,7 +732,7 @@ func GrantAccess(names []string) uint64 {
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
 // A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
-// A directory rule that grants listing and none of those is in none of the three.
+// A directory rule that grants listing and none of those lands in List.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp;
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.

@@ -74,6 +74,9 @@ Credentials, budgets and restricting:
 - `ContractOf` states the network reach of the policy it is given,
   which holds only for a start through `tenter run` that enforces every layer.
   It reads the rules alone, so it lists a path under a read-only path under `Write` when a rule grants write there.
+  Its JSON names a directory the process may list and nothing more under `list`,
+  such as the directory of a grant with `except`, whose reachable children it names by their access.
+  The right to list such a directory reaches every directory beneath it too.
 
 ## Mounting the command
 
