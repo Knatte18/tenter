@@ -263,6 +263,20 @@ read_only:
   worktree-claude:
     path: "${worktree}/.claude"
     missing: skip
+  # Files an editor or direnv runs or loads on its own when a person opens the worktree later, outside every start.
+  # One present at the start is read-only, and a missing one cannot appear: where .vscode is missing, .vscode cannot.
+  worktree-vscode-tasks:
+    path: "${worktree}/.vscode/tasks.json"
+    missing: forbid
+  worktree-vscode-settings:
+    path: "${worktree}/.vscode/settings.json"
+    missing: forbid
+  worktree-envrc:
+    path: "${worktree}/.envrc"
+    missing: forbid
+  worktree-idea:
+    path: "${worktree}/.idea"
+    missing: forbid
   # The files that name each worktree's common dir and admin dir.
   git-commondir:
     path: "${git_dir}/commondir"

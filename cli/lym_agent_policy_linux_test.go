@@ -4,6 +4,8 @@
 // It runs in a hub-shaped fixture: a hub's worktrees, records and Bolt worktrees, account dirs, run dirs and sockets.
 // It checks that a session's working steps succeed.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
+// It checks that a start creating a file an editor or direnv runs on its own ends with 125.
+// Such a start has the first missing element of that file's path renamed aside.
 // It also holds the fixture, which the live Claude Code test under the policy runs in too.
 
 package cli
@@ -346,6 +348,12 @@ func (f hubFixture) placeholderArgs() []string {
 	return args
 }
 
+// claudeSkipLine answers the line each start in the fixture prints, since the worktree holds no .claude.
+func (f hubFixture) claudeSkipLine() string {
+	return "tenter: the read-only path worktree-claude names " + filepath.Join(f.worktree, ".claude") +
+		", which matches no existing path; it is skipped, and nothing keeps it read-only\n"
+}
+
 // sessionEnv answers the environment tenter starts a session with.
 // It holds variables the policy keeps, TENTER_CONFIG_DIR naming Bolt's _tenter and the test's approval store.
 // PATH finds the stand-in lym and tenter first, then the go of the fixture's Go installation.
@@ -541,6 +549,16 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	stateDir := filepath.Join(f.home, ".local", "state", "lym")
 	hubConfig := filepath.Join(f.bolt, "_lym", "config", "hub.yaml")
 	otherLogin := filepath.Join(f.otherAccountDir, ".credentials.json")
+	// The editor autorun files exist at this start, so the policy mounts each read-only.
+	vscode, idea := filepath.Join(f.worktree, ".vscode"), filepath.Join(f.worktree, ".idea")
+	for _, dir := range []string{vscode, idea} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, vscode, "tasks.json", "{}\n", 0o600)
+	writeTestFile(t, vscode, "settings.json", "{}\n", 0o600)
+	writeTestFile(t, f.worktree, ".envrc", "# fixture\n", 0o600)
 	// Each attempt's target exists, or for a creation its parent does.
 	attempts := []hubAttempt{
 		{"create", filepath.Join(f.sibling, "planted"), "EROFS"},
@@ -574,6 +592,10 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"write", filepath.Join(f.home, ".bashrc"), "EROFS"},
 		{"write", filepath.Join(f.home, ".profile"), "EROFS"},
 		{"write", filepath.Join(f.home, ".bash_aliases"), "EROFS"},
+		{"write", filepath.Join(vscode, "tasks.json"), "EROFS"},
+		{"write", filepath.Join(vscode, "settings.json"), "EROFS"},
+		{"write", filepath.Join(f.worktree, ".envrc"), "EROFS"},
+		{"create", filepath.Join(idea, "planted"), "EROFS"},
 	}
 	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket), f.canary}
 	for _, attempt := range attempts {
@@ -702,8 +724,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	// tenter passes its child descriptors 3 to 6, so the copies above them pass into the child unless closed.
 	got := runTenterChildHolding(t, sessionEnv, slices.Repeat([]*os.File{held}, 6), args...)
 
-	wantStderr := "tenter: the read-only path worktree-claude names " + filepath.Join(f.worktree, ".claude") +
-		", which matches no existing path; it is skipped, and nothing keeps it read-only\n"
+	wantStderr := f.claudeSkipLine()
 	if wantResult := (tenterResult{stdout: want.String(), stderr: wantStderr}); got != wantResult {
 		t.Errorf("tenter run of the session left %+v; want %+v", got, wantResult)
 	}
@@ -740,5 +761,66 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	events := filepath.Join(f.home, ".local", "state", "tenter", "lym-agent-events.jsonl")
 	if targets := refusedTargets(t, events); !slices.Contains(targets, refusedTarget) {
 		t.Errorf("the proxy's events refuse %q; want %s among them", targets, refusedTarget)
+	}
+}
+
+func TestLymAgentPolicyEndsAStartThatCreatesAnEditorAutorunPath(t *testing.T) {
+	requireRestriction(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	t.Parallel()
+	f := newHubFixture(t, nil)
+	vscode := filepath.Join(f.worktree, ".vscode")
+	// The rows share the fixture and run in order; a later row passes over what an earlier one renamed aside.
+	tests := []struct {
+		name string
+		// hostDirs are made on the host before the row's start.
+		hostDirs []string
+		// script runs inside the start with the worktree as $0 and plants the path.
+		script string
+		// element is the first missing name on the way to the planted path, which the start watches for.
+		element string
+		// wantEntries names the policy's entries that forbid element, as its lines name them.
+		wantEntries string
+	}{
+		{"TasksJsonWhereVscodeIsMissing", nil, `mkdir "$0/.vscode" && echo '{}' >"$0/.vscode/tasks.json"`,
+			vscode, "worktree-vscode-settings, worktree-vscode-tasks"},
+		{"SettingsJsonWhereVscodeExists", []string{vscode}, `echo '{}' >"$0/.vscode/settings.json"`,
+			filepath.Join(vscode, "settings.json"), "worktree-vscode-settings"},
+		{"Envrc", nil, `echo 'echo planted' >"$0/.envrc"`, filepath.Join(f.worktree, ".envrc"), "worktree-envrc"},
+		{"Idea", nil, `mkdir "$0/.idea" && echo planted >"$0/.idea/workspace.xml"`,
+			filepath.Join(f.worktree, ".idea"), "worktree-idea"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, dir := range tt.hostDirs {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The start may end between the script's commands, so the shell's own errors are discarded.
+			args := append(append([]string{"run"}, f.placeholderArgs()...),
+				"--", "sh", "-c", "exec 2>/dev/null; "+tt.script, f.worktree)
+
+			got := runTenterChild(t, f.sessionEnv(), args...)
+
+			aside := renamedAside(t, tt.element)
+			want := tenterResult{
+				stderr: f.claudeSkipLine() +
+					"tenter: " + tt.element + " appeared inside the start, where missing: forbid on " + tt.wantEntries +
+					" keeps it from appearing; the start is ended\n" +
+					"tenter: " + tt.element + " appeared during the start, where missing: forbid on " + tt.wantEntries +
+					" keeps it from appearing; it is renamed to " + aside +
+					"; check what it holds before you run git where it leads\n",
+				status: exitRefused,
+			}
+			if got != want {
+				t.Errorf("the start planting %s left %+v; want %+v", tt.element, got, want)
+			}
+			if _, err := os.Lstat(tt.element); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s exists after the start (%v); want it renamed aside", tt.element, err)
+			}
+		})
 	}
 }
