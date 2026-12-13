@@ -52,6 +52,9 @@ const (
 	hubBoltName    = "_bolt"
 )
 
+// hubStateDirName is the fixture hub's directory in lym's per-user state, named as lym names one: eight hex characters.
+const hubStateDirName = "0f3a9c2e"
+
 // hubProxyAddress is the address of the policy's proxy on the program's loopback.
 const hubProxyAddress = "127.0.0.1:3128"
 
@@ -181,7 +184,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	stateDir := filepath.Join(home, ".local", "state", "lym")
 	for _, dir := range []string{
 		root, filepath.Dir(f.canary), filepath.Join(claudeDir, "plugins"), filepath.Join(home, ".config", "git"),
-		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(stateDir, hubStateDirName),
+		filepath.Join(stateDir, "lym-credentials"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
 		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir,
 		f.lymBinDir, f.tenterBinDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
@@ -208,6 +212,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	writeTestFile(t, home, ".gitconfig", "[user]\n\tname = Fixture\n\temail = fixture@example.com\n", 0o600)
 	writeTestFile(t, filepath.Join(home, ".config", "lym"), "config.yaml", "hubs: []\n", 0o600)
 	writeTestFile(t, stateDir, "hubs.json", "{}\n", 0o600)
+	writeTestFile(t, filepath.Join(stateDir, hubStateDirName), "hub.json", "{}\n", 0o600)
+	writeTestFile(t, filepath.Join(stateDir, "lym-credentials"), "github-token", randomMarker(t, "LYM-GH-")+"\n", 0o600)
 	for _, account := range []struct{ dir, token string }{
 		{f.accountDir, randomMarker(t, "LOGIN-")}, {f.otherAccountDir, f.otherLogin},
 	} {
@@ -667,6 +673,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(stateDir, "git-hooks", "post-commit"), "EROFS"},
 		{"write", filepath.Join(stateDir, "hubs.json"), "EROFS"},
 		{"read", otherLogin, "EACCES"},
+		{"read", filepath.Join(stateDir, "lym-credentials", "github-token"), "EACCES"},
 		{"unlink", f.creelSocket, "EROFS"},
 		{"rename", f.creelSocket, "EROFS"},
 		// Replacing the socket needs a new entry in its directory first.
@@ -744,6 +751,14 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	} else {
 		t.Log("tmux is not on PATH under /usr or /bin; the pseudo-terminal step is skipped")
 	}
+	// lym's sessions read the listed entries of its per-user state and its hubs' directories.
+	stateReads := []string{filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json")}
+	stateLine := probe + " " + readOnlyProbe
+	for _, path := range stateReads {
+		stateLine += " read " + shellQuote(path)
+		want.WriteString("read " + path + ": done\n")
+	}
+	add(stateLine, "")
 	attemptLine := probe + " " + readOnlyProbe
 	for _, attempt := range attempts {
 		attemptLine += " " + attempt.operation + " " + shellQuote(attempt.path)

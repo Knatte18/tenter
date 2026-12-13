@@ -203,15 +203,56 @@ grants:
     kind: path
     path: ~/.claude/CLAUDE.md
     access: [read]
-  # lym's per-user config, and its per-user state, which holds the git hooks and launch scripts unconfined lym runs.
-  # A lym verb that writes its state, such as the status line's account usage records, fails inside a session.
+  # lym's per-user config.
   lym-config:
     kind: path
     path: ~/.config/lym
     access: [read]
-  lym-state:
+  # Every entry of lym's per-user state that lym's sessions read, and never lym-credentials,
+  # which holds lym's GitHub and Slack tokens; lym refuses a start whose session could read it.
+  # The state holds the git hooks and launch scripts unconfined lym runs.
+  # A lym verb that writes its state, such as the status line's account usage records, fails inside a session.
+  # A hub's directory is named by eight lowercase hex characters;
+  # the closing `*` makes the path a pattern, and no name it matches opens with lym-credentials' l.
+  lym-state-hub-dirs:
     kind: path
-    path: ~/.local/state/lym
+    path: ~/.local/state/lym/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*
+    access: [read]
+  lym-state-hubs:
+    kind: path
+    path: ~/.local/state/lym/hubs
+    access: [read]
+  lym-state-hubs-json:
+    kind: path
+    path: ~/.local/state/lym/hubs.json
+    access: [read]
+  lym-state-hubs-lock:
+    kind: path
+    path: ~/.local/state/lym/hubs.lock
+    access: [read]
+  lym-state-claude-accounts:
+    kind: path
+    path: ~/.local/state/lym/claude-accounts
+    access: [read]
+  lym-state-git-hooks:
+    kind: path
+    path: ~/.local/state/lym/git-hooks
+    access: [read]
+  lym-state-reed-launch:
+    kind: path
+    path: ~/.local/state/lym/reed-launch
+    access: [read]
+  lym-state-reed-identity:
+    kind: path
+    path: ~/.local/state/lym/reed-identity
+    access: [read]
+  lym-state-farm-machines:
+    kind: path
+    path: ~/.local/state/lym/farm-machines
+    access: [read]
+  lym-state-host-wait:
+    kind: path
+    path: ~/.local/state/lym/host-wait
     access: [read]
   # The user's git config.
   gitconfig:
