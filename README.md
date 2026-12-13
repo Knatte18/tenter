@@ -100,7 +100,7 @@ For Claude Code and Codex, start from `tenter init --template claude-code` or `-
 | [Running a program](docs/running.md) | the command line, requirements, signals and exit statuses |
 | [Config directories and approval](docs/config-directory.md) | `tenter init`, the templates, `tenter approve` |
 | [The grants file](docs/grants-file.md) | grants, placeholders, read-only paths, environment, refusals |
-| [Network, proxy and events](docs/network.md) | trusted routes, upload budgets, the event log |
+| [Network, proxy and events](docs/network.md) | trusted routes, upload budgets, the event log and `tenter events`, which prints it readably |
 | [Nested starts](docs/nested-starts.md) | `tenter run` inside another start |
 | [The git check and tenter freeze](docs/git-check.md) | the git watch, and running host git beside a start |
 | [Open routes and the caller's duties](docs/limits.md) | what stays open and what you must close |

@@ -325,3 +325,13 @@ The git check's watch, cgroup and registration:
 - an unknown template, or a template file that cannot be read or does not load as a grants file;
 - a config directory that cannot be created, or that already holds `grants.yaml`;
 - a grants file that cannot be written.
+
+#### `tenter events`
+
+[`tenter events`](network.md#reading-an-events-file) exits 125 on:
+
+- no file, more than one, or an unknown flag;
+- a `--kind` that names no event kind;
+- a `--host` that is empty, `*.` alone or holds a `*` other than its opening `*.`;
+- a `--from` or `--to` that is neither an RFC 3339 time nor a duration of zero or more;
+- an events file it cannot open or read.

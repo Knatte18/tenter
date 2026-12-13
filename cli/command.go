@@ -58,6 +58,7 @@ const (
 	// It refuses a config directory that does not load and an answer other than yes, and a failed write is a refusal too.
 	// It is the status of every refusal of init as well.
 	// init refuses an unknown template, one that does not load, an existing grants file and a failed write.
+	// It is the status of every failure of events too: a usage error and an events file it cannot read.
 	exitRefused = 125
 	// exitCannotRun is the status of a program that exists but cannot be run.
 	exitCannotRun = 126
@@ -292,6 +293,34 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		return statusError(runFreeze(dir, args, at))
 	}
 
+	events := &cobra.Command{
+		Use:                   eventsVerb + " [--kind <kind>]... [--host <host>]... [--from <time>] [--to <time>] [--summary] <file>",
+		Short:                 "Print a proxy events file readably, filtered, or summed per host",
+		DisableFlagsInUseLine: true,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+	}
+	eventKindFlags := events.Flags().StringArray("kind", nil, "an event kind to print, such as refused, once per kind")
+	eventHostFlags := events.Flags().StringArray("host", nil,
+		"a host whose events to print, exact or *.<suffix>, with every event of its connections, once per host")
+	eventsFrom := events.Flags().String("from", "", "the earliest event time to print, RFC 3339 or a duration back from now")
+	eventsTo := events.Flags().String("to", "", "the latest event time to print, RFC 3339 or a duration back from now")
+	eventsSummary := events.Flags().Bool("summary", false, "print one row per host in place of the events")
+	events.RunE = func(executed *cobra.Command, args []string) error {
+		at := newMountPoint(root, executed)
+		switch {
+		case len(args) == 0:
+			return usageError(at, events, errors.New("no events file given"))
+		case len(args) > 1:
+			return usageError(at, events, fmt.Errorf("%d events files given; give one", len(args)))
+		}
+		filter, err := newEventFilter(*eventKindFlags, *eventHostFlags, *eventsFrom, *eventsTo, time.Now())
+		if err != nil {
+			return usageError(at, events, err)
+		}
+		return statusError(runEvents(args[0], filter, *eventsSummary, at, executed.OutOrStdout()))
+	}
+
 	refuseVerb := func(executed *cobra.Command, verb string) error {
 		return usageError(newMountPoint(root, executed), run, fmt.Errorf("unknown verb %q", verb))
 	}
@@ -375,13 +404,13 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			},
 		}
 	}
-	root.AddCommand(run, approve, initCommand, freeze, help, child, restrictedChild, gitWatcherVerb, freezeCommand,
+	root.AddCommand(run, approve, initCommand, freeze, events, help, child, restrictedChild, gitWatcherVerb, freezeCommand,
 		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
 		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 
 	root.SetFlagErrorFunc(func(executed *cobra.Command, err error) error {
 		verb := run
-		if executed == approve || executed == initCommand || executed == freeze {
+		if executed == approve || executed == initCommand || executed == freeze || executed == events {
 			verb = executed
 		}
 		return usageError(newMountPoint(root, executed), verb, err)

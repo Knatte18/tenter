@@ -1,5 +1,6 @@
 // Package cli holds the start sequence of `tenter run`, the freeze of `tenter freeze` and `tenter approve`'s approval.
-// It also holds `tenter init`, which writes a template into the config directory.
+// It also holds `tenter init`, which writes a template into the config directory,
+// and `tenter events`, which prints a proxy events file readably.
 // It exports the `tenter` command as [Command].
 // The command runs a program confined with Landlock and seccomp, in user, mount, network and PID namespaces of its own.
 // It goes without a layer the machine lacks when the approval of the program's config directory shows it missing.
@@ -179,6 +180,19 @@
 // It releases the holds when the command exits.
 // Its exit status is 125 for each refusal, which runs no command, 127 and 126 as for `run`, else the command's.
 // It is 128 plus the signal's number for a command a signal ends.
+//
+// `tenter events` prints a proxy events file readably:
+//
+//	tenter events [--kind <kind>]... [--host <host>]... [--from <time>] [--to <time>] [--summary] <file>
+//
+// It prints one line per event in file order, with its time, start, kind and own fields.
+// --kind, --host, --from and --to filter the events, and each one given must pass an event.
+// A host is exact or *.<suffix>, and passes every event of the same start that shares the conn of an event naming it.
+// --summary prints one row per host of the events that pass: connections, bytes up and down, and refusals.
+// Without --summary, a line that is no JSON event is printed when no filter is given,
+// and an event of an unknown kind that passes the filters is printed marked so.
+// The output ends with a count of both, and neither is fatal.
+// Its exit status is 125 for a usage error and for an events file it cannot read.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.
 // The host must:

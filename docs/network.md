@@ -285,3 +285,41 @@ When an event cannot be written:
   a start that fails before that exits 125 with its own failure's line.
 - The `end` event is the exception: it is written last, and a failure to write it changes no exit status
   and prints no line.
+
+### Reading an events file
+
+`tenter events` prints an events file readably:
+
+```sh
+tenter events [--kind <kind>]... [--host <host>]... [--from <time>] [--to <time>] [--summary] <file>
+```
+
+It prints one line per event, in file order: its `time`, `start` and `event`,
+then its own fields as `name=value` in the order of the table above.
+A string that is empty or holds a space, a quote, an `=` or a character that does not print is quoted.
+
+The filters combine, and each one given must pass an event:
+
+- `--kind` passes the events of a kind, once per kind, such as `--kind refused --kind budget`.
+- `--host` passes the events that name a host, once per host:
+  a `connect`'s or a `budget`'s `host`, or the host of a `refused` request's `target`.
+  It also passes every event of the same start that shares such an event's `conn`, such as its tunnel's `close`.
+  A host is a name, matched in any case, or `*.<suffix>`,
+  which matches the names below the suffix and not the suffix itself.
+- `--from` and `--to` pass the events from and to a time, both included.
+  Each is an RFC 3339 time, such as `2026-12-13T09:00:00Z`, or a duration back from now, such as `2h`.
+
+`--summary` prints, in place of the events, one row per host of the events the filters pass:
+its tunnels, the bytes up and down their `close` events count, and the refused requests that name it.
+
+- A `close` counts under the host its connection's `connect` names anywhere in the file,
+  so a window that leaves the `connect` out still counts the bytes.
+- A trusted route's `request` events count as its connections, with their bytes, under the row `route <name>`:
+  an event names the route and not its upstream.
+- A refused request that names no host counts under `(no host)`, and `--host` does not pass it.
+  Among them are a trusted route's refusals, whose `target` is a path, and a request for a path no route serves.
+
+A line that is no JSON event is printed with its number when no filter is given.
+An event of a kind the proxy does not write is printed marked `(unknown kind)`, but any `--kind` drops it.
+Either way the verb goes on, and its output ends with a line counting both.
+A usage error or a file the verb cannot read exits 125 with one line.

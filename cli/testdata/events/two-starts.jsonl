@@ -1,0 +1,19 @@
+{"time":"2026-12-01T10:00:00Z","start":"STARTONE","event":"start","access":"proxy","mode":"enforce","ports":[443]}
+{"time":"2026-12-01T10:00:01Z","start":"STARTONE","event":"connect","conn":1,"host":"api.example.com","port":443,"address":"93.184.216.34","route":"untrusted"}
+{"time":"2026-12-01T10:00:02Z","start":"STARTONE","event":"request","conn":2,"route":"gh","method":"GET","path":"/Knatte18/tenter/info/refs","status":200,"bytes_out":180,"bytes_in":2048,"duration_ms":120}
+{"time":"2026-12-01T10:00:03Z","start":"STARTONE","event":"refused","conn":3,"target":"127.0.0.1:22","reason":"the port 22 is not among the allowed ports"}
+{"time":"2026-12-01T10:00:04Z","start":"STARTONE","event":"budget","conn":1,"budget":"session_bytes","limit":1000,"amount":1200,"enforced":true}
+{"time":"2026-12-01T10:00:05Z","start":"STARTONE","event":"close","conn":1,"bytes_out":1000,"bytes_in":5000,"duration_ms":4000}
+this line is not JSON
+{"time":"2026-12-01T10:00:06Z","start":"STARTONE","event":"end","status":0}
+{"time":"2026-12-02T09:00:00Z","start":"STARTTWO","event":"start","access":"proxy","mode":"log","ports":[443]}
+{"time":"2026-12-02T09:00:01Z","start":"STARTTWO","event":"connect","conn":1,"host":"cdn.example.org","port":443,"address":"93.184.216.35","route":"untrusted"}
+{"time":"2026-12-02T09:00:02Z","start":"STARTTWO","event":"budget","conn":2,"budget":"new_hosts","limit":1,"amount":2,"enforced":false,"host":"API.Example.com"}
+{"time":"2026-12-02T09:00:03Z","start":"STARTTWO","event":"connect","conn":2,"host":"api.example.com","port":443,"address":"93.184.216.34","route":"untrusted"}
+{"time":"2026-12-02T09:00:04Z","start":"STARTTWO","event":"close","conn":1,"bytes_out":300,"bytes_in":700,"duration_ms":900}
+{"time":"2026-12-02T09:00:05Z","start":"STARTTWO","event":"close","conn":2,"bytes_out":50,"bytes_in":60,"duration_ms":30}
+{"time":"2026-12-02T09:00:06Z","start":"STARTTWO","event":"refused","conn":3,"target":"evil.example.org:80","reason":"the port 80 is not among the allowed ports"}
+{"time":"2026-12-02T09:00:07Z","start":"STARTTWO","event":"refused","conn":4,"target":"http://api.example.com/upload","reason":"no route serves the path http://api.example.com/upload"}
+{"time":"2026-12-02T09:00:08Z","start":"STARTTWO","event":"refused","conn":5,"target":"/nowhere/x:y","reason":"no route serves the path /nowhere/x:y"}
+{"time":"2026-12-02T09:00:09Z","start":"STARTTWO","event":"rerouted","conn":6,"host":"api.example.com"}
+{"time":"2026-12-02T09:00:10Z","start":"STARTTWO","event":"end","status":125}
