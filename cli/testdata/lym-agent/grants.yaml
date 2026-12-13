@@ -36,6 +36,8 @@ placeholders:
   # The dir lym runs from, and the dir lym finds tenter in on PATH.
   lym_bin_dir: {kind: dir}
   tenter_bin_dir: {kind: dir}
+  # The dir that holds lym's git shim, which a session runs in place of git.
+  git_shim_dir: {kind: dir}
   # lym's temp root, /tmp/lym-<uid>, which holds every hub's run dirs.
   lym_temp: {kind: dir}
   # The creel root under lym_temp, which holds one dir per hub with that hub's creel socket.
@@ -188,6 +190,12 @@ grants:
     kind: path
     path: "${tenter_bin_dir}"
     access: [exec]
+  # lym's git shim.
+  # The caller keeps this dir outside every tree a grant writes, so no grant writes it.
+  git-shim-dir:
+    kind: path
+    path: "${git_shim_dir}"
+    access: [read, exec]
   # The plugins the account dir links to, whose hooks and servers Claude Code runs.
   # No grant writes them, so plugin and marketplace updates fail inside a session.
   claude-plugins:

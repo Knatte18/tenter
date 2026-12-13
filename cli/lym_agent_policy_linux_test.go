@@ -106,6 +106,8 @@ type hubFixture struct {
 	home, accountDir, otherAccountDir string
 	// lymBinDir holds the stand-in lym, tenterBinDir the stand-in tenter and the copy of the test binary it runs.
 	lymBinDir, tenterBinDir, tenterBinary string
+	// gitShimDir stands in for the dir that holds lym's git shim.
+	gitShimDir string
 	// lymTemp is lym's temp root, creelDir the creel root under it, and creelSocket this hub's creel socket.
 	lymTemp, creelDir, creelSocket string
 	// tmpdir is the session's TMPDIR.
@@ -159,7 +161,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		home:    home, accountDir: filepath.Join(home, ".claude-account1"),
 		otherAccountDir: filepath.Join(home, ".claude-account2"),
 		lymBinDir:       filepath.Join(root, "lym-bin"), tenterBinDir: filepath.Join(root, "tenter-bin"),
-		lymTemp: filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
+		gitShimDir: filepath.Join(root, "git-shim"),
+		lymTemp:    filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
 		tmuxSocket:     filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default"),
 		sshAgentSocket: filepath.Join(base, "ssh-agent", "agent.sock"), runtimeDir: filepath.Join(base, "run-user"),
 		canary:       filepath.Join(root, "outside", "canary.txt"),
@@ -189,7 +192,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		filepath.Join(stateDir, "lym-credentials"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
 		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir,
-		f.lymBinDir, f.tenterBinDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
+		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
 	} {
@@ -436,8 +439,8 @@ func (f hubFixture) placeholderArgs() []string {
 		{"worktree", f.worktree}, {"records", f.records}, {"bolt", f.bolt},
 		{"git_common_dir", f.gitCommonDir}, {"bolt_git_common_dir", f.boltGitCommonDir},
 		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"account_dir", f.accountDir},
-		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"lym_temp", f.lymTemp},
-		{"creel_dir", f.creelDir}, {"tmpdir", f.tmpdir},
+		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"git_shim_dir", f.gitShimDir},
+		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir}, {"tmpdir", f.tmpdir},
 	} {
 		args = append(args, "--set", value.name+"="+value.path)
 	}
