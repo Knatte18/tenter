@@ -474,15 +474,8 @@ func TestFreezeRunsHostGitOnlyOnceEveryMatchingStartIsFrozenAndChecked(t *testin
 		}
 		t.Cleanup(func() { _ = verb.Process.Kill() })
 		waitForFile(t, pidFile)
-		time.Sleep(50 * time.Millisecond)
-		body, err := os.ReadFile(pidFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		// The shell creates the file before it writes the number.
+		pid := settledCounter(t, pidFile)
 		assertCounterStopped(t, start.counter())
 
 		_ = verb.Process.Kill()

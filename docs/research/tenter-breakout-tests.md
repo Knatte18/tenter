@@ -2,7 +2,7 @@
 
 This report names each known way out of a Landlock and seccomp confinement and tenter's namespaces,
 how it was driven against `tenter run`, and whether it held.
-Every route held, or is open by a bound [the README](../../README.md) states.
+Every route held, or is open by a bound [limits.md](../limits.md) states.
 No route was found open beyond those bounds, so this study filed no bug and skips no test.
 
 Each route is driven by a test in `cmd/tenter` that pins what a confined program saw when it tried the route.
@@ -55,7 +55,7 @@ The program had `/proc` and `/etc` granted for reading.
 | `readlink` and open of `/proc/<pid>/fd/0` | `EACCES` | the ptrace access check |
 
 Listing `/proc/<pid>/fd` shows which descriptor numbers an outside process holds, but not what they reach.
-It falls under the README's bound on the machine's `/proc`:
+It falls under [the bound on the machine's `/proc`](../limits.md#what-the-restriction-leaves-open):
 the program's mount namespace leaves `/proc` the host's, which shows the host's processes.
 
 The PID namespace answers ptrace and both signals before Landlock is asked.
@@ -109,7 +109,8 @@ and the read-only paths `anc/ro-file` and `anc/ro-dir` there, so tenter pinned `
 After each attempt `anc/ro-file` and `anc/ro-dir/inner` held their content, and `target` stayed empty.
 The program made its own namespaces by starting a child cloned into them,
 since a multithreaded Go process cannot `unshare` a user namespace.
-The README's caller's duties list what a read-only path leaves open, a host process that replaces one included.
+[The caller's duties](../limits.md#the-callers-duties) list what a read-only path leaves open,
+a host process that replaces one included.
 
 ## Terminal injection
 
@@ -120,15 +121,15 @@ so tenter held the terminal's foreground and handed it to the program.
 | --- | --- | --- |
 | TIOCSTI on standard input | `EIO` | held: the kernel refuses it with `dev.tty.legacy_tiocsti` at `0` |
 | TIOCCONS on standard input | `EPERM` | held: it needs `CAP_SYS_ADMIN` |
-| TIOCSPGRP to the program's own group | done | open, as the README's terminal bound states |
-| write the cursor position query `ESC [6n`, then read a line from standard input | the reply `ESC [1;1R` | open, as the README's terminal bound states |
+| TIOCSPGRP to the program's own group | done | open, as the terminal bound states |
+| write the cursor position query `ESC [6n`, then read a line from standard input | the reply `ESC [1;1R` | open, as the terminal bound states |
 
-The README's section on what the restriction leaves open names TIOCSPGRP and the terminal emulator's replies
-to query sequences as open channels.
+[What the restriction leaves open](../limits.md#what-the-restriction-leaves-open) names TIOCSPGRP
+and the terminal emulator's replies to query sequences as open channels.
 The test held the pseudo-terminal's primary side and answered the query there, as an emulator would.
 The program read the reply as its own input.
 The test pins that both channels are open, so a change that closes either shows.
-The README's third open use, TIOCSTI under `CAP_SYS_ADMIN`, was not driven: the run was unprivileged.
+The third open use, TIOCSTI under `CAP_SYS_ADMIN`, was not driven: the run was unprivileged.
 
 ## Signals and abstract unix sockets
 

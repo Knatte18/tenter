@@ -10,7 +10,8 @@ Star counts are rough and only show the order of a project's reach.
 
 ## tenter, the baseline
 
-What tenter does today, from its code and [the README](../../README.md) and [overview](../overview.md):
+What tenter does today, from its code, [the README](../../README.md), [limits](../limits.md)
+and [overview](../overview.md):
 
 - **Mechanism.** One Go binary, no setuid and no helper programs.
   It starts the program in new user, mount, network and PID namespaces,
@@ -373,11 +374,12 @@ then go-landlock's maintained layouts outweigh its cost, pinned with `landlock.V
 ### Ideas worth borrowing
 
 - A host allow and deny list on the proxy, deny winning, beside the budgets (sandbox-runtime, Codex, nono).
-- A private `/proc` through a mount namespace, closing the host-`/proc` gap the README names (bubblewrap, nsjail).
+- A private `/proc` through a mount namespace, closing the host-`/proc` gap [limits](../limits.md#what-the-restriction-leaves-open) names (bubblewrap, nsjail).
 - Refuse `io_uring_setup`, `AF_VSOCK` sockets and new user or mount namespaces in the seccomp filter
   (Codex, sandbox-runtime).
 - Refuse the `TIOCSTI` and `TIOCSPGRP` ioctls in the seccomp filter, or start the program in a new session,
-  to close the terminal uses the README leaves open (bubblewrap's `--new-session`).
+  to close the terminal uses [limits](../limits.md#what-the-restriction-leaves-open) leaves open
+  (bubblewrap's `--new-session`).
 - Turn on Landlock's audit records for denied accesses, so a refusal is logged as the proxy's are (landrun, go-landlock).
 - A learning mode that proposes grants from the accesses a run makes, as `log` mode does for budgets (Greywall).
 - rlimits or cgroup limits on memory, processes and CPU time (nsjail, firejail).

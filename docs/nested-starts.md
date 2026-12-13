@@ -1,0 +1,81 @@
+# Nested starts
+
+A `tenter run` inside another start stacks under it.
+tenter takes a start as nested when both hold:
+
+- the confinement probe that [`tenter approve`](config-directory.md#approving-a-config-directory) runs
+  finds a tenter restriction;
+- `/proc/self/uid_map` holds anything but the initial user namespace's identity map, `0 0 4294967295`.
+  Inside a start it reads `<uid> <uid> 1`.
+
+tenter decides this before the approval check, and a nested start:
+
+- makes no namespace and no mount, and starts the program in a process group of its own,
+  as a start without the `namespaces` layer does;
+- applies its own grants as a Landlock domain, and its seccomp filter, on top of the outer start's,
+  so the program gets an access only where both starts allow it;
+- counts the `namespaces` and `proc` layers as provided by the outer start:
+  neither counts as dropped against its approval, neither appears in the `not enforced` line,
+  and `required: true` passes on them;
+- resolves no [`read_only`](grants-file.md#read-only-paths) entry,
+  and still refuses a config directory reached through a link in a directory a `write` grant covers,
+  and a grant over a protected file that exists;
+- refuses a `write` or `socket` grant over or inside the [approval store](config-directory.md#the-approval-store)
+  with 125, as every start does;
+- refuses a grant on one entry under `/dev/pts` with 125, as every start does,
+  and keeps a grant that reaches `/dev/pts`, since its `/dev/pts` is the outer start's;
+- opens and creates no events, daily state or lock file, binds no unix listener and reads no credential file;
+- skips the refusal of a grant on another process's `/proc` entry, since its `/proc` is the outer start's,
+  which holds an entry for every process of the outer start;
+- refuses a [`git_check`](git-check.md) section with 125,
+  since the outer start's seccomp filter refuses the `clone3` that starts a child in a cgroup of its own;
+  a nested start inside a `git_check` start is killed with the outer start's cgroup;
+- prints one line: `tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, and this start adds its grants under Landlock and seccomp`.
+
+## Network
+
+A nested start serves no proxy.
+Under `network.access: proxy` it reads the outer start's proxy port from its own `HTTPS_PROXY`,
+which must be `http://127.0.0.1:<port>`;
+a missing value, or any other shape, refuses the start with 125, naming the variable.
+The program gets `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase forms naming that port,
+with `NO_PROXY` and `no_proxy` as [the proxy](network.md#the-proxy) sets them,
+and under `local_tcp: deny` connects to no other TCP port.
+Under `access: none` and `local_tcp: deny` it connects to no TCP port.
+Under `local_tcp: allow` the nested start adds no TCP rule of its own,
+so the outer start's fence alone decides what the program binds and connects to;
+the program shares the outer start's loopback, since a nested start makes no network namespace.
+
+## What a nested start leaves to the outer one
+
+- Its `read_only` entries, its config directory's read-only mount and its proxy's routes, budgets and events
+  do not apply.
+  Its read-only paths hold only where the outer start keeps them read-only,
+  and the outer proxy's routes and budgets apply to the program instead.
+- A grant that writes its events, daily state or token file is still refused where the file exists,
+  though the nested start serves no proxy, since no read-only path lifts the refusal.
+- A nested config whose `write` grant covers the approval store, such as one on `/` or the home directory, is refused.
+- Under `local_tcp: allow` the program reaches every loopback port the outer start's fence allows.
+- The program and its children live in the outer start's PID namespace.
+  The nested tenter ends the program's process group as a start without `namespaces` does,
+  so a process that left the group, or the whole program once the nested child is killed,
+  runs until the outer start ends.
+- [`tenter approve`](config-directory.md#approving-a-config-directory) refuses inside a start,
+  so a nested start runs only a config directory approved outside every start.
+
+## What the two conditions do not prove
+
+The two conditions prove no outer tenter start.
+An unprivileged user namespace makes the `uid_map` condition true,
+and a seccomp filter of the caller's own that kills the probe's `prctl` makes the probe find a restriction.
+So does the seccomp filter of an outer start without `namespaces` inside a user namespace below the initial one,
+such as a rootless container's.
+Outside every start, tenter then counts `namespaces` and `proc` as provided,
+leaves them out of the `not enforced` line, passes `required: true`,
+and lets the program connect to whatever port `HTTPS_PROXY` names.
+For a start taken as nested, `required: true` and the approval guarantee only the Landlock domain and seccomp filter
+the nested start applies itself;
+its namespaces, mounts, network and proxy are whatever the caller's environment provides, a foreign sandbox included.
+
+A start whose probe finds a restriction while `uid_map` shows the initial user namespace is no nested start:
+it runs as any other start, its missing layers refused or reported as usual.

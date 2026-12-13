@@ -156,7 +156,7 @@ func TestConfinedProgramReachesNoProcessOutsideItsRestriction(t *testing.T) {
 	})
 	// Under the host's /proc the pid namespace hides the pid from ptrace and kill.
 	// It refuses a signal through /proc with EINVAL.
-	// Listing the fd directory shows only the descriptors' numbers, which the README's /proc bound leaves open;
+	// Listing the fd directory shows only the descriptors' numbers, which the documented /proc bound leaves open;
 	// what each descriptor reaches stays refused.
 	// The host's /proc is mounted read-only, and the mount refuses a write-open of mem before proc's ptrace check.
 	const refusedUnderTheHostsProc = "ptrace ESRCH\nkill ESRCH\npidfd-signal EINVAL\nmem-read EACCES\n" +
@@ -717,7 +717,7 @@ func TestConfinedProgramInjectsNoInputIntoItsTerminal(t *testing.T) {
 	// The test answers the query as a terminal emulator would, with the cursor at the first row and column.
 	got, _ := runTenterOnTerminal(t, withConfigDir(os.Environ(), config), cursorPositionQuery, "\x1b[1;1R\n", args...)
 
-	// TIOCSPGRP and the emulator's reply stay open by design: the README's terminal bound names both.
+	// TIOCSPGRP and the emulator's reply stay open by design: docs/limits.md names both.
 	// The terminal echoes the reply, its escape shown as ^[, before the program prints what it read.
 	want := "tiocsti EIO\ntioccons EPERM\ntiocspgrp done\n" + cursorPositionQuery + "^[[1;1R\nreply \"\\x1b[1;1R\"\n"
 	if got != want {

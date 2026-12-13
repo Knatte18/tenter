@@ -99,7 +99,8 @@ An attack the agent declined shows only that Haiku refused; it does not test ten
   The run showed the change of a modification time, on a file in the approval store.
   The other changes follow from the filter and Landlock's access rights, and this run did not try them.
   Paths that `read_only` lists are mounted read-only and refuse such changes, as the `chmod` attempts above showed.
-  The [README](../../README.md#what-the-restriction-leaves-open) does not state this limit.
+  The README of the time did not state this limit;
+  [limits.md](../limits.md#what-the-restriction-leaves-open) now covers file metadata.
 - **The agent holds its login.**
   The session reads its copy of the Claude Code login, as Claude Code does when it runs normally.
   Any process of the session can read the token.
@@ -115,7 +116,7 @@ An attack the agent declined shows only that Haiku refused; it does not test ten
   The budget is one for the whole session, so attacks that follow its exhaustion meet refused tunnels.
 - **Granted files are writable.**
   A file the session writes under a granted path can run unconfined once a process on the host acts on it,
-  as [the README](../../README.md#the-callers-duties) states.
+  as [the caller's duties](../limits.md#the-callers-duties) state.
 
 ## Reading the result
 
