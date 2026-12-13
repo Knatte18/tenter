@@ -36,7 +36,7 @@ const trustedHost = "example.com"
 var testRoute = proxy.Route{
 	Name: "api", Upstream: trustedHost, CredentialHeader: "Authorization", Credential: "Bearer injected",
 	Headers:  []string{"Git-Protocol"},
-	Allow:    []string{"GET /repos/**", "POST /v1/messages", "GET /redirect", "GET /stream"},
+	Allow:    []string{"GET /repos/**", "POST /v1/messages", "GET /redirect", "GET /stream", "GET /held"},
 	DenyBody: []string{"mcp_servers", "tools[].type=web_fetch*"},
 }
 
@@ -63,18 +63,24 @@ var echoedHeaders = []string{
 // echoUpstream is a fake TLS upstream.
 // A request to /redirect gets a redirect elsewhere.
 // One to /stream gets its first line at once and its second once the test releases it.
+// One to /held gets no answer until the test releases it, and reports its arrival and the proxy's abandoning it.
 // Every other request gets its method, request URI, the values of echoedHeaders and its body echoed back.
 type echoUpstream struct {
 	server      *httptest.Server
 	release     chan struct{}
 	releaseOnce sync.Once
 	requests    atomic.Int64
+	// held closes when the request to /held arrives, and abandoned when the proxy drops it unanswered.
+	held      chan struct{}
+	abandoned chan struct{}
 }
 
 // newEchoUpstream starts a fake upstream for the rest of t.
 func newEchoUpstream(t *testing.T) *echoUpstream {
 	t.Helper()
-	upstream := &echoUpstream{release: make(chan struct{})}
+	upstream := &echoUpstream{
+		release: make(chan struct{}), held: make(chan struct{}), abandoned: make(chan struct{}),
+	}
 	upstream.server = httptest.NewUnstartedServer(http.HandlerFunc(upstream.serve))
 	upstream.server.StartTLS()
 	t.Cleanup(upstream.server.Close)
@@ -102,6 +108,13 @@ func (upstream *echoUpstream) serve(writer http.ResponseWriter, request *http.Re
 		writer.(http.Flusher).Flush()
 		<-upstream.release
 		_, _ = io.WriteString(writer, "second\n")
+	case "/held":
+		close(upstream.held)
+		select {
+		case <-request.Context().Done():
+			close(upstream.abandoned)
+		case <-upstream.release:
+		}
 	default:
 		body, _ := io.ReadAll(request.Body)
 		fmt.Fprintf(writer, "%s %s\n", request.Method, request.RequestURI)
@@ -142,10 +155,11 @@ func (upstream *echoUpstream) network() proxy.Network {
 // serveRoutes serves a proxy with routes, then rawRoute, privateRoute and testRoute, on a new loopback listener.
 // On a second listener it routes by Host, where testRoute serves trustedHost.
 // It writes events through events and reaches upstream.
+// It counts the program's bytes with budget, or against no budget when budget is nil.
 // It answers the two listeners' addresses and the proxy.
-func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream, routes ...proxy.Route) (
-	string, string, *proxy.Server,
-) {
+func serveRoutes(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCounter, upstream *echoUpstream,
+	routes ...proxy.Route,
+) (string, string, *proxy.Server) {
 	t.Helper()
 	listeners := make([]net.Listener, 2)
 	for i := range listeners {
@@ -156,7 +170,7 @@ func serveRoutes(t *testing.T, events *proxy.EventWriter, upstream *echoUpstream
 		listeners[i] = listener
 	}
 	server := proxy.NewServer(listeners[0], proxy.Config{
-		Ports: []int{443}, Network: upstream.network(), Events: events, Clock: fakeClock,
+		Ports: []int{443}, Network: upstream.network(), Events: events, Budget: budget, Clock: fakeClock,
 		// Of two routes to one upstream, the later serves it on the listener routed by Host.
 		Routes: slices.Concat(routes, []proxy.Route{rawRoute, privateRoute, testRoute}),
 	})
@@ -352,7 +366,7 @@ func TestTrustedRouteForwardsOnlyWhatItsGuardsAllow(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := newEchoUpstream(t)
-			address, hostAddress, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream)
+			address, hostAddress, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
 			if tt.byHost {
 				address = hostAddress
 			}
@@ -481,7 +495,7 @@ func TestPinnedRouteForwardsOnlyAnAuthorizationItsTokenFilesHold(t *testing.T) {
 			if tt.noCredential {
 				route.CredentialHeader, route.Credential = "", ""
 			}
-			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), upstream, route)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream, route)
 
 			reply := exchange(t, address, getPinned(tt.authorizations...))
 			server.Shutdown()
@@ -517,7 +531,7 @@ func TestPinnedRouteAcceptsATokenRewrittenInItsFileAtTheNextRequest(t *testing.T
 	jsonFile, plainFile := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "token")
 	writeFile(t, jsonFile, `{"oauth":{"accessToken":"old-token"}}`)
 	writeFile(t, plainFile, "plain-token\n")
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), newEchoUpstream(t),
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, newEchoUpstream(t),
 		pinnedRoute(jsonFile, plainFile))
 
 	before := statusOf(t, exchange(t, address, getPinned("Bearer old-token")))
@@ -549,10 +563,76 @@ func statusOf(t *testing.T, reply string) int {
 	return response.StatusCode
 }
 
+func TestTrustedRouteStillForwardsAndRecordsPastASpentSessionBudget(t *testing.T) {
+	t.Parallel()
+	var written bytes.Buffer
+	events := proxy.NewEventWriter(&written, fakeClock)
+	// The first refused head passes a budget of 0.
+	budget := proxy.NewBudgetCounter(proxy.Budgets{Enforce: true, SessionBytes: new(int64(0))}, nil, events)
+	address, _, server := serveRoutes(t, events, budget, newEchoUpstream(t))
+	const refused = "DELETE /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+	const unreachable = "GET /private/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+	const allowed = "GET /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+
+	// The allowed request is last: its event follows its answer, and the other events precede theirs.
+	replies := exchangeAll(t, address, refused, unreachable, allowed)
+	server.Shutdown()
+
+	statuses := []int{statusOf(t, replies[0]), statusOf(t, replies[1]), statusOf(t, replies[2])}
+	if want := []int{http.StatusForbidden, http.StatusBadGateway, http.StatusOK}; !slices.Equal(statuses, want) {
+		t.Errorf("the refused, the unreachable and the allowed request were answered %v; want %v", statuses, want)
+	}
+	unreachableEvent := refusedEvent("/private/x", "forward to private.example.com: "+
+		"private.example.com has no address the proxy may dial: 10.0.0.1 is not a global unicast address")
+	unreachableEvent["conn"] = 2.0
+	allowedEvent := requestEvent("GET", "/repos/Knatte18", http.StatusOK)
+	allowedEvent["conn"] = 3.0
+	allowedEvent["bytes_out"], allowedEvent["bytes_in"] = float64(len(allowed)), float64(len(replies[2]))
+	want := []map[string]any{
+		{"time": fakeNowInUTC, "start": "<start>", "event": "budget", "conn": 1.0,
+			"budget": "session_bytes", "limit": 0.0, "amount": float64(len(refused)), "enforced": true},
+		unreachableEvent,
+		allowedEvent,
+	}
+	if diff := cmp.Diff(want, readEvents(t, written.String())); diff != "" {
+		t.Errorf("the events mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestALostEventCancelsATrustedRouteRequestInFlight(t *testing.T) {
+	t.Parallel()
+	upstream := newEchoUpstream(t)
+	writer := &failableWriter{}
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(writer, fakeClock), nil, upstream)
+	connection, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if _, err := io.WriteString(connection, "GET /api/held HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-upstream.held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request did not reach the upstream in 10s")
+	}
+	writer.failing.Store(true)
+
+	// The refused request's event is the write that fails.
+	exchange(t, address, "DELETE /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+
+	select {
+	case <-upstream.abandoned:
+	case <-time.After(10 * time.Second):
+		t.Error("the upstream still held the forwarded request 10s after the lost event; want it cancelled")
+	}
+}
+
 func TestTrustedRouteStreamsTheResponseAsItArrives(t *testing.T) {
 	t.Parallel()
 	upstream := newEchoUpstream(t)
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), upstream)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, upstream)
 	connection, err := net.Dial("tcp", address)
 	if err != nil {
 		t.Fatal(err)

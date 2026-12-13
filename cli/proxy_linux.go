@@ -182,9 +182,9 @@ func receiveListener(socket *os.File) (net.Listener, error) {
 
 // stopProxy shuts server down when the proxy served, and closes plan's unix listener in every case.
 // It waits for the serving goroutines, so none of them prints once it has returned.
-// It gives plan's daily lease back and then writes the end event with status, tenter's exit status.
+// It then gives plan's daily lease back.
 // A lease it cannot give back stays counted as spent, and is reported at plan's mount point.
-func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
+func stopProxy(server *tenter.ProxyServer, plan *proxyPlan) {
 	if server != nil {
 		server.Shutdown()
 	}
@@ -197,6 +197,4 @@ func stopProxy(server *tenter.ProxyServer, plan *proxyPlan, status int) {
 	if err := plan.budget.ReturnLease(); err != nil {
 		plan.at.printLine(fmt.Errorf("tenter: give the unspent daily lease back: %w", err))
 	}
-	// tenter exits with the program's status whether or not the event records it.
-	_ = plan.events.End(status)
 }

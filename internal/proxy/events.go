@@ -18,27 +18,35 @@ var errEventsLost = errors.New("tenter: an earlier event could not be written, s
 // EventWriter writes one start's events.
 // Each event is one JSON object on one line, written in one write.
 // It holds `time` in RFC 3339 and UTC, `start`, the start's random id, `event`, the event's name, and its own fields.
-// Once a write fails, every later write fails without writing, and Failed reports it.
+// Once a write fails, every later write fails without writing, Failure answers the failed write's error,
+// and the channel Lost answers closes.
 // It is safe for concurrent use.
 type EventWriter struct {
 	out   io.Writer
 	start string
 	clock func() time.Time
-	// mu guards failed and keeps the events in the order of their times.
-	mu     sync.Mutex
-	failed bool
+	// lost closes once a write fails.
+	lost chan struct{}
+	// mu guards failure and keeps the events in the order of their times.
+	mu      sync.Mutex
+	failure error
 }
 
 // NewEventWriter answers a writer of events to out, stamped with clock's time and a new random id for the start.
 func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
-	return &EventWriter{out: out, start: rand.Text(), clock: clock}
+	return &EventWriter{out: out, start: rand.Text(), clock: clock, lost: make(chan struct{})}
 }
 
-// Failed reports whether a write has failed, after which the writer writes nothing.
-func (writer *EventWriter) Failed() bool {
+// Failure answers the error of the write that failed, after which the writer writes nothing, or nil while none has.
+func (writer *EventWriter) Failure() error {
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
-	return writer.failed
+	return writer.failure
+}
+
+// Lost answers a channel that closes once a write fails.
+func (writer *EventWriter) Lost() <-chan struct{} {
+	return writer.lost
 }
 
 // Start writes the `start` event, with the policy's network access, its budget mode and the ports a CONNECT may name.
@@ -100,7 +108,7 @@ func (writer *EventWriter) End(status int) error {
 func (writer *EventWriter) write(event string, fields map[string]any) error {
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
-	if writer.failed {
+	if writer.failure != nil {
 		return errEventsLost
 	}
 	fields["time"] = writer.clock().UTC().Format(time.RFC3339Nano)
@@ -111,8 +119,9 @@ func (writer *EventWriter) write(event string, fields map[string]any) error {
 		panic(fmt.Sprintf("tenter: encode the %s event, whose fields are all plain values: %v", event, err))
 	}
 	if _, err := writer.out.Write(append(line, '\n')); err != nil {
-		writer.failed = true
-		return fmt.Errorf("tenter: write the %s event: %w", event, err)
+		writer.failure = fmt.Errorf("tenter: write the %s event: %w", event, err)
+		close(writer.lost)
+		return writer.failure
 	}
 	return nil
 }

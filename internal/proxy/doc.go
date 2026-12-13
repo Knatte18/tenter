@@ -12,8 +12,10 @@
 // The package binds the unix listener under a flock, replacing a stale socket file.
 // It refuses every other request with 403.
 // Each tunnel, forwarded request and refusal is an event, one JSON object per line, with its bytes both ways.
-// Once session_bytes is spent under enforce, the proxy refuses every request without an event.
-// Once an event cannot be written, the proxy closes the connection it concerns and refuses every later one.
+// Once session_bytes is spent under enforce, the proxy refuses every request without an event of its own.
+// A trusted route still forwards the requests it allows and records each with its bytes, and records its 502.
+// Once an event cannot be written, the proxy closes every connection it holds, open tunnels included.
+// It cancels the lookups, tunnel dials and forwarded requests in flight, and refuses every later connection.
 // It counts every byte the program sends to untrusted hosts against the start's upload budgets.
 // Refused requests' heads count too.
 // The budgets bound bytes per host and per start, new host names, and bytes per daily key through a locked state file.

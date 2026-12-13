@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,6 +111,18 @@ func answerPing(connection net.Conn) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// failableWriter discards every write until failing is set, and fails every write after.
+type failableWriter struct {
+	failing atomic.Bool
+}
+
+func (writer *failableWriter) Write(data []byte) (int, error) {
+	if writer.failing.Load() {
+		return 0, errors.New("disk full")
+	}
+	return len(data), nil
+}
 
 // serveProxy serves a proxy for the ports [443] on a new loopback listener, writing events through events.
 // It counts the program's bytes with budget, or against no budget when budget is nil.
@@ -309,12 +322,45 @@ func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 	if next != forbidden {
 		t.Errorf("the connection after a lost event read %q; want %q", next, forbidden)
 	}
-	if !events.Failed() {
-		t.Errorf("EventWriter.Failed() = false after a failed write; want true")
+	if events.Failure() == nil {
+		t.Errorf("EventWriter.Failure() = nil after a failed write; want its error")
 	}
 	if diff := cmp.Diff([]netip.AddrPort{netip.MustParseAddrPort("93.184.217.1:443")}, upstream.dials(),
 		cmpopts.EquateComparable(netip.AddrPort{})); diff != "" {
 		t.Errorf("the proxy's dials mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestProxyClosesAnOpenTunnelOnceAnEventIsLost(t *testing.T) {
+	t.Parallel()
+	writer := &failableWriter{}
+	address, _ := serveProxy(t, proxy.NewEventWriter(writer, fakeClock), nil, &fakeUpstream{})
+	tunnel, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.Close()
+	if err := tunnel.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tunnel, connectRequest("allowed.test:443")); err != nil {
+		t.Fatal(err)
+	}
+	established := make([]byte, len("HTTP/1.1 200 Connection established\r\n\r\n"))
+	if _, err := io.ReadFull(tunnel, established); err != nil {
+		t.Fatal(err)
+	}
+	writer.failing.Store(true)
+
+	// The refused port's event is the write that fails; the fake upstream waits for the tunnel's ping meanwhile.
+	refused := exchange(t, address, connectRequest("allowed.test:80"))
+	rest, err := io.ReadAll(tunnel)
+
+	if refused != "" {
+		t.Errorf("the connection whose refused event was lost read %q; want it closed with no answer", refused)
+	}
+	if err != nil || len(rest) != 0 {
+		t.Errorf("the open tunnel read %q and %v after the lost event; want it closed with nothing more", rest, err)
 	}
 }
 

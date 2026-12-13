@@ -474,9 +474,11 @@ func startConfined(
 // The git check's lines for the watcher's findings follow, and then its own.
 // The last of them is the error it answers, and the others are printed at at.
 // Otherwise it answers as superviseWatchedChild does.
+// With proxy, it writes the start event once the start is registered, before the child starts.
+// It writes the end event, with the status it answers, once every check after the start has settled that status.
 func superviseChild(
 	spec childSpec, start preparedStart, mounts mountPlan, proxy *proxyPlan, steps confinement, at mountPoint,
-) (int, error) {
+) (status int, err error) {
 	var gitRecord *tenter.GitRecord
 	var events *os.File
 	if len(start.gitCheck) > 0 {
@@ -520,7 +522,13 @@ func superviseChild(
 			return exitRefused, err
 		}
 	}
-	status, err := superviseWatchedChild(spec, watch, watcher, group, mounts, proxy, steps, at)
+	if proxy != nil {
+		// A start event that cannot be written leaves the writer failed, which ends the start once the child has started.
+		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Mode, proxy.policy.Untrusted.Ports)
+		// tenter exits with its status whether or not the event records it.
+		defer func() { _ = proxy.events.End(status) }()
+	}
+	status, err = superviseWatchedChild(spec, watch, watcher, group, mounts, proxy, steps, at)
 	// Every process of the start ends here: the cgroup's kill ends a git_check start's, a PID namespace's end the rest.
 	var settled []error
 	if group != nil {
@@ -577,9 +585,8 @@ func superviseChild(
 // superviseWatchedChild starts the running binary again as the confined child under watch, and hands it spec.
 // The child's command line reaches its role through at's path.
 // It hands the child mounts, the plan of the start's pins and mounts, to make before the child restricts itself.
-// With proxy, it writes the start event and receives the proxy's listener from the child.
+// With proxy, it receives the proxy's listener from the child.
 // It serves the listener through steps' proxy network until the child exits.
-// It writes the end event, with the status it answers, once the child exits or the start fails.
 // Once the program has started, it forwards each forwarded signal to the child until the child exits.
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter, which it forwards too.
 // Unless mounts is without namespaces the child starts in new ones and dies by SIGKILL with tenter;
@@ -595,6 +602,9 @@ func superviseChild(
 // Without group it ends the start through a pidfd of the child, which it opens once the child has started.
 // A pidfd that cannot be opened kills the child and answers exitRefused with the open's line, as no refused namespace.
 // The watcher's channel closing before the child exits ends the start, and the watcher's reports are kept on it.
+// Once the proxy serves, an event it cannot write ends the start, the start event included.
+// After the proxy has stopped, the start then answers exitRefused with that write's line;
+// the error the start would answer otherwise is printed at at first.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func superviseWatchedChild(
 	spec childSpec, watch *replaceWatch, watcher *gitWatcher, group *startCgroup, mounts mountPlan, proxy *proxyPlan,
@@ -622,8 +632,6 @@ func superviseWatchedChild(
 	}
 	if proxy != nil {
 		child.Args = append(child.Args, strconv.Itoa(proxy.policy.Port))
-		// A start event that cannot be written leaves the writer failed, and the proxy then refuses every connection.
-		_ = proxy.events.Start(tenter.NetworkAccessProxy, proxy.policy.Untrusted.Mode, proxy.policy.Untrusted.Ports)
 	}
 
 	signals := make(chan os.Signal, len(forwardedSignals)+1)
@@ -637,7 +645,7 @@ func superviseWatchedChild(
 	if begun.startErr != nil || begun.pidfdErr != nil {
 		channels.closeParentEnds()
 		if proxy != nil {
-			stopProxy(nil, proxy, exitRefused)
+			stopProxy(nil, proxy)
 		}
 		if begun.pidfdErr != nil {
 			return exitRefused, begun.pidfdErr
@@ -679,14 +687,26 @@ func superviseWatchedChild(
 			_ = child.Process.Kill()
 			<-exited
 			channels.status.Close()
-			stopProxy(nil, proxy, exitRefused)
+			stopProxy(nil, proxy)
 			return exitRefused, err
 		}
 	}
-	status, err := relayUntilChildExits(
-		child.Process, ending, spec.Foreground, readReports(channels.status), signals, watch, watcher, exited)
+	var eventsLost <-chan struct{}
 	if proxy != nil {
-		stopProxy(server, proxy, status)
+		eventsLost = proxy.events.Lost()
+	}
+	status, err := relayUntilChildExits(
+		child.Process, ending, spec.Foreground, readReports(channels.status), signals, watch, watcher, eventsLost, exited)
+	if proxy == nil {
+		return status, err
+	}
+	stopProxy(server, proxy)
+	if failure := proxy.events.Failure(); failure != nil {
+		if err != nil {
+			at.printLine(err)
+		}
+		return exitRefused, fmt.Errorf("%w; the start is ended, since the proxy records no event after one it cannot write",
+			failure)
 	}
 	return status, err
 }
@@ -922,10 +942,11 @@ func holdsTerminalWithNoProcess() bool {
 // The first report also has tenter end the start through ending, since the watcher's own kill may have failed.
 // The watcher's channel closing before tenter has told it to stop ends the start through ending.
 // It then keeps the stopped-watch line.
+// eventsLost closing, as the proxy's events fail, ends the start through ending; the caller answers for that end.
 // Otherwise it answers the child's exit status, or 128 plus the number of the signal that ended the child.
 func relayUntilChildExits(
 	child *os.Process, ending startEnding, foreground bool, reports <-chan string, signals <-chan os.Signal,
-	watch *replaceWatch, watcher *gitWatcher, exited <-chan childExit,
+	watch *replaceWatch, watcher *gitWatcher, eventsLost <-chan struct{}, exited <-chan childExit,
 ) (int, error) {
 	replaced := watch.replacements()
 	var watcherReports <-chan gitWatchReport
@@ -1012,6 +1033,10 @@ func relayUntilChildExits(
 			startEnded = true
 			replacement = err
 			replaced = nil
+		case <-eventsLost:
+			ending.end()
+			startEnded = true
+			eventsLost = nil
 		case report, open := <-watcherReports:
 			endedBefore := startEnded
 			if !open {

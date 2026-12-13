@@ -90,7 +90,8 @@ var (
 	_ = (*tenter.ProxyServer).Serve
 	_ = (*tenter.ProxyServer).ServeByHost
 	_ = (*tenter.ProxyServer).Shutdown
-	_ = (*tenter.EventWriter).Failed
+	_ = (*tenter.EventWriter).Failure
+	_ = (*tenter.EventWriter).Lost
 	_ = (*tenter.EventWriter).Start
 	_ = (*tenter.EventWriter).Connect
 	_ = (*tenter.EventWriter).Request

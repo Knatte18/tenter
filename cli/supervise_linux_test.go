@@ -13,6 +13,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -651,6 +652,92 @@ func TestEndStartWithoutNamespacesReachesAChildThatSubscribesLate(t *testing.T) 
 
 	if err := probe.Wait(); err != nil {
 		t.Errorf("the probe ended with %v; want exit status 0, not a kill", err)
+	}
+}
+
+// failingEventsFile fails every write, as a full disk under the events file does.
+type failingEventsFile struct{}
+
+func (failingEventsFile) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// logOnlyProxyPlan answers the plan of a proxy that tunnels to port 443 and logs no budget.
+// It writes its events to out and prints its failures at at.
+func logOnlyProxyPlan(out io.Writer, at mountPoint) *proxyPlan {
+	events := tenter.NewEventWriter(out, time.Now)
+	return &proxyPlan{
+		policy: tenter.ProxyPolicy{Port: proxyPort, Untrusted: tenter.UntrustedPolicy{Ports: []int{443}, Mode: "log"}},
+		events: events, budget: tenter.NewBudgetCounter(tenter.ProxyBudgets{}, nil, events), at: at,
+	}
+}
+
+func TestALostProxyEventEndsTheStartWith125(t *testing.T) {
+	t.Parallel()
+	steps := confinement{
+		startChild: func(command *exec.Cmd) error {
+			// The child closes its end of the listener's socket pair, so no proxy serves, and runs until it is ended.
+			command.Path, command.Args = "/bin/sh", []string{"sh", "-c", "exec 6<&-; exec sleep 60"}
+			return command.Start()
+		},
+	}
+	var stderr bytes.Buffer
+	command := Command()
+	command.SetErr(&stderr)
+	at := newMountPoint(command, command)
+	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
+
+	status, err := superviseChild(spec, preparedStart{}, mountPlan{WithoutNamespaces: true},
+		logOnlyProxyPlan(failingEventsFile{}, at), steps, at)
+
+	const want = "tenter: write the start event: disk full; " +
+		"the start is ended, since the proxy records no event after one it cannot write"
+	if status != exitRefused || errorText(err) != want {
+		t.Errorf("superviseChild() = %d, %q; want %d and %q", status, errorText(err), exitRefused, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("superviseChild() printed %q; want nothing", stderr.String())
+	}
+}
+
+func TestProxyEndEventCarriesTheStatusOfAStartAForbiddenPathRefused(t *testing.T) {
+	t.Parallel()
+	forbidden := filepath.Join(t.TempDir(), "planted")
+	steps := confinement{
+		startChild: func(command *exec.Cmd) error {
+			// No watch covers the path, so the program exits 0 and the check after the start finds the path.
+			command.Path, command.Args = "/bin/sh", []string{"sh", "-c", `exec 6<&-; mkdir "$0"`, forbidden}
+			return command.Start()
+		},
+	}
+	start := preparedStart{readOnly: tenter.ReadOnlyPlan{
+		Forbidden: []tenter.ForbiddenPath{{Element: forbidden, Names: []string{"planted"}}},
+	}}
+	var events, stderr bytes.Buffer
+	command := Command()
+	command.SetErr(&stderr)
+	at := newMountPoint(command, command)
+	spec := childSpec{Program: "/bin/true", Args: []string{"true"}}
+
+	status, err := superviseChild(spec, start, mountPlan{WithoutNamespaces: true}, logOnlyProxyPlan(&events, at), steps, at)
+
+	if status != exitRefused || err == nil {
+		t.Errorf("superviseChild() = %d, %v; want %d and the forbidden path's line", status, err, exitRefused)
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSuffix(events.String(), "\n"), "\n") {
+		var event struct {
+			Event  string `json:"event"`
+			Status *int   `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("the events hold the line %q, which is no event: %v", line, err)
+		}
+		if event.Status != nil {
+			event.Event += " " + strconv.Itoa(*event.Status)
+		}
+		got = append(got, event.Event)
+	}
+	if want := []string{"start", "end 125"}; !slices.Equal(got, want) {
+		t.Errorf("the events are %q; want %q", got, want)
 	}
 }
 

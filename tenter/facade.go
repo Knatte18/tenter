@@ -614,7 +614,10 @@ func WalkWatchedGitDirectory(record *GitRecord, dir string, addWatch GitAddWatch
 // On a route with token sources its Authorization must carry a token one of them holds, read at each request.
 // The proxy streams the upstream's answer back.
 // It refuses every other request with 403, and records each tunnel, request and refusal through config's event writer.
-// Once session_bytes is spent under enforce, it refuses every request without recording it.
+// Once session_bytes is spent under enforce, it refuses every request without an event of its own.
+// A trusted route still forwards the requests it allows and records each with its bytes, and records its 502.
+// Once an event cannot be written, it closes every connection it holds, open tunnels included.
+// It cancels the lookups, tunnel dials and forwarded requests in flight, and refuses every later connection.
 // It counts every byte the program sends to untrusted hosts through config's budget counter, refused heads included.
 // Its Shutdown method closes the listeners and every connection, and returns once each has written its last event.
 // It panics on a route holding a malformed allow pattern or body selector.

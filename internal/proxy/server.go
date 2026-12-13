@@ -111,9 +111,12 @@ type Server struct {
 	routesByHost map[string]*compiledRoute
 	// transport forwards the trusted routes' requests to their upstreams.
 	transport *http.Transport
-	// ctx ends the lookups, dials and forwarded requests in flight once Shutdown is called.
+	// ctx ends once Shutdown is called.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// requests ends the lookups, tunnel dials and forwarded requests in flight, at Shutdown or once an event is lost.
+	requests       context.Context
+	cancelRequests context.CancelFunc
 	// lastConnection numbers the connections the listeners accept, for their events to name.
 	lastConnection atomic.Uint64
 	// mu guards closed, hostListener and open.
@@ -128,14 +131,19 @@ type Server struct {
 }
 
 // NewServer answers a proxy that serves listener by config once Serve is called.
+// Once an event cannot be written, the proxy closes every connection it holds.
+// It cancels the lookups, tunnel dials and forwarded requests in flight too.
+// So neither an open tunnel nor a request in flight goes on unrecorded.
 // It panics on a route holding a malformed allow pattern or body selector.
 func NewServer(listener net.Listener, config Config) *Server {
 	if config.Budget == nil {
 		config.Budget = NewBudgetCounter(Budgets{}, nil, config.Events)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	requests, cancelRequests := context.WithCancel(ctx)
 	server := &Server{
 		listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]struct{}{},
+		requests: requests, cancelRequests: cancelRequests,
 		routesByName: map[string]*compiledRoute{}, routesByHost: map[string]*compiledRoute{},
 	}
 	for _, route := range config.Routes {
@@ -144,7 +152,27 @@ func NewServer(listener net.Listener, config Config) *Server {
 		server.routesByHost[strings.ToLower(route.Upstream)] = compiled
 	}
 	server.transport = server.newUpstreamTransport()
+	go server.closeOnLostEvent()
 	return server
+}
+
+// closeOnLostEvent ends what is in flight once an event cannot be written, or returns at Shutdown.
+// It cancels the lookups, tunnel dials and forwarded requests, and closes every connection the server holds.
+// A connection the server holds later is refused, or ends at its own failed event.
+func (server *Server) closeOnLostEvent() {
+	select {
+	case <-server.config.Events.Lost():
+	case <-server.ctx.Done():
+		return
+	}
+	// A trusted route's upstream connection is the transport's, so only its request's cancel ends it.
+	server.cancelRequests()
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	// Each connection closes again at its release, and a second close changes nothing.
+	for connection := range server.open {
+		_ = connection.Close()
+	}
 }
 
 // Serve accepts connections on the server's listener and serves each in a goroutine of its own until Shutdown.
@@ -261,7 +289,7 @@ func (server *Server) serveConnection(client net.Conn, byHost bool) {
 		return
 	}
 	// The head is read first: closing a connection with unread bytes resets it, and the client loses the answer.
-	if server.config.Events.Failed() {
+	if server.config.Events.Failure() != nil {
 		answerStatus(client, http.StatusForbidden)
 		return
 	}
@@ -367,7 +395,7 @@ func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection u
 		server.refuseCounted(client, connection, target, status, err.Error())
 		return
 	}
-	upstream, err := server.config.Network.Dial(server.ctx, netip.AddrPortFrom(address, uint16(port)))
+	upstream, err := server.config.Network.Dial(server.requests, netip.AddrPortFrom(address, uint16(port)))
 	if err != nil {
 		server.refuseCounted(client, connection, target, http.StatusBadGateway, fmt.Sprintf("dial %s: %v", address, err))
 		return
@@ -386,7 +414,7 @@ func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection u
 	bytesOut, bytesIn := carry(client, reader, upstream, func(amount int64) bool {
 		return server.config.Budget.chargeTunnel(connection, host, amount)
 	})
-	// A close event that cannot be written leaves the writer failed, which refuses every later connection.
+	// A close event that cannot be written leaves the writer failed, which closes every connection.
 	_ = server.config.Events.Close(connection, headBytes+bytesOut, bytesIn, server.config.Clock().Sub(opened))
 }
 
@@ -403,7 +431,7 @@ func splitTarget(target string) (string, int, error) {
 // vettedAddress resolves host and answers the first of its addresses VetAddress accepts.
 // A failure answers the status its refusal takes, with the reason.
 func (server *Server) vettedAddress(host string) (netip.Addr, int, error) {
-	addresses, err := server.config.Network.Resolve(server.ctx, host)
+	addresses, err := server.config.Network.Resolve(server.requests, host)
 	if err != nil {
 		return netip.Addr{}, http.StatusBadGateway, fmt.Errorf("resolve %s: %w", host, err)
 	}

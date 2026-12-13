@@ -195,7 +195,7 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 	if length == 0 {
 		outboundBody = nil
 	}
-	outbound, err := http.NewRequestWithContext(server.ctx, request.Method, "https://"+route.route.Upstream+"/", outboundBody)
+	outbound, err := http.NewRequestWithContext(server.requests, request.Method, "https://"+route.route.Upstream+"/", outboundBody)
 	if err != nil {
 		panic(fmt.Sprintf("tenter: build the request to the checked upstream %s: %v", route.route.Upstream, err))
 	}
@@ -220,7 +220,7 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 		bytesIn += copied
 	}
 	finishAnswer(client)
-	// A request event that cannot be written leaves the writer failed, which refuses every later connection.
+	// A request event that cannot be written leaves the writer failed, which closes every connection.
 	_ = server.config.Events.Request(connection, route.route.Name, request.Method, path, response.StatusCode,
 		headBytes+body.count.Load(), bytesIn, server.config.Clock().Sub(opened))
 }
