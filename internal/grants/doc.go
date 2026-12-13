@@ -12,6 +12,8 @@
 // It sets the trusted routes and the optional unix listener through which the program reaches the caller's trusted hosts.
 // A route may pin the program's own Authorization to the tokens of files the caller names.
 // The package resolves the path grants on the machine and builds the Landlock rules they yield.
+// A grant on a directory may leave out named children.
+// It then resolves into a grant on each other child present at the start, and listing alone on the directory.
 // It resolves the read-only paths into the read-only mounts of a start and the pins on the directories above them.
 // It also resolves those under missing: forbid that do not exist into the elements a start keeps from appearing.
 // It resolves the git_check entries into the directories a start checks.

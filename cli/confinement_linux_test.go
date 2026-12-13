@@ -6,6 +6,7 @@
 // It covers the proxy's tunnel out of the namespace through its port alone.
 // It covers the unix listener replacing a stale socket.
 // It covers what a socket grant lets a program make, remove, write and read in its directory.
+// It covers which children of a directory a grant with except lets a program read.
 // It covers the child's roles under a command mounted below another one.
 // It covers read-only paths inside a write grant, a submount beneath one included,
 // and the end of a start whose read-only path a host process replaces.
@@ -586,6 +587,52 @@ func TestSocketGrantLetsAProgramBindASocketAndRemoveAFileAlone(t *testing.T) {
 		t.Errorf("the socket directory's entries mismatch (-want +got):\n%s", diff)
 	}
 	checkFileContent(t, filepath.Join(sockets, "existing"), "existing\n")
+}
+
+func TestExceptKeepsTheNamedChildAndEveryChildMadeDuringTheStartUnreadable(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(tree, "state")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, state, "secret", "secret\n", 0o600)
+	writeTestFile(t, state, "sibling", "sibling\n", 0o600)
+	// The program waits for go to exist, which the test makes once it has made late.
+	proceed := filepath.Join(tree, "go")
+	config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+		"  state:\n    kind: path\n    path: "+state+"\n    access: [read]\n    except: [secret]\n"+
+		policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+	script := `echo ready; while [ ! -e "$1" ]; do sleep 0.1; done; ` +
+		`exec "$2" ` + readOnlyProbe + ` read "$3/secret" read "$3/sibling" read "$3/late"`
+	child, output := startTenterChild(t, withConfigDir(os.Environ(), config),
+		"run", "--", "/bin/sh", "-c", script, "sh", proceed, self, state)
+	readReady(t, output)
+
+	writeTestFile(t, state, "late", "late\n", 0o600)
+	writeTestFile(t, tree, "go", "", 0o600)
+	rest, err := io.ReadAll(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exitErr *exec.ExitError
+	if err := child.Wait(); err != nil && !errors.As(err, &exitErr) {
+		t.Fatal(err)
+	}
+
+	want := tenterResult{stdout: "read " + state + "/secret: EACCES\nread " + state + "/sibling: done\n" +
+		"read " + state + "/late: EACCES\n"}
+	if got := (tenterResult{stdout: string(rest), status: child.ProcessState.ExitCode()}); got != want {
+		t.Errorf("tenter under a grant with except left %+v; want %+v", got, want)
+	}
 }
 
 // exerciseSocketDirectory binds the socket made.sock in the directory args[0] and leaves its file there.

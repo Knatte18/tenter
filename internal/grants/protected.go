@@ -88,6 +88,7 @@ func ProtectedFiles(policy Policy, places GrantPlaces) ([]ProtectedFile, error) 
 // It refuses a directory's grant that covers one with the right to remove files, as socket does.
 // A removed events or state file loses what it recorded.
 // It refuses a grant that covers a file whose AnyAccess is set with any access.
+// A grant of listing a directory alone does not count for a file beneath it, since listing opens no file.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
 // It fails for a file whose path does not resolve.
@@ -121,6 +122,9 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 				continue
 			}
 			if file.AnyAccess {
+				if grant.Access == landlock.AccessReadDir && target != grant.Path {
+					continue
+				}
 				return fmt.Errorf("tenter: the grant %s covers %s %s, so the program could open it",
 					grant.Name, file.Name, file.Path)
 			}

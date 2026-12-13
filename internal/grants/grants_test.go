@@ -28,6 +28,7 @@ import (
 const (
 	writeFile   uint64 = 1 << 1
 	readFile    uint64 = 1 << 2
+	readDir     uint64 = 1 << 3
 	removeFile  uint64 = 1 << 5
 	makeSock    uint64 = 1 << 9
 	truncate    uint64 = 1 << 14
@@ -100,6 +101,7 @@ func TestLoadPolicy(t *testing.T) {
 		path := writeGrantsFile(t, "grants:\n"+
 			"  extra:\n    kind: path\n    path: /srv/extra\n    access: [read, connect]\n"+
 			"  ssh-config:\n    kind: path\n    path: ~/.ssh/config.d\n    access: [write]\n"+
+			"  state:\n    kind: path\n    path: ~/.local/state\n    access: [read]\n    except: [credentials, .hidden]\n"+
 			envSection+"network:\n  access: none\n  local_tcp: allow\n")
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
@@ -109,6 +111,10 @@ func TestLoadPolicy(t *testing.T) {
 			Grants: map[string]grants.Grant{
 				"extra":      pathGrant("/srv/extra", "read", "connect"),
 				"ssh-config": pathGrant("~/.ssh/config.d", "write"),
+				"state": {
+					Kind: grants.GrantKindPath, Path: "~/.local/state", Access: []string{"read"},
+					Except: []string{"credentials", ".hidden"},
+				},
 			},
 			Env:     grants.EnvPolicy{Keep: []string{"PATH", "HOME"}},
 			Network: grants.NetworkPolicy{Access: "none", LocalTCP: "allow"},
@@ -338,6 +344,14 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grant bad in {file} "},
 			{"InvalidPatternAfterAStar", "grants:\n  bad:\n    kind: path\n    path: '/srv/id*['\n    access: [read]\n" + sections, "",
 				"tenter: the grant bad in {file} "},
+			{"ExceptedNameHoldingASlash", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" +
+				"    except: [a/b]\n" + sections, "", `tenter: the grant bad in {file} lists "a/b" under except; `},
+			{"ExceptedNameThatIsADot", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" +
+				"    except: ['.']\n" + sections, "", `tenter: the grant bad in {file} lists "." under except; `},
+			{"ExceptedNameThatIsADotDot", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" +
+				"    except: ['..']\n" + sections, "", `tenter: the grant bad in {file} lists ".." under except; `},
+			{"ExceptedNameThatIsEmpty", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" +
+				"    except: ['']\n" + sections, "", `tenter: the grant bad in {file} lists "" under except; `},
 			{"UnknownKeyInAGrant", "grants:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n    prompt: x\n" + sections, "",
 				"tenter: the grants file {file} is not valid: "},
 			{"UnknownTopLevelKey", "grant:\n  bad:\n    kind: path\n    path: /srv/x\n    access: [read]\n" + sections, "",
@@ -1147,6 +1161,8 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	readOnlyState := map[string]grants.ReadOnlyPath{"state": {Path: state}}
+	exceptingCredential := pathGrant(state, "read")
+	exceptingCredential.Except = []string{"credential"}
 	tests := []struct {
 		name  string
 		grant grants.Grant
@@ -1174,6 +1190,8 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 		{"ReadGrantOnTheLockFilesDirectoryIsRefused", pathGrant(state, "read"),
 			grants.ProtectedFile{Name: "the daily lock file", Path: dailyLock, AnyAccess: true}, nil,
 			"tenter: the grant g covers the daily lock file " + dailyLock + ", so the program could open it"},
+		{"ReadGrantExceptingACredentialFileIsAccepted", exceptingCredential,
+			grants.ProtectedFile{Name: "the credential file of the trusted route gh", Path: credential, AnyAccess: true}, nil, ""},
 		{"ReadGrantOnTheFileAloneIsAccepted", pathGrant(events, "read"),
 			grants.ProtectedFile{Name: "the events file", Path: events}, nil, ""},
 		{"WriteGrantOnADirectorySharingTheNamesOpeningIsAccepted", pathGrant(sibling, "write"),
@@ -1624,26 +1642,35 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ssh, data := filepath.Join(home, ".ssh"), filepath.Join(home, "data")
-	for _, dir := range []string{ssh, data} {
+	ssh, data, state := filepath.Join(home, ".ssh"), filepath.Join(home, "data"), filepath.Join(home, "state")
+	for _, dir := range []string{ssh, data, state, filepath.Join(state, "sub")} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"b.pub", "a.pub", "config"} {
-		if err := os.WriteFile(filepath.Join(ssh, file), nil, 0o600); err != nil {
+	for _, file := range []string{
+		filepath.Join(ssh, "b.pub"), filepath.Join(ssh, "a.pub"), filepath.Join(ssh, "config"),
+		filepath.Join(state, "a"), filepath.Join(state, "secret"),
+	} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := os.Symlink(data, filepath.Join(home, "link")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(filepath.Join(state, "a"), filepath.Join(state, "link")); err != nil {
+		t.Fatal(err)
+	}
+	stateExcept := pathGrant("~/state", "read")
+	stateExcept.Except = []string{"secret", "absent"}
 	grantList := map[string]grants.Grant{
-		"keys":        pathGrant("~/.ssh/*.pub", "read"),
-		"linked":      pathGrant("~/link", "write"),
-		"missing":     pathGrant("~/absent", "read"),
-		"config":      pathGrant("~/.ssh/config", "write"),
-		"socket-file": pathGrant("~/.ssh/config", "socket"),
+		"keys":         pathGrant("~/.ssh/*.pub", "read"),
+		"linked":       pathGrant("~/link", "write"),
+		"missing":      pathGrant("~/absent", "read"),
+		"config":       pathGrant("~/.ssh/config", "write"),
+		"socket-file":  pathGrant("~/.ssh/config", "socket"),
+		"state-except": stateExcept,
 	}
 
 	resolved, err := grants.ResolvePathGrants(grantList, grants.GrantPlaces{Home: home})
@@ -1654,12 +1681,16 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 
 	// write grants every ABI 9 right below resolve-unix but execute; on a single file only the file rights stay.
 	// socket on a single file keeps no right, so it gets no rule.
+	// except gives the directory listing alone and each child but the excepted one and the link its own rule.
 	const writeOnDir uint64 = 0xfffe
 	want := []landlock.Rule{
 		{Path: filepath.Join(ssh, "config"), Access: writeFile | readFile | truncate | ioctlDev, Source: "config"},
 		{Path: filepath.Join(ssh, "a.pub"), Access: readFile, Source: "keys"},
 		{Path: filepath.Join(ssh, "b.pub"), Access: readFile, Source: "keys"},
 		{Path: data, Access: writeOnDir, Source: "linked", Dir: true},
+		{Path: state, Access: readDir, Source: "state-except", Dir: true},
+		{Path: filepath.Join(state, "a"), Access: readFile, Source: "state-except", Listed: true},
+		{Path: filepath.Join(state, "sub"), Access: readFile | readDir, Source: "state-except", Dir: true, Listed: true},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("RulesFromPathGrants(ResolvePathGrants()) mismatch (-want +got):\n%s", diff)

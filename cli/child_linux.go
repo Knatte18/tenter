@@ -89,7 +89,7 @@ func runChild(args []string, at mountPoint) int {
 		}
 	}
 	if namespaces {
-		if err := makeRootReadOnlyAroundClones(plan.Clones); err != nil {
+		if err := makeRootReadOnlyAroundClones(plan.Clones, plan.Listed); err != nil {
 			return reportFailure(at, status, exitRefused, err)
 		}
 		// The private /proc follows the read-only root, so it stays writable as a new mount.

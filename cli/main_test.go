@@ -844,6 +844,8 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	}
 	login := writeTestFile(t, loginDir, ".credentials.json", `{"oauth":{"accessToken":"token"}}`, 0o600)
 	marker := writeTestFile(t, dir, "route-marker", "marker\n", 0o600)
+	exceptOnAFile := writeConfigDir(t, systemGrants+
+		"  marker:\n    kind: path\n    path: "+marker+"\n    access: [read]\n    except: [child]\n"+sections)
 	tokenUnderWrite := writeConfigDir(t, systemGrants+
 		pathGrant("login", loginDir, "read, write")+
 		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(dir, "token-events.jsonl"), "PATH")+
@@ -1038,6 +1040,17 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			tenterResult{
 				stderr: "tenter: the grant login covers a token file of the trusted route claude " + login +
 					" with write, so the program could rewrite it\n",
+				status: exitRefused,
+			},
+		},
+		{
+			"ExceptOnAGrantOfAFileExits125NamingTheGrant",
+			nil,
+			exceptOnAFile,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{
+				stderr: "tenter: the grant marker sets except on " + marker +
+					", which is no directory; except leaves out children of a directory\n",
 				status: exitRefused,
 			},
 		},

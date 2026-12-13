@@ -13,7 +13,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,7 +47,7 @@ func runNamespacesProbe(at mountPoint) int {
 		return fail(at, exitRefused, fmt.Errorf("tenter: find the running binary: %w", err))
 	}
 	dir := filepath.Dir(self)
-	if err := makeRootReadOnlyAroundClones([]string{dir, self}); err != nil {
+	if err := makeRootReadOnlyAroundClones([]string{dir, self}, nil); err != nil {
 		return fail(at, exitRefused, err)
 	}
 	if err := makeMounts(mountPlan{ReadOnly: []string{dir}}); err != nil {
@@ -106,28 +108,48 @@ func readMountPlan() (mountPlan, error) {
 // A clone keeps the flags its mounts had, so a mount made read-only before stays so.
 // A path beneath another of clones follows it.
 // The working directory stays on the read-only mount until it is changed again by its path.
-func makeRootReadOnlyAroundClones(clones []string) error {
-	trees := make([]int, 0, len(clones))
+// A path of clones that listed holds too is passed over once it is gone or is a link.
+func makeRootReadOnlyAroundClones(clones, listed []string) error {
+	type clonedTree struct {
+		descriptor int
+		path       string
+	}
+	trees := make([]clonedTree, 0, len(clones))
 	defer func() {
 		for _, tree := range trees {
-			unix.Close(tree)
+			unix.Close(tree.descriptor)
 		}
 	}()
+	passedOver := func(path string) bool {
+		if !slices.Contains(listed, path) {
+			return false
+		}
+		info, err := os.Lstat(path)
+		return errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode()&fs.ModeSymlink != 0
+	}
 	for _, path := range clones {
-		tree, err := unix.OpenTree(unix.AT_FDCWD, path, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.O_CLOEXEC)
+		if passedOver(path) {
+			continue
+		}
+		descriptor, err := unix.OpenTree(unix.AT_FDCWD, path, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.O_CLOEXEC)
+		// The path may have gone since the look above.
+		if err != nil && passedOver(path) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("tenter: clone the tree at %s in the program's mount namespace: %w", path, err)
 		}
-		trees = append(trees, tree)
+		trees = append(trees, clonedTree{descriptor, path})
 	}
 	readOnly := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
 	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &readOnly); err != nil {
 		return fmt.Errorf("tenter: mount / read-only in the program's mount namespace: %w", err)
 	}
-	for i, tree := range trees {
-		if err := unix.MoveMount(tree, "", unix.AT_FDCWD, clones[i], unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+	for _, tree := range trees {
+		err := unix.MoveMount(tree.descriptor, "", unix.AT_FDCWD, tree.path, unix.MOVE_MOUNT_F_EMPTY_PATH)
+		if err != nil && !passedOver(tree.path) {
 			return fmt.Errorf("tenter: attach the clone of %s back in the program's mount namespace: %w",
-				clones[i], err)
+				tree.path, err)
 		}
 	}
 	return nil

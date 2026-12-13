@@ -140,6 +140,8 @@ type mountPlan struct {
 	WithoutNamespaces bool
 	// Clones are the paths the child keeps as writable as they were when it makes every other mount read-only, sorted.
 	Clones []string
+	// Listed are the paths read from a directory's listing, any of which may be gone when the child clones it.
+	Listed []string
 	// PrivateProc is set when the child mounts a new proc instance of its PID namespace over /proc.
 	PrivateProc bool
 	// Pins are the paths the child binds over themselves, outermost first.
@@ -164,13 +166,21 @@ func mountPlanOf(plan tenter.ReadOnlyPlan) mountPlan {
 // A path beneath another of them is left out.
 // A write to a device, fifo or socket is no write to its mount, so a rule on one needs no clone.
 // A path that cannot be read fails, naming the rule's source.
+// A Listed rule's path that is gone or is a link is left out instead.
 func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 	var paths []string
 	for _, rule := range rules {
 		if rule.Access&landlock.AccessModifying == 0 {
 			continue
 		}
-		info, err := os.Stat(rule.Path)
+		stat := os.Stat
+		if rule.Listed {
+			stat = os.Lstat
+		}
+		info, err := stat(rule.Path)
+		if rule.Listed && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("tenter: find the type of %s, the path of the grant %s: %w", rule.Path, rule.Source, err)
 		}
@@ -188,6 +198,17 @@ func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 		}
 	}
 	return outermost, nil
+}
+
+// listedPaths answers the paths of the Listed rules among rules.
+func listedPaths(rules []tenter.Rule) []string {
+	var paths []string
+	for _, rule := range rules {
+		if rule.Listed {
+			paths = append(paths, rule.Path)
+		}
+	}
+	return paths
 }
 
 // rulesReachDevpts reports whether one of rules reaches /dev/pts.
@@ -436,6 +457,7 @@ func startConfined(
 			return exitRefused, err
 		}
 		mounts.Clones = clones
+		mounts.Listed = listedPaths(start.rules)
 		// Without Landlock the program reaches every pseudo-terminal of the user, as it reaches every other file.
 		if !start.withoutLandlock {
 			if mounts.PrivateDevpts, err = rulesReachDevpts(start.rules); err != nil {

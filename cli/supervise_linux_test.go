@@ -493,7 +493,13 @@ func TestClonedGrantPathsAreTheOutermostDirectoriesAndFilesOfTheGrantsThatChange
 	inTree := writeTestFile(t, dir, "tree/file", "", 0o600)
 	single := writeTestFile(t, dir, "single", "", 0o600)
 	write, socket := tenter.GrantAccess([]string{"write"}), tenter.GrantAccess([]string{"socket"})
+	link := filepath.Join(dir, "listed-link")
+	if err := os.Symlink(filepath.Join(dir, "read"), link); err != nil {
+		t.Fatal(err)
+	}
 	rules := []tenter.Rule{
+		{Path: filepath.Join(dir, "listed-gone"), Access: write, Source: "listed-gone", Listed: true},
+		{Path: link, Access: write, Source: "listed-link", Listed: true},
 		{Path: filepath.Join(dir, "tree", "nested"), Access: write, Source: "nested", Dir: true},
 		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree", Dir: true},
 		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree-again", Dir: true},

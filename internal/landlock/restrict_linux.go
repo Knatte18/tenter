@@ -60,6 +60,7 @@ func LandlockABI() (int, error) {
 // The filter kills a process that calls prctl with ProbeOption.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
 // It fails naming the path of a rule whose path cannot be opened.
+// A Listed rule whose path is gone or is a link adds nothing instead.
 func Restrict(rules []Rule, tcp TCPFence, filter Filter, connectPorts ...uint16) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -172,11 +173,28 @@ func createRuleset(tcp TCPFence) (int, error) {
 
 // addRule adds rule to the ruleset, dropping the rights Landlock refuses on a path that is not a directory.
 func addRule(rulesetFD int, rule Rule) error {
-	parentFD, err := unix.Open(rule.Path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	flags := unix.O_PATH | unix.O_CLOEXEC
+	// A link put in a listed path's place would carry the rule to its target, which the listing may have left out.
+	if rule.Listed {
+		flags |= unix.O_NOFOLLOW
+	}
+	parentFD, err := unix.Open(rule.Path, flags, 0)
+	if rule.Listed && errors.Is(err, unix.ENOENT) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("tenter: open the path of a Landlock rule %s: %w", rule.Path, err)
 	}
 	defer unix.Close(parentFD)
+	if rule.Listed {
+		var stat unix.Stat_t
+		if err := unix.Fstat(parentFD, &stat); err != nil {
+			return fmt.Errorf("tenter: read the type of the path of a Landlock rule %s: %w", rule.Path, err)
+		}
+		if stat.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return nil
+		}
+	}
 	access := rule.Access
 	if !rule.Dir {
 		access &^= AccessDirectoryOnly

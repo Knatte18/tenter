@@ -2,6 +2,7 @@
 
 // restrict_linux_test.go covers the restriction in a child process, which it leaves restricted.
 // It covers the filter's refusal of io_uring_setup, which a Filter asks for.
+// It covers a Listed rule whose path is gone or a link granting nothing.
 
 package landlock_test
 
@@ -39,7 +40,14 @@ const ioURingSetupChild = "io-uring-setup"
 // refuseIOURingEnv names whether the io-uring-setup child's filter refuses io_uring_setup: `refuse` or `allow`.
 const refuseIOURingEnv = "TENTER_REFUSE_IO_URING"
 
+// listedRulesChild names the child body that restricts itself by Listed rules over the directory listedDirEnv names.
+const listedRulesChild = "listed-rules"
+
+// listedDirEnv names the directory holding the listed-rules child's target and its link to it.
+const listedDirEnv = "TENTER_LISTED_DIR"
+
 func init() {
+	childBodies[listedRulesChild] = readUnderListedRules
 	childBodies[writeInheritedChild] = writeThroughInheritedDescriptor
 	childBodies[probeCallChild] = callProbeOption
 	childBodies[ioURingSetupChild] = callIOURingSetupUnderTheFilter
@@ -162,6 +170,56 @@ func TestProbeCallKillsARestrictedProcessAndAnswersEINVALOutside(t *testing.T) {
 				t.Errorf("the child printed %q; want %q", output, row.output)
 			}
 		})
+	}
+}
+
+// readUnderListedRules restricts the process by a Listed read rule on a missing path and one on a link to a file.
+// It then reads that file and prints `ok` or the name of the errno the read got.
+func readUnderListedRules() int {
+	dir := os.Getenv(listedDirEnv)
+	rules := []landlock.Rule{
+		{Path: filepath.Join(dir, "gone"), Access: landlock.AccessReadFile, Listed: true},
+		{Path: filepath.Join(dir, "link"), Access: landlock.AccessReadFile, Listed: true},
+	}
+	if err := landlock.Restrict(rules, landlock.TCPUnfenced, landlock.Filter{}); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	_, err := os.ReadFile(filepath.Join(dir, "target"))
+	var errno syscall.Errno
+	switch {
+	case err == nil:
+		fmt.Println("ok")
+	case errors.As(err, &errno):
+		fmt.Println(unix.ErrnoName(errno))
+	default:
+		fmt.Println(err)
+	}
+	return 0
+}
+
+func TestAListedRuleGrantsNothingOnceItsPathIsGoneOrALink(t *testing.T) {
+	landlocktest.Require(t)
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "target"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self)
+	child.Env = append(os.Environ(), childEnv+"="+listedRulesChild, listedDirEnv+"="+dir)
+	output, err := child.Output()
+	if err != nil {
+		t.Fatalf("the child: %v: %s", err, output)
+	}
+	if got := strings.TrimSpace(string(output)); got != "EACCES" {
+		t.Errorf("a read of a link's target under a Listed rule on the link answered %q; want EACCES", got)
 	}
 }
 

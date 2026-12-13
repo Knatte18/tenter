@@ -232,7 +232,8 @@ Grants that reach what tenter protects:
 - a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`;
 - a grant that covers the events file, the daily state file or a route's token file with `write` or `socket`
   where no read-only path covers the file;
-- a grant that covers the daily lock file, the unix socket's lock file or a credential file with any access.
+- a grant that covers the daily lock file, the unix socket's lock file or a credential file with any access,
+  where listing a directory alone, as a grant with `except` does on its directory, covers no file beneath it.
 
 Proxy and its files:
 

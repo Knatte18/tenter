@@ -34,6 +34,7 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		{Path: "/srv/read", Access: readFile | readDir, Dir: true},
 		{Path: "/run/shared", Access: readFile | readDir | resolveUnix, Dir: true},
 		{Path: "/run/served", Access: readFile | readDir | makeSocket | removeFile, Dir: true},
+		{Path: "/srv/listed", Access: readDir, Dir: true},
 	}
 	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}, nil)
 

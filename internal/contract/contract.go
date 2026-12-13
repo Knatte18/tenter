@@ -47,7 +47,7 @@ var networkReach = map[string]map[string]string{
 
 // Contract is a ruleset stated as what a process restricted by it may do, for a reader who knows no Landlock.
 type Contract struct {
-	// Inside lists the paths the process may touch.
+	// Inside sorts the granted paths by what the process may do with them.
 	Inside InsideContract `json:"inside"`
 	// Outside lists what the process reaches beyond those paths.
 	Outside OutsideContract `json:"outside"`
@@ -55,10 +55,12 @@ type Contract struct {
 
 // InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
 // A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
-// A path no list names, and nothing under it, is neither read nor written.
+// A directory the process may list and nothing more is named by no list, while each path granted below it is.
+// A path is neither read nor written unless Read, Execute or Write names it or a directory above it.
 type InsideContract struct {
 	// Read lists the paths the process may read, and list when a path is a directory, and nothing more.
 	// A path Sockets also names allows what Sockets states as well.
+	// A directory the process may list and nothing more is not among them.
 	Read []string `json:"read"`
 	// Execute lists the paths the process may read and execute, and not write.
 	// A path Sockets also names allows what Sockets states as well.
@@ -81,7 +83,8 @@ type OutsideContract struct {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
-// A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
+// A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
+// A directory rule that grants listing and none of those is in none of the three.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
 // Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
@@ -108,7 +111,7 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholder
 			inside.Write = append(inside.Write, rule.Path)
 		case rule.Access&landlock.AccessExecute != 0:
 			inside.Execute = append(inside.Execute, rule.Path)
-		case rule.Access&landlock.AccessRead != 0:
+		case rule.Access&landlock.AccessReadFile != 0:
 			inside.Read = append(inside.Read, rule.Path)
 		}
 		if rule.Access&landlock.AccessWriteFile == 0 && rule.Access&landlock.AccessMakeSocket != 0 {

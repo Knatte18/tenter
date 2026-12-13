@@ -41,6 +41,10 @@ type Grant struct {
 	Path string `yaml:"path,omitempty"`
 	// Access lists the access names the grant grants.
 	Access []string `yaml:"access,omitempty"`
+	// Except lists names directly under a directory's path that the grant leaves out.
+	// A start then grants the access on each other child the directory holds when it begins.
+	// On the directory itself it grants only listing it.
+	Except []string `yaml:"except,omitempty"`
 }
 
 // GrantPlaces carries the directories the placeholders of a grant's path stand for.
@@ -63,6 +67,8 @@ type PathGrant struct {
 	Access uint64
 	// Dir reports whether Path is a directory.
 	Dir bool
+	// Listed marks a path read from its directory's listing, which may be gone by the time a start restricts itself.
+	Listed bool
 }
 
 // Writes reports whether the grant lets a process write files at its path.
@@ -81,6 +87,7 @@ func (grant PathGrant) Executes() bool {
 }
 
 // checkGrant refuses a grant of an unknown kind, and one with no access or an unknown access name.
+// It refuses an excepted name that is empty, holds a `/`, or is `.` or `..`.
 // It refuses a path checkGrantPath refuses against declared, the file's placeholders.
 func checkGrant(grant Grant, declared map[string]Placeholder) error {
 	if grant.Kind != GrantKindPath {
@@ -92,6 +99,12 @@ func checkGrant(grant Grant, declared map[string]Placeholder) error {
 	for _, access := range grant.Access {
 		if _, known := grantAccess[access]; !known {
 			return fmt.Errorf("names the access %q; must be one of %s", access, slices.Sorted(maps.Keys(grantAccess)))
+		}
+	}
+	for _, child := range grant.Except {
+		if child == "" || child == "." || child == ".." || strings.Contains(child, "/") {
+			return fmt.Errorf("lists %q under except; an excepted name is one name directly under the grant's path, "+
+				"holding no / and other than . and ..", child)
 		}
 	}
 	return checkGrantPath(grant.Path, declared)

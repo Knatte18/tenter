@@ -8,7 +8,7 @@ const (
 	AccessExecute    uint64 = 1 << 0
 	AccessWriteFile  uint64 = 1 << 1
 	AccessReadFile   uint64 = 1 << 2
-	accessReadDir    uint64 = 1 << 3
+	AccessReadDir    uint64 = 1 << 3
 	AccessRemoveFile uint64 = 1 << 5
 	AccessMakeSocket uint64 = 1 << 9
 	AccessIoctlDev   uint64 = 1 << 15
@@ -24,7 +24,7 @@ const (
 	// AccessDirectoryOnly is every right that Landlock refuses on a rule whose path is not a directory.
 	AccessDirectoryOnly uint64 = (1<<14 - 1) &^ (AccessExecute | AccessWriteFile | AccessReadFile)
 
-	AccessRead     = AccessReadFile | accessReadDir
+	AccessRead     = AccessReadFile | AccessReadDir
 	AccessReadExec = AccessRead | AccessExecute
 
 	// AccessModifying is every handled right that lets a process change the filesystem:
@@ -42,6 +42,9 @@ type Rule struct {
 	Source string
 	// Dir reports whether Path is a directory, and not a single file.
 	Dir bool
+	// Listed marks a path read from its directory's listing when the start began.
+	// Such a path may be gone, or be a link, by the time the rule is opened, and the rule then grants nothing.
+	Listed bool
 }
 
 // TCPFence is the Landlock TCP layer of a restriction.

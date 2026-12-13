@@ -28,7 +28,8 @@ type Rule = landlock.Rule
 // unfenced, or fenced against every TCP bind and every connect but those a port rule allows.
 type TCPFence = landlock.TCPFence
 
-// Grant is one entry of a grants file: a kind, a path and the access names granted on it.
+// Grant is one entry of a grants file: a kind, a path, the access names granted on it,
+// and the names of a directory's children it leaves out.
 type Grant = grants.Grant
 
 // GrantPlaces carries the directories the placeholders of a grant's path stand for:
@@ -206,6 +207,7 @@ type Contract = contract.Contract
 
 // InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
 // A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
+// A directory the process may list and nothing more is named by no list, while each path granted below it is.
 type InsideContract = contract.InsideContract
 
 // OutsideContract lists what a restricted process reaches beyond the paths its ruleset grants.
@@ -336,6 +338,7 @@ func CheckLegacyTIOCSTI(value string) error {
 // The filter kills a process that makes the confinement probe's prctl call.
 // It confines no network: the ruleset handles no network right, for a caller that confines the network itself.
 // It fails naming the path of a rule whose path cannot be opened.
+// A Listed rule whose path is gone or is a link adds nothing instead.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
 func Restrict(rules []Rule) error {
 	return landlock.Restrict(rules, landlock.TCPUnfenced, landlock.Filter{})
@@ -493,6 +496,7 @@ func ProtectedFiles(policy Policy, places GrantPlaces) ([]ProtectedFile, error) 
 // It refuses a directory's grant that covers one with the right to remove files, as socket does.
 // A removed events or state file loses what it recorded.
 // It refuses a grant that covers a file whose AnyAccess is set with any access.
+// A grant of listing a directory alone does not count for a file beneath it, since listing opens no file.
 // A grant covers a file when the file, with every link of its path resolved, lies at or beneath the grant's path.
 // A file the grant reaches through a hard link or a bind mount under another path is not seen.
 // It fails for a file whose path does not resolve.
@@ -695,6 +699,9 @@ func GrantsOf(grantList map[string]Grant, kind string) []Grant {
 // A path whose last element holds a `*` stands for every path it matches, in sorted order.
 // A path that does not exist gets no grant, so a grant naming a file this machine lacks grants nothing.
 // A grant carries the path with every symbolic link resolved, which is what its rule covers.
+// A grant with except on a directory resolves into one grant on each child the directory holds now.
+// It leaves out the excepted names and every link, and adds a grant of listing alone on the directory.
+// It refuses a grant with except on an existing path that is no directory, and on a directory it cannot list.
 func ResolvePathGrants(grantList map[string]Grant, places GrantPlaces) ([]PathGrant, error) {
 	return grants.ResolvePathGrants(grantList, places)
 }
@@ -722,7 +729,8 @@ func GrantAccess(names []string) uint64 {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
-// A rule that grants write lands in Write, else one that grants execute in Execute, else one that grants read in Read.
+// A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
+// A directory rule that grants listing and none of those is in none of the three.
 // A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp;
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.

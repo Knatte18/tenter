@@ -60,6 +60,33 @@ a program outside every `exec` grant does not start.
     no regular file, directory, symlink, fifo or device is created, and no file is read or written.
     Add `connect` to also connect to the sockets.
     On a single file `socket` grants nothing.
+- `except` is optional, and lists names directly under the grant's directory that the grant leaves out,
+  such as `except: [credentials]`.
+  See [leaving out children](#leaving-out-children).
+
+### Leaving out children
+
+Landlock grants a directory's rights on everything beneath it,
+so tenter builds a grant with `except` from the directory's children as they stand when the start begins:
+
+- Each child, but the excepted names, gets a rule with the grant's `access`.
+- The directory itself gets only the right to list it, where `access` holds `read`, `exec` or `write`.
+  Listing reaches every directory beneath too,
+  so the program can list the names inside an excepted directory, though it reads none of its files.
+- A child created during the start gets no rule, so the program cannot reach it in that start.
+- A child removed, or replaced by a link, while the start is being prepared gets no rule.
+- The directory itself takes no new file, socket or directory, and none of its children can be removed or renamed,
+  whatever `access` holds.
+- Under `write`, each child is a grant of its own.
+  In a start with the `namespaces` layer that is not nested, a rename or hard link between two children answers `EXDEV`,
+  as between any [two sibling grants](limits.md#what-the-restriction-leaves-open).
+- A child that is a link gets no rule, and neither does an excepted name that is one:
+  as under a grant on the whole directory, the program reaches a link's target only where a rule covers the target.
+- With a `*` in the path, each directory the pattern matches is treated so.
+
+An excepted name is one plain name: it holds no `/` and is not `.` or `..`; the grants file refuses any other.
+`except` on an existing path that is no directory, or on a directory tenter cannot list, refuses the start with 125;
+a path that does not exist gets no rule, as for any grant.
 
 ## Placeholders
 
@@ -250,6 +277,7 @@ tenter refuses a file:
 
 - that holds no grant, an unknown key at any level, more than one YAML document,
   or a grant it cannot check, naming the grant;
+- with an `except` name that is empty, holds `/`, or is `.` or `..`, naming the grant;
 - without its `env` or `network` section, naming the section,
   or without `network.access` or `network.local_tcp`, naming the key;
 - with a value of `access` or `local_tcp` it does not take.
@@ -347,6 +375,8 @@ A process that opens a lock file can hold its `flock` forever, whatever mode it 
 and stall every start under the key or on the socket's path;
 a process that reads a credential file holds the credential.
 A read-only path over such a file lifts none of this.
+A grant that leaves the file out with [`except`](#leaving-out-children) does not cover it,
+since listing its directory opens no file.
 
 ### Watches
 
