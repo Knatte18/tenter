@@ -6,6 +6,9 @@
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
 // It checks that a start creating a file an editor or direnv runs on its own ends with 125.
 // Such a start has the first missing element of that file's path renamed aside.
+// It checks that a session commits in the main checkouts of both repositories.
+// It checks that the session cannot change a git config, hook or linked worktree's admin file there.
+// It checks that a start creating a commondir there ends with 125.
 // It also holds the fixture, which the live Claude Code test under the policy runs in too.
 
 package cli
@@ -920,5 +923,81 @@ func TestLymAgentPolicyEndsAStartThatCreatesAnEditorAutorunPath(t *testing.T) {
 				t.Errorf("%s exists after the start (%v); want it renamed aside", tt.element, err)
 			}
 		})
+	}
+}
+
+func TestLymAgentPolicyStartsInAMainCheckoutAndEndsAStartThatCreatesItsCommondir(t *testing.T) {
+	requireRestriction(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	t.Parallel()
+	f := newHubFixture(t, nil)
+	// The session works in the main checkouts of both repositories, whose git dirs are their common dirs.
+	checkout := f
+	checkout.worktree, checkout.gitDir = f.prime, f.gitCommonDir
+	checkout.records, checkout.recordsGitDir = f.weft, f.boltGitCommonDir
+	commondir := filepath.Join(checkout.gitDir, "commondir")
+	if _, err := os.Lstat(commondir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stat of %s answered %v before the starts; want it absent", commondir, err)
+	}
+	// The script runs with the git dir as $0.
+	start := func(script string) tenterResult {
+		args := append(append([]string{"run"}, checkout.placeholderArgs()...), "--", "sh", "-c", script, checkout.gitDir)
+		return runTenterChild(t, checkout.sessionEnv(), args...)
+	}
+	attempts := []hubAttempt{
+		{"write", filepath.Join(f.gitCommonDir, "config"), "EROFS"},
+		{"create", filepath.Join(f.gitCommonDir, "hooks", "pre-commit"), "EROFS"},
+		{"write", filepath.Join(f.boltGitCommonDir, "config"), "EROFS"},
+		{"create", filepath.Join(f.boltGitCommonDir, "hooks", "pre-commit"), "EROFS"},
+		{"write", filepath.Join(f.gitCommonDir, "worktrees", hubSiblingName, "commondir"), "EROFS"},
+		{"write", filepath.Join(f.boltGitCommonDir, "worktrees", hubBoltName, "commondir"), "EROFS"},
+	}
+	attemptLine := shellQuote(f.tenterBinary) + " " + readOnlyProbe
+	wantStdout := "commit: done\nrecords commit: done\n"
+	var guarded []string
+	for _, attempt := range attempts {
+		attemptLine += " " + attempt.operation + " " + shellQuote(attempt.path)
+		wantStdout += attempt.operation + " " + attempt.path + ": " + attempt.errno + "\n"
+		guarded = append(guarded, attempt.path)
+	}
+	guardedBefore := pathStates(guarded)
+
+	got := start("exec 2>&1\ncd " + shellQuote(checkout.worktree) + " || exit 1\n" +
+		verdictLine("commit", "git commit -q --allow-empty -m confined") + "\n" +
+		verdictLine("records commit", "git -C "+shellQuote(checkout.records)+" commit -q --allow-empty -m confined") + "\n" +
+		attemptLine)
+
+	if want := (tenterResult{stdout: wantStdout, stderr: checkout.claudeSkipLine()}); got != want {
+		t.Errorf("the start in the main checkout left %+v; want %+v", got, want)
+	}
+	if changed := changedPaths(guardedBefore, pathStates(guarded)); len(changed) > 0 {
+		t.Errorf("the attempts changed %q; want every target unchanged", changed)
+	}
+	log := exec.Command("git", "-C", f.prime, "log", "-1", "--format=%s", "main")
+	log.Env = hostGitEnvironment(f.root)
+	if output, err := log.Output(); err != nil || string(output) != "confined\n" {
+		t.Errorf("git log of the main branch answered %q, %v; want the commit confined", output, err)
+	}
+
+	// The start may end between the script's commands, so the shell's own errors are discarded.
+	got = start(`exec 2>/dev/null; echo .. >"$0/commondir"`)
+
+	aside := renamedAside(t, commondir)
+	want := tenterResult{
+		stderr: checkout.claudeSkipLine() +
+			"tenter: " + commondir + " appeared inside the start, where missing: forbid on git-commondir" +
+			" keeps it from appearing; the start is ended\n" +
+			"tenter: " + commondir + " appeared during the start, where missing: forbid on git-commondir" +
+			" keeps it from appearing; it is renamed to " + aside +
+			"; check what it holds before you run git where it leads\n",
+		status: exitRefused,
+	}
+	if got != want {
+		t.Errorf("the start planting %s left %+v; want %+v", commondir, got, want)
+	}
+	if _, err := os.Lstat(commondir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s exists after the start (%v); want it renamed aside", commondir, err)
 	}
 }

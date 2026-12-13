@@ -27,7 +27,8 @@ placeholders:
   # The common dir of the worktree's repository, and that of Bolt's, which the records worktree shares.
   git_common_dir: {kind: dir}
   bolt_git_common_dir: {kind: dir}
-  # The worktree's own admin dir under git_common_dir/worktrees, and the records worktree's under bolt_git_common_dir.
+  # The git dir of the worktree and of the records worktree:
+  # a linked worktree's admin dir under its common dir's worktrees, or the common dir itself in a main checkout.
   git_dir: {kind: dir}
   records_git_dir: {kind: dir}
   # The Claude Code account dir the session runs on, CLAUDE_CONFIG_DIR.
@@ -117,8 +118,9 @@ grants:
     path: ~/go/pkg/mod/cache/download
     access: [read]
   # A linked worktree commits with writes to its own admin dir and to the common dir's objects, refs and logs alone.
-  # No grant that changes files covers the common dir's root, so its config, hooks, packed-refs, modules,
-  # every other worktree's admin dir and the name commondir at its root stay read-only.
+  # No grant that changes files covers the common dir's root there, so every other worktree's admin dir
+  # and the name commondir at its root stay read-only.
+  # A main checkout's git dir is the common dir, which its grant writes outside the read_only entries.
   git-common-dir:
     kind: path
     path: "${git_common_dir}"
@@ -288,18 +290,57 @@ read_only:
     path: "${worktree}/.idea"
     missing: forbid
   # The files that name each worktree's common dir and admin dir.
+  # A linked worktree's git dir holds a commondir, which is read-only.
+  # A main checkout's holds none, and one cannot appear, since git would follow it to a common dir the session chose.
   git-commondir:
     path: "${git_dir}/commondir"
-    missing: refuse
+    missing: forbid
   records-git-commondir:
     path: "${records_git_dir}/commondir"
-    missing: refuse
+    missing: forbid
+  # A linked worktree's .git file; a main checkout's .git is its git dir, which stays writable so the session commits.
   worktree-git-file:
     path: "${worktree}/.git"
+    type: file
     missing: refuse
   records-git-file:
     path: "${records}/.git"
+    type: file
     missing: refuse
+  # In a main checkout the git-dir grants cover the common dir's root,
+  # so each repository's config, hooks, modules and worktrees are read-only by name.
+  # packed-refs is left out, since the refs grants already write every ref.
+  # Host git in a linked worktree follows the commondir in its admin dir under worktrees.
+  # Each entry names the git dir, which in a main checkout is the common dir.
+  # In a linked worktree it names a path in the admin dir, so the start mounts and watches nothing on the common dir's root,
+  # where host git rewrites config by rename.
+  # A path present there is read-only, and a missing one cannot appear during a start.
+  # That covers modules, where git keeps that worktree's submodule repositories, so a session cannot plant their hooks,
+  # and it can neither initialise a submodule nor commit in an initialised one.
+  git-config:
+    path: "${git_dir}/config"
+    missing: forbid
+  git-hooks:
+    path: "${git_dir}/hooks"
+    missing: forbid
+  git-modules:
+    path: "${git_dir}/modules"
+    missing: forbid
+  bolt-git-config:
+    path: "${records_git_dir}/config"
+    missing: forbid
+  bolt-git-hooks:
+    path: "${records_git_dir}/hooks"
+    missing: forbid
+  bolt-git-modules:
+    path: "${records_git_dir}/modules"
+    missing: forbid
+  git-worktrees:
+    path: "${git_dir}/worktrees"
+    missing: forbid
+  records-git-worktrees:
+    path: "${records_git_dir}/worktrees"
+    missing: forbid
   # A worktree's own config under extensions.worktreeConfig, which overrides the common dir's config.
   # tenter ends the start when one appears, and renames it aside.
   git-config-worktree:

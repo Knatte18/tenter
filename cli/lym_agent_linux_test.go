@@ -277,6 +277,10 @@ func (f hubFixture) readOnlyPaths() []string {
 func (f hubFixture) forbiddenPaths() []string {
 	return []string{
 		filepath.Join(f.gitDir, "config.worktree"), filepath.Join(f.recordsGitDir, "config.worktree"),
+		filepath.Join(f.gitDir, "config"), filepath.Join(f.recordsGitDir, "config"),
+		filepath.Join(f.gitDir, "hooks"), filepath.Join(f.recordsGitDir, "hooks"),
+		filepath.Join(f.gitDir, "modules"), filepath.Join(f.recordsGitDir, "modules"),
+		filepath.Join(f.gitDir, "worktrees"), filepath.Join(f.recordsGitDir, "worktrees"),
 		filepath.Join(f.worktree, ".vscode", "tasks.json"), filepath.Join(f.worktree, ".vscode", "settings.json"),
 		filepath.Join(f.worktree, ".envrc"), filepath.Join(f.worktree, ".idea"),
 	}
