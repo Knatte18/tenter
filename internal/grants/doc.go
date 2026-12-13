@@ -7,7 +7,8 @@
 // and the network it reaches.
 // Its required key asks a start to refuse when a layer of the confinement is missing.
 // Under network.access proxy the network section sets up the proxy that serves the program's network.
-// It also sets the upload budgets the proxy holds untrusted hosts to, under log or enforce.
+// It also sets the upload budgets the proxy holds untrusted hosts to under log or enforce.
+// Its optional host list names the untrusted hosts a tunnel may reach.
 // It sets the trusted routes and the optional unix listener through which the program reaches the caller's trusted hosts.
 // A route may pin the program's own Authorization to the tokens of files the caller names.
 // The package resolves the path grants on the machine and builds the Landlock rules they yield.

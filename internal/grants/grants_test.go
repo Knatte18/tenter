@@ -158,9 +158,10 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("AProxyFileLoadsItsProxySectionWithItsBudgets", func(t *testing.T) {
+	t.Run("AProxyFileLoadsItsProxySectionWithItsHostsAndBudgets", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+
+			"      hosts: [GitHub.com., '*.githubusercontent.com', 192.0.2.1, '2001:db8::1']\n"+
 			"      budgets: {host_bytes: 1000, session_bytes: 5000, new_hosts: 0, daily_bytes: 90000}\n"+
 			"      daily: {key: agent, state: ~/tenter/daily.json}\n")
 		got, err := grants.LoadPolicy(path)
@@ -175,6 +176,7 @@ func TestLoadPolicy(t *testing.T) {
 				Events: "~/tenter/events.jsonl",
 				Untrusted: grants.UntrustedPolicy{
 					Ports: []int{443, 8443},
+					Hosts: []string{"GitHub.com.", "*.githubusercontent.com", "192.0.2.1", "2001:db8::1"},
 					Mode:  "log",
 					Budgets: grants.BudgetPolicy{
 						HostBytes: new(int64(1000)), SessionBytes: new(int64(5000)),
@@ -186,6 +188,18 @@ func TestLoadPolicy(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, got.Network); diff != "" {
 			t.Errorf("LoadPolicy().Network mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("AnEmptyHostListLoadsAsAListAndNotAsNone", func(t *testing.T) {
+		t.Parallel()
+		path := writeGrantsFile(t, oneGrant+envSection+proxyNetworkSection+"      hosts: []\n")
+		got, err := grants.LoadPolicy(path)
+		if err != nil {
+			t.Fatalf("LoadPolicy() error = %v; want nil", err)
+		}
+		if diff := cmp.Diff([]string{}, got.Network.Proxy.Untrusted.Hosts); diff != "" {
+			t.Errorf("LoadPolicy().Network.Proxy.Untrusted.Hosts mismatch (-want +got):\n%s", diff)
 		}
 	})
 
@@ -450,6 +464,23 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grants file {file} sets no network.proxy.untrusted.mode; must be one of [enforce log]"},
 			{"UnknownMode", oneGrant + envSection + untrustedOpening + "      mode: block\n", "",
 				`tenter: the grants file {file} sets network.proxy.untrusted.mode to "block"; must be one of [enforce log]`},
+			{"HostEntryWithAScheme", oneGrant + envSection + untrustedOpening + "      mode: enforce\n      hosts: ['https://x.test']\n",
+				"", `tenter: the grants file {file} lists "https://x.test" under network.proxy.untrusted.hosts: ` +
+					"an entry is a host name, `*.` and a host name, or an IP address"},
+			{"HostEntryWithAStarAlone", oneGrant + envSection + untrustedOpening + "      mode: enforce\n      hosts: ['*']\n",
+				"", `tenter: the grants file {file} lists "*" under network.proxy.untrusted.hosts: an entry is `},
+			{"HostEntrySuffixOfAnAddress", oneGrant + envSection + untrustedOpening + "      mode: log\n      hosts: ['*.192.0.2.1']\n",
+				"", `tenter: the grants file {file} lists "*.192.0.2.1" under network.proxy.untrusted.hosts: an entry is ` +
+					"a host name, `*.` and a host name, or an IP address; `*.` takes a host name, not an address"},
+			{"HostEntryAddressWithAZone", oneGrant + envSection + untrustedOpening + "      mode: log\n      hosts: ['fe80::1%eth0']\n",
+				"", `tenter: the grants file {file} lists "fe80::1%eth0" under network.proxy.untrusted.hosts: an entry is ` +
+					"a host name, `*.` and a host name, or an IP address, with no zone"},
+			{"HostEntryAddressWithATrailingDot", oneGrant + envSection + untrustedOpening + "      mode: log\n      hosts: ['192.0.2.1.']\n",
+				"", `tenter: the grants file {file} lists "192.0.2.1." under network.proxy.untrusted.hosts: an entry is ` +
+					"a host name, `*.` and a host name, or an IP address, with no trailing dot on an address"},
+			{"HostsKeyWithNoValue", oneGrant + envSection + untrustedOpening + "      mode: enforce\n      hosts:\n", "",
+				"tenter: the grants file {file} sets network.proxy.untrusted.hosts to no value; " +
+					"write [] for no host, or leave the key out"},
 			{"NegativeBudget", oneGrant + envSection + untrustedOpening + "      mode: enforce\n      budgets: {host_bytes: -1}\n", "",
 				"tenter: the grants file {file} sets network.proxy.untrusted.budgets.host_bytes to -1; " +
 					"a budget must not be negative"},

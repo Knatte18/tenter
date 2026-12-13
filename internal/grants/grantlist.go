@@ -76,6 +76,7 @@ func LoadPolicy(path string) (Policy, error) {
 // It refuses a git_check entry with an empty name, another key than path or no path, naming the entry.
 // It refuses one whose path a grant's path may not hold, or that holds a `*`.
 // It refuses a file without an env or a network section, and a section the env or network check refuses.
+// It refuses a network.proxy.untrusted.hosts key with no value.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	file, err := decodePolicyFile(data)
 	if err != nil {
@@ -135,10 +136,37 @@ func ParsePolicy(path string, data []byte) (Policy, error) {
 	if err := CheckNetwork(*file.Network, file.Placeholders); err != nil {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
 	}
+	if err := checkHostsKey(data); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
+	}
 	return Policy{
 		Required: file.Required, Placeholders: file.Placeholders, Grants: file.Grants, ReadOnly: readOnly,
 		GitCheck: gitCheck, Env: *file.Env, Network: *file.Network,
 	}, nil
+}
+
+// checkHostsKey refuses data, a grants file, whose network.proxy.untrusted.hosts key holds no value.
+// Such a key decodes as an absent one does, which would let a CONNECT name any host.
+// The refusal reads as a predicate on the file.
+func checkHostsKey(data []byte) error {
+	// Only the undecoded node tells a key with no value from an absent key.
+	var file struct {
+		Network struct {
+			Proxy struct {
+				Untrusted struct {
+					Hosts yaml.Node `yaml:"hosts"`
+				} `yaml:"untrusted"`
+			} `yaml:"proxy"`
+		} `yaml:"network"`
+	}
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return fmt.Errorf("is not valid: %w", err)
+	}
+	hosts := file.Network.Proxy.Untrusted.Hosts
+	if !hosts.IsZero() && hosts.ShortTag() == "!!null" {
+		return errors.New("sets network.proxy.untrusted.hosts to no value; write [] for no host, or leave the key out")
+	}
+	return nil
 }
 
 // LoadGrants answers the grant list of the grants file at path by name, which is all a restriction built from it allows.

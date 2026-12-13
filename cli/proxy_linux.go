@@ -29,6 +29,8 @@ type proxyPlan struct {
 	events *tenter.EventWriter
 	// budget counts the program's bytes to untrusted hosts against the policy's budgets.
 	budget *tenter.BudgetCounter
+	// hosts is the hosts an untrusted tunnel may name, or nil when the policy lists none.
+	hosts *tenter.ProxyHostList
 	// routes are the trusted routes, each with its credential.
 	routes []tenter.ProxyRoute
 	// unixListener is the listener at network.proxy.unix_socket, or nil without one.
@@ -60,8 +62,12 @@ func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart, at mountPoint)
 		SessionBytes: untrusted.Budgets.SessionBytes,
 		NewHosts:     untrusted.Budgets.NewHosts,
 	}
+	var hosts *tenter.ProxyHostList
+	if untrusted.Hosts != nil {
+		hosts = tenter.NewProxyHostList(untrusted.Hosts, enforce)
+	}
 	return &proxyPlan{
-		policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events),
+		policy: policy, events: events, budget: tenter.NewBudgetCounter(budgets, daily, events), hosts: hosts,
 		routes: start.routes, unixListener: start.unixListener, at: at,
 	}
 }
@@ -121,7 +127,7 @@ func serveProxy(socket *os.File, plan *proxyPlan, network tenter.ProxyNetwork) (
 		return nil, err
 	}
 	server := tenter.NewProxyServer(listener, tenter.ProxyConfig{
-		Ports: plan.policy.Untrusted.Ports, Routes: plan.routes, Network: network, Events: plan.events,
+		Ports: plan.policy.Untrusted.Ports, Hosts: plan.hosts, Routes: plan.routes, Network: network, Events: plan.events,
 		Budget: plan.budget, Clock: time.Now,
 	})
 	serves := []func() error{server.Serve}

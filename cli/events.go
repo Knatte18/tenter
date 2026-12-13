@@ -33,7 +33,7 @@ type eventKind struct {
 // eventKinds are the kinds of event the proxy writes, in the order the events format lists them.
 var eventKinds = []eventKind{
 	{"start", []string{"access", "mode", "ports"}},
-	{"connect", []string{"conn", "host", "port", "address", "route"}},
+	{"connect", []string{"conn", "host", "port", "address", "route", "would_refuse"}},
 	{"close", []string{"conn", "bytes_out", "bytes_in", "duration_ms"}},
 	{"request", []string{"conn", "route", "method", "path", "status", "bytes_out", "bytes_in", "duration_ms"}},
 	{"budget", []string{"conn", "budget", "limit", "amount", "enforced", "host"}},

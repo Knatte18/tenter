@@ -67,10 +67,13 @@ func (writer *EventWriter) Budget(connection uint64, host, budget string, limit,
 
 // Connect writes the `connect` event of the connection numbered connection, a tunnel to host and port.
 // The tunnel reaches the vetted address, on the untrusted route.
-func (writer *EventWriter) Connect(connection uint64, host string, port int, address string) error {
-	return writer.write("connect", map[string]any{
-		"conn": connection, "host": host, "port": port, "address": address, "route": "untrusted",
-	})
+// wouldRefuse adds `would_refuse: true` for a host the host list does not match under log; false leaves the field out.
+func (writer *EventWriter) Connect(connection uint64, host string, port int, address string, wouldRefuse bool) error {
+	fields := map[string]any{"conn": connection, "host": host, "port": port, "address": address, "route": "untrusted"}
+	if wouldRefuse {
+		fields["would_refuse"] = true
+	}
+	return writer.write("connect", fields)
 }
 
 // Close writes the `close` event of the connection numbered connection.

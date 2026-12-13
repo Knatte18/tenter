@@ -27,6 +27,7 @@ The `network` section of [the grants file](grants-file.md#format) sets what the 
       events: ~/.local/state/tenter/events.jsonl
       untrusted:
         ports: [443]
+        hosts: [github.com, '*.githubusercontent.com', proxy.golang.org]
         mode: enforce
         budgets: {host_bytes: 10000000, session_bytes: 50000000, new_hosts: 20, daily_bytes: 500000000}
         daily: {key: agent, state: ~/.local/state/tenter/daily.json}
@@ -53,7 +54,8 @@ The `network` section of [the grants file](grants-file.md#format) sets what the 
     absolute or opening with `~`.
   - `events`, required, is the file the proxy appends its [events](#events) to, absolute or opening with `~`.
   - `untrusted.ports` lists the ports a `CONNECT` may name; without it the proxy opens no tunnel.
-  - `untrusted.mode`, required, is `log` or `enforce`; see [budgets](#budgets).
+  - `untrusted.hosts`, optional, lists the hosts a `CONNECT` may name; see [the host list](#the-host-list).
+  - `untrusted.mode`, required, is `log` or `enforce`; see [budgets](#budgets) and [the host list](#the-host-list).
   - `untrusted.budgets` sets any of `host_bytes`, `session_bytes`, `new_hosts` and `daily_bytes`.
   - `untrusted.daily` is required with `daily_bytes` and refused without it:
     `key` names the count starts share, and `state`, absolute or opening with `~`, is the file it is kept in.
@@ -75,10 +77,11 @@ An unreadable or malformed request, and a `CONNECT` naming no host and port, get
 For a `CONNECT` it:
 
 1. refuses with 403 a port outside `untrusted.ports`;
-2. resolves the host itself, so the program needs no DNS of its own;
-3. dials the first resolved address it accepts, the one it checked,
+2. under `enforce`, refuses with 403 a host [the host list](#the-host-list) does not match;
+3. resolves the host itself, so the program needs no DNS of its own;
+4. dials the first resolved address it accepts, the one it checked,
    and refuses with 403 a host none of whose addresses it accepts;
-4. answers 200 and carries the bytes both ways untouched, decrypting nothing.
+5. answers 200 and carries the bytes both ways untouched, decrypting nothing.
 
 It accepts a global unicast address alone.
 It refuses loopback, private, shared, link-local and cloud metadata, unique local, multicast, reserved and unspecified
@@ -87,6 +90,34 @@ It unmaps an IPv4-mapped IPv6 address first, and judges a NAT64 or 6to4 address 
 It also refuses each address of the machine's own interfaces,
 and each address inside those interfaces' on-link prefixes.
 A failed lookup or dial answers 502.
+
+### The host list
+
+Without `untrusted.hosts`, a `CONNECT` may name any host whose address the proxy accepts.
+With it, the proxy matches the host the `CONNECT` names against the list before any lookup,
+and the address checks above still run after it.
+The list binds the untrusted tunnels alone; a trusted route reaches its own `upstream` whatever the list holds.
+An entry is one of:
+
+- a host name, such as `github.com`, which matches that name alone;
+- `*.` and a host name, such as `'*.githubusercontent.com'` (quoted, since YAML opens an alias with `*`),
+  which matches the names below it and not the name itself, so `githubusercontent.com` is listed on its own;
+- an IP address, which matches that address alone, an IPv4-mapped IPv6 form included.
+
+Names match in any case and ignore one trailing dot.
+A `CONNECT` naming an IP address passes only when that address is listed,
+since an address bypasses every name: no name entry matches it.
+An empty list, `hosts: []`, matches no host.
+The grants file's load refuses a `hosts` key with no value, such as one whose every entry is commented out.
+The grants file's load refuses an entry that is none of these, an address with a zone such as `%eth0` included.
+
+The list follows `untrusted.mode`, as the budgets do:
+
+- Under `enforce`, a `CONNECT` the list does not match is refused with 403 and a `refused` event.
+  Its line and headers count against `session_bytes`, as every refused request's do,
+  and against no host's budget and not against `new_hosts`.
+- Under `log`, it passes, and its `connect` event carries `"would_refuse": true`.
+  Use it to gather the hosts a program reaches, with `tenter events --kind connect`, before enforcing a list.
 
 ## Trusted routes
 
@@ -265,7 +296,7 @@ Each event is one JSON object on one line, written in one write, with `time` (RF
 | `event` | Fields |
 | --- | --- |
 | `start` | `access`, `mode`, `ports` |
-| `connect` | `conn`, `host`, `port`, `address`, `route` (`untrusted`) |
+| `connect` | `conn`, `host`, `port`, `address`, `route` (`untrusted`), and `would_refuse` (`true`) under `log` for a host [the host list](#the-host-list) does not match |
 | `close` | `conn`, `bytes_out`, `bytes_in`, `duration_ms` |
 | `request` | `conn`, `route` (the trusted route's name), `method`, `path` (as forwarded), `status`, `bytes_out`, `bytes_in`, `duration_ms` |
 | `budget` | `conn`, `budget`, `limit`, `amount` (the count the bytes would reach), `enforced`, and `host` for `host_bytes` and `new_hosts` |

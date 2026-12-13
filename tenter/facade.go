@@ -138,7 +138,8 @@ type TokenFile = grants.TokenFile
 // CredentialPolicy is a trusted route's credential: the header the route sets and the file holding its value.
 type CredentialPolicy = grants.CredentialPolicy
 
-// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels: the ports a CONNECT may name.
+// UntrustedPolicy is what a proxy lets a program reach through CONNECT tunnels:
+// the ports a CONNECT may name, and the optional list of hosts it may name.
 // It also holds the budget mode, the upload budgets and the daily section the daily_bytes budget is shared through.
 type UntrustedPolicy = grants.UntrustedPolicy
 
@@ -171,6 +172,10 @@ type ProxyRoute = proxy.Route
 // ProxyTokenSource is a file a proxy reads at each request for a token the program's own Authorization may carry.
 // It names the JSON field path of the token in the file, or none for the whole file.
 type ProxyTokenSource = proxy.TokenSource
+
+// ProxyHostList is the hosts an untrusted tunnel may name: exact names, the names below a suffix, and IP addresses.
+// Under enforce the proxy refuses a CONNECT to a host the list does not match, and under log marks its connect event.
+type ProxyHostList = proxy.HostList
 
 // ProxyBudgets are the upload budgets a proxy counts per start, and whether it enforces them.
 // A nil budget is unlimited, so it bounds nothing even under enforce.
@@ -360,6 +365,7 @@ func LoadPolicy(path string) (Policy, error) {
 // It refuses a file that holds no grant, and a grant that is not valid, naming the grant.
 // It refuses a read-only path or a git_check entry that is not valid, naming the entry.
 // It refuses a file without an env or a network section, and a section CheckEnv or CheckNetwork refuses.
+// It refuses a network.proxy.untrusted.hosts key with no value.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	return grants.ParsePolicy(path, data)
 }
@@ -655,6 +661,13 @@ func SystemProxyNetwork() ProxyNetwork {
 // Once a write fails, every later write fails without writing.
 func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
 	return proxy.NewEventWriter(out, clock)
+}
+
+// NewProxyHostList answers the host list entries write, refused under enforce and marked under log.
+// An entry is a host name, `*.` and a host name for the names below it, or an IP address; names match in any case.
+// It panics on a malformed entry, which the grants file's load refuses.
+func NewProxyHostList(entries []string, enforce bool) *ProxyHostList {
+	return proxy.NewHostList(entries, enforce)
 }
 
 // NewBudgetCounter answers a counter of budgets, spending from daily when it is not nil, that writes through events.

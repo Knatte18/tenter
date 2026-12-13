@@ -89,6 +89,8 @@ func interfacePrefixes() ([]netip.Prefix, error) {
 type Config struct {
 	// Ports lists the ports a CONNECT may name.
 	Ports []int
+	// Hosts is the hosts a CONNECT may name, or nil to let a CONNECT name any host.
+	Hosts *HostList
 	// Routes lists the trusted routes, each with a name of its own.
 	Routes []Route
 	// Network is how the proxy reaches the machine's network.
@@ -123,13 +125,14 @@ type Server struct {
 	// hostListener is the listener ServeByHost serves, for Shutdown to close.
 	hostListener net.Listener
 	// open holds the client connections being served and the upstream connections not yet released, for Shutdown to close.
-	open map[net.Conn]struct{}
+	// Each is mapped to whether it was held before any event was lost.
+	open map[net.Conn]bool
 	// handlers counts the connections being served, for Shutdown to wait for.
 	handlers sync.WaitGroup
 }
 
 // NewServer answers a proxy that serves listener by config once Serve is called.
-// Once an event cannot be written, the proxy closes every connection it holds.
+// Once an event cannot be written, the proxy closes every connection it held at the loss and refuses each later client.
 // It cancels the lookups, tunnel dials and forwarded requests in flight too.
 // So neither an open tunnel nor a request in flight goes on unrecorded.
 // It panics on a route holding a malformed allow pattern or body selector.
@@ -140,7 +143,7 @@ func NewServer(listener net.Listener, config Config) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	requests, cancelRequests := context.WithCancel(ctx)
 	server := &Server{
-		listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]struct{}{},
+		listener: listener, config: config, ctx: ctx, cancel: cancel, open: map[net.Conn]bool{},
 		requests: requests, cancelRequests: cancelRequests,
 		routesByName: map[string]*compiledRoute{}, routesByHost: map[string]*compiledRoute{},
 	}
@@ -155,7 +158,8 @@ func NewServer(listener net.Listener, config Config) *Server {
 }
 
 // closeOnLostEvent ends what is in flight once an event cannot be written, or returns at Shutdown.
-// It cancels the lookups, tunnel dials and forwarded requests, and closes every connection the server holds.
+// It cancels the lookups, tunnel dials and forwarded requests, and closes every connection held before the loss.
+// It may run after the server has admitted a later client, which it leaves open for that client to get its answer.
 // A client's or a tunnel's connection the server holds later is refused, or ends at its own failed event.
 // A trusted route's upstream connection dialled later serves no request, and Shutdown closes it.
 func (server *Server) closeOnLostEvent() {
@@ -168,8 +172,20 @@ func (server *Server) closeOnLostEvent() {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	// Each connection closes again at its release, and a second close changes nothing.
-	for connection := range server.open {
-		_ = connection.Close()
+	for connection, heldBeforeLoss := range server.open {
+		if heldBeforeLoss {
+			_ = connection.Close()
+		}
+	}
+}
+
+// eventLost reports whether an event could not be written.
+func (server *Server) eventLost() bool {
+	select {
+	case <-server.config.Events.Lost():
+		return true
+	default:
+		return false
 	}
 }
 
@@ -248,7 +264,7 @@ func (server *Server) admit(client net.Conn) bool {
 	if server.closed {
 		return false
 	}
-	server.open[client] = struct{}{}
+	server.open[client] = !server.eventLost()
 	server.handlers.Add(1)
 	return true
 }
@@ -260,7 +276,7 @@ func (server *Server) hold(upstream net.Conn) bool {
 	if server.closed {
 		return false
 	}
-	server.open[upstream] = struct{}{}
+	server.open[upstream] = !server.eventLost()
 	return true
 }
 
@@ -370,6 +386,8 @@ func finishAnswer(client net.Conn) {
 // tunnel serves the CONNECT to target, the request of the connection numbered connection.
 // The request's head took headBytes, and reader holds the bytes the client sent after it.
 // It refuses a target port outside the config's ports, and a tunnel the budgets refuse.
+// Before any lookup it checks the host against the config's host list.
+// Under enforce it refuses a host the list does not match; under log it marks the tunnel's connect event instead.
 // It refuses a host with no address VetAddress accepts, and a failed dial.
 // Otherwise it carries bytes both ways until both directions end or a budget closes the tunnel.
 // It then writes the close event.
@@ -383,6 +401,14 @@ func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection u
 		server.refuse(client, connection, target, http.StatusForbidden,
 			fmt.Sprintf("port %d is not among the untrusted ports %v", port, server.config.Ports), headBytes)
 		return
+	}
+	wouldRefuse := false
+	if hosts := server.config.Hosts; hosts != nil && !hosts.matches(host) {
+		if hosts.enforce {
+			server.refuse(client, connection, target, http.StatusForbidden, host+" is not among the untrusted hosts", headBytes)
+			return
+		}
+		wouldRefuse = true
 	}
 	if err := server.config.Budget.admitTunnel(connection, host, headBytes); err != nil {
 		if errors.Is(err, errSessionSpent) {
@@ -407,7 +433,7 @@ func (server *Server) tunnel(client net.Conn, reader *bufio.Reader, connection u
 		return
 	}
 	defer server.release(upstream)
-	if err := server.config.Events.Connect(connection, host, port, address.String()); err != nil {
+	if err := server.config.Events.Connect(connection, host, port, address.String(), wouldRefuse); err != nil {
 		return
 	}
 	// A client that has gone fails the tunnel's first copy at once, and the close event still follows.

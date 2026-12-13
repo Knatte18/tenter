@@ -35,6 +35,12 @@ var fakeHosts = map[string][]netip.Addr{
 	"sixtofour.test": {netip.MustParseAddr("2002:a00:1::")},
 	"own.test":       {netip.MustParseAddr("93.184.216.10")},
 	"onlink.test":    {netip.MustParseAddr("93.184.216.77")},
+	"upper.test":     {netip.MustParseAddr("93.184.217.2")},
+	"a.sub.test":     {netip.MustParseAddr("93.184.217.3")},
+	"sub.test":       {netip.MustParseAddr("93.184.217.4")},
+	// An address literal resolves to itself.
+	"93.184.217.1": {netip.MustParseAddr("93.184.217.1")},
+	"93.184.217.9": {netip.MustParseAddr("93.184.217.9")},
 }
 
 // fakeLocalPrefixes is the fake machine's one interface: the address 93.184.216.10 with a /24 on-link prefix.
@@ -53,14 +59,15 @@ type fakeUpstream struct {
 	dialed   []netip.AddrPort
 }
 
-// network answers the fake network that resolves fakeHosts, case-folded, lists fakeLocalPrefixes and dials upstream.
+// network answers the fake network that resolves fakeHosts, case-folded and without a trailing dot.
+// It lists fakeLocalPrefixes and dials upstream.
 func (upstream *fakeUpstream) network() proxy.Network {
 	return proxy.Network{
 		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 			upstream.mu.Lock()
 			upstream.resolved = append(upstream.resolved, host)
 			upstream.mu.Unlock()
-			addresses, known := fakeHosts[strings.ToLower(host)]
+			addresses, known := fakeHosts[strings.TrimSuffix(strings.ToLower(host), ".")]
 			if !known {
 				return nil, fmt.Errorf("no such host %s", host)
 			}
@@ -131,12 +138,20 @@ func serveProxy(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCou
 	string, *proxy.Server,
 ) {
 	t.Helper()
+	return serveProxyWithHosts(t, events, budget, nil, upstream)
+}
+
+// serveProxyWithHosts serves a proxy as serveProxy does, holding its untrusted tunnels to hosts when hosts is not nil.
+func serveProxyWithHosts(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCounter, hosts *proxy.HostList,
+	upstream *fakeUpstream,
+) (string, *proxy.Server) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := proxy.NewServer(listener, proxy.Config{
-		Ports: []int{443}, Network: upstream.network(), Events: events, Budget: budget, Clock: fakeClock,
+		Ports: []int{443}, Hosts: hosts, Network: upstream.network(), Events: events, Budget: budget, Clock: fakeClock,
 	})
 	served := make(chan error, 1)
 	go func() { served <- server.Serve() }()
@@ -381,6 +396,68 @@ func exchangeAll(t *testing.T, address string, requests ...string) []string {
 		replies = append(replies, exchange(t, address, request))
 	}
 	return replies
+}
+
+func TestProxyHoldsUntrustedTunnelsToTheHostList(t *testing.T) {
+	t.Parallel()
+	const established = "HTTP/1.1 200 Connection established\r\n\r\npong!"
+	entries := []string{"allowed.test", "Upper.TEST.", "*.sub.test", "k8s.test", "93.184.217.9"}
+	// connectEvent answers the connect event of a tunnel to host, reaching address.
+	connectEvent := func(host, address string) map[string]any {
+		return map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
+			"host": host, "port": 443.0, "address": address, "route": "untrusted"}
+	}
+	// refusedEvent answers the refused event of a CONNECT to host on port 443 that the list does not match.
+	refusedEvent := func(host string) map[string]any {
+		return map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "refused", "conn": 1.0,
+			"target": host + ":443", "reason": host + " is not among the untrusted hosts"}
+	}
+	tests := []struct {
+		name      string
+		enforce   bool
+		host      string
+		wantReply string
+		// wantEvent is the tunnel's first event.
+		wantEvent map[string]any
+	}{
+		{"AListedNameInAnotherCaseWithATrailingDot", true, "ALLOWED.test.", established,
+			connectEvent("ALLOWED.test.", "93.184.217.1")},
+		{"ANameAnEntryListsInAnotherCaseWithATrailingDot", true, "upper.test", established,
+			connectEvent("upper.test", "93.184.217.2")},
+		{"ANameBelowASuffix", true, "a.sub.test", established, connectEvent("a.sub.test", "93.184.217.3")},
+		{"TheSuffixItself", true, "sub.test", forbidden, refusedEvent("sub.test")},
+		{"AnUnlistedName", true, "own.test", forbidden, refusedEvent("own.test")},
+		{"AListedAddress", true, "93.184.217.9", established, connectEvent("93.184.217.9", "93.184.217.9")},
+		{"AnUnlistedAddressOfAListedName", true, "93.184.217.1", forbidden, refusedEvent("93.184.217.1")},
+		{"AnUnlistedAddressWithATrailingDot", true, "93.184.217.1.", forbidden, refusedEvent("93.184.217.1.")},
+		// U+212A, the Kelvin sign, lower-cases to `k` under Unicode folding.
+		{"ANameOnlyUnicodeFoldingWouldMatch", true, "K8s.test", forbidden, refusedEvent("K8s.test")},
+		{"LogForwardsAnUnlistedNameAndMarksItsConnect", false, "sub.test", established,
+			map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
+				"host": "sub.test", "port": 443.0, "address": "93.184.217.4", "route": "untrusted", "would_refuse": true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var written bytes.Buffer
+			upstream := &fakeUpstream{}
+			address, server := serveProxyWithHosts(t, proxy.NewEventWriter(&written, fakeClock), nil,
+				proxy.NewHostList(entries, tt.enforce), upstream)
+
+			reply := exchange(t, address, connectRequest(tt.host+":443")+"ping")
+			server.Shutdown()
+
+			if reply != tt.wantReply {
+				t.Errorf("the proxy answered %q; want %q", reply, tt.wantReply)
+			}
+			if events := readEvents(t, written.String()); len(events) == 0 || !cmp.Equal(tt.wantEvent, events[0]) {
+				t.Errorf("the events are %v; want the first %v", events, tt.wantEvent)
+			}
+			if lookups := upstream.lookups(); tt.wantReply == forbidden && len(lookups) != 0 {
+				t.Errorf("the proxy resolved %v for a host the list refuses; want no lookup", lookups)
+			}
+		})
+	}
 }
 
 func TestProxyHoldsUntrustedHostsToTheirBudgets(t *testing.T) {

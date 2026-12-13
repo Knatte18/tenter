@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/landlock"
+	"github.com/Knatte18/tenter/internal/proxy"
 )
 
 // The values network.access takes.
@@ -112,6 +113,10 @@ type ProxyPolicy struct {
 type UntrustedPolicy struct {
 	// Ports lists the ports a CONNECT may name; the proxy refuses every other, so an empty list allows no tunnel.
 	Ports []int `yaml:"ports"`
+	// Hosts lists the hosts a CONNECT may name: host names, `*.` and a host name for the names below it, and IP addresses.
+	// Nil lets a CONNECT name any host, and an empty list none; a grants file's `hosts` key with no value is refused.
+	// Under UntrustedModeLog a host the list does not match passes, and its connect event is marked.
+	Hosts []string `yaml:"hosts"`
 	// Mode is UntrustedModeLog or UntrustedModeEnforce.
 	Mode string `yaml:"mode"`
 	// Budgets bounds the bytes and host names the program sends to untrusted hosts.
@@ -221,7 +226,7 @@ func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 // It refuses a proxy section under access none, and access proxy without one.
 // It refuses a proxy section without a port or an events path, and a port outside 1 to 65535.
 // It refuses an events path that is neither absolute nor opens with `~`.
-// It refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
+// It refuses an untrusted section whose mode is neither log nor enforce, a malformed host entry and a negative budget.
 // It refuses daily_bytes without a daily section, a daily section without daily_bytes,
 // and a daily section without a key or a state path that is absolute or opens with `~`.
 // It refuses a unix_socket path that is neither absolute nor opens with `~`.
@@ -289,8 +294,8 @@ func checkProxy(proxy ProxyPolicy, declared map[string]Placeholder) error {
 	return checkTrusted(proxy, declared)
 }
 
-// checkUntrusted refuses an untrusted section whose mode is neither log nor enforce, and a negative budget.
-// It refuses daily_bytes without a daily section, a daily section without daily_bytes,
+// checkUntrusted refuses an untrusted section whose mode is neither log nor enforce, and a malformed host entry.
+// It refuses a negative budget, daily_bytes without a daily section, a daily section without daily_bytes,
 // and a daily section without a key or a state path that is absolute or opens with `~`.
 func checkUntrusted(untrusted UntrustedPolicy) error {
 	switch untrusted.Mode {
@@ -299,6 +304,11 @@ func checkUntrusted(untrusted UntrustedPolicy) error {
 		return errors.New("sets no network.proxy.untrusted.mode; must be one of " + modeValues)
 	default:
 		return fmt.Errorf("sets network.proxy.untrusted.mode to %q; must be one of %s", untrusted.Mode, modeValues)
+	}
+	for _, entry := range untrusted.Hosts {
+		if err := proxy.CheckHostEntry(entry); err != nil {
+			return fmt.Errorf("lists %q under network.proxy.untrusted.hosts: %w", entry, err)
+		}
 	}
 	budgets := untrusted.Budgets
 	for _, budget := range []struct {

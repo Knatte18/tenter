@@ -1,5 +1,7 @@
 // Package proxy is the proxy through which a program under network.access proxy reaches the network.
 // It serves CONNECT tunnels to the ports the caller allows and carries their bytes untouched, decrypting nothing.
+// An optional host list binds the names and addresses a CONNECT may name, matched before any lookup:
+// under enforce it refuses a host the list does not match, and under log marks the tunnel's connect event.
 // It resolves the tunnel's host itself and dials one address it has vetted:
 // a global unicast address that is not the machine's own and lies inside none of its interfaces' on-link prefixes.
 // It forwards a plain-HTTP request on a trusted route over TLS to the route's upstream, with the caller's credential.

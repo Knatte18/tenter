@@ -274,6 +274,8 @@ Network and proxy:
 - `proxy` under `access: none`, `access: proxy` without `proxy`, or a `proxy` section without `port` or `events`;
 - a port outside 1 to 65535, or an `events` path neither absolute nor opening with `~`;
 - an `untrusted.mode` that is missing or other than `log` or `enforce`, or a negative budget;
+- an `untrusted.hosts` entry that is neither a host name, `*.` and a host name, nor an IP address without a zone;
+- an `untrusted.hosts` key with no value, such as `hosts: ~`;
 - `daily_bytes` without `daily`, or `daily` without `daily_bytes`;
 - a `daily` section without `key` or with a `state` path neither absolute nor opening with `~`;
 - a `unix_socket` path neither absolute nor opening with `~`;
