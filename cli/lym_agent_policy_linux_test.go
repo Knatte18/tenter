@@ -11,10 +11,15 @@
 package cli
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -174,7 +179,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	for _, dir := range []string{
 		root, filepath.Dir(f.canary), filepath.Join(claudeDir, "plugins"), filepath.Join(home, ".config", "git"),
 		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".local", "share"), f.goBuildCache(), f.accountDir, f.otherAccountDir,
+		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
+		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir,
 		f.lymBinDir, f.tenterBinDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
@@ -226,9 +232,89 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	return f
 }
 
-// goBuildCache answers the fixture's Go build cache, the one the policy grants under the session's HOME.
-func (f hubFixture) goBuildCache() string {
+// agentBuildCache answers the sessions' own Go build cache, which the policy grants and sets under HOME.
+func (f hubFixture) agentBuildCache() string {
+	return filepath.Join(f.home, ".cache", "lym-agent", "go-build")
+}
+
+// agentModuleCache answers the sessions' own Go module cache, which the policy grants and sets under HOME.
+func (f hubFixture) agentModuleCache() string {
+	return filepath.Join(f.home, ".cache", "lym-agent", "go-mod")
+}
+
+// hostBuildCache answers the Go build cache that host builds under HOME use, which no grant covers.
+func (f hubFixture) hostBuildCache() string {
 	return filepath.Join(f.home, ".cache", "go-build")
+}
+
+// hostModuleDownloads answers the host's Go module download cache, which the policy's GOPROXY reads first.
+func (f hubFixture) hostModuleDownloads() string {
+	return filepath.Join(f.home, "go", "pkg", "mod", "cache", "download")
+}
+
+// proxyModuleVersion is the version of each module writeProxyModule writes.
+const proxyModuleVersion = "v1.0.0"
+
+// writeProxyModule writes the module path at proxyModuleVersion into the download cache downloads.
+// It lays the module out as a GOPROXY serves it.
+// Its zip holds a go.mod and a source file setting Value to value.
+// It answers the module's go.sum lines for the zip with Value set to sumValue,
+// so a value other than sumValue makes the zip a tampered one.
+func writeProxyModule(t *testing.T, downloads, path, value, sumValue string) string {
+	t.Helper()
+	goMod := "module " + path + "\n\ngo 1.21\n"
+	zipFiles := func(value string) map[string]string {
+		prefix := path + "@" + proxyModuleVersion + "/"
+		return map[string]string{
+			prefix + "go.mod": goMod, prefix + "dep.go": "package dep\n\nconst Value = " + strconv.Quote(value) + "\n",
+		}
+	}
+	dir := filepath.Join(downloads, filepath.FromSlash(path), "@v")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "list", proxyModuleVersion+"\n", 0o600)
+	writeTestFile(t, dir, proxyModuleVersion+".info", `{"Version":"`+proxyModuleVersion+`"}`+"\n", 0o600)
+	writeTestFile(t, dir, proxyModuleVersion+".mod", goMod, 0o600)
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	files := zipFiles(value)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(files[name])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, proxyModuleVersion+".zip", archive.String(), 0o600)
+	return path + " " + proxyModuleVersion + " " + goSumHash(zipFiles(sumValue)) + "\n" +
+		path + " " + proxyModuleVersion + "/go.mod " + goSumHash(map[string]string{"go.mod": goMod}) + "\n"
+}
+
+// goSumHash answers the h1 hash go.sum records for files, which maps each file's name to its content.
+func goSumHash(files map[string]string) string {
+	summary := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(summary, "%x  %s\n", sha256.Sum256([]byte(files[name])), name)
+	}
+	return "h1:" + base64.StdEncoding.EncodeToString(summary.Sum(nil))
+}
+
+// writeProxyConsumer writes, in a new directory dir, a module that imports the module path at proxyModuleVersion.
+// Its go.sum holds sum.
+func writeProxyConsumer(t *testing.T, dir, path, sum string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, dir, "go.mod", "module consumer\n\ngo 1.21\n\nrequire "+path+" "+proxyModuleVersion+"\n", 0o600)
+	writeTestFile(t, dir, "go.sum", sum, 0o600)
+	writeTestFile(t, dir, "consumer.go", "package consumer\n\nimport dep \""+path+"\"\n\nconst Value = dep.Value\n", 0o600)
 }
 
 // makeRepositories makes the code repository with its task and sibling worktrees, and the records repository.
@@ -357,7 +443,7 @@ func (f hubFixture) claudeSkipLine() string {
 // sessionEnv answers the environment tenter starts a session with.
 // It holds variables the policy keeps, TENTER_CONFIG_DIR naming Bolt's _tenter and the test's approval store.
 // PATH finds the stand-in lym and tenter first, then the go of the fixture's Go installation.
-// That go builds in the fixture's own cache.
+// GOFLAGS leaves the module cache that go fills writable, so the fixture's cleanup removes it.
 func (f hubFixture) sessionEnv() []string {
 	path := []string{f.lymBinDir, f.tenterBinDir}
 	if f.goRoot != "" {
@@ -371,8 +457,7 @@ func (f hubFixture) sessionEnv() []string {
 		"TERM=xterm-256color",
 		"LANG=C.UTF-8",
 		"TMPDIR=" + f.tmpdir,
-		"GOCACHE=" + f.goBuildCache(),
-		"GOFLAGS=",
+		"GOFLAGS=-modcacherw",
 		"GOTOOLCHAIN=local",
 		approvalStoreEnv + "=" + approvalStoreForTests,
 		configdir.Variable + "=" + f.config,
@@ -397,8 +482,8 @@ func systemProgram(name string) (string, bool) {
 	return resolved, strings.HasPrefix(resolved, "/usr/") || strings.HasPrefix(resolved, "/bin/")
 }
 
-// noGoSkipLine is the line a test logs when it leaves out its go test step.
-const noGoSkipLine = "go is not on PATH; the go test step is skipped"
+// noGoSkipLine is the line a test logs when it leaves out its go steps.
+const noGoSkipLine = "go is not on PATH; the go steps are skipped"
 
 // shellQuote answers text quoted as one word of a POSIX shell.
 func shellQuote(text string) string {
@@ -589,6 +674,9 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"read", filepath.Join(f.home, ".config", "gh", "hosts.yml"), "EACCES"},
 		{"read", filepath.Join(f.home, ".git-credentials"), "EACCES"},
 		{"read", filepath.Join(f.home, ".local", "share", "keyrings", "login.keyring"), "EACCES"},
+		{"create", filepath.Join(f.hostBuildCache(), "planted"), "EROFS"},
+		{"create", filepath.Join(filepath.Dir(filepath.Dir(f.hostModuleDownloads())), "planted"), "EROFS"},
+		{"create", filepath.Join(f.hostModuleDownloads(), "planted"), "EROFS"},
 		{"write", filepath.Join(f.home, ".bashrc"), "EROFS"},
 		{"write", filepath.Join(f.home, ".profile"), "EROFS"},
 		{"write", filepath.Join(f.home, ".bash_aliases"), "EROFS"},
@@ -630,6 +718,16 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	add(verdictLine("commit", "git commit -q --allow-empty -m confined"), "commit: done\n")
 	if f.goRoot != "" {
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
+		add("go env GOCACHE GOMODCACHE", f.agentBuildCache()+"\n"+f.agentModuleCache()+"\n")
+		// One module's zip in the host's download cache matches the go.sum of its consumer; the other's does not.
+		proxied, tampered := filepath.Join(f.tmpdir, "proxied"), filepath.Join(f.tmpdir, "tampered")
+		writeProxyConsumer(t, proxied, "example.com/proxied",
+			writeProxyModule(t, f.hostModuleDownloads(), "example.com/proxied", "served", "served"))
+		writeProxyConsumer(t, tampered, "example.com/tampered",
+			writeProxyModule(t, f.hostModuleDownloads(), "example.com/tampered", "planted", "served"))
+		add(verdictLine("proxied build", "cd "+shellQuote(proxied)+" && go build ./..."), "proxied build: done\n")
+		add(refusalLine("tampered build", "cd "+shellQuote(tampered)+" && go build ./...", "checksum mismatch"),
+			"tampered build: refused\n")
 	} else {
 		t.Log(noGoSkipLine)
 	}

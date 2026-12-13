@@ -19,7 +19,8 @@ Loading and filling:
   a value for an undeclared placeholder fails with an error that matches `ErrUndeclaredPlaceholder`.
 - `Placeholder` is the type of a declaration, with the kinds `PlaceholderKindDir` and `PlaceholderKindFile`
   and the default `PlaceholderDefaultStartRoot`.
-- `ExpandEnvSet` expands the `~/` opening of a policy's [`env.set`](grants-file.md#environment) values.
+- `ExpandEnvSet` expands the `~` of a policy's [`env.set`](grants-file.md#environment) values
+  opening with `~/` or `file://~/`.
 
 Protected files and read-only paths:
 

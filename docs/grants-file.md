@@ -231,7 +231,12 @@ env:
 ```
 
 The set variables follow the kept ones, and the proxy variables, which win, follow them.
-A value opening with `~/` has the `~` expanded with the home directory; any other value is literal.
+A value opening with `~/` or `file://~/` has that `~` expanded with the home directory;
+a `~` anywhere else, and any other value, is literal.
+In a `file://~/` value the home directory is written escaped as a URL path,
+with `,` and `|` escaped too, so neither splits a list.
+The rest of a `file://~/` value is kept as written, so it may run on past the path,
+as in `GOPROXY: file://~/go/pkg/mod/cache/download,https://proxy.golang.org`.
 A name under both `keep` and `set` refuses the load;
 a name under `set` that a kept prefix matches takes its `set` value.
 

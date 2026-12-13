@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -65,12 +66,19 @@ type EnvPolicy struct {
 	// A name ending in `*` keeps every variable whose name opens with the prefix before the `*`.
 	Keep []string `yaml:"keep"`
 	// Set maps the name of each variable the program is given to its value.
-	// A value opening with `~/` lies under the home directory; any other is taken as it is.
+	// A value opening with `~/` lies under the home directory, and so does the path of one opening with `file://~/`;
+	// any other is taken as it is.
 	Set map[string]string `yaml:"set"`
 }
 
 // homeOpening opens an env.set value that lies under the home directory.
 const homeOpening = homePlaceholder + "/"
+
+// fileURLScheme opens a file URL.
+const fileURLScheme = "file://"
+
+// fileURLHomeOpening opens an env.set value that is a file URL whose path lies under the home directory.
+const fileURLHomeOpening = fileURLScheme + homeOpening
 
 // NetworkPolicy is a grants file's network section: what the program reaches over the network.
 type NetworkPolicy struct {
@@ -184,7 +192,10 @@ func namesVariable(name string) bool {
 	return name != "" && !strings.Contains(name, "=")
 }
 
-// ExpandEnvSet answers env with the `~/` opening a value of its set expanded to the home directory places names.
+// ExpandEnvSet answers env with the `~` of some values of its set expanded to the home directory places names.
+// It expands a value opening with `~/`, and one opening with `file://~/`.
+// In a `file://~/` value it writes the home directory escaped as a URL path, `,` and `|` included.
+// The rest of a `file://~/` value is kept as written, since it may run on past the path, as a GOPROXY list does.
 // Any other value is kept as it is.
 func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 	if env.Set == nil {
@@ -194,6 +205,10 @@ func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 	for name, value := range env.Set {
 		if rest, underHome := strings.CutPrefix(value, homeOpening); underHome {
 			value = filepath.Join(places.Home, rest)
+		} else if rest, underHome := strings.CutPrefix(value, fileURLHomeOpening); underHome {
+			// A comma splits a GOPROXY list before its entries are parsed as URLs, and EscapedPath leaves it as it is.
+			homePath := strings.ReplaceAll((&url.URL{Path: places.Home}).EscapedPath(), ",", "%2C")
+			value = fileURLScheme + homePath + "/" + rest
 		}
 		expanded[name] = value
 	}

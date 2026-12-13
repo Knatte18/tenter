@@ -52,7 +52,7 @@ The program is looked up in the absolute entries of `PATH`.
 
 In the grants file's paths `~` stands for the home directory `$HOME` names,
 and a placeholder for its value.
-The `~/` opening of an [`env.set`](grants-file.md#environment) value is expanded too.
+The `~` of an [`env.set`](grants-file.md#environment) value opening with `~/` or `file://~/` is expanded too.
 A start prints one line for each [read-only path](grants-file.md#read-only-paths) that `missing: skip` skips.
 
 Under [`network.access: proxy`](network.md#the-proxy) a start creates these where they are missing,

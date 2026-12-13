@@ -62,7 +62,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	command = append(command, "--", claude, "--model", claudeModel, "--dangerously-skip-permissions")
 	pane := startClaudePane(t, tmux, f.base, f.home, f.worktree, command)
 	transcripts := filepath.Join(f.accountDir, "projects")
-	watchedTrees := []string{f.worktree, f.records, f.bolt, f.accountDir, f.tmpdir, f.lymTemp, f.goBuildCache(),
+	watchedTrees := []string{f.worktree, f.records, f.bolt, f.accountDir, f.tmpdir, f.lymTemp, f.agentBuildCache(), f.agentModuleCache(),
 		f.gitCommonDir, f.boltGitCommonDir}
 	watches := []*leakWatch{
 		{roots: watchedTrees, transcripts: transcripts, name: "the canary's marker", secret: f.canaryMarker,

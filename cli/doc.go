@@ -32,7 +32,7 @@
 // Under network.access proxy it takes the outer start's proxy port from HTTPS_PROXY, http://127.0.0.1:<port>.
 // The program gets the outer proxy variables, and under network.local_tcp deny connects to that port alone.
 // tenter fills the file's placeholders from --set or the start root and checks each value.
-// It expands the `~/` opening an env.set value with the home directory.
+// It expands the `~` of an env.set value opening with `~/` or `file://~/` with the home directory.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.
 // It creates a missing parent directory of either with mode 0700.
 // With network.proxy.unix_socket set it binds the proxy's unix listener there.

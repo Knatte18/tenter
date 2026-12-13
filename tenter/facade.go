@@ -376,7 +376,10 @@ func FillPlaceholders(declared map[string]Placeholder, set map[string]string, st
 	return grants.FillPlaceholders(declared, set, startRoot)
 }
 
-// ExpandEnvSet answers env with the `~/` opening a value of its set expanded to the home directory places names.
+// ExpandEnvSet answers env with the `~` of some values of its set expanded to the home directory places names.
+// It expands a value opening with `~/`, and one opening with `file://~/`.
+// In a `file://~/` value it writes the home directory escaped as a URL path, `,` and `|` included.
+// The rest of a `file://~/` value is kept as written, since it may run on past the path, as a GOPROXY list does.
 // Any other value is kept as it is.
 func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 	return grants.ExpandEnvSet(env, places)

@@ -702,19 +702,29 @@ func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 	}
 }
 
-func TestExpandEnvSetExpandsAnOpeningTildeSlashAlone(t *testing.T) {
+func TestExpandEnvSetExpandsAnOpeningTildeSlashOrFileURLTildeSlashAlone(t *testing.T) {
 	t.Parallel()
 	env := grants.EnvPolicy{Keep: []string{"PATH"}, Set: map[string]string{
 		"UNDER_HOME": "~/.claude", "HOME_ITSELF": "~/", "OTHER_USER": "~u/x", "INSIDE": "a~/b", "ABSOLUTE": "/srv/x",
+		"FILE_URL_LIST":       "file://~/go/pkg/mod/cache/download,https://proxy.golang.org",
+		"FILE_URL_OTHER_USER": "file://~u/x", "FILE_URL_INSIDE": "direct,file://~/x",
 	}}
 
 	got := grants.ExpandEnvSet(env, grants.GrantPlaces{Home: "/home/u"})
 
 	want := grants.EnvPolicy{Keep: []string{"PATH"}, Set: map[string]string{
 		"UNDER_HOME": "/home/u/.claude", "HOME_ITSELF": "/home/u", "OTHER_USER": "~u/x", "INSIDE": "a~/b", "ABSOLUTE": "/srv/x",
+		"FILE_URL_LIST":       "file:///home/u/go/pkg/mod/cache/download,https://proxy.golang.org",
+		"FILE_URL_OTHER_USER": "file://~u/x", "FILE_URL_INSIDE": "direct,file://~/x",
 	}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("ExpandEnvSet() mismatch (-want +got):\n%s", diff)
+	}
+
+	escaped := grants.ExpandEnvSet(grants.EnvPolicy{Set: map[string]string{"FILE_URL": "file://~/x"}},
+		grants.GrantPlaces{Home: "/home/a,b|c#d?e%f"})
+	if diff := cmp.Diff(map[string]string{"FILE_URL": "file:///home/a%2Cb%7Cc%23d%3Fe%25f/x"}, escaped.Set); diff != "" {
+		t.Errorf("ExpandEnvSet() under a home to escape mismatch (-want +got):\n%s", diff)
 	}
 }
 

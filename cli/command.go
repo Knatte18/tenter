@@ -668,7 +668,7 @@ type preparedStart struct {
 // layout says how the start sets the program up.
 // It fills the grants file's placeholders from placeholderValues, else the start root.
 // It refuses a value for a placeholder the file does not declare, with an error matching tenter.ErrUndeclaredPlaceholder.
-// It expands the `~/` opening an env.set value with the home directory.
+// It expands the `~` of an env.set value opening with `~/` or `file://~/` with the home directory.
 // Under network.access proxy a start that is not nested first opens and creates the proxy's files and binds its listener.
 // A grant on one of them then resolves.
 // A nested start instead takes the outer start's proxy port from its own HTTPS_PROXY, http://127.0.0.1:<port>.
