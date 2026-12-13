@@ -123,7 +123,8 @@
 // Under a git_check entry tenter times that grace itself and kills the start's cgroup once it has passed.
 // While the child runs, the death of tenter's parent counts as a SIGTERM to tenter.
 // tenter's death reaches a child without namespaces as a SIGTERM.
-// A failure of tenter's own prints one line on standard error that opens with the command's name, `tenter:` standalone.
+// A failure of tenter's own prints a line on standard error that opens with the command's name, `tenter:` standalone.
+// A git check's findings, forbidden paths and a refused freeze can print several.
 // Its exit status is 125 for a usage error, a refused start, or a start a host replace of a read-only path ends.
 // It is 125 as well for a start a forbidden element ends, and for one after which a forbidden element is renamed aside.
 // So is a start after which a forbidden element cannot be checked or renamed.
@@ -172,6 +173,7 @@
 // It holds each matching start frozen and runs the command in <dir> outside every start.
 // It releases the holds when the command exits.
 // Its exit status is 125 for each refusal, which runs no command, 127 and 126 as for `run`, else the command's.
+// With a start held, a command that is found but fails to start is a refusal too.
 // It is 128 plus the signal's number for a command a signal ends.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.
