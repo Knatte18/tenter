@@ -104,15 +104,23 @@ type ReadOnlyPlan struct {
 }
 
 // decodeReadOnlyPath decodes node, one entry of the read_only section, and checks it against declared placeholders.
+// An entry or a key written as a YAML alias stands for the node its anchor marks.
 // It refuses a node that is no mapping and a key other than path, missing and type.
 // It refuses an entry checkReadOnlyPath refuses.
 func decodeReadOnlyPath(node yaml.Node, declared map[string]Placeholder) (ReadOnlyPath, error) {
+	if node.Kind == yaml.AliasNode {
+		node = *node.Alias
+	}
 	if node.Kind != yaml.MappingNode {
 		return ReadOnlyPath{}, fmt.Errorf("is no mapping; an entry takes the keys %s", readOnlyKeys)
 	}
 	for i := 0; i < len(node.Content); i += 2 {
-		if key := node.Content[i].Value; !slices.Contains(readOnlyKeys, key) {
-			return ReadOnlyPath{}, fmt.Errorf("holds the key %q; an entry takes the keys %s alone", key, readOnlyKeys)
+		key := node.Content[i]
+		if key.Kind == yaml.AliasNode {
+			key = key.Alias
+		}
+		if !slices.Contains(readOnlyKeys, key.Value) {
+			return ReadOnlyPath{}, fmt.Errorf("holds the key %q; an entry takes the keys %s alone", key.Value, readOnlyKeys)
 		}
 	}
 	var entry ReadOnlyPath

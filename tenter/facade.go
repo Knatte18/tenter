@@ -284,6 +284,7 @@ func Confined(commandPath []string) (bool, error) {
 // It is empty for a binary whose root is that command.
 // The check runs the caller's own binary again through it;
 // a path reaching no probe counts `namespaces` and `proc` as missing.
+// Nested in another tenter start, it counts `namespaces` and `proc` as provided by the outer start, as `tenter run` does.
 // A refusal of the check matches ErrNotApproved or ErrLayerDropped, and its text is the line a start prints.
 // A config directory or an approval that cannot be read fails with an error matching neither.
 func CheckApproval(commandPath []string, workDir string) error {
@@ -296,6 +297,9 @@ func CheckApproval(commandPath []string, workDir string) error {
 		return err
 	}
 	report := approval.CurrentReport(commandPath, legacyTIOCSTIPath)
+	if approval.Nested(commandPath) {
+		report = report.WithOuterStartLayers()
+	}
 	return approval.Check(store, directory.Path, directory.Files, report)
 }
 

@@ -1,6 +1,7 @@
 //go:build linux
 
 // probe_linux_test.go checks what the confinement and namespaces probes answer, outside and inside a restriction.
+// It also checks what the approval check that runs them answers, outside and inside a start.
 
 package cli
 
@@ -28,9 +29,19 @@ const confinedProbe = "probe-confined"
 // approveWithoutProcessesProbe is the probe that runs approve where it can start no confinement probe.
 const approveWithoutProcessesProbe = "probe-approve-without-processes"
 
+// checkApprovalProbe is the probe that prints what tenter.CheckApproval answers for the work directory it is given.
+const checkApprovalProbe = "probe-check-approval"
+
 func init() {
 	probes[confinedProbe] = printConfined
 	probes[approveWithoutProcessesProbe] = approveWithoutProcesses
+	probes[checkApprovalProbe] = printCheckApproval
+}
+
+// printCheckApproval prints what tenter.CheckApproval answers for the work directory args names, from the binary's root.
+func printCheckApproval(args []string) int {
+	fmt.Println(tenter.CheckApproval(nil, args[0]))
+	return 0
 }
 
 // approveWithoutProcesses forbids every new process and then runs approve, answering its exit status.
@@ -208,6 +219,20 @@ func TestConfinedAnswersFromTheProbeChildsEnd(t *testing.T) {
 		},
 		{"CheckApprovalStandalone", checkApproval(), "<nil>"},
 		{"CheckApprovalMounted", checkApproval("tenter"), "<nil>"},
+		{
+			"CheckApprovalInsideAStartCountsTheOuterStartsLayers",
+			// The approval had namespaces, which the check's own probe inside the start cannot make.
+			func(t *testing.T) any {
+				workDir, configDir := newWorkDir(t)
+				approveWorkDir(t, configDir, true)
+				outer := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+					pathGrant("proc", "/proc", "read")+pathGrant("work", workDir, "read")+
+					pathGrant("store", approvalStoreForTests, "read")+
+					policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR", approvalStoreEnv))
+				return runTenterChild(t, withConfigDir(os.Environ(), outer), "run", "--", self, checkApprovalProbe, workDir)
+			},
+			tenterResult{stdout: "<nil>\n"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

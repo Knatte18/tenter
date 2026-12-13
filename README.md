@@ -61,7 +61,8 @@ It is for a process restricted without namespaces, where no private devpts insta
 `CheckApproval` answers the approval check a start from a working directory makes, and writes nothing:
 its refusal matches `ErrNotApproved` for a config not approved,
 and `ErrLayerDropped` for a layer enforced at the approval and missing now.
-It counts no layer as provided by an outer start, as `tenter run` does for a [nested start](#nested-starts).
+Inside another start it counts `namespaces` and `proc` as provided by the outer start,
+as `tenter run` does for a [nested start](#nested-starts).
 `Confined` reports whether the calling process already runs under a restriction, one `Restrict` applied included;
 an error is never to be read as unconfined.
 Both run the caller's own binary again as a probe, so both take the command path of the mounted command:
@@ -487,8 +488,8 @@ so a start on any of them needs the `landlock` layer and a cgroup of its own, an
 | Template | For | Adds |
 | --- | --- | --- |
 | `minimal` | any program, with no network | nothing more: `network.access: none` |
-| `claude-code` | Claude Code's native install, on a subscription login | executing `~/.local/share/claude` and `~/.local/bin`, writing `~/.claude`, reading `/proc` and `/dev/urandom`, and `/dev/tty` with `ioctl`; `~/.claude/.credentials.json` read-only, and `~/.claude/settings.json` and `${workdir}/.claude` read-only with `missing: skip`; `env.set` of `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` on the route, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the trusted route `anthropic` to `api.anthropic.com` |
-| `codex` | Codex's standalone install, on a ChatGPT login | executing `~/.codex/packages` and `~/.local/bin`, writing `~/.codex`, and the `/proc`, `/dev/urandom` and `/dev/tty` grants of `claude-code`; `~/.codex/auth.json` and `~/.codex/packages` read-only, and `~/.codex/config.toml` read-only with `missing: skip`; the trusted route `chatgpt` to `chatgpt.com` |
+| `claude-code` | Claude Code's native install, on a subscription login | executing `~/.local/share/claude` and `~/.local/bin`, writing `~/.claude`, reading `/proc` and `/dev/urandom`, and `/dev/tty` with `ioctl`; `~/.claude/.credentials.json` read-only, `~/.claude/settings.json` read-only with `missing: forbid`, and `${workdir}/.claude` read-only with `missing: skip`; `env.set` of `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` on the route, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the trusted route `anthropic` to `api.anthropic.com` |
+| `codex` | Codex's standalone install, on a ChatGPT login | executing `~/.codex/packages` and `~/.local/bin`, writing `~/.codex`, and the `/proc`, `/dev/urandom` and `/dev/tty` grants of `claude-code`; `~/.codex/auth.json` and `~/.codex/packages` read-only, and `~/.codex/config.toml` read-only with `missing: forbid`; the trusted route `chatgpt` to `chatgpt.com` |
 
 `claude-code` and `codex` reach the network through the proxy on port 3128,
 and keep its events and daily state under `~/.local/state/tenter/`, which none of their grants covers.
@@ -1351,6 +1352,8 @@ and `type`, no `path`, a `path` a grant's `path` may not hold, a `missing` other
 `forbid` on a path holding `*`, or a `type` other than `file`, naming the entry.
 It refuses a `git_check` entry with an empty name, one that is no mapping, a key other than `path`, no `path`,
 a `path` a grant's `path` may not hold, or a `path` holding `*`.
+A `read_only` or `git_check` entry written as a YAML alias, such as `again: *hooks`, and a key in one written so,
+are checked and loaded as what their anchors mark.
 
 It refuses with 125 a start where a grant covers the events file, the daily state file
 or a route's token file with `write` or `socket`:

@@ -240,38 +240,47 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("AReadOnlySectionLoadsEachPathFormAndMissingValue", func(t *testing.T) {
+	t.Run("AReadOnlySectionLoadsEachPathFormMissingValueAndAlias", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, oneGrant+"read_only:\n"+
-			"  hooks:\n    path: /srv/x/.git/hooks\n"+
-			"  envrc:\n    path: ~/src/.envrc\n    missing: skip\n"+
+			"  hooks:\n    &pathkey path: /srv/x/.git/hooks\n"+
+			"  envrc: &envrc\n    path: ~/src/.envrc\n    missing: skip\n"+
+			"  envrc-again: *envrc\n"+
 			"  keys:\n    path: '/srv/x/*.key'\n    missing: refuse\n"+
 			"  git-file:\n    path: /srv/x/.git\n    missing: forbid\n    type: file\n"+
+			"  aliased-key:\n    *pathkey : /srv/x/aliased\n"+
 			envSection+networkSection)
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
 		}
 		want := map[string]grants.ReadOnlyPath{
-			"hooks":    {Path: "/srv/x/.git/hooks"},
-			"envrc":    {Path: "~/src/.envrc", Missing: "skip"},
-			"keys":     {Path: "/srv/x/*.key", Missing: "refuse"},
-			"git-file": {Path: "/srv/x/.git", Missing: "forbid", Type: "file"},
+			"hooks":       {Path: "/srv/x/.git/hooks"},
+			"envrc":       {Path: "~/src/.envrc", Missing: "skip"},
+			"envrc-again": {Path: "~/src/.envrc", Missing: "skip"},
+			"keys":        {Path: "/srv/x/*.key", Missing: "refuse"},
+			"git-file":    {Path: "/srv/x/.git", Missing: "forbid", Type: "file"},
+			"aliased-key": {Path: "/srv/x/aliased"},
 		}
 		if diff := cmp.Diff(want, got.ReadOnly); diff != "" {
 			t.Errorf("LoadPolicy().ReadOnly mismatch (-want +got):\n%s", diff)
 		}
 	})
 
-	t.Run("AGitCheckSectionLoadsAnAbsolutePathAndOneOpeningWithAPlaceholder", func(t *testing.T) {
+	t.Run("AGitCheckSectionLoadsAnAbsolutePathOneOpeningWithAPlaceholderAndAnAlias", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, "placeholders:\n  workdir: {kind: dir, default: start-root}\n"+oneGrant+
-			"git_check:\n  workdir:\n    path: '${workdir}'\n  srv:\n    path: /srv/x\n"+envSection+networkSection)
+			"git_check:\n  workdir:\n    &pathkey path: '${workdir}'\n  srv: &srv\n    path: /srv/x\n  srv-again: *srv\n"+
+			"  aliased-key:\n    *pathkey : /srv/y\n"+
+			envSection+networkSection)
 		got, err := grants.LoadPolicy(path)
 		if err != nil {
 			t.Fatalf("LoadPolicy() error = %v; want nil", err)
 		}
-		want := map[string]grants.GitCheckEntry{"workdir": {Path: "${workdir}"}, "srv": {Path: "/srv/x"}}
+		want := map[string]grants.GitCheckEntry{
+			"workdir": {Path: "${workdir}"}, "srv": {Path: "/srv/x"}, "srv-again": {Path: "/srv/x"},
+			"aliased-key": {Path: "/srv/y"},
+		}
 		if diff := cmp.Diff(want, got.GitCheck); diff != "" {
 			t.Errorf("LoadPolicy().GitCheck mismatch (-want +got):\n%s", diff)
 		}

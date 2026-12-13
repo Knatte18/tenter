@@ -110,9 +110,11 @@ read_only:
     path: ~/.codex/packages
     missing: refuse
   # The config stays read-only, so the program cannot add commands that a later session would run.
+  # Under missing: forbid, a config that does not exist at the start is kept from appearing:
+  # creating it ends the start, and tenter renames it aside.
   codex-config:
     path: ~/.codex/config.toml
-    missing: skip
+    missing: forbid
   # The work directory's own git paths, so the program cannot point git run outside tenter at config or hooks it wrote.
   # Under missing: forbid a path that exists at the start is mounted read-only,
   # and one that does not is kept from appearing:

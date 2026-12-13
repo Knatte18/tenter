@@ -38,15 +38,23 @@ type GitCheckTree struct {
 }
 
 // decodeGitCheckEntry decodes node, one entry of the git_check section, and checks it against declared placeholders.
+// An entry or a key written as a YAML alias stands for the node its anchor marks.
 // It refuses a node that is no mapping, a key other than path, and an entry without a path.
 // It refuses a path checkGrantPath refuses, and one holding a `*`.
 func decodeGitCheckEntry(node yaml.Node, declared map[string]Placeholder) (GitCheckEntry, error) {
+	if node.Kind == yaml.AliasNode {
+		node = *node.Alias
+	}
 	if node.Kind != yaml.MappingNode {
 		return GitCheckEntry{}, fmt.Errorf("is no mapping; an entry takes the keys %s", gitCheckKeys)
 	}
 	for i := 0; i < len(node.Content); i += 2 {
-		if key := node.Content[i].Value; !slices.Contains(gitCheckKeys, key) {
-			return GitCheckEntry{}, fmt.Errorf("holds the key %q; an entry takes the keys %s alone", key, gitCheckKeys)
+		key := node.Content[i]
+		if key.Kind == yaml.AliasNode {
+			key = key.Alias
+		}
+		if !slices.Contains(gitCheckKeys, key.Value) {
+			return GitCheckEntry{}, fmt.Errorf("holds the key %q; an entry takes the keys %s alone", key.Value, gitCheckKeys)
 		}
 	}
 	var entry GitCheckEntry

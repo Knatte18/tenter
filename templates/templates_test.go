@@ -49,7 +49,7 @@ func TestEachTemplateLoadsWithWorkdirFilledAndCarriesItsRouteReadOnlyPathsAndEnv
 			name: "claude-code",
 			wantReadOnly: withGitReadOnly(map[string]grants.ReadOnlyPath{
 				"claude-login":    {Path: "~/.claude/.credentials.json", Missing: grants.MissingRefuse},
-				"claude-settings": {Path: "~/.claude/settings.json", Missing: grants.MissingSkip},
+				"claude-settings": {Path: "~/.claude/settings.json", Missing: grants.MissingForbid},
 				"workdir-claude":  {Path: "${workdir}/.claude", Missing: grants.MissingSkip},
 			}),
 			wantEnvSet: map[string]string{
@@ -73,7 +73,7 @@ func TestEachTemplateLoadsWithWorkdirFilledAndCarriesItsRouteReadOnlyPathsAndEnv
 			wantReadOnly: withGitReadOnly(map[string]grants.ReadOnlyPath{
 				"codex-login":   {Path: "~/.codex/auth.json", Missing: grants.MissingRefuse},
 				"codex-install": {Path: "~/.codex/packages", Missing: grants.MissingRefuse},
-				"codex-config":  {Path: "~/.codex/config.toml", Missing: grants.MissingSkip},
+				"codex-config":  {Path: "~/.codex/config.toml", Missing: grants.MissingForbid},
 			}),
 			wantRoutes: map[string]grants.TrustedRoute{"chatgpt": {
 				Upstream: "chatgpt.com",

@@ -95,9 +95,11 @@ read_only:
     path: ~/.claude/.credentials.json
     missing: refuse
   # The settings stay read-only, so the program cannot add hooks that a later session would run.
+  # Under missing: forbid, settings that do not exist at the start are kept from appearing:
+  # creating them ends the start, and tenter renames them aside.
   claude-settings:
     path: ~/.claude/settings.json
-    missing: skip
+    missing: forbid
   # The work directory's .claude stays read-only, so the program cannot plant there project settings, hooks or commands
   # that Claude Code started in the work directory outside tenter would run.
   # Under missing: skip, a work directory without a .claude at the start gets no mount, so the program can create one.

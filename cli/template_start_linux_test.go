@@ -3,13 +3,17 @@
 // template_start_linux_test.go starts programs under the templates tenter init writes.
 // It covers the config directory staying readable and read-only under a template's write grant on its work directory.
 // It covers git's checkout inside such a start, and Claude Code and Codex starting under their templates.
+// It covers an agent's config file absent at the start staying absent through it.
 
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,6 +84,63 @@ git status --porcelain`
 		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 	}
 	checkFileContent(t, grantsFile, string(approved))
+}
+
+func TestAgentConfigAbsentAtTheStartStaysAbsentThroughIt(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	tests := []struct {
+		template string
+		// files are the files the template's start needs under the home directory, a name ending in / a directory.
+		files []string
+		// config is the agent's config file the template keeps read-only, beneath the home directory.
+		config string
+	}{
+		{"claude-code", []string{".claude/.credentials.json"}, ".claude/settings.json"},
+		{"codex", []string{".codex/auth.json", ".codex/packages/"}, ".codex/config.toml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.template, func(t *testing.T) {
+			t.Parallel()
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range append(tt.files, ".local/state/tenter/") {
+				path := filepath.Join(home, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasSuffix(name, "/") {
+					if err := os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				writeTestFile(t, filepath.Dir(path), filepath.Base(path), "{}\n", 0o600)
+			}
+			content, _ := templates.Lookup(tt.template)
+			config := writeConfigDir(t, string(content))
+			workDir := t.TempDir()
+			env := slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "HOME=") })
+			env = append(withConfigDir(env, config), "HOME="+home)
+			configPath := filepath.Join(home, tt.config)
+			// $0 is the work directory and $1 the config file; the marker shows the program ran.
+			args := []string{
+				"run", "--set", "workdir=" + workDir, "--", "sh", "-c", `touch "$0/started"; echo x >"$1"`,
+				workDir, configPath,
+			}
+
+			got := runTenterChild(t, env, args...)
+
+			if _, err := os.Stat(filepath.Join(workDir, "started")); err != nil {
+				t.Fatalf("tenter %q left %+v and no marker: %v; want the program run", args, got, err)
+			}
+			if _, err := os.Lstat(configPath); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("tenter %q left %+v and %s with %v; want it absent", args, got, configPath, err)
+			}
+		})
+	}
 }
 
 func TestAgentStartsUnderItsTemplateAndPrintsItsVersion(t *testing.T) {
