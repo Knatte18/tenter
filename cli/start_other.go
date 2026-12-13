@@ -27,6 +27,11 @@ func runFreeze(_ string, _ []string, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)
 }
 
+// runFreezeCommand refuses with exitRefused, since the freeze verb runs its command on Linux alone.
+func runFreezeCommand(_ []string, at mountPoint) int {
+	return fail(at, exitRefused, errNoNamespaces)
+}
+
 // runChild refuses with exitRefused, since tenter starts a confined program on Linux alone.
 func runChild(_ []string, at mountPoint) int {
 	return fail(at, exitRefused, errNoNamespaces)

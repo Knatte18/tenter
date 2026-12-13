@@ -30,12 +30,29 @@ const (
 	requestHoldProbeName = "probe-request-hold"
 	plantOnIndexLockName = "probe-plant-on-index-lock"
 	sharedWriteProbeName = "probe-write-through-shared-mapping"
+	lockExclusiveName    = "probe-lock-exclusive"
 )
 
 func init() {
 	probes[requestHoldProbeName] = requestHoldProbe
 	probes[plantOnIndexLockName] = plantOnIndexLock
 	probes[sharedWriteProbeName] = writeThroughSharedMapping
+	probes[lockExclusiveName] = lockExclusive
+}
+
+// lockExclusive takes the exclusive lock of the file args[0] without waiting, as a start registering takes it.
+// It prints the outcome and answers 0 for a lock taken.
+func lockExclusive(args []string) int {
+	file, err := os.Open(args[0])
+	if err == nil {
+		defer file.Close()
+		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	}
+	fmt.Println(outcome(err))
+	if err != nil {
+		return 1
+	}
+	return 0
 }
 
 // requestHoldProbe connects to the socket args[0] and asks to hold its start, naming the command cgroup args[1].
@@ -315,6 +332,22 @@ func waitForFile(t *testing.T, path string) {
 	}
 }
 
+// waitForFrozen returns once the cgroup.events of the cgroup dir shows it frozen, and fails t at confinedDeadline.
+func waitForFrozen(t *testing.T, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(confinedDeadline)
+	for {
+		body, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+		if err == nil && strings.Contains(string(body), "frozen 1") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the cgroup %s did not freeze", dir)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestFreezeRunsHostGitOnlyOnceEveryMatchingStartIsFrozenAndChecked(t *testing.T) {
 	requireRestriction(t)
 	requireGit(t)
@@ -383,6 +416,24 @@ func TestFreezeRunsHostGitOnlyOnceEveryMatchingStartIsFrozenAndChecked(t *testin
 				got.status, got.stderr, status, start.stderr.String())
 		}
 		assertNotRenamed(t, filepath.Join(work, ".git", "config"))
+	})
+	t.Run("ACommandWhoseInterpreterIsMissingExits127WithItsExecLine", func(t *testing.T) {
+		t.Parallel()
+		root := newFreezeRoot(t)
+		work := newRepository(t, root, "main")
+		start := startCounting(t, protected, root, work, "", "")
+		script := writeTestFile(t, root, "script", "#!"+filepath.Join(root, "missing")+"\n", 0o700)
+
+		got := runFreezeVerb(t, root, nil, work, script)
+
+		want := tenterResult{stderr: "tenter: exec " + script + ": no such file or directory\n", status: exitNotFound}
+		if got != want {
+			t.Errorf("the verb left %+v; want %+v", got, want)
+		}
+		assertCounterMoves(t, start.counter())
+		if status := start.end(t); status != 0 {
+			t.Errorf("the start exited with %d; want 0", status)
+		}
 	})
 	t.Run("AHoldBeginningAfterTheProgramExitedIsHeldPastTheStopWait", func(t *testing.T) {
 		t.Parallel()
@@ -596,6 +647,24 @@ func TestFreezeRunsHostGitOnlyOnceEveryMatchingStartIsFrozenAndChecked(t *testin
 	})
 }
 
+func TestFreezeWithNoMatchingStartRunsTheCommandWithoutTheRegistrationLock(t *testing.T) {
+	t.Parallel()
+	// The verb takes a registration directory of its own, which no other test's start or verb locks.
+	registrations := t.TempDir()
+	lock := writeTestFile(t, registrations, registrationLockName, "", 0o600)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := runTenterChild(t, append(os.Environ(), registrationDirectoryEnv+"="+registrations),
+		freezeVerb, "-C", t.TempDir(), "--", self, lockExclusiveName, lock)
+
+	if want := (tenterResult{stdout: "done\n"}); got != want {
+		t.Errorf("the verb left %+v; want %+v, the command taking the lock a registering start takes", got, want)
+	}
+}
+
 func TestFreezeRefusesWith125AndRunsNoCommand(t *testing.T) {
 	requireRestriction(t)
 	requireGit(t)
@@ -621,6 +690,31 @@ func TestFreezeRefusesWith125AndRunsNoCommand(t *testing.T) {
 		assertCounterMoves(t, start.counter())
 		start.end(t)
 	})
+	t.Run("AChangeTheProgramMakesWhileATimedOutCheckStillRunsIsWatched", func(t *testing.T) {
+		t.Parallel()
+		root := newFreezeRoot(t)
+		work := newRepository(t, root, "main")
+		env := []string{holdTimeoutEnv + "=500ms", holdCheckDelayEnv + "=2s"}
+		// The directory appears while the check runs on the thawed start, and the plant in it once the check has ended.
+		script := `echo ready; read line <"$2"; mkdir "$0/new"; sleep 3; ` +
+			`mkdir "$0/new/.git" && echo '[core]' >"$0/new/.git/config"; sleep 3; touch "$0/survived"`
+		start := startWatchedStart(t, protected, root, work, script, env...)
+		readReady(t, start.output)
+
+		got := runFreezeVerb(t, root, env, work, "true")
+		releaseFifo(t, start.fifo)
+		status := start.wait(t)
+
+		if got.status != exitRefused {
+			t.Errorf("the verb left %+v; want %d", got, exitRefused)
+		}
+		if status != exitRefused {
+			t.Errorf("the start exited with %d and %q; want %d", status, start.stderr.String(), exitRefused)
+		}
+		if _, err := os.Lstat(filepath.Join(work, "survived")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the program's survived file: %v; want the watch to end the start at the plant", err)
+		}
+	})
 	t.Run("ALockFileInTheMatchedRepositoryRefusesTheFreeze", func(t *testing.T) {
 		t.Parallel()
 		root := newFreezeRoot(t)
@@ -635,6 +729,49 @@ func TestFreezeRefusesWith125AndRunsNoCommand(t *testing.T) {
 		}
 		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the marker %s: %v; want no command run", marker, err)
+		}
+		assertCounterMoves(t, start.counter())
+		start.end(t)
+	})
+	t.Run("ALockFileInTheGitDirectoryOfAVerbJoiningAFreezeUnderWayRefusesThatVerb", func(t *testing.T) {
+		t.Parallel()
+		root := newFreezeRoot(t)
+		work := newRepository(t, root, "main")
+		area := filepath.Join(root, "area")
+		if err := os.Mkdir(area, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		joined := newRepository(t, area, "joined")
+		lockFile := writeTestFile(t, filepath.Join(joined, ".git"), "index.lock", "", 0o600)
+		// The start can write the joined repository outside its tree, so the freeze's own look leaves its git directory out.
+		writable := strings.Replace(protected, "\ngrants:\n", "\ngrants:\n"+pathGrant("area", area, "read, write"), 1)
+		start := startCounting(t, writable, root, work, "", "", holdCheckDelayEnv+"=2s")
+		_, entry := registrationNaming(t, work)
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := exec.Command(self, freezeVerb, "-C", work, "--", "true")
+		first.Env = append(hostGitEnvironment(root), childEnv+"=1")
+		if err := first.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = first.Process.Kill() })
+		waitForFrozen(t, entry.Cgroup)
+		// The look follows the freeze at once, and the check waits out its delay after the look.
+		time.Sleep(200 * time.Millisecond)
+		marker := filepath.Join(root, "marker")
+
+		got := runFreezeVerb(t, root, nil, joined, "touch", marker)
+
+		if got.status != exitRefused || !strings.Contains(got.stderr, lockFile) {
+			t.Errorf("the joining verb left %+v; want %d and a line naming %s", got, exitRefused, lockFile)
+		}
+		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the marker %s: %v; want no command run", marker, err)
+		}
+		if err := first.Wait(); err != nil {
+			t.Errorf("the first verb ended with %v; want it to run its command", err)
 		}
 		assertCounterMoves(t, start.counter())
 		start.end(t)

@@ -355,9 +355,10 @@ func commandIn(path string, command []string, dir string) *exec.Cmd {
 // runFreeze runs command in dir with every start that can write what it reads frozen and checked.
 // It answers the exit status the verb takes.
 // That is the command's, 127 or 126 for a command it cannot run, or 125 for a refusal, which runs no command.
-// With no matching start it runs the command directly.
+// With no matching start it releases the registration directory's lock and runs the command directly.
 // Otherwise it makes the command's cgroup below its own and asks for a hold on each matching start.
 // It runs the command there once every start is held or passed over, and releases the holds when the command ends.
+// The command starts in the cgroup as the freeze command role, which then execs it.
 func runFreeze(dir string, command []string, at mountPoint) int {
 	resolved, err := filepath.Abs(dir)
 	if err == nil {
@@ -370,7 +371,7 @@ func runFreeze(dir string, command []string, at mountPoint) int {
 	if strings.Contains(program, "/") && !filepath.IsAbs(program) {
 		program = filepath.Join(resolved, program)
 	}
-	path, err := exec.LookPath(program)
+	path, err := lookUpProgram(program)
 	if err != nil {
 		return fail(at, programFailureStatus(err), fmt.Errorf("tenter: %w", err))
 	}
@@ -387,6 +388,10 @@ func runFreeze(dir string, command []string, at mountPoint) int {
 		}
 	}
 	if len(starts) == 0 {
+		// A start registering while the command runs then waits for no lock of the verb's.
+		if lock != nil {
+			lock.Close()
+		}
 		return runDirectly(path, command, resolved, at)
 	}
 	own, err := cgroup.OwnDirectory()
@@ -444,7 +449,10 @@ func runFreeze(dir string, command []string, at mountPoint) int {
 	// Every start is held or passed over.
 	lock.Close()
 
-	child := commandIn(path, command, resolved)
+	// The role execs the command once it runs in the cgroup:
+	// a failed start is then the cgroup's, and a failed exec the command's.
+	// /proc/self/exe runs the image this process runs, even when its file has been replaced since the start.
+	child := commandIn("/proc/self/exe", at.roleCommand(freezeCommandRole, append([]string{path}, command...)...), resolved)
 	child.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cgroupFile.Fd())}
 	if err := child.Start(); err != nil {
 		return refuse(freezeCgroupRefusal("start the command in the cgroup "+commandCgroup, err))
@@ -461,6 +469,15 @@ func runFreeze(dir string, command []string, at mountPoint) int {
 func freezeCgroupRefusal(step string, err error) error {
 	return fmt.Errorf("tenter: %s: %w; way forward: run the verb where its own cgroup is writable "+
 		"and the host's seccomp profile allows clone3", step, err)
+}
+
+// runFreezeCommand runs the program at args[0] with the command line args[1:] in place of this process.
+// The program keeps the process's environment, working directory and cgroup.
+// It answers only when the exec fails, with the exec's line:
+// 127 for a program or interpreter that does not exist, else 126.
+func runFreezeCommand(args []string, at mountPoint) int {
+	err := syscall.Exec(args[0], args[1:], os.Environ())
+	return fail(at, programFailureStatus(err), fmt.Errorf("tenter: exec %s: %w", args[0], err))
 }
 
 // runDirectly runs the program at path with the command line command in dir, outside every start.

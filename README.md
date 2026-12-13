@@ -214,7 +214,7 @@ tenter takes these steps in order:
    With the `proc` and `landlock` layers it refuses a grant that resolves to the `/proc` entry of a process other than pid 1,
    as `/proc/self`, `/proc/mounts` and `/proc/net` do, since the program's `/proc` holds no such entry.
    Once all of this has passed, it prints one line for each read-only path `missing: skip` skips.
-4. It looks the program up on `PATH`.
+4. It looks the program up in the absolute entries of `PATH`.
 5. It records the [`git_check`](#git_check) trees.
    It watches the directory of each read-only path and pin, and where a forbidden name would appear.
    For a `git_check` start it creates the start's cgroup, starts the git check's watcher and registers the start.
@@ -324,18 +324,20 @@ Each line opens with the command's name:
 | Status | Failure |
 | --- | --- |
 | 125 | a usage error such as a `--set` without `<name>=`, a second `--set` for one name, a `--set` for a placeholder the grants file does not declare, or no program name, a relative `TENTER_CONFIG_DIR`, a working directory tenter cannot find or return to after the mounts, a config directory that is not approved or whose approval cannot be read, a layer enforced at the approval and missing now, a missing layer under `required: true`, `network.local_tcp: allow` without the `namespaces` layer, a `git_check` section without the `landlock` layer, a nested start under `network.access: proxy` whose `HTTPS_PROXY` is missing or not `http://127.0.0.1:<port>`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, a placeholder without a value or with a refused value, no home directory, a `write` or `socket` grant that covers the approval store or lies inside it, a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`, a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested, an events file tenter cannot open, a daily state or lock file tenter cannot create, a `unix_socket` tenter cannot bind, such as one another process serves or a path holding a file that is no socket, a start whose proxy could not write an event before the `end` event, a grant whose path holds a malformed pattern, a read-only path that matches no existing path under `missing: refuse` or passes through a link in a directory a `write` grant covers, a read-only path named `tenter-config`, a config directory whose path holds `${` or has a `*` in its last element, or one reached through a link in a directory a `write` grant covers, a grant that covers the events file, the daily state file or a route's token file with `write` or `socket` where no read-only path covers the file, or the daily lock file, the unix socket's lock file or a credential file with any access, a credential file that cannot be read, is empty or holds a line break inside its credential, a route's token file whose path does not resolve, a watch the kernel refuses on a read-only path's or a forbidden path's directory or that loses events, a pipe, socket pair or pidfd of the child that tenter cannot make, a refused namespace, `lo` that does not come up or an interface beside it, a proxy port the child cannot listen on, a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`, a grant clone, the read-only root or a re-attach of a clone the child cannot make, a private `/proc`, private devpts instance, pin or read-only mount the child cannot make, a failed capability drop, a refused restriction, a start that a host replace of a read-only path or pin ended, a start a forbidden path ended by appearing, or a start after which a forbidden path was renamed aside, or could not be checked or renamed, a `git_check` entry whose path does not exist, is no directory or is reached through a link in a directory a `write` grant covers, a `git_check` tree whose root tenter cannot read or that holds a config file tenter cannot parse or larger than 16 MiB, an include chain that loops or is more than 10 includes deep, one git directory's includes that name more than 10,000 files or hold more than 64 MiB, a `~<user>/` path naming an unknown user, a directory tenter cannot read where the start can write it or a `write` grant lies below it, or a link leading where the start can write outside every tree, under a `.git` or inside a directory renamed aside, an index holding the split-index or sparse-index extension, of a version other than 2, 3 or 4, larger than 256 MiB or that tenter cannot parse, a start after which the git check renamed a path aside or could not settle one, a change the git check's watch found during the start, a watch of a `git_check` tree refused at an inotify limit, a lost event of that watch, or a watcher that stopped during the start or failed to start, a nested start with a `git_check` section, a `git_check` start whose own cgroup tenter cannot find, whose cgroup it cannot create or start the child in, a grant with any access at or below tenter's own cgroup or a `write` grant at, above or below a cgroup v2 mount point in a `git_check` start, or a `git_check` start whose cgroup still held a process 2 seconds after its kill, or that tenter could not remove, a registration directory or file of a `git_check` start that tenter cannot make or remove, a grant with any access at, above or below the registration directory, or a [freeze](#freezing-starts-for-host-git) after which the start was killed: its command's processes outlived the release, or tenter could not record the trees again or thaw the start |
-| 125 | from [`tenter freeze`](#freezing-starts-for-host-git), without running its command: a usage error such as no command or an unknown flag, a command found that cannot be started while a start is held, a directory or repository it cannot read, a registration it cannot read, a command cgroup it cannot find, make or start the command in, a matching start orphaned or unsettled, a matching start whose registration lock stays held for 2 seconds, a hold refused for its timeout, for a git lock file in the start's git directories or for a path the freeze check could not settle, or a hold refused to its peer |
+| 125 | from [`tenter freeze`](#freezing-starts-for-host-git), without running its command: a usage error such as no command or an unknown flag, a command found that cannot be started while a start is held, a directory or repository it cannot read, a registration it cannot read, a command cgroup it cannot find, make or start the command in, a matching start orphaned or unsettled, a matching start whose registration lock stays held for 2 seconds, a hold refused for its timeout, for a git lock file in the start's git directories or those of `<dir>` or for a path the freeze check could not settle, or a hold refused to its peer |
 | 125 | from [`tenter approve`](#approving-a-config-directory): an argument or flag, running inside a tenter confinement or being unable to tell, no controlling terminal or one tenter cannot write to or read from, a relative `TENTER_CONFIG_DIR`, a config directory that is missing, cannot be read or holds an entry that is no regular file, a config directory with no grants file, a bad grants file, an answer other than `yes`, or an approval that cannot be written |
 | 125 | from [`tenter init`](#writing-a-config-directory): an argument or unknown flag, a relative `TENTER_CONFIG_DIR`, an unknown template, a template file that cannot be read or does not load as a grants file, a config directory that cannot be created, a config directory that already holds `grants.yaml`, or a grants file that cannot be written |
-| 126 | a program that exists but cannot be run, such as a directory, a file without permission, a program outside every `exec` grant, or a bare name found only through a relative `PATH` entry |
-| 127 | a program that does not exist, a script whose `#!` interpreter does not, or a bare name with no executable match on `PATH` |
+| 126 | a program that exists but cannot be run, such as a directory, a file without permission or a program outside every `exec` grant |
+| 127 | a program that does not exist, a script whose `#!` interpreter does not, or a bare name with no executable match in the absolute entries of `PATH` |
 
 These follow coreutils `env`, but for two bare names.
 One whose only match on `PATH` is not executable exits 127, since tenter skips that match, where `env` exits 126.
-One found only through a relative `PATH` entry exits 126, where `env` runs it.
+tenter searches the absolute entries of `PATH` alone:
+one whose matches lie in relative entries alone exits 127, with a line naming such an entry, where `env` runs it.
 
-A refused namespace names the [requirements](#requirements)' settings for unprivileged user and mount namespaces,
-but neither `user.max_net_namespaces` nor `user.max_pid_namespaces`.
+A refused namespace names each kind of namespace the failed step makes,
+with the [requirements](#requirements)' settings that govern it:
+the start of the child names the user, mount, network and PID namespaces, and `lo` that does not come up the network one.
 A refused watch on a directory names the path.
 A watch refused at an inotify limit names the settings `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances`.
 A mount step the child cannot make, such as a grant clone, the read-only root or a pin, names the step, path and error.
@@ -1437,7 +1439,8 @@ Run host git in a `git_check` tree during a start only through it.
   or when one of its trees or `write` grants lies at or below a gitlink path of `<dir>`'s index,
   since host git enters a nested repository below `<dir>` through a gitlink.
   An index the verb cannot read makes every start whose tree or `write` grant lies below `<dir>`'s work tree match.
-  With no matching start the verb runs the command directly.
+  With no matching start the verb releases the registration directory's lock and runs the command directly,
+  so a start registers while it runs.
   Matching reads `<dir>` alone, not `GIT_DIR`, `GIT_WORK_TREE` or the command's own `git -C` or `--git-dir`,
   so name the tree git works in with the verb's `-C`.
   The verb finds starts in the registration directory its own `XDG_RUNTIME_DIR` names,
@@ -1458,6 +1461,10 @@ Run host git in a `git_check` tree during a start only through it.
 - **Timeout.**
   A hold has a hard timeout of 10 seconds over the freeze, the wait for it, the lock look and the check.
   A hold not taken within it thaws the start, and the verb refuses with 125 without running the command.
+  The check runs on after the thaw, and the watcher judges the changes the program makes meanwhile once it has ended.
+  Changes past the room of the inotify queue in that time are lost events, which end the start.
+  A new hold asked for in that time waits for the first of those changes to be judged,
+  and the ones read after it are dropped.
   The check's full walk can take longer on a disk or a larger tree.
   A taken hold has no deadline, and a frozen start costs the program that time.
 - **Lock look.**
@@ -1465,15 +1472,18 @@ Run host git in a `git_check` tree during a start only through it.
   and in the git directory and common directory of `<dir>`, below them too, their `objects/` excepted.
   A lock file found thaws the start and refuses the hold, since a process of the start may hold it.
   The look checks that the file exists, not which process holds it open.
-  It runs once per freeze: a verb that joins a freeze under way shares its result,
-  and the git directories of its own `<dir>` may go unsearched.
+  A verb that joins a freeze under way shares the look's result,
+  and then looks in the git directories of its own `<dir>` that the look did not search, while the start stays frozen:
+  a lock file found there refuses that verb alone.
 - **The command.**
   The verb creates a cgroup `freeze-<id>` below its own cgroup, and starts the command in it, outside every start,
-  with its own environment and standard streams.
+  with its own environment and standard streams:
+  it starts a hidden role of its own binary there, which execs the command.
   When the command exits, the verb kills what is left in that cgroup; a command cgroup still populated at the release
   makes the watcher kill the start, and tenter print a line saying so.
-  The verb exits with the command's status, 128 plus its signal, 127 for a command not found and 126 for one it cannot run.
-  With a start held, a command that is found but fails to start is a refusal instead.
+  The verb exits with the command's status, 128 plus its signal, 127 for a command not found and 126 for one it cannot run,
+  a start held or not.
+  A role that cannot be started in the cgroup is a refusal.
 - **Refusals.**
   A refusal exits 125 without running the command, in one line, after the lines of any findings.
   A matching start whose watcher answers no hold is judged by its registration file's lock:

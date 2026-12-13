@@ -813,6 +813,23 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 	badAccess := writeConfigDir(t, "grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    access: [fly]\n"+sections)
 	unknownKey := writeConfigDir(t, "grants:\n  scratch:\n    kind: path\n    path: /srv/scratch\n    acces: [read]\n"+sections)
 	ungranted := writeTestFile(t, dir, "ungranted", "#!/bin/sh\nexit 0\n", 0o700)
+	relativeEntry := filepath.Join(dir, "relative")
+	if err := os.Mkdir(relativeEntry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, relativeEntry, "tenter-test-relative-program", "#!/bin/sh\nexit 0\n", 0o700)
+	workDir, err := os.Getwd()
+	if err == nil {
+		workDir, err = filepath.EvalSymlinks(workDir)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The child runs in the test's working directory, from which this entry leads to relativeEntry.
+	relativePath, err := filepath.Rel(workDir, relativeEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	settingAt1 := writeTestFile(t, dir, "legacy_tiocsti", "1\n", 0o600)
 	eventsDir := filepath.Join(dir, "events")
 	if err := os.Mkdir(eventsDir, 0o700); err != nil {
@@ -1213,6 +1230,18 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 			[]string{"run", "--", "tenter-test-missing-program"},
 			tenterResult{
 				stderr: `tenter: exec: "tenter-test-missing-program": executable file not found in $PATH` + "\n",
+				status: exitNotFound,
+			},
+		},
+		{
+			"BareNameFoundOnlyThroughARelativePathEntryExits127NamingTheEntry",
+			[]string{"PATH=" + relativePath + string(filepath.ListSeparator) + os.Getenv("PATH")},
+			config,
+			[]string{"run", "--", "tenter-test-relative-program"},
+			tenterResult{
+				stderr: `tenter: exec: "tenter-test-relative-program": executable file not found in $PATH; ` +
+					"tenter searches no relative PATH entry, such as " + relativePath + ", which holds it; " +
+					"name the program by its path\n",
 				status: exitNotFound,
 			},
 		},

@@ -656,8 +656,8 @@ func superviseWatchedChild(
 		if !namespaces {
 			return exitRefused, fmt.Errorf("tenter: start the confined child: %w", begun.startErr)
 		}
-		return exitRefused,
-			namespaceRefusal("start the confined child in new user, mount, network and PID namespaces", begun.startErr)
+		return exitRefused, namespaceRefusal("start the confined child in new user, mount, network and PID namespaces",
+			begun.startErr, userNamespace, mountNamespace, networkNamespace, pidNamespace)
 	}
 	defer unix.Close(begun.pidfd)
 	ending := startEnding{end: func() { endStartThrough(child.Process, begun.pidfd, namespaces) }}

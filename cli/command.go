@@ -61,7 +61,7 @@ const (
 	exitRefused = 125
 	// exitCannotRun is the status of a program that exists but cannot be run.
 	exitCannotRun = 126
-	// exitNotFound is the status of a program that does not exist or is not found on PATH.
+	// exitNotFound is the status of a program that does not exist or is not found in PATH's absolute entries.
 	exitNotFound = 127
 )
 
@@ -85,6 +85,10 @@ const childRestrictRole = "__tenter-confined-restrict"
 // gitWatcherRole names the hidden subcommand that makes tenter the git check's watcher process.
 // The watcher acts only on what its parent hands it, so a caller that runs it gains nothing.
 const gitWatcherRole = "__tenter-git-watcher"
+
+// freezeCommandRole names the hidden subcommand that runs the freeze verb's command in place of itself.
+// It execs the program its arguments name, so a caller that runs it gains nothing.
+const freezeCommandRole = "__tenter-freeze-command"
 
 // legacyTIOCSTIPath is the file the kernel shows its `dev.tty.legacy_tiocsti` setting in.
 const legacyTIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
@@ -176,7 +180,7 @@ type options struct {
 }
 
 // WithDefaultProgram makes `tenter run` run program when its command line names none.
-// program is a path, or a name looked up on PATH.
+// program is a path, or a name looked up in PATH's absolute entries.
 // The program passes the same config directory, policy and checks as one the command line names.
 func WithDefaultProgram(program string) Option {
 	return func(set *options) { set.defaultProgram = program }
@@ -347,6 +351,17 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			return statusError(runGitWatcher(newMountPoint(root, executed)))
 		},
 	}
+	freezeCommand := &cobra.Command{
+		Use:                freezeCommandRole,
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		RunE: func(executed *cobra.Command, args []string) error {
+			return statusError(runFreezeCommand(args, newMountPoint(root, executed)))
+		},
+	}
 	probeRole := func(role string, probe func(mountPoint) int) *cobra.Command {
 		return &cobra.Command{
 			Use:                role,
@@ -360,7 +375,7 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 			},
 		}
 	}
-	root.AddCommand(run, approve, initCommand, freeze, help, child, restrictedChild, gitWatcherVerb,
+	root.AddCommand(run, approve, initCommand, freeze, help, child, restrictedChild, gitWatcherVerb, freezeCommand,
 		probeRole(approval.NamespacesProbeRole, runNamespacesProbe),
 		probeRole(approval.ConfinementProbeRole, runConfinementProbe))
 
@@ -539,7 +554,7 @@ func runTenter(
 		at.printLine(fmt.Errorf("tenter: the read-only path %s names %s, which matches no existing path; "+
 			"it is skipped, and nothing keeps it read-only", skipped.Name, skipped.Path))
 	}
-	program, err := exec.LookPath(command[0])
+	program, err := lookUpProgram(command[0])
 	if err != nil {
 		return fail(at, programFailureStatus(err), fmt.Errorf("tenter: %w", err))
 	}
@@ -985,8 +1000,32 @@ func createFileIfMissing(path string) error {
 	return file.Close()
 }
 
+// lookUpProgram answers the path of the program name names, as exec.LookPath finds it, but for relative PATH entries.
+// A bare name is looked up in PATH's absolute entries alone.
+// One whose matches lie in relative entries alone fails as a program not found, naming the entry of its first match.
+func lookUpProgram(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	// GODEBUG=execerrdot=0 has exec.LookPath answer a match in a relative entry without an error.
+	if err == nil && !strings.Contains(name, "/") && !filepath.IsAbs(path) {
+		err = exec.ErrDot
+	}
+	if !errors.Is(err, exec.ErrDot) {
+		return path, err
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return found, nil
+		}
+	}
+	return "", fmt.Errorf("%w; tenter searches no relative PATH entry, such as %s, which holds it; "+
+		"name the program by its path", &exec.Error{Name: name, Err: exec.ErrNotFound}, filepath.Dir(path))
+}
+
 // programFailureStatus answers the exit status of err, a failure to look up or exec the program:
-// exitNotFound when the program does not exist or is not found on PATH, and exitCannotRun for every other failure.
+// exitNotFound when the program does not exist or is not found, and exitCannotRun for every other failure.
 func programFailureStatus(err error) int {
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 		return exitNotFound

@@ -58,7 +58,7 @@
 // It also refuses a grant with any access at or below tenter's own cgroup.
 // So does it refuse one with write at, above or below a cgroup v2 mount.
 // Through either the program could leave its cgroup.
-// It looks the program up on PATH.
+// It looks the program up in the absolute entries of PATH.
 // Before it starts the child, it records the git places of each git_check tree and the paths their config files name.
 // It refuses where it cannot list a tree's root, and where it cannot parse a config file or one is larger than 16 MiB.
 // It also refuses an include chain that loops or is more than 10 includes deep.
@@ -77,6 +77,10 @@
 // The watcher judges each git place and redirect path the program writes or changes during the start.
 // On a finding it kills the start's cgroup and only then renames what it found.
 // It judges no event while a hold of `tenter freeze` is live or its hold service still works on the record.
+// A timed-out hold thaws the start while its check runs on.
+// The events of that time it judges once the check has ended.
+// Events that overflow the inotify queue meanwhile are lost events, which end the start.
+// A hold asked for in that time waits for the first of those events to be judged, and the ones read after it are dropped.
 // It then starts itself again as a child in new user, mount, network and PID namespaces, whose network holds lo alone.
 // Under a git_check entry clone3 starts the child inside the start's cgroup,
 // so every process of the program is born there, and the child's seccomp filter refuses io_uring_setup.
@@ -141,7 +145,8 @@
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.
 // So is a start refused for a grant on /dev/pts, and one whose private devpts mount fails.
 // A --set for a placeholder the grants file does not declare is a usage error.
-// It is 127 for a program that does not exist or is not found on PATH, and 126 for a program that cannot be run.
+// It is 127 for a program that does not exist or is not found in PATH's absolute entries.
+// It is 126 for a program that cannot be run.
 // A program that a signal ends makes tenter's exit status 128 plus the signal's number.
 //
 // `tenter approve` approves a config directory, which a run needs:
@@ -173,7 +178,6 @@
 // It holds each matching start frozen and runs the command in <dir> outside every start.
 // It releases the holds when the command exits.
 // Its exit status is 125 for each refusal, which runs no command, 127 and 126 as for `run`, else the command's.
-// With a start held, a command that is found but fails to start is a refusal too.
 // It is 128 plus the signal's number for a command a signal ends.
 //
 // A host mounts the command by adding [Command] to a command of its own with AddCommand.

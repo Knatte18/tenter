@@ -100,6 +100,8 @@ type freezeEpisode struct {
 	result freezeResult
 	// lockDirs are the directories the holds named for the look for lock files; the hold lock guards them.
 	lockDirs []string
+	// searched are the directories the look searched, set before done closes.
+	searched []string
 }
 
 // holdState is the hold service's state, shared with the watcher's event loop.
@@ -113,6 +115,9 @@ type holdState struct {
 	live int
 	// checking is set from the first hold's acceptance until the freeze check's goroutine has ended.
 	checking bool
+	// thawedBatch is set while the watch holds a batch that it has not yet judged or dropped.
+	// The batch is one read during a check that no live hold waits for.
+	thawedBatch bool
 	// releasing is set from the last hold's release until the start is thawed.
 	releasing bool
 	// ending is set once the watcher takes no more holds.
@@ -344,12 +349,15 @@ func (server *holdServer) trees() []string {
 // hold takes one hold on the start, with request, and keeps it until reader reaches the end of its connection.
 // The first hold starts the freeze and its check; a later one waits for them under its own timeout and shares the answer.
 // A hold that arrives while the state is busy with an earlier freeze or release waits for it.
+// It also waits while the watch holds a batch read during a timed-out freeze's check.
 // It is then taken as a first hold.
+// A later hold looks for lock files in those of its git directories the freeze's look did not search.
+// Its look runs under its own timeout too.
 func (server *holdServer) hold(connection *net.UnixConn, reader *bufio.Reader, request holdRequest) {
 	requested := time.Now()
 	state := server.state
 	state.mutex.Lock()
-	for !state.ending && (state.releasing || (state.live == 0 && state.checking)) {
+	for !state.ending && (state.releasing || (state.live == 0 && (state.checking || state.thawedBatch))) {
 		state.cond.Wait()
 	}
 	if state.ending {
@@ -375,12 +383,27 @@ func (server *holdServer) hold(connection *net.UnixConn, reader *bufio.Reader, r
 	}
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
+	const notInTime = "the hold was not taken in time"
 	var result freezeResult
 	select {
 	case <-episode.done:
 		result = episode.result
+		if !first && result.refusal == "" {
+			// The hold keeps the start frozen while it looks.
+			// The look runs aside, so one stuck on a hung mount does not keep the start frozen past the timeout.
+			unsearched := slices.DeleteFunc(slices.Clone(request.GitDirs), func(dir string) bool {
+				return slices.Contains(episode.searched, dir)
+			})
+			looked := make(chan string, 1)
+			go func() { looked <- server.lockFileRefusal(unsearched) }()
+			select {
+			case result.refusal = <-looked:
+			case <-timer.C:
+				result.refusal = server.freezeFailedLine(notInTime)
+			}
+		}
 	case <-timer.C:
-		result = freezeResult{refusal: server.freezeFailedLine("the hold was not taken in time")}
+		result = freezeResult{refusal: server.freezeFailedLine(notInTime)}
 	}
 	if result.refusal != "" {
 		server.refuse(connection, result)
@@ -420,18 +443,10 @@ func (server *holdServer) judgeFrozenStart(episode *freezeEpisode, deadline time
 	}
 	state := server.state
 	state.mutex.Lock()
-	dirs := slices.Concat(server.record.GitDirectories(), episode.lockDirs)
+	episode.searched = slices.Concat(server.record.GitDirectories(), episode.lockDirs)
 	state.mutex.Unlock()
-	lockFile, err := findLockFile(dirs)
-	if err != nil {
-		return freezeResult{refusal: fmt.Sprintf("tenter: look for a git lock file in the start's git directories: %s; "+
-			"run the command again later, or end the start first", err)}
-	}
-	if lockFile != "" {
-		return freezeResult{refusal: fmt.Sprintf("tenter: the lock file %s lies in a git directory of the start with the trees %s, "+
-			"and a process of the start may hold it; run the command again later, "+
-			"or end the start and, once it has ended, remove the lock file if it is still there",
-			lockFile, strings.Join(server.trees(), ", "))}
+	if refusal := server.lockFileRefusal(episode.searched); refusal != "" {
+		return freezeResult{refusal: refusal}
 	}
 	time.Sleep(holdCheckDelayForTests)
 	judgment := tenter.JudgeGitPlaces(server.record)
@@ -453,6 +468,23 @@ func (server *holdServer) judgeFrozenStart(episode *freezeEpisode, deadline time
 		}
 	}
 	return result
+}
+
+// lockFileRefusal answers the refusal of a hold for a git lock file at or below one of dirs, or "" where there is none.
+// A look that fails refuses too.
+func (server *holdServer) lockFileRefusal(dirs []string) string {
+	lockFile, err := findLockFile(dirs)
+	if err != nil {
+		return fmt.Sprintf("tenter: look for a git lock file in the start's git directories: %s; "+
+			"run the command again later, or end the start first", err)
+	}
+	if lockFile == "" {
+		return ""
+	}
+	return fmt.Sprintf("tenter: the lock file %s lies in a git directory of the start with the trees %s, "+
+		"and a process of the start may hold it; run the command again later, "+
+		"or end the start and, once it has ended, remove the lock file if it is still there",
+		lockFile, strings.Join(server.trees(), ", "))
 }
 
 // findLockFile answers the first path at or below one of dirs whose name ends `.lock`, `objects` directories excepted.

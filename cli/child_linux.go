@@ -72,7 +72,7 @@ func runChild(args []string, at mountPoint) int {
 	if namespaces {
 		if err := bringUpLoopback(); err != nil {
 			return reportFailure(at, status, exitRefused,
-				namespaceRefusal("bring up lo in the program's network namespace", err))
+				namespaceRefusal("bring up lo in the program's network namespace", err, networkNamespace))
 		}
 		names, err := interfaceNames()
 		if err != nil {

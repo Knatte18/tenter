@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -253,12 +254,39 @@ func clearCapabilitiesForExec() error {
 	return nil
 }
 
-// namespaceRefusal answers the failure err of step, a step of the start that the program's namespaces decide.
-// It names the settings by which the kernel or a security module refuses an unprivileged user namespace,
-// and the setting that bounds mount namespaces.
-func namespaceRefusal(step string, err error) error {
-	return fmt.Errorf("tenter: %s: %w; the kernel or a security module refuses the program's namespaces; "+
-		"way forward: allow unprivileged user namespaces through `kernel.unprivileged_userns_clone`, "+
-		"`user.max_user_namespaces` and `kernel.apparmor_restrict_unprivileged_userns`, "+
-		"and mount namespaces through `user.max_mnt_namespaces`", step, err)
+// governedNamespace is a kind of namespace a start makes, with the settings that decide whether an unprivileged user may.
+type governedNamespace struct {
+	name string
+	// settings names the settings, each in backticks, as a list closed with `and`.
+	settings string
+}
+
+// The kinds of namespace a start makes.
+var (
+	userNamespace = governedNamespace{"user", "`kernel.unprivileged_userns_clone`, `user.max_user_namespaces` " +
+		"and `kernel.apparmor_restrict_unprivileged_userns`"}
+	mountNamespace   = governedNamespace{"mount", "`user.max_mnt_namespaces`"}
+	networkNamespace = governedNamespace{"network", "`user.max_net_namespaces`"}
+	pidNamespace     = governedNamespace{"PID", "`user.max_pid_namespaces`"}
+)
+
+// namespaceRefusal answers the failure err of step, a step of the start that needs the namespaces of namespaces.
+// It names each of them with the settings by which the kernel or a security module refuses it to an unprivileged user.
+func namespaceRefusal(step string, err error, namespaces ...governedNamespace) error {
+	names := make([]string, len(namespaces))
+	ways := make([]string, len(namespaces))
+	for i, namespace := range namespaces {
+		names[i] = namespace.name
+		ways[i] = namespace.name + " namespaces through " + namespace.settings
+	}
+	return fmt.Errorf("tenter: %s: %w; the kernel or a security module refuses the program's %s namespace; "+
+		"way forward: allow unprivileged %s", step, err, joinList(names, "or"), joinList(ways, "and"))
+}
+
+// joinList answers items separated by commas, with conjunction between the last two.
+func joinList(items []string, conjunction string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " " + conjunction + " " + items[len(items)-1]
 }

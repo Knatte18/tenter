@@ -524,6 +524,8 @@ func (watch gitWatch) arm() error {
 // It judges each batch while holding the hold lock.
 // It drops a batch while the hold service is busy, and one read before a drain the hold service asked for.
 // The caller's changes are the hold service's to take.
+// A batch read while a freeze check runs on a start a timed-out hold thawed waits for the check's end instead.
+// A hold that arrives meanwhile waits until that batch is judged; later batches read under that hold are dropped.
 func (watch gitWatch) run(events <-chan gitEventBatch) {
 	// The kernel answers a directory already armed with its descriptor, which says where a forbidden element would appear.
 	forbidden := map[int32]map[string]bool{}
@@ -587,16 +589,32 @@ func (watch gitWatch) run(events <-chan gitEventBatch) {
 }
 
 // judgeUnlessHeld has judge judge batch's bytes under the hold lock.
-// It does not when the hold service is busy or the batch is stale.
+// A freeze check that no live hold waits for runs on a start a timed-out hold thawed.
+// A batch read then holds the program's events, and waits for the check's end.
+// A new hold waits until that batch is judged or dropped.
+// Events that overflow the inotify queue meanwhile end the start as lost events.
+// It is not judged when the hold service is busy or the batch is stale.
 // A watch without a hold state judges every batch.
 func (watch gitWatch) judgeUnlessHeld(batch gitEventBatch, judge func([]byte)) {
 	if watch.holds == nil {
 		judge(batch.events)
 		return
 	}
-	watch.holds.mutex.Lock()
-	defer watch.holds.mutex.Unlock()
-	if watch.holds.busy() || batch.drains < watch.holds.drainsAsked {
+	holds := watch.holds
+	holds.mutex.Lock()
+	defer holds.mutex.Unlock()
+	if holds.checking && holds.live == 0 {
+		// The check's end also wakes a waiting hold, which would otherwise make the state busy before this batch is judged.
+		holds.thawedBatch = true
+		defer func() {
+			holds.thawedBatch = false
+			holds.cond.Broadcast()
+		}()
+	}
+	for holds.checking && holds.live == 0 {
+		holds.cond.Wait()
+	}
+	if holds.busy() || batch.drains < holds.drainsAsked {
 		return
 	}
 	judge(batch.events)
