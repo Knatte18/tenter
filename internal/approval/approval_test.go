@@ -200,11 +200,15 @@ func TestCheckRefusesWithItsSentinels(t *testing.T) {
 		corrupt    bool
 		// unsearchable takes the search permission from the entry's directory.
 		unsearchable bool
-		files        map[string][]byte
-		now          approval.Report
+		// standing makes the approval a standing one.
+		standing bool
+		files    map[string][]byte
+		now      approval.Report
 		// want is the error's text, with <entry> for the entry's path, or empty for no error.
 		want     string
 		sentinel error
+		// wantChange marks a row whose check answers a change.
+		wantChange bool
 	}{
 		{
 			name:     "NoEntry",
@@ -243,6 +247,31 @@ func TestCheckRefusesWithItsSentinels(t *testing.T) {
 			now:        reportMissing(approval.LayerTerminal),
 		},
 		{
+			name:       "StandingApprovalPassesAChangedFileAndAnswersTheChange",
+			atApproval: new(reportMissing()),
+			standing:   true,
+			files:      map[string][]byte{"grants.yaml": []byte("two")},
+			now:        reportMissing(),
+			wantChange: true,
+		},
+		{
+			name:       "StandingApprovalOfUnchangedFilesAnswersNoChange",
+			atApproval: new(reportMissing()),
+			standing:   true,
+			files:      approved,
+			now:        reportMissing(),
+		},
+		{
+			name:       "StandingApprovalStillRefusesADroppedLayer",
+			atApproval: new(reportMissing()),
+			standing:   true,
+			files:      map[string][]byte{"grants.yaml": []byte("two")},
+			now:        reportMissing(approval.LayerNamespaces),
+			want: "tenter: namespaces was enforced when config /work/_tenter was approved and is missing now; " +
+				"run tenter approve",
+			sentinel: approval.ErrLayerDropped,
+		},
+		{
 			name:       "UndecodableEntry",
 			atApproval: new(reportMissing()),
 			corrupt:    true,
@@ -268,6 +297,7 @@ func TestCheckRefusesWithItsSentinels(t *testing.T) {
 			if tt.atApproval != nil {
 				entry := entryOf(dir, approved)
 				entry.Report = *tt.atApproval
+				entry.Standing = tt.standing
 				writeEntry(t, store, entry)
 			}
 			if tt.corrupt {
@@ -288,8 +318,11 @@ func TestCheckRefusesWithItsSentinels(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
 			}
 
-			err := approval.Check(store, dir, tt.files, tt.now)
+			change, err := approval.Check(store, dir, tt.files, tt.now)
 
+			if (change != nil) != tt.wantChange {
+				t.Errorf("Check() answered the change %+v; want a change: %t", change, tt.wantChange)
+			}
 			got := ""
 			if err != nil {
 				got = err.Error()
@@ -305,4 +338,165 @@ func TestCheckRefusesWithItsSentinels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecordLogsTheChangeAndMovesTheStandingApproval(t *testing.T) {
+	t.Parallel()
+	const dir = "/work/_tenter"
+	approvedFiles := map[string][]byte{"grants.yaml": []byte("one"), "gone": []byte("x"), "kept": []byte("k")}
+	changedFiles := map[string][]byte{"grants.yaml": []byte("two"), "kept": []byte("k"), "new": []byte("y")}
+	tests := []struct {
+		name string
+		// logBlocked puts a directory where the log would be, so the log cannot be written.
+		logBlocked bool
+		// rewrite, when set, changes the stored approval between the check and the record.
+		rewrite func(*approval.Entry)
+		// wantErr is the error's text, with <log> for the log's path, or empty for no error.
+		wantErr string
+	}{
+		{name: "LogWritten"},
+		{
+			name: "ApprovalAlreadyMovedToTheSameFiles",
+			rewrite: func(entry *approval.Entry) {
+				entry.Files, entry.Hash = changedFiles, approval.Hash(changedFiles)
+			},
+		},
+		{
+			name:    "ApprovalMadeOrdinarySinceTheCheck",
+			rewrite: func(entry *approval.Entry) { entry.Standing = false },
+			wantErr: "tenter: the approval of config /work/_tenter changed while this start recorded its change; start it again",
+		},
+		{
+			name:       "LogThatCannotBeWritten",
+			logBlocked: true,
+			wantErr: "tenter: log the change of config /work/_tenter under its standing approval to <log>: " +
+				"open <log>: is a directory; way forward: start it outside every tenter start, where tenter can write the log, " +
+				"or approve the change with tenter approve --standing",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := filepath.Join(t.TempDir(), "state", "approved")
+			log := filepath.Join(filepath.Dir(store), "standing-changes.jsonl")
+			approved := entryOf(dir, approvedFiles)
+			approved.Standing = true
+			writeEntry(t, store, approved)
+			if tt.logBlocked {
+				if err := os.Mkdir(log, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			change, err := approval.Check(store, dir, changedFiles, reportMissing())
+			if err != nil || change == nil {
+				t.Fatalf("Check() = %+v, %v; want a change", change, err)
+			}
+			stored := approved
+			if tt.rewrite != nil {
+				tt.rewrite(&stored)
+				writeEntry(t, store, stored)
+			}
+
+			err = change.Record(store, time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC))
+
+			if got, want := errorText(err), strings.ReplaceAll(tt.wantErr, "<log>", log); got != want {
+				t.Fatalf("Record() = %q; want %q", got, want)
+			}
+			if tt.wantErr != "" {
+				checkReads(t, store, stored)
+				if !tt.logBlocked {
+					if _, err := os.Lstat(log); !errors.Is(err, fs.ErrNotExist) {
+						t.Errorf("Lstat(%s) = %v; want fs.ErrNotExist", log, err)
+					}
+				}
+				return
+			}
+			logged, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `{"time":"2026-12-13T16:00:00Z","dir":"/work/_tenter","old_hash":"` + approved.Hash +
+				`","new_hash":"` + approval.Hash(changedFiles) + `","added":["new"],"removed":["gone"],"modified":["grants.yaml"]}` +
+				"\n"
+			if string(logged) != want {
+				t.Errorf("the log holds %q; want %q", logged, want)
+			}
+			moved := approved
+			moved.Files, moved.Hash = changedFiles, approval.Hash(changedFiles)
+			checkReads(t, store, moved)
+			if again, err := approval.Check(store, dir, changedFiles, reportMissing()); again != nil || err != nil {
+				t.Errorf("Check() after the record = %+v, %v; want no change and no error", again, err)
+			}
+		})
+	}
+}
+
+func TestStandingDirectoriesListsTheStandingApprovalsAlone(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		standing []string
+		ordinary []string
+		// corrupt names the directory whose entry record is replaced with one that does not decode.
+		corrupt string
+		want    []string
+		// wantErr is the error's text, with <entry> for the corrupt entry's path, or empty for no error.
+		wantErr string
+	}{
+		{name: "NoStore"},
+		{
+			name:     "StandingAmongOrdinary",
+			standing: []string{"/work/c", "/work/a"},
+			ordinary: []string{"/work/b"},
+			want:     []string{"/work/a", "/work/c"},
+		},
+		{
+			name:     "UndecodableEntry",
+			standing: []string{"/work/a"},
+			ordinary: []string{"/work/b"},
+			corrupt:  "/work/b",
+			wantErr: "tenter: read the approval entry <entry> to find the standing approvals: " +
+				"invalid character '}' looking for beginning of value; " +
+				"way forward: remove the entry, after giving its directories the mode 0700 again where that was changed, " +
+				"then run tenter approve in each config directory whose start then refuses as not approved",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := filepath.Join(t.TempDir(), "approved")
+			for _, dir := range tt.standing {
+				entry := entryOf(dir, map[string][]byte{"grants.yaml": []byte("one")})
+				entry.Standing = true
+				writeEntry(t, store, entry)
+			}
+			for _, dir := range tt.ordinary {
+				writeEntry(t, store, entryOf(dir, map[string][]byte{"grants.yaml": []byte("one")}))
+			}
+			if tt.corrupt != "" {
+				encoded := filepath.Join(entryDirectory(store, tt.corrupt), "entry.json")
+				if err := os.WriteFile(encoded, []byte("}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := approval.StandingDirectories(store)
+
+			wantErr := strings.ReplaceAll(tt.wantErr, "<entry>", entryDirectory(store, tt.corrupt))
+			if errorText(err) != wantErr {
+				t.Errorf("StandingDirectories() = %v; want %q", err, wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("StandingDirectories() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// errorText answers the text of err, or empty for nil.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

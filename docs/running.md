@@ -207,6 +207,8 @@ Usage and start:
 Approval and layers:
 
 - a config directory that is not approved or whose approval cannot be read;
+- a change a [standing approval](config-directory.md#standing-approvals) passes that cannot be logged or recorded;
+- an entry of the approval store whose record cannot be read, which every start reads for the standing approvals;
 - a layer enforced at the approval and missing now;
 - a missing layer under `required: true`;
 - `network.local_tcp: allow` without the `namespaces` layer;
@@ -227,6 +229,8 @@ Config directory and grants file:
 Grants that reach what tenter protects:
 
 - a `write` or `socket` grant that covers the approval store or lies inside it;
+- a `write` or `socket` grant that covers a config directory approved with `--standing` or lies inside it,
+  where no read-only path at or above the directory keeps it, as in every start without the `namespaces` layer and every nested start;
 - a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`;
 - a grant that reaches `/dev/pts` in a start without the `namespaces` layer that is not nested;
 - a grant on the `/proc` entry of a process other than pid 1 under a private `/proc` and `landlock`;
@@ -309,12 +313,13 @@ The git check's watch, cgroup and registration:
 
 [`tenter approve`](config-directory.md#approving-a-config-directory) exits 125 on:
 
-- an argument or flag;
+- an argument, an unknown flag, or both `--standing` and `--revoke-standing`;
 - running inside a tenter confinement, or being unable to tell;
 - no controlling terminal, or one tenter cannot write to or read from;
 - a relative `TENTER_CONFIG_DIR`;
 - a config directory that is missing, cannot be read or holds an entry that is no regular file;
-- a config directory with no grants file, or a bad grants file;
+- a config directory with no grants file, or a bad grants file but under `--revoke-standing`;
+- under `--revoke-standing`, a config directory with no approval or no standing one, or an approval that cannot be read;
 - an answer other than `yes`, or an approval that cannot be written.
 
 #### `tenter init`

@@ -308,6 +308,11 @@ read_only:
   bolt-git-file:
     path: "${bolt}/.git"
     missing: refuse
+  # Bolt's _tenter, the hub's config directory: approved with tenter approve --standing,
+  # a start accepts a change of its files unasked, so no session may write it.
+  bolt-tenter:
+    path: "${bolt}/_tenter"
+    missing: refuse
   # The login, so the session neither plants a token for the route to forward nor replaces the account's.
   account-login:
     path: "${account_dir}/.credentials.json"

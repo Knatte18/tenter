@@ -2,6 +2,7 @@
 // It refuses a grant that lets the program write or remove one, or open one.
 // A start that mounts read-only paths may lift the write and removal refusal for a file one of them covers.
 // It also keeps the program's write and socket grants off the approval store, above it and inside it.
+// It keeps them off each config directory approved as standing as well, unless a read-only mount keeps it.
 
 package grants
 
@@ -177,6 +178,41 @@ func CheckApprovalStore(resolved []PathGrant, store string) error {
 		if liesAtOrBeneath(grant.Path, target) {
 			return fmt.Errorf("tenter: the grant %s lies inside the approval store %s with write or socket, "+
 				"so the program could rewrite an approval", grant.Name, store)
+		}
+	}
+	return nil
+}
+
+// standingWayForward is the way past a grant that reaches a config directory approved as standing.
+const standingWayForward = "so the program could change what a later start accepts unasked; " +
+	"way forward: keep it read-only with a read_only entry at or above it, which a start with namespaces mounts, " +
+	"or end its standing approval with tenter approve --revoke-standing"
+
+// CheckStandingDirectories refuses a resolved grant with write or socket that covers one of dirs, or lies inside one.
+// dirs are config directories approved as standing, whose changed files a later start accepts without a new approval.
+// A directory that lies at or beneath one of mounts once its links are resolved is kept read-only, and refuses nothing.
+// A directory need not exist: its links are resolved as far as its path exists.
+func CheckStandingDirectories(resolved []PathGrant, dirs []string, mounts []ReadOnlyMount) error {
+	for _, dir := range dirs {
+		target, err := resolveExistingLinks(dir)
+		if err != nil {
+			return fmt.Errorf("tenter: resolve the standing config directory %s: %w", dir, err)
+		}
+		if liesUnderMount(target, mounts) {
+			continue
+		}
+		for _, grant := range resolved {
+			if !grant.Writes() && grant.Access&landlock.AccessMakeSocket == 0 {
+				continue
+			}
+			if liesAtOrBeneath(target, grant.Path) {
+				return fmt.Errorf("tenter: the grant %s covers the standing config directory %s with write or socket, %s",
+					grant.Name, dir, standingWayForward)
+			}
+			if liesAtOrBeneath(grant.Path, target) {
+				return fmt.Errorf("tenter: the grant %s lies inside the standing config directory %s with write or socket, %s",
+					grant.Name, dir, standingWayForward)
+			}
 		}
 	}
 	return nil

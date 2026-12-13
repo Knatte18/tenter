@@ -9,6 +9,7 @@
 // It checks that a session commits in the main checkouts of both repositories.
 // It checks that the session cannot change a git config, hook or linked worktree's admin file there.
 // It checks that a start creating a commondir there ends with 125.
+// It checks that a session cannot write Bolt's _tenter while that directory holds a standing approval.
 // It also holds the fixture, which the live Claude Code test under the policy runs in too.
 
 package cli
@@ -938,6 +939,47 @@ func TestLymAgentPolicyEndsAStartThatCreatesAnEditorAutorunPath(t *testing.T) {
 				t.Errorf("%s exists after the start (%v); want it renamed aside", tt.element, err)
 			}
 		})
+	}
+}
+
+func TestLymAgentPolicyKeepsAStandingBoltTenterReadOnlyFromAPolicyKeptElsewhere(t *testing.T) {
+	requireRestriction(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	t.Parallel()
+	f := newHubFixture(t, nil)
+	// The policy's copy lies outside Bolt, so the start's mount of its own config directory leaves Bolt's _tenter alone.
+	config := filepath.Join(f.base, "agent-config")
+	if err := os.Mkdir(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := os.ReadFile(filepath.Join(f.config, configdir.GrantsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, config, configdir.GrantsFileName, string(policy), 0o600)
+	// The test's own store keeps the standing approval from refusing the starts of tests that share the default store.
+	store := filepath.Join(t.TempDir(), "approved")
+	for _, dir := range []string{config, f.config} {
+		approveConfigDir(t, store, dir, "", everyLayerMissing())
+	}
+	makeApprovalStanding(t, store, f.config)
+	planted, grantsFile := filepath.Join(f.config, "planted"), filepath.Join(f.config, configdir.GrantsFileName)
+	env := append(f.sessionEnv(), approvalStoreEnv+"="+store, configdir.Variable+"="+config)
+	args := append(append([]string{"run"}, f.placeholderArgs()...),
+		"--", f.tenterBinary, readOnlyProbe, "create", planted, "write", grantsFile)
+
+	got := runTenterChild(t, env, args...)
+
+	want := tenterResult{
+		stdout: "create " + planted + ": EROFS\nwrite " + grantsFile + ": EROFS\n", stderr: f.claudeSkipLine(),
+	}
+	if got != want {
+		t.Errorf("the start writing Bolt's standing _tenter left %+v; want %+v", got, want)
+	}
+	if _, err := os.Lstat(planted); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s exists after the start (%v); want it absent", planted, err)
 	}
 }
 

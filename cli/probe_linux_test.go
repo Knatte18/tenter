@@ -50,7 +50,7 @@ func approveWithoutProcesses([]string) int {
 		fmt.Fprintf(os.Stderr, "forbid new processes: %v\n", err)
 		return 1
 	}
-	return runApprove(legacyTIOCSTIPath, realConfinement, mountPoint{name: "tenter", stderr: os.Stderr})
+	return runApprove(legacyTIOCSTIPath, approveOrdinary, realConfinement, mountPoint{name: "tenter", stderr: os.Stderr})
 }
 
 // printConfined sets the process up as args' first word names, then prints what the confinement probe answers.
@@ -189,6 +189,14 @@ func TestConfinedAnswersFromTheProbeChildsEnd(t *testing.T) {
 			"ApproveInsideAConfinedProgramRefuses",
 			// The grants keep no childEnv, so env sets it for the copy to run the command.
 			underTenter("env", childEnv+"=1", self, approveVerb),
+			tenterResult{
+				stderr: "tenter: approve runs inside a tenter confinement; run tenter approve from a terminal outside tenter\n",
+				status: 125,
+			},
+		},
+		{
+			"StandingApproveInsideAConfinedProgramRefuses",
+			underTenter("env", childEnv+"=1", self, approveVerb, "--standing"),
 			tenterResult{
 				stderr: "tenter: approve runs inside a tenter confinement; run tenter approve from a terminal outside tenter\n",
 				status: 125,

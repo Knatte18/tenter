@@ -47,6 +47,7 @@ Approval and terminals:
 - `CheckApproval` answers the approval check a start from a working directory makes, and writes nothing:
   its refusal matches `ErrNotApproved` for a config not approved,
   and `ErrLayerDropped` for a layer enforced at the approval and missing now.
+  A standing approval passes changed files, and the check neither logs the change nor moves the approval.
   Inside another start it counts `namespaces` and `proc` as provided by the outer start,
   as `tenter run` does for a [nested start](nested-starts.md).
 

@@ -1,11 +1,13 @@
 //go:build linux
 
 // approve_linux_test.go checks what `tenter approve` shows and writes, through child copies on a pseudo-terminal.
+// It also checks how a start treats a standing approval: the change it logs and the write grants it refuses.
 
 package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -114,6 +117,221 @@ func TestApproveShowsTheDiffAndWritesTheEntryOnYesAlone(t *testing.T) {
 	}
 	if diff := cmp.Diff(replaced, storedEntry(second)); diff != "" {
 		t.Errorf("approve without a terminal changed the approval (-before +after):\n%s", diff)
+	}
+}
+
+func TestStandingApprovalPassesEachChangeOnceUntilRevokedOrApprovedPlainly(t *testing.T) {
+	skipInNestedStart(t)
+	t.Parallel()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The test's own store keeps the change log out of the directory that holds the shared store.
+	store := filepath.Join(t.TempDir(), "approved")
+	log := filepath.Join(filepath.Dir(store), "standing-changes.jsonl")
+	env := withConfigDir(append(os.Environ(), approvalStoreEnv+"="+store, reportEnv+"=landlock,namespaces"), dir)
+	approve := func(answer string, args ...string) string {
+		t.Helper()
+		shown, status := runTenterOnTerminal(t, env, approvePrompt, answer+"\n", append([]string{approveVerb}, args...)...)
+		if status != 0 {
+			t.Fatalf("tenter approve %q answered %q exited %d after showing %q; want 0", args, answer, status, shown)
+		}
+		return shown
+	}
+	start := func() tenterResult {
+		t.Helper()
+		return runTenterChild(t, env, "run", "--", "/bin/true")
+	}
+	storedStanding := func() bool {
+		t.Helper()
+		entry, err := approval.Read(store, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry.Standing
+	}
+	notEnforced := "tenter: not enforced: landlock (injected; once every process of this start has ended, remove " +
+		store + " and approve each config directory again), namespaces (injected)\n"
+	notApproved := tenterResult{
+		stderr: "tenter: config " + dir + " is not approved; run tenter approve from a terminal outside tenter\n",
+		status: exitRefused,
+	}
+	approvedGrants := systemGrants + policySections(tenter.LocalTCPDeny, "PATH")
+	writeTestFile(t, dir, configdir.GrantsFileName, approvedGrants, 0o600)
+
+	shown := approve("yes", "--standing")
+	wantNote := "this approval is standing: a later start passes any change of these files, the grants file included, " +
+		"without asking, logs it to " + log + " and approves the changed files in their place; " +
+		"a start refuses while a write or socket grant reaches the directory " +
+		"and no read_only entry at or above it keeps it read-only; tenter approve --revoke-standing ends it; " +
+		"end every running start with a write or socket grant over the directory first\n"
+	if !strings.Contains(shown, wantNote) {
+		t.Errorf("tenter approve --standing showed %q; want it to hold %q", shown, wantNote)
+	}
+
+	changedGrants := approvedGrants + "# changed\n"
+	writeTestFile(t, dir, configdir.GrantsFileName, changedGrants, 0o600)
+	writeTestFile(t, dir, "notes", "added\n", 0o600)
+	changedLine := "tenter: config " + dir + " changed since its standing approval; the change is logged to " + log + "\n"
+	if got, want := start(), (tenterResult{stderr: notEnforced + changedLine}); got != want {
+		t.Errorf("the first start after the change left %+v; want %+v", got, want)
+	}
+	if got, want := start(), (tenterResult{stderr: notEnforced}); got != want {
+		t.Errorf("the second start after the change left %+v; want %+v", got, want)
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("the change log holds %q; want one line", content)
+	}
+	type loggedChange struct {
+		Time     time.Time `json:"time"`
+		Dir      string    `json:"dir"`
+		OldHash  string    `json:"old_hash"`
+		NewHash  string    `json:"new_hash"`
+		Added    []string  `json:"added"`
+		Removed  []string  `json:"removed"`
+		Modified []string  `json:"modified"`
+	}
+	var logged loggedChange
+	if err := json.Unmarshal([]byte(lines[0]), &logged); err != nil {
+		t.Fatalf("the change log's line %q is no change: %v", lines[0], err)
+	}
+	if logged.Time.IsZero() {
+		t.Errorf("the change log's line %q holds no time", lines[0])
+	}
+	logged.Time = time.Time{}
+	wantLogged := loggedChange{
+		Dir:     dir,
+		OldHash: approval.Hash(map[string][]byte{configdir.GrantsFileName: []byte(approvedGrants)}),
+		NewHash: approval.Hash(map[string][]byte{
+			configdir.GrantsFileName: []byte(changedGrants), "notes": []byte("added\n"),
+		}),
+		Added: []string{"notes"}, Removed: []string{}, Modified: []string{configdir.GrantsFileName},
+	}
+	if diff := cmp.Diff(wantLogged, logged); diff != "" {
+		t.Errorf("the change log's line mismatch (-want +got):\n%s", diff)
+	}
+
+	// A change the start refuses is neither logged nor approved.
+	writeTestFile(t, dir, configdir.GrantsFileName, "no grants file\n", 0o600)
+	if got := start(); got.status != exitRefused {
+		t.Errorf("a start on a changed grants file that does not load left %+v; want the status %d", got, exitRefused)
+	}
+	afterRefusal, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterRefusal) != string(content) {
+		t.Errorf("after the refused start the change log holds %q; want %q", afterRefusal, content)
+	}
+	kept, err := approval.Read(store, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantKept := map[string][]byte{configdir.GrantsFileName: []byte(changedGrants), "notes": []byte("added\n")}
+	if diff := cmp.Diff(wantKept, kept.Files); diff != "" {
+		t.Errorf("the refused start changed the approved files (-want +got):\n%s", diff)
+	}
+	writeTestFile(t, dir, configdir.GrantsFileName, changedGrants, 0o600)
+
+	shown = approve("yes")
+	if want := "the stored approval is standing; this approval replaces it with an ordinary one\n"; !strings.Contains(shown, want) {
+		t.Errorf("tenter approve over a standing approval showed %q; want it to hold %q", shown, want)
+	}
+	if storedStanding() {
+		t.Error("a plain tenter approve left the approval standing")
+	}
+	writeTestFile(t, dir, "notes", "changed after the plain approve\n", 0o600)
+	if got := start(); got != notApproved {
+		t.Errorf("a start after a plain approve and a change left %+v; want %+v", got, notApproved)
+	}
+
+	approve("yes", "--standing")
+	if revoked, status := runTenterOnTerminal(t, env, "", "", approveVerb, "--revoke-standing"); revoked != "" || status != 0 {
+		t.Errorf("tenter approve --revoke-standing showed %q and exited %d; want nothing and 0", revoked, status)
+	}
+	if storedStanding() {
+		t.Error("tenter approve --revoke-standing left the approval standing")
+	}
+	writeTestFile(t, dir, "notes", "changed after the revoke\n", 0o600)
+	if got := start(); got != notApproved {
+		t.Errorf("a start after the revoke and a change left %+v; want %+v", got, notApproved)
+	}
+
+	approve("yes", "--standing")
+	for _, flag := range []string{"--standing", "--revoke-standing"} {
+		got := runTenterInNewSession(t, env, approveVerb, flag)
+		want := tenterResult{
+			stderr: "tenter: approve needs a controlling terminal: open /dev/tty: no such device or address; " +
+				"run tenter approve from a terminal outside tenter\n",
+			status: exitRefused,
+		}
+		if got != want {
+			t.Errorf("tenter approve %s without a terminal left %+v; want %+v", flag, got, want)
+		}
+	}
+	if !storedStanding() {
+		t.Error("tenter approve without a terminal ended the standing approval")
+	}
+}
+
+func TestStartRefusesAWriteGrantOverAStandingDirectoryThatNoReadOnlyEntryKeeps(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	hub, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	standing := filepath.Join(hub, configdir.DirName)
+	if err := os.Mkdir(standing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, standing, configdir.GrantsFileName, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
+	// The test's own store keeps the standing approval from refusing the starts of tests that share the default store.
+	store := filepath.Join(t.TempDir(), "approved")
+	approveConfigDir(t, store, standing, "", everyLayerMissing())
+	makeApprovalStanding(t, store, standing)
+	tests := []struct {
+		name string
+		// readOnly is the grants file's read_only section, or empty for none.
+		readOnly string
+		want     tenterResult
+	}{
+		{
+			name: "WithoutAReadOnlyEntryExits125",
+			want: tenterResult{
+				stderr: "tenter: the grant hub covers the standing config directory " + standing +
+					" with write or socket, so the program could change what a later start accepts unasked; " +
+					"way forward: keep it read-only with a read_only entry at or above it, which a start with namespaces mounts, " +
+					"or end its standing approval with tenter approve --revoke-standing\n",
+				status: exitRefused,
+			},
+		},
+		{name: "UnderAReadOnlyEntryStarts", readOnly: "read_only:\n" + readOnlyEntry("standing", standing, "")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			config, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, config, configdir.GrantsFileName, systemGrants+pathGrant("hub", hub, "read, write")+
+				policySections(tenter.LocalTCPDeny, "PATH")+tt.readOnly, 0o600)
+			approveConfigDir(t, store, config, "", everyLayerMissing())
+			env := withConfigDir(append(os.Environ(), approvalStoreEnv+"="+store), config)
+
+			got := runTenterChild(t, env, "run", "--", "/bin/true")
+
+			if got != tt.want {
+				t.Errorf("tenter run left %+v; want %+v", got, tt.want)
+			}
+		})
 	}
 }
 

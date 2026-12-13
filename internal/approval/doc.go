@@ -7,6 +7,9 @@
 // so a reader sees the old entry or the new one.
 // The check refuses a directory with no entry, one whose files hash differently,
 // and a start that lacks a layer the approval had.
+// A standing approval passes files that hash differently, and answers their change.
+// The start records that change as one line of a log beside the store, and the entry's copy then moves to the new files.
+// The store also lists the directories approved as standing, which a start keeps out of its program's write grants.
 // Tests set StoreForTests to keep their entries out of the user's store.
 //
 // The report of this machine says which layers it enforces now.

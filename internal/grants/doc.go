@@ -22,6 +22,8 @@
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
+// It refuses one that covers a config directory approved as standing or lies inside one.
+// A read-only mount of the start over that directory lifts this refusal.
 // For a git_check start it refuses a grant on tenter's own cgroup.
 // It also refuses a write grant at, above or below a cgroup v2 mount.
 // It refuses a grant with any access at, above or below the registration directory of the freeze verb's starts.

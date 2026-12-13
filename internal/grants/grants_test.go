@@ -915,6 +915,62 @@ func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T
 	}
 }
 
+func TestCheckStandingDirectoriesRefusesAWriteOrSocketGrantThatNoReadOnlyMountKeepsOff(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := filepath.Join(home, "hub")
+	standing := filepath.Join(hub, "_tenter")
+	inside, other := filepath.Join(standing, "inside"), filepath.Join(home, "other")
+	for _, made := range []string{inside, other} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := filepath.Join(hub, "gone")
+	const wayForward = "so the program could change what a later start accepts unasked; " +
+		"way forward: keep it read-only with a read_only entry at or above it, which a start with namespaces mounts, " +
+		"or end its standing approval with tenter approve --revoke-standing"
+	covers := func(dir string) string {
+		return "tenter: the grant g covers the standing config directory " + dir + " with write or socket, " + wayForward
+	}
+	mountAt := func(path string) []grants.ReadOnlyMount { return []grants.ReadOnlyMount{{Name: "kept", Path: path}} }
+	tests := []struct {
+		name    string
+		grant   grants.Grant
+		dir     string
+		mounts  []grants.ReadOnlyMount
+		wantErr string
+	}{
+		{"WriteGrantAboveIsRefused", pathGrant(hub, "write"), standing, nil, covers(standing)},
+		{"SocketGrantOnItIsRefused", pathGrant(standing, "socket"), standing, nil, covers(standing)},
+		{"WriteGrantInsideIsRefused", pathGrant(inside, "write"), standing, nil,
+			"tenter: the grant g lies inside the standing config directory " + standing + " with write or socket, " +
+				wayForward},
+		{"WriteGrantOverADirectoryNotMadeIsRefused", pathGrant(hub, "write"), gone, nil, covers(gone)},
+		{"ReadOnlyMountAtItKeepsItOff", pathGrant(hub, "write"), standing, mountAt(standing), ""},
+		{"ReadOnlyMountAboveItKeepsItOff", pathGrant(home, "write"), standing, mountAt(hub), ""},
+		{"ReadOnlyMountInsideItLeavesItRefused", pathGrant(hub, "write"), standing, mountAt(inside), covers(standing)},
+		{"ReadGrantAboveIsAccepted", pathGrant(hub, "read"), standing, nil, ""},
+		{"WriteGrantOnASiblingIsAccepted", pathGrant(other, "write"), standing, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant}, grants.GrantPlaces{Home: home})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = grants.CheckStandingDirectories(resolved, []string{tt.dir}, tt.mounts)
+			if got := errorText(err); got != tt.wantErr {
+				t.Errorf("CheckStandingDirectories() = %q; want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestCheckCgroupGrantsRefusesAnyGrantOnTheOwnCgroupAndWriteNearACgroupMount(t *testing.T) {
 	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())

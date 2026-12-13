@@ -53,6 +53,8 @@ type Entry struct {
 	// Commit is empty for a directory outside a git work tree.
 	Commit string    `json:"commit"`
 	Time   time.Time `json:"time"`
+	// Standing marks an approval that lets a start pass a later change of the directory's files.
+	Standing bool `json:"standing"`
 }
 
 // Hash answers the content hash of a config directory's files, which changes with any name or byte of any file.
@@ -79,23 +81,33 @@ func EntryPath(store, dir string) string {
 // It creates the store and its parents where missing.
 // Writers of one store take turns; it fails when another holds the store's lock for too long.
 func Write(store string, entry Entry) error {
-	if err := os.MkdirAll(store, 0o700); err != nil {
-		return err
-	}
-	// Changed modes would keep the store from being locked, and its entries from being moved or removed.
-	if err := restoreMode(store, 0o700); err != nil {
-		return err
-	}
-	if err := restoreMode(filepath.Join(store, lockName), 0o600); err != nil {
-		return err
-	}
-	lock, err := lockStore(store)
+	lock, err := lockForWriting(store)
 	if err != nil {
 		return err
 	}
 	// Closing the file releases the lock.
 	defer lock.Close()
+	return writeLocked(store, entry)
+}
 
+// lockForWriting answers the held writers' lock of store, which closing releases.
+// It creates the store and its parents where missing.
+func lockForWriting(store string) (*os.File, error) {
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		return nil, err
+	}
+	// Changed modes would keep the store from being locked, and its entries from being moved or removed.
+	if err := restoreMode(store, 0o700); err != nil {
+		return nil, err
+	}
+	if err := restoreMode(filepath.Join(store, lockName), 0o600); err != nil {
+		return nil, err
+	}
+	return lockStore(store)
+}
+
+// writeLocked stores entry as the approval of entry.Dir; the caller holds the store's writers' lock.
+func writeLocked(store string, entry Entry) error {
 	// The entry is built beside the store, so no reader of the store sees it unfinished.
 	parent := filepath.Dir(store)
 	prefix := filepath.Base(store) + ".new-"

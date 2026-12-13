@@ -31,6 +31,7 @@ a change the program makes there changes the directory's files, so the next star
 as long as `landlock` keeps the store out of the program's reach.
 A program that can write the directory's parent can instead put a link to another approved directory in its place,
 and the next start follows it unless that directory's grants write the link's directory.
+A directory approved as [standing](#standing-approvals) refuses every such grant that no mount keeps off it.
 
 git inside tenter cannot write `_tenter/` either.
 A `git checkout` that changes `_tenter/` prints `unable to unlink old`, exits 0, switches the branch
@@ -108,11 +109,12 @@ Each template's comments state the rest.
 ## Approving a config directory
 
 ```sh
-tenter approve
+tenter approve [--standing | --revoke-standing]
 ```
 
 A start runs only an approved config directory, and `tenter approve` is how a person approves one.
-It takes no flag and no argument, and `lym tenter approve`, or any other host's mount, is the same command.
+It takes no argument and at most one of the flags of [standing approvals](#standing-approvals),
+and `lym tenter approve`, or any other host's mount, is the same command.
 It writes nothing when it refuses:
 
 - It refuses to run inside a tenter confinement, and when it cannot tell whether it does.
@@ -126,7 +128,9 @@ It writes to the terminal:
   an approval that cannot be read is named and counts as none;
 - the commits from the approved commit to `HEAD` that touch the directory, when both exist;
 - what the machine enforces now, one line per [layer](running.md#layers-and-requirements),
-  with the step that clears the [approval store](#the-approval-store) for a missing `landlock` or `terminal`.
+  with the step that clears the [approval store](#the-approval-store) for a missing `landlock` or `terminal`;
+- under `--standing`, that the approval is standing and what it lets through,
+  and otherwise, where the stored approval is standing, that this approval replaces it with an ordinary one.
 
 It then discards the input typed so far, asks `Type yes to approve: ` and writes the approval on `yes` alone.
 
@@ -149,6 +153,50 @@ the approval covers the directory's files, not its history.
 The approval holds only while the `landlock` and `terminal` layers hold;
 see [the approval store](#the-approval-store).
 
+## Standing approvals
+
+`tenter approve --standing` approves the config directory as `tenter approve` does, with every refusal of it,
+and records the approval as standing.
+Before the question the terminal says that the approval is standing and what it lets through.
+
+A start of a directory whose approval is standing passes files that differ from the approved copy,
+where an ordinary approval refuses them with 125.
+Everything else still holds: the grants file loads and passes every refusal,
+and a layer the approval shows enforced that is missing now refuses the start.
+A start records the change it finds once the grants file has loaded and the start has passed the refusals of preparing it.
+A start refused before then leaves the log and the approved copy as they were;
+a later refusal, such as of a program that is not found, leaves the change recorded.
+Recording appends one JSON line to `standing-changes.jsonl` beside the approval store,
+`.local/state/tenter/standing-changes.jsonl` under the home directory.
+The line holds `time`, `dir`, `old_hash` and `new_hash`,
+and the names of the files the change adds, removes and modifies in `added`, `removed` and `modified`.
+The start prints one `tenter:` line naming the directory and the log,
+and moves the approved copy to the new files, so the next start compares against them and logs only a newer change;
+the approval keeps its report, commit and time.
+A log that cannot be written, or an approval store that cannot be locked, refuses the start with 125,
+as in a start nested in another tenter start whose grants leave them out of reach.
+So does an approval revoked or replaced since the start checked it, and the start then records nothing.
+A start refused because its approval cannot be moved has logged the change, and the next start logs it again.
+
+`tenter approve --revoke-standing` turns the standing approval into an ordinary one over the files approved last.
+It shows nothing and asks nothing, but keeps the refusals of running confined and of no `/dev/tty`;
+it refuses a directory with no approval or no standing one.
+A plain `tenter approve` writes an ordinary approval, which ends a standing one too.
+The two flags exclude each other.
+
+A config directory approved as standing joins the protected paths, as the approval store does:
+a `write` or `socket` grant that covers the directory or lies inside it refuses the start with 125,
+unless a [`read_only`](grants-file.md#read-only-paths) entry at the directory or above it keeps it read-only.
+A start without `namespaces` mounts no read-only path, and neither does a nested start,
+so there every such grant refuses.
+Without the rule, a program with a `write` grant on the directory could rewrite its own grants file
+and have the next start accept it unasked.
+The rule holds for every directory the store holds as standing, not for the start's own alone:
+each start reads the record of every entry in the store, and refuses with 125 when one cannot be read.
+
+A start checks the rule only when it begins:
+before you approve a directory as standing, end every running start with a `write` or `socket` grant over it.
+
 ## The approval store
 
 The approval store is a directory per machine, `.local/state/tenter/approved/` under the home directory
@@ -163,7 +211,8 @@ A config directory's files are therefore readable to every program tenter confin
 
 [`tenter approve`](#approving-a-config-directory) writes the store.
 Every start checks the store before it parses the grants file.
-It refuses with 125 a config directory with no approval, or whose files differ from the approved ones,
+It refuses with 125 a config directory with no approval,
+or whose files differ from an approval that is not [standing](#standing-approvals),
 and a [layer](running.md#layers-and-requirements) the approval shows enforced that is missing now.
 
 A start without `landlock` lets the program rewrite the store,

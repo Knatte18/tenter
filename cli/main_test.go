@@ -502,6 +502,19 @@ func approveConfigDir(t testing.TB, store, dir, commit string, report approval.R
 	}
 }
 
+// makeApprovalStanding rewrites the approval store holds of the config directory dir as a standing one.
+func makeApprovalStanding(t testing.TB, store, dir string) {
+	t.Helper()
+	entry, err := approval.Read(store, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Standing = true
+	if err := approval.Write(store, entry); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // withConfigDir answers env, a list of NAME=value entries, with TENTER_CONFIG_DIR naming the config directory dir.
 func withConfigDir(env []string, dir string) []string {
 	return append(env[:len(env):len(env)], configdir.Variable+"="+dir)

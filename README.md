@@ -24,7 +24,8 @@ tenter enforces the list with Landlock, seccomp and user, mount, network and PID
 - **Git traps.** Under `git_check`, which every template sets,
   tenter watches the git directories and hooks in your work directory, and renames aside what the program plants there.
 - **Itself.** The program cannot change the file that restricts it.
-  A changed file is refused at the next start until you approve it.
+  A changed file is refused at the next start until you approve it,
+  unless you approved the directory as standing, which logs each change and keeps every write grant off the directory.
 
 ## What it does not guard against
 

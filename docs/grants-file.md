@@ -350,7 +350,8 @@ The program could otherwise erase its record or its spending, or plant a token;
 `socket` lets it remove the file.
 A grant that only reads such a file is allowed.
 The grants file is not among these files: the [config directory](config-directory.md#the-config-directory)
-is read-only inside a start, and a change to it refuses the next start until it is approved.
+is read-only inside a start, and a change to it refuses the next start until it is approved,
+unless the directory is approved as [standing](config-directory.md#standing-approvals).
 
 A [read-only path](#read-only-paths) over the events file or a token file lifts the `write` and `socket` refusal,
 since the program writes and removes nothing under it.

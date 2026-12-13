@@ -27,38 +27,44 @@ func (r refusal) Error() string { return r.line }
 // Unwrap lets errors.Is match the sentinel.
 func (r refusal) Unwrap() error { return r.sentinel }
 
-// Check answers nil when store approves the config directory dir holding files, on a machine that enforces now.
+// Check decides whether store lets the config directory dir, holding files, start on a machine that enforces now.
 // A layer missing at the approval and enforced now passes.
+// A standing approval also passes files that differ from it, and Check then answers the change for the caller to record;
+// it answers nil for files that match their approval.
 // The refusals match ErrNotApproved or ErrLayerDropped;
 // an approval that exists and cannot be read is refused with an error matching neither.
 // Each error's text is the whole line to print.
-func Check(store, dir string, files map[string][]byte, now Report) error {
+func Check(store, dir string, files map[string][]byte, now Report) (*Change, error) {
 	notApproved := refusal{
 		line:     fmt.Sprintf("tenter: config %s is not approved; run tenter approve from a terminal outside tenter", dir),
 		sentinel: ErrNotApproved,
 	}
 	target := EntryPath(store, dir)
 	entry, err := loadEntry(target)
+	hash := Hash(files)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return notApproved
+		return nil, notApproved
 	case err != nil:
-		return fmt.Errorf("tenter: read the approval of config %s at %s: %w; run tenter approve, which replaces it",
+		return nil, fmt.Errorf("tenter: read the approval of config %s at %s: %w; run tenter approve, which replaces it",
 			dir, target, err)
-	case entry.Hash != Hash(files):
-		return notApproved
+	case entry.Hash != hash && !entry.Standing:
+		return nil, notApproved
 	}
 	for _, missing := range now.Missing() {
 		wasEnforced := slices.ContainsFunc(entry.Report.Layers, func(approved Layer) bool {
 			return approved.Name == missing.Name && approved.Enforced
 		})
 		if wasEnforced {
-			return refusal{
+			return nil, refusal{
 				line: fmt.Sprintf("tenter: %s was enforced when config %s was approved and is missing now; run tenter approve",
 					missing.Name, dir),
 				sentinel: ErrLayerDropped,
 			}
 		}
 	}
-	return nil
+	if entry.Hash == hash {
+		return nil, nil
+	}
+	return newChange(entry, files, hash), nil
 }

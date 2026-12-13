@@ -33,6 +33,8 @@ import (
 const (
 	// exitRefused is the status of a usage error and of a config directory that cannot be found or read.
 	// It is the status of a config directory not approved and of a layer dropped since its approval.
+	// So is that of a standing approval's change that cannot be logged or recorded,
+	// and that of a write or socket grant over a config directory approved as standing that no read-only mount keeps.
 	// So is that of a missing layer under required: true and of network.local_tcp: allow without the namespaces layer.
 	// So is that of a refused placeholder value and of grants that fail to load or resolve,
 	// and that of a refused namespace and a refused restriction.
@@ -243,15 +245,29 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		return statusError(runTenter(placeholderValues, command, settingPath, steps, at, run.UseLine()))
 	}
 	approve := &cobra.Command{
-		Use:                   approveVerb,
+		Use:                   approveVerb + " [--standing | --revoke-standing]",
 		Short:                 "Show a config directory and approve it from a terminal",
 		DisableFlagsInUseLine: true,
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 	}
+	standing := approve.Flags().Bool("standing", false,
+		"approve the directory as standing: a start passes a later change of its files and logs it")
+	revokeStanding := approve.Flags().Bool("revoke-standing", false,
+		"turn the directory's standing approval into an ordinary one over the files approved last")
 	approve.Args = noArguments(root, approve)
 	approve.RunE = func(executed *cobra.Command, _ []string) error {
-		return statusError(runApprove(settingPath, steps, newMountPoint(root, executed)))
+		at := newMountPoint(root, executed)
+		mode := approveOrdinary
+		switch {
+		case *standing && *revokeStanding:
+			return usageError(at, approve, errors.New("--standing and --revoke-standing exclude each other"))
+		case *standing:
+			mode = approveStanding
+		case *revokeStanding:
+			mode = approveRevokeStanding
+		}
+		return statusError(runApprove(settingPath, mode, steps, at))
 	}
 	initCommand := &cobra.Command{
 		Use:                   initVerb + " [--template <name or file>]",
@@ -501,6 +517,10 @@ func parseSetValues(given []string) (map[string]string, error) {
 // runTenter runs the program's command line command through the confinement steps.
 // The start's policy is the grants file of its config directory, with placeholderValues given to its placeholders.
 // The directory's files, and what the machine enforces now, must pass the directory's approval before they are parsed.
+// Files that differ from a standing approval pass.
+// Once the grants file has loaded and the start is prepared, the change is logged beside the approval store.
+// The approval then moves to the files, and the change is printed in one line.
+// A start refused before then does none of these.
 // Before that check it decides through steps whether the start is nested in another tenter start.
 // A nested start counts the namespaces and proc layers as provided by the outer start, and prints one line saying so.
 // It takes the layout layoutNested.
@@ -530,7 +550,8 @@ func runTenter(
 	if err != nil {
 		return fail(at, exitRefused, err)
 	}
-	if err := approval.Check(store, config.Path, config.Files, report); err != nil {
+	change, err := approval.Check(store, config.Path, config.Files, report)
+	if err != nil {
 		return fail(at, exitRefused, err)
 	}
 	policy, err := tenter.ParsePolicy(config.GrantsPath(), config.Grants())
@@ -582,6 +603,14 @@ func runTenter(
 	for _, skipped := range start.readOnly.Skipped {
 		at.printLine(fmt.Errorf("tenter: the read-only path %s names %s, which matches no existing path; "+
 			"it is skipped, and nothing keeps it read-only", skipped.Name, skipped.Path))
+	}
+	// The record comes after the refusals above, so none of them leaves refused files approved.
+	if change != nil {
+		if err := change.Record(store, time.Now()); err != nil {
+			return fail(at, exitRefused, err)
+		}
+		at.printLine(fmt.Errorf("tenter: config %s changed since its standing approval; the change is logged to %s",
+			config.Path, approval.ChangeLogPath(store)))
 	}
 	program, err := lookUpProgram(command[0])
 	if err != nil {
@@ -725,6 +754,8 @@ type preparedStart struct {
 // It refuses one that covers a lock file or a credential file with any access.
 // A nested start creates none of those files, and checks only those that exist.
 // It refuses a write or socket grant that covers the approval store or lies inside it.
+// It refuses one that covers a config directory approved as standing or lies inside one.
+// A read-only mount at or above that directory lifts this refusal; a start without namespaces mounts none.
 // It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
 // A start without namespaces that is not nested refuses a grant that reaches /dev/pts.
 // The rules let the program read the config directory and the approval store beside what the grants give.
@@ -814,6 +845,13 @@ func prepareStart(
 		return preparedStart{}, err
 	}
 	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
+		return preparedStart{}, err
+	}
+	standing, err := approval.StandingDirectories(store)
+	if err != nil {
+		return preparedStart{}, err
+	}
+	if err := grants.CheckStandingDirectories(resolved, standing, start.readOnly.Mounts); err != nil {
 		return preparedStart{}, err
 	}
 	if err := grants.CheckDevptsEntries(policy.Grants, places, resolved); err != nil {

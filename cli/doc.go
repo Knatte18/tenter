@@ -19,6 +19,10 @@
 // `landlock` stands for Landlock ABI 9, `proc` for a private /proc, and `terminal` for `dev.tty.legacy_tiocsti` at 0.
 // Before it parses a file, it refuses a directory whose files are not approved,
 // and a layer enforced at the approval and missing now.
+// A standing approval passes changed files.
+// Once the start is prepared, tenter logs the change beside the approval store.
+// It then moves the approval to the files and prints one line.
+// A start refused before then does none of these.
 // Its grants file, grants.yaml, lists everything the program may reach, its environment and its network.
 // A file with required: true refuses any missing layer, and one with network.local_tcp allow a missing `namespaces`.
 // A file with a git_check section refuses a missing `landlock`:
@@ -48,6 +52,7 @@
 // A read-only path over the events file or a token file lifts those two refusals.
 // It refuses one that lets the program open a lock file or a trusted route's credential file at all.
 // It refuses a write or socket grant over the approval store, or inside it.
+// It refuses one over a config directory approved as standing, or inside one, that no read-only mount keeps.
 // It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
 // A start without `namespaces` that is not nested refuses a grant that reaches /dev/pts.
 // Such a grant lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
@@ -141,6 +146,8 @@
 // So is a git_check start refused for its cgroup or a grant that reaches one, and one its cgroup's kill left unsettled.
 // So is one whose registration directory or file cannot be made, and one with a grant over the registration directory.
 // A refused start includes one not approved and one whose approval had a layer now missing.
+// It also includes one whose standing approval's change cannot be recorded.
+// So is a start whose approval was revoked or replaced since it was checked.
 // It also includes one missing a layer under required: true, and network.local_tcp allow without `namespaces`.
 // So is a start with a git_check section without `landlock`.
 // So is a nested start under network.access proxy whose HTTPS_PROXY is missing or of another shape.
@@ -152,13 +159,17 @@
 //
 // `tenter approve` approves a config directory, which a run needs:
 //
-//	tenter approve
+//	tenter approve [--standing | --revoke-standing]
 //
 // It refuses when it runs inside a tenter confinement or cannot tell, and without a controlling terminal.
 // It finds the config directory as a run does and refuses one whose grants file does not load.
 // On /dev/tty it shows the diff of the files against the approved copy.
 // It also shows the commits since that approval that touch the directory, and which layers the machine enforces.
 // It writes the approval on the answer yes alone.
+// --standing writes a standing approval, and shows before the question what that lets through.
+// --revoke-standing turns a standing approval into an ordinary one over its files, showing and asking nothing;
+// it refuses a directory without a standing approval.
+// A plain approve ends a standing approval too.
 // Its exit status is 125 for each refusal, any other answer and a failed write included, and it then writes nothing.
 //
 // `tenter init` writes a grants file from a template:

@@ -22,6 +22,8 @@ tenter decides this before the approval check, and a nested start:
   and a grant over a protected file that exists;
 - refuses a `write` or `socket` grant over or inside the [approval store](config-directory.md#the-approval-store)
   with 125, as every start does;
+- refuses a `write` or `socket` grant over or inside a config directory approved as
+  [standing](config-directory.md#standing-approvals) with 125, since it mounts no read-only path that would keep it;
 - refuses a grant on one entry under `/dev/pts` with 125, as every start does,
   and keeps a grant that reaches `/dev/pts`, since its `/dev/pts` is the outer start's;
 - opens and creates no events, daily state or lock file, binds no unix listener and reads no credential file;
@@ -55,6 +57,8 @@ the program shares the outer start's loopback, since a nested start makes no net
 - A grant that writes its events, daily state or token file is still refused where the file exists,
   though the nested start serves no proxy, since no read-only path lifts the refusal.
 - A nested config whose `write` grant covers the approval store, such as one on `/` or the home directory, is refused.
+- A changed config directory under a standing approval refuses with 125,
+  since the nested start cannot write the approval store; start it once outside every start first.
 - Under `local_tcp: allow` the program reaches every loopback port the outer start's fence allows.
 - The program and its children live in the outer start's PID namespace.
   The nested tenter ends the program's process group as a start without `namespaces` does,
