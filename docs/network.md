@@ -138,10 +138,14 @@ it then sets no header, and tenter reads and protects no credential file for it.
 A route with neither `credential` nor `authorization_tokens` refuses the load.
 
 The query string is forwarded unchanged and is not matched.
-The proxy verifies the upstream's certificate against the system roots
-and dials one address it has vetted as for a `CONNECT`.
+Each route keeps its upstream connections open and reuses them for its later requests,
+over HTTP/2 where the upstream offers it through ALPN.
+No connection serves two routes, and one left idle for 30 seconds closes.
+For each new connection the proxy dials one address it has vetted as for a `CONNECT`,
+and verifies the upstream's certificate against the system roots.
+It closes every upstream connection when it stops.
 It never follows a redirect: a 3xx answer reaches the program unchanged.
-It streams the answer back as it arrives and closes the connection after it.
+It streams the answer back as it arrives and closes the program's connection after it.
 A failed lookup, dial or TLS handshake, and an upstream with no address the proxy may dial, answer 502.
 Each request is a `request` event with its bytes both ways; no trusted route has a budget.
 

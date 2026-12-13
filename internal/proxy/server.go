@@ -109,8 +109,6 @@ type Server struct {
 	// routesByName and routesByHost find a trusted route by its name and by its upstream, case-folded.
 	routesByName map[string]*compiledRoute
 	routesByHost map[string]*compiledRoute
-	// transport forwards the trusted routes' requests to their upstreams.
-	transport *http.Transport
 	// ctx ends once Shutdown is called.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -124,7 +122,7 @@ type Server struct {
 	closed bool
 	// hostListener is the listener ServeByHost serves, for Shutdown to close.
 	hostListener net.Listener
-	// open holds every client and upstream connection a handler holds, for Shutdown to close.
+	// open holds the client connections being served and the upstream connections not yet released, for Shutdown to close.
 	open map[net.Conn]struct{}
 	// handlers counts the connections being served, for Shutdown to wait for.
 	handlers sync.WaitGroup
@@ -148,24 +146,24 @@ func NewServer(listener net.Listener, config Config) *Server {
 	}
 	for _, route := range config.Routes {
 		compiled := compileRoute(route)
+		compiled.transport = server.newUpstreamTransport()
 		server.routesByName[route.Name] = compiled
 		server.routesByHost[strings.ToLower(route.Upstream)] = compiled
 	}
-	server.transport = server.newUpstreamTransport()
 	go server.closeOnLostEvent()
 	return server
 }
 
 // closeOnLostEvent ends what is in flight once an event cannot be written, or returns at Shutdown.
 // It cancels the lookups, tunnel dials and forwarded requests, and closes every connection the server holds.
-// A connection the server holds later is refused, or ends at its own failed event.
+// A client's or a tunnel's connection the server holds later is refused, or ends at its own failed event.
+// A trusted route's upstream connection dialled later serves no request, and Shutdown closes it.
 func (server *Server) closeOnLostEvent() {
 	select {
 	case <-server.config.Events.Lost():
 	case <-server.ctx.Done():
 		return
 	}
-	// A trusted route's upstream connection is the transport's, so only its request's cancel ends it.
 	server.cancelRequests()
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -236,7 +234,11 @@ func (server *Server) Shutdown() {
 	}
 	server.mu.Unlock()
 	server.handlers.Wait()
-	server.transport.CloseIdleConnections()
+	// The upstream connections are closed above.
+	// This ends the transports' dials still running and drops their idle pool entries.
+	for _, route := range server.routesByName {
+		route.transport.CloseIdleConnections()
+	}
 }
 
 // admit holds client for Shutdown to close and counts it as served, and answers false once Shutdown has begun.

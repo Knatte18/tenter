@@ -151,7 +151,7 @@ func serveProxy(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCou
 
 // exchange sends request on a new connection to the proxy at address.
 // It answers all it reads until the proxy closes the connection for writing.
-func exchange(t *testing.T, address, request string) string {
+func exchange(t testing.TB, address, request string) string {
 	t.Helper()
 	connection, err := net.Dial("tcp", address)
 	if err != nil {

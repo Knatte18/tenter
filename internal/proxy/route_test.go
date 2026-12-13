@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,6 +57,12 @@ var privateRoute = proxy.Route{
 	Allow: []string{"GET /**"},
 }
 
+// stalledHost is the upstream of stalledRoute, a name whose lookup the fake network answers only once it is cancelled.
+const stalledHost = "stalled.example.com"
+
+// stalledRoute is a route whose request stays in the lookup of its upstream.
+var stalledRoute = proxy.Route{Name: "stalled", Upstream: stalledHost, Allow: []string{"GET /**"}}
+
 // echoedHeaders are the request headers the fake upstream echoes back, each value it received on a line of its own.
 var echoedHeaders = []string{
 	"Accept", "Authorization", "Content-Type", "Cookie", "Git-Protocol", "User-Agent", "X-Leak", "X-Route",
@@ -73,15 +81,38 @@ type echoUpstream struct {
 	// held closes when the request to /held arrives, and abandoned when the proxy drops it unanswered.
 	held      chan struct{}
 	abandoned chan struct{}
+	// resolving closes when the lookup of stalledHost starts, and resolveCancelled when the proxy cancels it.
+	resolving        chan struct{}
+	resolveCancelled chan struct{}
+	// mu guards dialed and arrivals.
+	mu sync.Mutex
+	// dialed holds the proxy's side of each connection the proxy dialled to the upstream, in order.
+	dialed []net.Conn
+	// arrivals holds each request the upstream got, in order.
+	arrivals []arrival
 }
 
-// newEchoUpstream starts a fake upstream for the rest of t.
-func newEchoUpstream(t *testing.T) *echoUpstream {
+// arrival is a request as the upstream got it: the address it came from and its protocol.
+type arrival struct {
+	remote   string
+	protocol string
+}
+
+// newEchoUpstream starts a fake upstream that offers HTTP/1.1 alone, for the rest of t.
+func newEchoUpstream(t testing.TB) *echoUpstream {
+	t.Helper()
+	return startEchoUpstream(t, false)
+}
+
+// startEchoUpstream starts a fake upstream for the rest of t, which offers HTTP/2 through ALPN when offerHTTP2 holds.
+func startEchoUpstream(t testing.TB, offerHTTP2 bool) *echoUpstream {
 	t.Helper()
 	upstream := &echoUpstream{
 		release: make(chan struct{}), held: make(chan struct{}), abandoned: make(chan struct{}),
+		resolving: make(chan struct{}), resolveCancelled: make(chan struct{}),
 	}
 	upstream.server = httptest.NewUnstartedServer(http.HandlerFunc(upstream.serve))
+	upstream.server.EnableHTTP2 = offerHTTP2
 	upstream.server.StartTLS()
 	t.Cleanup(upstream.server.Close)
 	// The release comes first, so the server's close does not wait for a held stream.
@@ -97,6 +128,9 @@ func (upstream *echoUpstream) releaseStream() {
 // serve answers request as the type's doc says.
 func (upstream *echoUpstream) serve(writer http.ResponseWriter, request *http.Request) {
 	upstream.requests.Add(1)
+	upstream.mu.Lock()
+	upstream.arrivals = append(upstream.arrivals, arrival{remote: request.RemoteAddr, protocol: request.Proto})
+	upstream.mu.Unlock()
 	// Without a Date header the answer's bytes are the same on every run.
 	writer.Header()["Date"] = nil
 	switch request.URL.Path {
@@ -128,14 +162,20 @@ func (upstream *echoUpstream) serve(writer http.ResponseWriter, request *http.Re
 }
 
 // network answers a fake network that resolves trustedHost to a global address and privateHost to a private one.
-// It resolves no other name, and dials the upstream for every address.
+// A lookup of stalledHost, which only one request may make, waits for its cancel.
+// It resolves no other name, and dials the upstream for every address, recording each connection it dials.
 // Its TLS roots hold the upstream's certificate alone.
 func (upstream *echoUpstream) network() proxy.Network {
 	roots := x509.NewCertPool()
 	roots.AddCert(upstream.server.Certificate())
 	return proxy.Network{
-		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			switch host {
+			case stalledHost:
+				close(upstream.resolving)
+				<-ctx.Done()
+				close(upstream.resolveCancelled)
+				return nil, ctx.Err()
 			case trustedHost:
 				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 			case privateHost:
@@ -145,11 +185,32 @@ func (upstream *echoUpstream) network() proxy.Network {
 		},
 		Dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
 			var dialer net.Dialer
-			return dialer.DialContext(ctx, "tcp", upstream.server.Listener.Addr().String())
+			connection, err := dialer.DialContext(ctx, "tcp", upstream.server.Listener.Addr().String())
+			if err != nil {
+				return nil, err
+			}
+			upstream.mu.Lock()
+			upstream.dialed = append(upstream.dialed, connection)
+			upstream.mu.Unlock()
+			return connection, nil
 		},
 		InterfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
 		RootCAs:           roots,
 	}
+}
+
+// dialedConnections answers the proxy's side of each connection the proxy has dialled to the upstream, in order.
+func (upstream *echoUpstream) dialedConnections() []net.Conn {
+	upstream.mu.Lock()
+	defer upstream.mu.Unlock()
+	return slices.Clone(upstream.dialed)
+}
+
+// arrived answers each request the upstream has got, in order.
+func (upstream *echoUpstream) arrived() []arrival {
+	upstream.mu.Lock()
+	defer upstream.mu.Unlock()
+	return slices.Clone(upstream.arrivals)
 }
 
 // serveRoutes serves a proxy with routes, then rawRoute, privateRoute and testRoute, on a new loopback listener.
@@ -157,7 +218,7 @@ func (upstream *echoUpstream) network() proxy.Network {
 // It writes events through events and reaches upstream.
 // It counts the program's bytes with budget, or against no budget when budget is nil.
 // It answers the two listeners' addresses and the proxy.
-func serveRoutes(t *testing.T, events *proxy.EventWriter, budget *proxy.BudgetCounter, upstream *echoUpstream,
+func serveRoutes(t testing.TB, events *proxy.EventWriter, budget *proxy.BudgetCounter, upstream *echoUpstream,
 	routes ...proxy.Route,
 ) (string, string, *proxy.Server) {
 	t.Helper()
@@ -554,7 +615,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // statusOf answers the status of reply, the proxy's answer.
-func statusOf(t *testing.T, reply string) int {
+func statusOf(t testing.TB, reply string) int {
 	t.Helper()
 	response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
 	if err != nil {
@@ -599,23 +660,102 @@ func TestTrustedRouteStillForwardsAndRecordsPastASpentSessionBudget(t *testing.T
 	}
 }
 
+func TestTrustedRouteReusesOnlyItsOwnUpstreamConnectionsUntilShutdown(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		offerHTTP2   bool
+		wantProtocol string
+	}{
+		{"UpstreamOfferingHTTP1Alone", false, "HTTP/1.1"},
+		{"UpstreamOfferingHTTP2", true, "HTTP/2.0"},
+	}
+	const onAPI = "GET /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+	const onRaw = "POST /raw/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nhello"
+	sent := []struct{ request, route, method, path string }{
+		{onAPI, "api", "GET", "/repos/Knatte18"},
+		{onAPI, "api", "GET", "/repos/Knatte18"},
+		{onRaw, "raw", "POST", "/upload"},
+		{onAPI, "api", "GET", "/repos/Knatte18"},
+	}
+	// The api requests share the first connection; the raw request, on another route to the same upstream, opens its own.
+	wantConnections := []int{0, 0, 1, 0}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var written bytes.Buffer
+			upstream := startEchoUpstream(t, tt.offerHTTP2)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
+			requests := make([]string, len(sent))
+			for i, request := range sent {
+				requests[i] = request.request
+			}
+
+			replies := exchangeAll(t, address, requests...)
+			server.Shutdown()
+
+			numbered := map[string]int{}
+			var gotConnections []int
+			var gotProtocols []string
+			for _, arrived := range upstream.arrived() {
+				if _, seen := numbered[arrived.remote]; !seen {
+					numbered[arrived.remote] = len(numbered)
+				}
+				gotConnections = append(gotConnections, numbered[arrived.remote])
+				gotProtocols = append(gotProtocols, arrived.protocol)
+			}
+			if !slices.Equal(gotConnections, wantConnections) {
+				t.Errorf("the requests reached the upstream on the connections %v; want %v", gotConnections, wantConnections)
+			}
+			if want := slices.Repeat([]string{tt.wantProtocol}, len(sent)); !slices.Equal(gotProtocols, want) {
+				t.Errorf("the requests reached the upstream over %v; want %v", gotProtocols, want)
+			}
+			wantEvents := make([]map[string]any, len(sent))
+			for i, request := range sent {
+				event := requestEvent(request.method, request.path, http.StatusOK)
+				event["conn"], event["route"] = float64(i+1), request.route
+				event["bytes_out"], event["bytes_in"] = float64(len(request.request)), float64(len(replies[i]))
+				wantEvents[i] = event
+			}
+			if diff := cmp.Diff(wantEvents, readEvents(t, written.String())); diff != "" {
+				t.Errorf("the events mismatch (-want +got):\n%s", diff)
+			}
+			for i, connection := range upstream.dialedConnections() {
+				// Control fails on a closed connection alone, and neither waits nor disturbs a read the proxy has pending.
+				raw, err := connection.(syscall.Conn).SyscallConn()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := raw.Control(func(uintptr) {}); !errors.Is(err, net.ErrClosed) {
+					t.Errorf("a control of upstream connection %d after Shutdown answered %v; want %v", i, err, net.ErrClosed)
+				}
+			}
+		})
+	}
+}
+
 func TestALostEventCancelsATrustedRouteRequestInFlight(t *testing.T) {
 	t.Parallel()
 	upstream := newEchoUpstream(t)
 	writer := &failableWriter{}
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(writer, fakeClock), nil, upstream)
-	connection, err := net.Dial("tcp", address)
-	if err != nil {
-		t.Fatal(err)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(writer, fakeClock), nil, upstream, stalledRoute)
+	// The upstream holds the first request unanswered, and the second stays in the lookup of its upstream.
+	for _, request := range []string{"GET /api/held", "GET /stalled/x"} {
+		connection, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer connection.Close()
+		if _, err := io.WriteString(connection, request+" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer connection.Close()
-	if _, err := io.WriteString(connection, "GET /api/held HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-upstream.held:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the request did not reach the upstream in 10s")
+	for _, started := range []chan struct{}{upstream.held, upstream.resolving} {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a request did not reach the upstream or its lookup in 10s")
+		}
 	}
 	writer.failing.Store(true)
 
@@ -626,6 +766,11 @@ func TestALostEventCancelsATrustedRouteRequestInFlight(t *testing.T) {
 	case <-upstream.abandoned:
 	case <-time.After(10 * time.Second):
 		t.Error("the upstream still held the forwarded request 10s after the lost event; want it cancelled")
+	}
+	select {
+	case <-upstream.resolveCancelled:
+	case <-time.After(10 * time.Second):
+		t.Error("the lookup still ran 10s after the lost event; want it cancelled")
 	}
 }
 

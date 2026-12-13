@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // MaxGuardedBodyBytes bounds the body of a request on a route with body selectors, which the proxy reads whole.
@@ -24,6 +26,11 @@ const MaxGuardedBodyBytes = 16 << 20
 
 // upstreamPort is the port a trusted route reaches its upstream on.
 const upstreamPort = 443
+
+// upstreamIdleTimeout closes an upstream connection left idle this long.
+// It keeps a request off a connection the upstream is closing as idle, when the upstream's own idle limit is longer:
+// a request whose body the proxy streams cannot be sent again, so it would fail with 502.
+const upstreamIdleTimeout = 30 * time.Second
 
 // continueAnswer is the interim answer to a request that waits for it before it sends its body.
 const continueAnswer = "HTTP/1.1 100 Continue\r\n\r\n"
@@ -60,11 +67,13 @@ type Route struct {
 	AcceptedTokens []TokenSource
 }
 
-// compiledRoute is a route with its patterns and selectors parsed.
+// compiledRoute is a route with its patterns and selectors parsed, and the transport its requests go through.
 type compiledRoute struct {
 	route    Route
 	allow    []allowPattern
 	denyBody []bodySelector
+	// transport holds the route's own upstream connections, which no other route's request uses.
+	transport *http.Transport
 }
 
 // compileRoute parses route's patterns and selectors.
@@ -88,8 +97,11 @@ func compileRoute(route Route) *compiledRoute {
 	return compiled
 }
 
-// newUpstreamTransport answers the transport the server forwards trusted requests through.
-// It dials each upstream at one address the server has vetted and verifies its TLS certificate against network's roots.
+// newUpstreamTransport answers a transport for one trusted route's requests.
+// It keeps its upstream connections alive for the route's later requests, over HTTP/2 where the upstream offers it.
+// It closes a connection left idle for upstreamIdleTimeout.
+// It dials each new connection at one address the server has vetted and verifies its certificate against network's roots.
+// The server holds each connection it dials, and a dial that ends once Shutdown has begun fails.
 // It follows no redirect, asks for no compression of its own and reaches no proxy.
 func (server *Server) newUpstreamTransport() *http.Transport {
 	return &http.Transport{
@@ -102,11 +114,34 @@ func (server *Server) newUpstreamTransport() *http.Transport {
 			if err != nil {
 				return nil, err
 			}
-			return server.config.Network.Dial(ctx, netip.AddrPortFrom(vetted, upstreamPort))
+			connection, err := server.config.Network.Dial(ctx, netip.AddrPortFrom(vetted, upstreamPort))
+			if err != nil {
+				return nil, err
+			}
+			if !server.hold(connection) {
+				_ = connection.Close()
+				return nil, errors.New("the proxy is shutting down")
+			}
+			return heldConnection{Conn: connection, server: server}, nil
 		},
 		TLSClientConfig:    &tls.Config{RootCAs: server.config.Network.RootCAs},
 		DisableCompression: true,
+		IdleConnTimeout:    upstreamIdleTimeout,
+		// A transport with a dialer of its own offers HTTP/2 only when asked to.
+		ForceAttemptHTTP2: true,
 	}
+}
+
+// heldConnection is an upstream connection its server holds for Shutdown to close, until the connection is closed.
+type heldConnection struct {
+	net.Conn
+	server *Server
+}
+
+// Close closes the connection and stops the server holding it.
+func (held heldConnection) Close() error {
+	held.server.release(held.Conn)
+	return nil
 }
 
 // routeOf answers the trusted route request reaches and the escaped path the route forwards it to.
@@ -151,7 +186,7 @@ func (server *Server) routeOf(request *http.Request, byHost bool) (*compiledRout
 // and a request whose Authorization the route's accepted tokens do not pass.
 // Under body selectors it refuses a body that passes MaxGuardedBodyBytes, is not JSON or that a selector matches.
 // It answers 502 for an upstream it cannot reach.
-// Otherwise it streams the upstream's answer back unbuffered, closes the connection and writes the request event.
+// Otherwise it streams the upstream's answer back unbuffered, closes client and writes the request event.
 func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection uint64, head []byte, route *compiledRoute,
 	path string,
 ) {
@@ -205,7 +240,7 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 	outbound.ContentLength = length
 	outbound.Header = forwardedHeader(request.Header, route.route)
 	opened := server.config.Clock()
-	response, err := server.transport.RoundTrip(outbound)
+	response, err := route.transport.RoundTrip(outbound)
 	if err != nil {
 		server.refuseCounted(client, connection, target, http.StatusBadGateway,
 			fmt.Sprintf("forward to %s: %v", route.route.Upstream, err))
