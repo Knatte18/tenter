@@ -202,6 +202,8 @@ func Read(store, dir string) (Entry, error) {
 }
 
 // loadEntry reads the entry directory at target; its error matches fs.ErrNotExist only when there is none.
+// It matches fs.ErrPermission only when opening the entry directory is refused for permission.
+// A Landlock domain refuses that open, and so do the modes of the entry or a directory above it.
 func loadEntry(target string) (Entry, error) {
 	for {
 		// The trailing separator fails the open on anything but a directory, where an open of a fifo waits for a writer.

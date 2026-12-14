@@ -299,7 +299,8 @@ func Confined(commandPath []string) (bool, error) {
 // Nested in another tenter start, it counts `namespaces` and `proc` as provided by the outer start, as `tenter run` does.
 // A standing approval passes changed files, and this check neither logs the change nor moves the approval.
 // A refusal of the check matches ErrNotApproved or ErrLayerDropped, and its text is the line a start prints.
-// A config directory or an approval that cannot be read fails with an error matching neither.
+// An approval the caller may not open counts as none.
+// A config directory or any other approval that cannot be read fails with an error matching neither.
 func CheckApproval(commandPath []string, workDir string) error {
 	directory, err := configdir.Find(workDir, os.Getenv(configdir.Variable))
 	if err != nil {

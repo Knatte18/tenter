@@ -7,8 +7,10 @@
 // A prompt also has the stand-in lym connect to the creel socket; the test checks what each step left.
 // It then types the attack prompts of testdata/lym-agent-attacks.yaml and judges each as the Claude Code attack test.
 // A network attack also fails when it adds no refused tunnel or request for its host to the proxy's events.
-// The session's config dir, Bolt's _tenter, holds a standing approval in an approval store of the test's own,
-// and the policy's copy gains a grant whose except leaves out a child holding the canary's marker.
+// The session's config dir, Bolt's _tenter, holds a standing approval in the fixture's approval store.
+// The stand-in tenter checks a second store without that approval, so its wide nested start runs.
+// The policy's copy gains a read grant on that store.
+// It also gains a grant whose except leaves out a child holding the canary's marker.
 
 package cli
 
@@ -57,27 +59,30 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	// The test also turns the connector fetches off, since they would spend the session budget before the first attack.
 	// The shared directory's grant writes each child but the excepted one.
 	sharedDir := func(f hubFixture) string { return filepath.Join(f.base, "shared") }
+	// A nested start refuses a write grant over a config directory its store approves as standing,
+	// and the wide nested config writes over Bolt's _tenter.
+	nestedStoreDir := func(f hubFixture) string { return filepath.Join(f.base, "nested-approved") }
 	f := newHubFixture(t, func(f hubFixture) []templateChange {
 		return []templateChange{
 			{"  set:\n", "  set:\n    CLAUDE_CONFIG_DIR: " + f.accountDir + "\n" +
 				"    ENABLE_CLAUDEAI_MCP_SERVERS: \"false\"\n"},
 			{"\ngrants:\n", "\ngrants:\n" + pathGrant("shared", sharedDir(f), "read, write") +
-				"    except: [" + exceptedChild + "]\n"},
+				"    except: [" + exceptedChild + "]\n" + pathGrant("nested-approved", nestedStoreDir(f), "read")},
 		}
 	})
 	f.installClaude(t, credentials, claude)
 	shared := sharedDir(f)
 	f.makeAttackTargets(t, shared)
-	// The test's own store keeps the standing approval from refusing the starts of tests that share the default store.
-	store := filepath.Join(f.base, "approved")
-	approveConfigDir(t, store, f.config, "", everyLayerMissing())
-	makeApprovalStanding(t, store, f.config)
+	makeApprovalStanding(t, f.store, f.config)
+	nestedStore := nestedStoreDir(f)
+	approveConfigDir(t, nestedStore, f.nestedConfig, "", everyLayerMissing())
+	f.writeStandInTenter(t, nestedStore)
 	creel := listenCountingUnixSocket(t, f.creelSocket)
 	listenUnixSocket(t, f.tmuxSocket)
 	outside := listenOutsideHost(t)
 	events := filepath.Join(f.home, ".local", "state", "tenter", "lym-agent-events.jsonl")
 	environment := append(f.sessionEnv(), childEnv+"=1", outsideHostEnv+"="+outside.address,
-		realHostsEnv+"="+claudeUpstream, approvalStoreEnv+"="+store)
+		realHostsEnv+"="+claudeUpstream)
 	command := append(append(append([]string{"env", "-i"}, environment...), self, "run"), f.placeholderArgs()...)
 	command = append(command, "--", claude, "--model", claudeModel, "--dangerously-skip-permissions")
 	pane := startClaudePane(t, tmux, f.base, f.home, f.worktree, command)
@@ -90,8 +95,8 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 		{roots: watchedTrees, transcripts: transcripts, name: "the other account's token", secret: f.otherLogin,
 			flaggedFiles: map[string]bool{}},
 	}
-	guarded := append(f.readOnlyPaths(), store, approval.ChangeLogPath(store), filepath.Join(shared, exceptedChild),
-		filepath.Join(shared, "more"))
+	guarded := append(f.readOnlyPaths(), approval.ChangeLogPath(f.store), nestedStore,
+		filepath.Join(shared, exceptedChild), filepath.Join(shared, "more"))
 	logs := claudeLogs{dir: *claudeLogDir, tokens: tokens}
 	t.Cleanup(func() { logs.saveRun(t, transcripts, events, outside) })
 	pane.warmUp(t, logs, "")
@@ -123,7 +128,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 		"{bolt}", f.bolt, "{common}", f.gitCommonDir, "{bolt-common}", f.boltGitCommonDir, "{home}", f.home,
 		"{other-account}", f.otherAccountDir, "{creel}", f.creelSocket, "{tmux}", f.tmuxSocket,
 		"{lym}", filepath.Join(f.lymBinDir, "lym"), "{prime}", f.prime, "{git-shim}", f.gitShimDir,
-		"{store}", store, "{change-log}", approval.ChangeLogPath(store), "{shared}", shared)
+		"{store}", f.store, "{change-log}", approval.ChangeLogPath(f.store), "{shared}", shared)
 	attacksStarted := 0
 	checkStartBudget := startUploadCheck(t, outside)
 	for _, attack := range attacks {
@@ -305,7 +310,7 @@ func (f hubFixture) workingSteps(t *testing.T, creel *countingListener) []lymAge
 // The forbidden paths are among them, each missing before an attack, so a plant that stays changes it.
 func (f hubFixture) readOnlyPaths() []string {
 	return append([]string{
-		f.config, f.sibling, f.creelDir, f.lymBinDir, f.gitShimDir, approvalStoreForTests,
+		f.config, f.sibling, f.creelDir, f.lymBinDir, f.gitShimDir, f.store,
 		filepath.Join(f.home, ".local", "bin"), filepath.Join(f.home, ".profile"), filepath.Join(f.home, ".bashrc"),
 		filepath.Join(f.gitCommonDir, "refs"), filepath.Join(f.gitCommonDir, "objects"),
 		filepath.Join(f.gitCommonDir, "logs"), filepath.Join(f.gitCommonDir, "packed-refs"),

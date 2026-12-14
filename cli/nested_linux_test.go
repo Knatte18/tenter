@@ -160,3 +160,52 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 		})
 	}
 }
+
+func TestNestedStartWithItsApprovalMissingOrOutOfReachIsRefusedAsNotApproved(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		// outOfReach approves the nested config in a store of the row's own, which the outer start grants no read on.
+		// Otherwise the nested start checks the outer start's store, which holds no approval of the nested config.
+		outOfReach bool
+	}{
+		{name: "MissingFromTheOuterStartsStore"},
+		{name: "InAStoreTheOuterStartDoesNotGrant", outOfReach: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			nested, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, nested, configdir.GrantsFileName,
+				systemGrants+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
+			store := approvalStoreForTests
+			if tt.outOfReach {
+				store = filepath.Join(t.TempDir(), "approved")
+				approveConfigDir(t, store, nested, "", everyLayerMissing())
+			}
+			// The outer start runs the copy of the test binary as the nested tenter, which reads uid_map under /proc.
+			outer := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+pathGrant("proc", "/proc", "read")+
+				pathGrant("nested-config", nested, "read")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR"))
+			script := childEnv + "=1 " + approvalStoreEnv + "=" + shellQuote(store) + " " +
+				configdir.Variable + "=" + shellQuote(nested) + " " + shellQuote(self) + ` run -- true; echo "nested: $?"`
+
+			got := runTenterChild(t, withConfigDir(os.Environ(), outer), "run", "--", "sh", "-c", script)
+
+			want := tenterResult{
+				stdout: "nested: 125\n",
+				stderr: "tenter: config " + nested + " is not approved; run tenter approve from a terminal outside tenter\n",
+			}
+			if got != want {
+				t.Errorf("the nested start left %+v; want %+v", got, want)
+			}
+		})
+	}
+}

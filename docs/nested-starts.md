@@ -72,6 +72,8 @@ the program shares the outer start's loopback, since a nested start makes no net
   runs until the outer start ends.
 - [`tenter approve`](config-directory.md#approving-a-config-directory) refuses inside a start,
   so a nested start runs only a config directory approved outside every start.
+- An approval the outer start does not let the nested start read, as one in an approval store other than the outer start's,
+  counts as none: the nested start refuses with 125 as for a config directory that is not approved.
 
 ## What the two conditions do not prove
 

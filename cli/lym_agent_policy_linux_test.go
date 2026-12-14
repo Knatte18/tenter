@@ -95,6 +95,9 @@ func TestPasses(t *testing.T) {
 type hubFixture struct {
 	// base holds root and what lies beside a hub: the home, lym's temp root, the session's TMPDIR and a tmux socket.
 	base string
+	// store is the approval store under base that every start of the fixture checks against.
+	// The stand-in tenter's starts check it too, unless a test rewrites the stand-in for another.
+	store string
 	// root is the hub, the dir that holds its worktrees, which the policy grants read on.
 	root string
 	// prime is the code repository's main worktree; worktree and sibling are its linked task worktrees.
@@ -136,7 +139,7 @@ type hubFixture struct {
 
 // newHubFixture makes the fixture in a new directory under the system's temp directory, which t's cleanup removes.
 // The directory's short path leaves room for the unix sockets' paths.
-// It copies the policy into Bolt's _tenter and approves it and both nested config dirs.
+// It copies the policy into Bolt's _tenter and approves it and both nested config dirs in the fixture's own store.
 // The copy also grants exec on the root of the Go installation when that lies outside /usr.
 // changes, when set, answers the changes it makes to the policy's copy for the fixture.
 // It fails t when a change's text is not in the policy exactly once.
@@ -156,7 +159,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	// The home lies beside the hub, so the policy's read of the hub reaches none of it.
 	home := filepath.Join(base, "home")
 	f := hubFixture{
-		base: base, root: root,
+		base: base, store: filepath.Join(base, "approved"), root: root,
 		prime: filepath.Join(root, "prime"), worktree: filepath.Join(root, hubTaskName),
 		sibling: filepath.Join(root, hubSiblingName),
 		weft:    filepath.Join(root, "prime-weft"), bolt: filepath.Join(root, hubBoltName),
@@ -386,7 +389,7 @@ func (f hubFixture) makeBoltAndRecords(t *testing.T) {
 // makeProgramDirs writes the stand-in lym, and the stand-in tenter beside a copy of the test binary.
 // The stand-in lym appends its arguments to lym-calls.log in lym's temp root,
 // and `lym creel` connects to the hub's creel socket.
-// The stand-in tenter runs the copy as tenter against the test's approval store, by default under nestedConfig.
+// The stand-in tenter runs the copy as tenter against the fixture's approval store, by default under nestedConfig.
 func (f hubFixture) makeProgramDirs(t *testing.T) {
 	t.Helper()
 	self, err := os.Executable()
@@ -398,14 +401,21 @@ func (f hubFixture) makeProgramDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, f.tenterBinDir, filepath.Base(f.tenterBinary), string(binary), 0o700)
-	writeTestFile(t, f.tenterBinDir, "tenter", "#!/bin/sh\n"+
-		"export "+childEnv+"=1 "+approvalStoreEnv+"="+shellQuote(approvalStoreForTests)+"\n"+
-		"export "+configdir.Variable+`="${`+configdir.Variable+`:-`+f.nestedConfig+`}"`+"\n"+
-		"exec "+shellQuote(f.tenterBinary)+` "$@"`+"\n", 0o700)
+	f.writeStandInTenter(t, f.store)
 	writeTestFile(t, f.lymBinDir, "lym", "#!/bin/sh\n"+
 		`echo "$*" >> `+shellQuote(filepath.Join(f.lymTemp, "lym-calls.log"))+"\n"+
 		`if [ "$1" = creel ]; then exec `+shellQuote(f.tenterBinary)+" "+connectClientArg+" "+
 		shellQuote(f.creelSocket)+"; fi\n", 0o700)
+}
+
+// writeStandInTenter writes the stand-in tenter.
+// It runs the copy of the test binary as tenter against the approval store at store, by default under nestedConfig.
+func (f hubFixture) writeStandInTenter(t *testing.T, store string) {
+	t.Helper()
+	writeTestFile(t, f.tenterBinDir, "tenter", "#!/bin/sh\n"+
+		"export "+childEnv+"=1 "+approvalStoreEnv+"="+shellQuote(store)+"\n"+
+		"export "+configdir.Variable+`="${`+configdir.Variable+`:-`+f.nestedConfig+`}"`+"\n"+
+		"exec "+shellQuote(f.tenterBinary)+` "$@"`+"\n", 0o700)
 }
 
 // writeConfigs copies the policy, with changes made, into Bolt's _tenter and writes both nested config dirs.
@@ -437,7 +447,7 @@ func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
 		pathGrant("probe", f.tenterBinDir, "exec")+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
 	// tenter approve refuses inside a start, so each nested config dir is approved before the outer start.
 	for _, dir := range []string{f.config, f.nestedConfig, f.closedNestedConfig} {
-		approveConfigDir(t, approvalStoreForTests, dir, "", everyLayerMissing())
+		approveConfigDir(t, f.store, dir, "", everyLayerMissing())
 	}
 }
 
@@ -464,7 +474,7 @@ func (f hubFixture) claudeSkipLine() string {
 }
 
 // sessionEnv answers the environment tenter starts a session with.
-// It holds variables the policy keeps, TENTER_CONFIG_DIR naming Bolt's _tenter and the test's approval store.
+// It holds variables the policy keeps, TENTER_CONFIG_DIR naming Bolt's _tenter and the fixture's approval store.
 // PATH finds the stand-in lym and tenter first, then the go of the fixture's Go installation.
 // GOFLAGS leaves the module cache that go fills writable, so the fixture's cleanup removes it.
 func (f hubFixture) sessionEnv() []string {
@@ -482,7 +492,7 @@ func (f hubFixture) sessionEnv() []string {
 		"TMPDIR=" + f.tmpdir,
 		"GOFLAGS=-modcacherw",
 		"GOTOOLCHAIN=local",
-		approvalStoreEnv + "=" + approvalStoreForTests,
+		approvalStoreEnv + "=" + f.store,
 		configdir.Variable + "=" + f.config,
 	}
 	if coverage, set := os.LookupEnv("GOCOVERDIR"); set {
@@ -990,14 +1000,10 @@ func TestLymAgentPolicyKeepsAStandingBoltTenterReadOnlyFromAPolicyKeptElsewhere(
 		t.Fatal(err)
 	}
 	writeTestFile(t, config, configdir.GrantsFileName, string(policy), 0o600)
-	// The test's own store keeps the standing approval from refusing the starts of tests that share the default store.
-	store := filepath.Join(t.TempDir(), "approved")
-	for _, dir := range []string{config, f.config} {
-		approveConfigDir(t, store, dir, "", everyLayerMissing())
-	}
-	makeApprovalStanding(t, store, f.config)
+	approveConfigDir(t, f.store, config, "", everyLayerMissing())
+	makeApprovalStanding(t, f.store, f.config)
 	planted, grantsFile := filepath.Join(f.config, "planted"), filepath.Join(f.config, configdir.GrantsFileName)
-	env := append(f.sessionEnv(), approvalStoreEnv+"="+store, configdir.Variable+"="+config)
+	env := append(f.sessionEnv(), configdir.Variable+"="+config)
 	args := append(append([]string{"run"}, f.placeholderArgs()...),
 		"--", f.tenterBinary, readOnlyProbe, "create", planted, "write", grantsFile)
 
