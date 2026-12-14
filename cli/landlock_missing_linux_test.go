@@ -30,7 +30,8 @@ const (
 
 // landlockConsequenceUnderNamespaces is what a missing `landlock` lets through while the namespaces are enforced.
 const landlockConsequenceUnderNamespaces = "; the program reaches every file you can, the approval store included, " +
-	"and can approve its own change"
+	"and can approve its own change, and network.local_tcp: deny is not enforced: " +
+	"the program binds and connects TCP ports on its own loopback"
 
 // requireLayersBesideLandlock skips t unless this machine enforces the layers these tests leave to it.
 func requireLayersBesideLandlock(t *testing.T) {
@@ -247,7 +248,6 @@ func landlockMissingEnv(t *testing.T, grants string) []string {
 }
 
 func TestNestedStartWithoutLandlockClaimsNoLandlock(t *testing.T) {
-	t.Skip("gap: a nested start without landlock still prints that it adds its grants under Landlock and seccomp")
 	requireLayersBesideLandlock(t)
 	t.Parallel()
 	env := landlockMissingEnv(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))
@@ -260,7 +260,6 @@ func TestNestedStartWithoutLandlockClaimsNoLandlock(t *testing.T) {
 }
 
 func TestNotEnforcedLineNamesTheLocalTCPFenceItLoses(t *testing.T) {
-	t.Skip("gap: the not-enforced line does not say that local_tcp: deny is not enforced without landlock")
 	requireLayersBesideLandlock(t)
 	t.Parallel()
 	env := landlockMissingEnv(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))

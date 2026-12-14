@@ -2,7 +2,7 @@
 
 This study drives `tenter run` where Landlock is missing or older than ABI 9:
 what tenter says, what the start still confines, and whether anything reports a confinement it does not have.
-The status of its two gaps is `open`.
+The status of its two gaps is `closed`.
 
 ## What ran, and what did not
 
@@ -50,23 +50,26 @@ On this machine's own kernel the first two starts print nothing and succeed.
 | Seccomp filter: the confinement probe finds a restriction | held |
 
 Lost, as [what a missing layer lets through](../limits.md#what-a-missing-layer-lets-through) states:
-a file outside every grant is readable.
-Lost, and not stated there: under `local_tcp: deny` the program binds and connects on its own loopback.
+a file outside every grant is readable,
+and under `local_tcp: deny` the program binds and connects on its own loopback.
 
 ## Gaps
 
-Both are pinned by a test that skips with the reason, and neither is fixed.
+Both are closed by the change that makes a start say truly what it enforces without Landlock,
+and each is pinned by a test that now runs.
 
-1. **A nested start claims Landlock.**
-   A nested start without `landlock` prints its not-enforced line and then
-   `this start adds its grants under Landlock and seccomp`.
-   The second line reports a confinement the start does not have.
+1. **A nested start claimed Landlock.**
+   A nested start without `landlock` printed its not-enforced line and then
+   `this start adds its grants under Landlock and seccomp`,
+   a confinement the start does not have.
+   Its line now ends `this start adds its seccomp filter alone, since without landlock its grants are not enforced`.
    Pinned by `TestNestedStartWithoutLandlockClaimsNoLandlock`.
-2. **The lost TCP fence goes unsaid.**
+2. **The lost TCP fence went unsaid.**
    `network.local_tcp: deny` is Landlock's TCP layer.
-   With the namespaces enforced, a start without `landlock` leaves the program's loopback open,
-   and neither its line nor [limits.md](../limits.md) says so.
+   With the namespaces enforced, a start without `landlock` leaves the program's loopback open.
+   Its not-enforced line now says `network.local_tcp: deny is not enforced`,
+   and [limits.md](../limits.md#what-a-missing-layer-lets-through) states the bound.
    Pinned by `TestNotEnforcedLineNamesTheLocalTCPFenceItLoses`.
 
-The network namespace still keeps the program from the host's loopback, so the second gap reaches
+The network namespace still keeps the program from the host's loopback, so the lost fence reaches
 only what runs inside the start.

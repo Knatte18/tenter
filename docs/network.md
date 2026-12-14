@@ -13,6 +13,7 @@ The `network` section of [the grants file](grants-file.md#format) sets what the 
 - `local_tcp` is `deny` or `allow`.
   - `deny` adds Landlock's TCP layer: the program binds no TCP port and connects to none, on `lo` included,
     but the proxy's port under `access: proxy`.
+    A start without the `landlock` layer does not enforce it, and its `not enforced` line says so.
   - `allow` lets the program bind and connect TCP ports on its own `lo`, as a test server needs.
     The trade: such a start loses the Landlock TCP layer, and the namespace is its only network fence.
 - `proxy` is required under `access: proxy` and refused under `access: none`:

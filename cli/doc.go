@@ -32,10 +32,12 @@
 // A start is nested when the confinement probe finds a tenter restriction.
 // /proc/self/uid_map must then show a user namespace below the initial one.
 // A nested start counts `namespaces` and `proc` as provided by the outer start and prints one line saying it is nested.
-// It starts the program as a start without `namespaces` does, under a Landlock domain and seccomp filter of its own.
+// It starts the program as a start without `namespaces` does, under a Landlock domain and seccomp filter of its own,
+// or the filter alone where `landlock` is missing, as its line then says.
 // It creates no proxy file, serves no proxy, reads no credential and skips the /proc entry check.
 // Under network.access proxy it takes the outer start's proxy port from HTTPS_PROXY, http://127.0.0.1:<port>.
-// The program gets the outer proxy variables, and under network.local_tcp deny connects to that port alone.
+// The program gets the outer proxy variables.
+// Under network.local_tcp deny it connects to that port alone, unless `landlock` is missing.
 // tenter fills the file's placeholders from --set or the start root and checks each value.
 // It expands the `~` of an env.set value opening with `~/` or `file://~/` with the home directory.
 // Under network.access proxy it opens the proxy's events file, and under a daily budget creates its state and lock files.

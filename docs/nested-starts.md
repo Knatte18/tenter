@@ -14,6 +14,8 @@ tenter decides this before the approval check, and a nested start:
   as a start without the `namespaces` layer does;
 - applies its own grants as a Landlock domain, and its seccomp filter, on top of the outer start's,
   so the program gets an access only where both starts allow it;
+  without the `landlock` layer it adds its seccomp filter alone,
+  and the outer start, on the same kernel, has no Landlock domain either;
 - counts the `namespaces` and `proc` layers as provided by the outer start:
   neither counts as dropped against its approval, neither appears in the `not enforced` line,
   and `required: true` passes on them;
@@ -32,7 +34,8 @@ tenter decides this before the approval check, and a nested start:
 - refuses a [`git_check`](git-check.md) section with 125,
   since the outer start's seccomp filter refuses the `clone3` that starts a child in a cgroup of its own;
   a nested start inside a `git_check` start is killed with the outer start's cgroup;
-- prints one line: `tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, and this start adds its grants under Landlock and seccomp`.
+- prints one line: `tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, and this start adds its grants under Landlock and seccomp`;
+  without the `landlock` layer its grants are not enforced, and the line ends `and this start adds its seccomp filter alone, since without landlock its grants are not enforced`.
 
 ## Network
 
@@ -44,6 +47,9 @@ The program gets `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase forms naming th
 with `NO_PROXY` and `no_proxy` as [the proxy](network.md#the-proxy) sets them,
 and under `local_tcp: deny` connects to no other TCP port.
 Under `access: none` and `local_tcp: deny` it connects to no TCP port.
+Both limits under `local_tcp: deny` are Landlock's:
+without the `landlock` layer neither start has a TCP fence,
+and only the outer start's network namespace, where it has one, still bounds what the program reaches.
 Under `local_tcp: allow` the nested start adds no TCP rule of its own,
 so the outer start's fence alone decides what the program binds and connects to;
 the program shares the outer start's loopback, since a nested start makes no network namespace.

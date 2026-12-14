@@ -136,9 +136,14 @@ var realConfinement = confinement{
 	terminationGrace:        5 * time.Second,
 }
 
-// nestedLine is the line a start nested in another tenter start prints.
-const nestedLine = "tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, " +
-	"and this start adds its grants under Landlock and seccomp"
+// The line a start nested in another tenter start prints, with and without the landlock layer.
+const (
+	nestedLine = "tenter: this start is nested in another tenter start: the outer start's namespaces, mounts and network hold, " +
+		"and this start adds its grants under Landlock and seccomp"
+	nestedWithoutLandlockLine = "tenter: this start is nested in another tenter start: " +
+		"the outer start's namespaces, mounts and network hold, " +
+		"and this start adds its seccomp filter alone, since without landlock its grants are not enforced"
+)
 
 // outerProxyVariable is the variable a nested start reads the outer start's proxy port from.
 const outerProxyVariable = "HTTPS_PROXY"
@@ -577,6 +582,9 @@ func runTenter(
 	}
 	layout := layoutNamespaces
 	switch {
+	case nested && containsLayer(missing, approval.LayerLandlock):
+		layout = layoutNested
+		at.printLine(errors.New(nestedWithoutLandlockLine))
 	case nested:
 		layout = layoutNested
 		at.printLine(errors.New(nestedLine))

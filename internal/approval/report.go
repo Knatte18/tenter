@@ -37,6 +37,10 @@ type Report struct {
 const (
 	withoutLandlock = "; the program reaches every file you can, the approval store included, " +
 		"and can approve its own change"
+	// withoutLandlockUnderNamespaces follows withoutLandlock when the namespaces are enforced.
+	// The namespace keeps the host's loopback out, and Landlock alone fences the program's own.
+	withoutLandlockUnderNamespaces = ", and network.local_tcp: deny is not enforced: " +
+		"the program binds and connects TCP ports on its own loopback"
 	// withoutLandlockOrNamespaces follows withoutLandlock when the namespaces are missing as well.
 	withoutLandlockOrNamespaces = ", and every TCP connect and bind to the host and the internet is open, " +
 		"and it can signal every process you run and connect to every abstract unix socket of this machine"
@@ -89,10 +93,10 @@ func CurrentReport(commandPath []string, settingPath string) Report {
 	if LandlockABIForTests != nil {
 		landlockABI = LandlockABIForTests
 	}
-	landlockConsequence := withoutLandlock
+	landlockConsequence := withoutLandlock + withoutLandlockUnderNamespaces
 	procConsequence := withoutProc + procWayForward
 	if namespacesError != nil {
-		landlockConsequence += withoutLandlockOrNamespaces
+		landlockConsequence = withoutLandlock + withoutLandlockOrNamespaces
 		// The namespaces layer's reason holds the way forward.
 		procConsequence = withoutProc
 	}
