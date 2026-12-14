@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -86,6 +87,10 @@ const nestedEnv = "TENTER_COMMAND_NESTED"
 // terminationGraceEnv names the variable that, when set, holds the child copy's termination grace as a Go duration.
 const terminationGraceEnv = "TENTER_COMMAND_TERMINATION_GRACE"
 
+// landlockABIEnv names the variable that, when set, answers the child copy's report for the kernel's Landlock ABI.
+// It holds a number or ENOSYS.
+const landlockABIEnv = "TENTER_COMMAND_LANDLOCK_ABI"
+
 // fakeUpstreamAddress is the address the fake resolver answers for every name.
 var fakeUpstreamAddress = netip.MustParseAddr("93.184.216.34")
 
@@ -153,6 +158,9 @@ func TestMain(m *testing.M) {
 		approvalStoreForTests = filepath.Join(os.TempDir(), "tenter-test-approval-store")
 	}
 	approval.StoreForTests = approvalStoreForTests
+	if answer := os.Getenv(landlockABIEnv); answer != "" {
+		approval.LandlockABIForTests = func() (int, error) { return landlockABIAnswer(answer) }
+	}
 	registrationDirectoryForTests = os.Getenv(registrationDirectoryEnv)
 	if err := setHoldTimingFromEnvironment(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -193,6 +201,18 @@ func TestMain(m *testing.M) {
 		os.Exit(runWithRegistrationDirectory(m))
 	}
 	os.Exit(runWithFreshStore(m))
+}
+
+// landlockABIAnswer answers what a kernel's Landlock ABI request gives for answer, a value of landlockABIEnv.
+func landlockABIAnswer(answer string) (int, error) {
+	if answer == "ENOSYS" {
+		return 0, syscall.ENOSYS
+	}
+	abi, err := strconv.Atoi(answer)
+	if err != nil {
+		panic(fmt.Sprintf("%s holds %q, which is no answer of the kernel: %v", landlockABIEnv, answer, err))
+	}
+	return abi, nil
 }
 
 // setHoldTimingFromEnvironment sets the hold timing seams from the variables that name them.

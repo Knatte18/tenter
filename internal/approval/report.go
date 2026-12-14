@@ -74,12 +74,21 @@ func ReadLegacyTIOCSTI(path string) string {
 	return strings.TrimSpace(string(content))
 }
 
+// LandlockABIForTests, when not nil, answers in place of the kernel when a report asks for its Landlock ABI.
+// The report then names the `landlock` layer as a kernel giving that answer would have it.
+// Only test code sets it.
+var LandlockABIForTests func() (int, error)
+
 // CurrentReport answers the report of what this machine enforces now.
 // It tries the namespaces and a private /proc in a probe child reached through commandPath.
 // It reads the `dev.tty.legacy_tiocsti` setting from the file settingPath.
 // A missing layer's reason names the failed check and what a start without the layer lets through.
 func CurrentReport(commandPath []string, settingPath string) Report {
 	namespacesError, procError := ProbeNamespaces(commandPath)
+	landlockABI := landlock.LandlockABI
+	if LandlockABIForTests != nil {
+		landlockABI = LandlockABIForTests
+	}
 	landlockConsequence := withoutLandlock
 	procConsequence := withoutProc + procWayForward
 	if namespacesError != nil {
@@ -94,7 +103,7 @@ func CurrentReport(commandPath []string, settingPath string) Report {
 		return Layer{Name: name, Reason: strings.TrimPrefix(failed.Error(), "tenter: ") + consequence}
 	}
 	return Report{Layers: []Layer{
-		layer(LayerLandlock, landlock.CheckKernel(landlock.LandlockABI()), landlockConsequence),
+		layer(LayerLandlock, landlock.CheckKernel(landlockABI()), landlockConsequence),
 		layer(LayerNamespaces, namespacesError, withoutNamespaces+namespacesWayForward+namespaceSettings),
 		layer(LayerProc, procError, procConsequence),
 		layer(LayerTerminal, landlock.CheckLegacyTIOCSTI(ReadLegacyTIOCSTI(settingPath)), withoutTerminal),

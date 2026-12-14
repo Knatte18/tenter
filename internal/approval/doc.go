@@ -11,6 +11,7 @@
 // The start records that change as one line of a log beside the store, and the entry's copy then moves to the new files.
 // The store also lists the directories approved as standing, which a start keeps out of its program's write grants.
 // Tests set StoreForTests to keep their entries out of the user's store.
+// They set LandlockABIForTests to report this machine as one whose kernel lacks Landlock.
 //
 // The report of this machine says which layers it enforces now.
 // Probe children are the running binary started again.
