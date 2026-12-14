@@ -150,7 +150,7 @@ func TestWriteSwapsTheEntryInWhole(t *testing.T) {
 	damaged := []string{
 		filepath.Join(leftover, "files"), leftover,
 		filepath.Join(entryDirectory(store, dir), "files"), entryDirectory(store, dir),
-		filepath.Join(store, ".lock"), store,
+		store + ".lock", store,
 	}
 	for _, path := range damaged {
 		if err := os.Chmod(path, 0o400); err != nil {

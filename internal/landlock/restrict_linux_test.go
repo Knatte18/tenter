@@ -2,7 +2,7 @@
 
 // restrict_linux_test.go covers the restriction in a child process, which it leaves restricted.
 // It covers the filter's refusal of io_uring_setup, which a Filter asks for.
-// It covers a Listed rule whose path is gone or a link granting nothing.
+// It covers a Listed or NoLinks rule whose path names another entry by the time it is restricted.
 
 package landlock_test
 
@@ -40,14 +40,17 @@ const ioURingSetupChild = "io-uring-setup"
 // refuseIOURingEnv names whether the io-uring-setup child's filter refuses io_uring_setup: `refuse` or `allow`.
 const refuseIOURingEnv = "TENTER_REFUSE_IO_URING"
 
-// listedRulesChild names the child body that restricts itself by Listed rules over the directory listedDirEnv names.
-const listedRulesChild = "listed-rules"
+// replacedRuleChild names the child body that restricts itself by one rule, the one replacedRuleEnv names.
+const replacedRuleChild = "replaced-rule"
 
-// listedDirEnv names the directory holding the listed-rules child's target and its link to it.
-const listedDirEnv = "TENTER_LISTED_DIR"
+// replacedDirEnv names the directory the replaced-rule child's rule and read lie in.
+const replacedDirEnv = "TENTER_REPLACED_DIR"
+
+// replacedRuleEnv names the row whose rule the replaced-rule child restricts itself by.
+const replacedRuleEnv = "TENTER_REPLACED_RULE"
 
 func init() {
-	childBodies[listedRulesChild] = readUnderListedRules
+	childBodies[replacedRuleChild] = readUnderOneRule
 	childBodies[writeInheritedChild] = writeThroughInheritedDescriptor
 	childBodies[probeCallChild] = callProbeOption
 	childBodies[ioURingSetupChild] = callIOURingSetupUnderTheFilter
@@ -173,53 +176,110 @@ func TestProbeCallKillsARestrictedProcessAndAnswersEINVALOutside(t *testing.T) {
 	}
 }
 
-// readUnderListedRules restricts the process by a Listed read rule on a missing path and one on a link to a file.
-// It then reads that file and prints `ok` or the name of the errno the read got.
-func readUnderListedRules() int {
-	dir := os.Getenv(listedDirEnv)
-	rules := []landlock.Rule{
-		{Path: filepath.Join(dir, "gone"), Access: landlock.AccessReadFile, Listed: true},
-		{Path: filepath.Join(dir, "link"), Access: landlock.AccessReadFile, Listed: true},
-	}
-	if err := landlock.Restrict(rules, landlock.TCPUnfenced, landlock.Filter{}); err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	_, err := os.ReadFile(filepath.Join(dir, "target"))
-	var errno syscall.Errno
-	switch {
-	case err == nil:
-		fmt.Println("ok")
-	case errors.As(err, &errno):
-		fmt.Println(unix.ErrnoName(errno))
-	default:
-		fmt.Println(err)
-	}
-	return 0
+// ruleRow is one rule over a path that names something else than the rule was made for.
+type ruleRow struct {
+	name string
+	// rule is the rule, its Path relative to the fixture directory.
+	rule landlock.Rule
+	// read is the file, relative to the fixture directory, the child reads under the rule.
+	read string
+	// want is what the child prints: ok, the errno of the read or the refusal of the restriction.
+	// DIR in it stands for the fixture directory.
+	want string
 }
 
-func TestAListedRuleGrantsNothingOnceItsPathIsGoneOrALink(t *testing.T) {
+// ruleRows lists the rows over a fixture directory.
+// It holds the file target, the link link to it, the directory sub with the file inner and the link sub-link to sub.
+func ruleRows() []ruleRow {
+	read := landlock.AccessReadFile
+	const refused = "tenter: the path of a Landlock rule DIR/target is no longer the kind of entry it was " +
+		"when the start resolved it; start again"
+	return []ruleRow{
+		{"AListedRuleOnAMissingPath", landlock.Rule{Path: "gone", Access: read, Listed: true}, "target", "EACCES"},
+		{"AListedRuleOnALink", landlock.Rule{Path: "link", Access: read, Listed: true}, "target", "EACCES"},
+		{"AListedRuleWhoseParentIsALink",
+			landlock.Rule{Path: "sub-link/inner", Access: read, Listed: true}, "sub/inner", "EACCES"},
+		{"AListedRuleOnAFileNowADirectory",
+			landlock.Rule{Path: "sub", Access: read, Listed: true}, "sub/inner", "EACCES"},
+		{"AListedRuleOnAnotherFile",
+			landlock.Rule{Path: "target", Access: read, Listed: true, Identity: landlock.FileIdentity{Device: 1, Inode: 1}},
+			"target", "EACCES"},
+		{"ANoLinksRuleWhoseParentIsALink", landlock.Rule{Path: "sub-link/inner", Access: read, NoLinks: true}, "sub/inner",
+			"tenter: open the path of a Landlock rule DIR/sub-link/inner: too many levels of symbolic links"},
+		{"ANoLinksRuleOfTheOtherKind",
+			landlock.Rule{Path: "target", Access: read, Dir: true, NoLinks: true}, "target", refused},
+		{"ARuleThatFollowsLinks", landlock.Rule{Path: "link", Access: read}, "target", "ok"},
+	}
+}
+
+// readUnderOneRule restricts the process by the rule of the row replacedRuleEnv names and reads the row's file.
+// It prints `ok`, the name of the errno the read got, or the restriction's refusal.
+func readUnderOneRule() int {
+	dir := os.Getenv(replacedDirEnv)
+	for _, row := range ruleRows() {
+		if row.name != os.Getenv(replacedRuleEnv) {
+			continue
+		}
+		rule := row.rule
+		rule.Path = filepath.Join(dir, rule.Path)
+		if err := landlock.Restrict([]landlock.Rule{rule}, landlock.TCPUnfenced, landlock.Filter{}); err != nil {
+			fmt.Println(err)
+			return 0
+		}
+		_, err := os.ReadFile(filepath.Join(dir, row.read))
+		var errno syscall.Errno
+		switch {
+		case err == nil:
+			fmt.Println("ok")
+		case errors.As(err, &errno):
+			fmt.Println(unix.ErrnoName(errno))
+		default:
+			fmt.Println(err)
+		}
+		return 0
+	}
+	return 1
+}
+
+func TestARuleGrantsNothingBeyondTheEntryItWasMadeFor(t *testing.T) {
 	landlocktest.Require(t)
 	t.Parallel()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "target"), nil, 0o600); err != nil {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "link")); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for _, file := range []string{"target", "sub/inner"} {
+		if err := os.WriteFile(filepath.Join(dir, file), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"link": "target", "sub-link": "sub"} {
+		if err := os.Symlink(filepath.Join(dir, target), filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := exec.Command(self)
-	child.Env = append(os.Environ(), childEnv+"="+listedRulesChild, listedDirEnv+"="+dir)
-	output, err := child.Output()
-	if err != nil {
-		t.Fatalf("the child: %v: %s", err, output)
-	}
-	if got := strings.TrimSpace(string(output)); got != "EACCES" {
-		t.Errorf("a read of a link's target under a Listed rule on the link answered %q; want EACCES", got)
+	for _, row := range ruleRows() {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			child := exec.Command(self)
+			child.Env = append(os.Environ(), childEnv+"="+replacedRuleChild, replacedDirEnv+"="+dir,
+				replacedRuleEnv+"="+row.name)
+			output, err := child.Output()
+			if err != nil {
+				t.Fatalf("the child: %v: %s", err, output)
+			}
+			want := strings.ReplaceAll(row.want, "DIR", dir)
+			if got := strings.TrimSpace(string(output)); got != want {
+				t.Errorf("the read under the rule answered %q; want %q", got, want)
+			}
+		})
 	}
 }
 

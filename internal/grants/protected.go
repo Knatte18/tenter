@@ -1,8 +1,11 @@
 // protected.go is the covered-path check: it lists the files of a policy tenter trusts.
 // It refuses a grant that lets the program write or remove one, or open one.
 // A start that mounts read-only paths may lift the write and removal refusal for a file one of them covers.
-// It also keeps the program's write and socket grants off the approval store, above it and inside it.
-// It keeps them off each config directory approved as standing as well, unless a read-only mount keeps it.
+// It also keeps the program's write and socket grants off the approval record:
+// the approval store, the change log and staging directories beside it and the links on their paths.
+// It keeps every grant off the store's lock file, and names those files.
+// It also keeps write and socket grants off each config directory approved as standing.
+// A read-only mount over such a directory lifts that refusal.
 
 package grants
 
@@ -24,6 +27,25 @@ import (
 
 // approvalStoreBeneathHome is where the approval store lies beneath the user's home directory.
 const approvalStoreBeneathHome = ".local/state/tenter/approved"
+
+// approvalChangeLogName names the log of the changes standing approvals let starts through, which lies beside the store.
+const approvalChangeLogName = "standing-changes.jsonl"
+
+// ApprovalChangeLogPath answers the log of the changes standing approvals let starts through: a file beside store.
+func ApprovalChangeLogPath(store string) string {
+	return filepath.Join(filepath.Dir(store), approvalChangeLogName)
+}
+
+// ApprovalLockPath answers the file the writers of store lock, which lies beside store.
+func ApprovalLockPath(store string) string {
+	return store + ".lock"
+}
+
+// ApprovalStagingPrefix answers what the path of each directory a writer of store builds an entry in opens with.
+// Such a directory lies beside store.
+func ApprovalStagingPrefix(store string) string {
+	return store + ".new-"
+}
 
 // ProtectedFile is a file tenter trusts and the program must not write or remove, such as the events file.
 // Some such files, such as a lock file, the program must not open at all.
@@ -99,7 +121,7 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 
 // CheckProtectedFilesUnderReadOnlyPaths refuses what CheckProtectedFiles refuses, for a start that mounts mounts.
 // It lifts the write and removal refusal for a file that lies at or beneath a mount once its links are resolved.
-// The refusal stays when a link on the file's path lies in a directory a write grant covers.
+// The refusal stays when a link on the file's path lies in a directory a write or socket grant covers.
 // The refusal stays for a file whose AnyAccess or RenamedByTenter is set.
 // It holds only for a start that mounts mounts before the program starts.
 func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []ProtectedFile, mounts []ReadOnlyMount) error {
@@ -115,7 +137,7 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 		target := resolution.target
 		keptReadOnly := !file.AnyAccess && !file.RenamedByTenter && liesUnderMount(target, mounts) &&
 			!slices.ContainsFunc(resolution.links, func(link pathLink) bool {
-				_, covered := writeGrantCovering(link.dir, resolved)
+				_, covered := removingGrantCovering(link.dir, resolved)
 				return covered
 			})
 		for _, grant := range resolved {
@@ -159,28 +181,73 @@ func ApprovalStorePath() (string, error) {
 	return filepath.Join(account.HomeDir, approvalStoreBeneathHome), nil
 }
 
-// CheckApprovalStore refuses a resolved grant with write or socket that covers store, the approval store's directory.
-// It refuses one whose path lies inside store as well.
-// store need not exist: its links are resolved as far as its path exists.
+// CheckApprovalStore refuses a resolved grant that reaches the approval record of store, the approval store's directory.
+// A grant with write or socket must not cover the store or the change log beside it.
+// Nor may it lie inside the store or a directory beside it that a writer builds an entry in.
+// No grant may cover the writers' lock file beside the store, since a process that opens it can hold its flock;
+// a grant of listing a directory alone does not count for a file beneath it.
+// No link on the path of the store or the change log may lie in a directory a write or socket grant covers.
+// The program could replace such a link and keep approvals of its own where the next start reads them.
+// None of these need exist: their links are resolved as far as their paths exist.
 func CheckApprovalStore(resolved []PathGrant, store string) error {
-	target, err := resolveExistingLinks(store)
+	target, err := resolveRecordPath(resolved, "the approval store", store)
 	if err != nil {
-		return fmt.Errorf("tenter: resolve the approval store %s: %w", store, err)
+		return err
 	}
+	changeLog := ApprovalChangeLogPath(store)
+	changeLogTarget, err := resolveRecordPath(resolved, "the standing change log", changeLog)
+	if err != nil {
+		return err
+	}
+	lock := ApprovalLockPath(store)
+	lockTarget, err := resolveExistingLinks(lock)
+	if err != nil {
+		return fmt.Errorf("tenter: resolve the approval store's lock file %s: %w", lock, err)
+	}
+	parent, err := resolveExistingLinks(filepath.Dir(store))
+	if err != nil {
+		return fmt.Errorf("tenter: resolve the directory of the approval store %s: %w", store, err)
+	}
+	stagingPrefix := ApprovalStagingPrefix(filepath.Join(parent, filepath.Base(store)))
 	for _, grant := range resolved {
-		if !grant.Writes() && grant.Access&landlock.AccessMakeSocket == 0 {
-			continue
-		}
-		if liesAtOrBeneath(target, grant.Path) {
+		changes := grant.Writes() || grant.Access&landlock.AccessMakeSocket != 0
+		listingBeneath := grant.Access == landlock.AccessReadDir && lockTarget != grant.Path
+		switch {
+		case changes && liesAtOrBeneath(target, grant.Path):
 			return fmt.Errorf("tenter: the grant %s covers the approval store %s with write or socket, "+
 				"so the program could rewrite an approval", grant.Name, store)
-		}
-		if liesAtOrBeneath(grant.Path, target) {
+		case changes && liesAtOrBeneath(grant.Path, target):
 			return fmt.Errorf("tenter: the grant %s lies inside the approval store %s with write or socket, "+
 				"so the program could rewrite an approval", grant.Name, store)
+		case changes && liesAtOrBeneath(changeLogTarget, grant.Path):
+			return fmt.Errorf("tenter: the grant %s covers the standing change log %s with write or socket, "+
+				"so the program could erase what standing approvals let through", grant.Name, changeLog)
+		case changes && strings.HasPrefix(grant.Path, stagingPrefix):
+			return fmt.Errorf("tenter: the grant %s lies inside a staging directory of the approval store %s "+
+				"with write or socket, so the program could rewrite an approval", grant.Name, store)
+		case !listingBeneath && liesAtOrBeneath(lockTarget, grant.Path):
+			return fmt.Errorf("tenter: the grant %s covers the approval store's lock file %s, "+
+				"so the program could hold the lock and block every approval", grant.Name, lock)
 		}
 	}
 	return nil
+}
+
+// resolveRecordPath answers path, the path of name, a part of the approval record, with every link on it resolved.
+// It refuses a link on the way that lies in a directory a write or socket grant of resolved covers.
+func resolveRecordPath(resolved []PathGrant, name, path string) (string, error) {
+	resolution, err := resolveLinks(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return "", fmt.Errorf("tenter: resolve %s %s: %w", name, path, err)
+	}
+	for _, link := range resolution.links {
+		if grant, covered := removingGrantCovering(link.dir, resolved); covered {
+			return "", fmt.Errorf("tenter: the path %s of %s passes through the link %s, which lies in a directory "+
+				"the grant %s covers with write or socket; the program could replace the link and point the path elsewhere",
+				path, name, link.path, grant.Name)
+		}
+	}
+	return resolution.target, nil
 }
 
 // standingWayForward is the way past a grant that reaches a config directory approved as standing.

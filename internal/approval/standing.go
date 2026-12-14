@@ -14,14 +14,13 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
-)
 
-// changeLogName names the log of the changes standing approvals let starts through, which lies beside the store.
-const changeLogName = "standing-changes.jsonl"
+	"github.com/Knatte18/tenter/internal/grants"
+)
 
 // ChangeLogPath answers the log of the changes standing approvals let starts through: a file beside store.
 func ChangeLogPath(store string) string {
-	return filepath.Join(filepath.Dir(store), changeLogName)
+	return grants.ApprovalChangeLogPath(store)
 }
 
 // Change is a change of a config directory's files that the directory's standing approval lets a start through.
@@ -129,7 +128,7 @@ func StandingDirectories(store string) ([]string, error) {
 	}
 	var dirs []string
 	for _, item := range listed {
-		// The writers' lock is the one file of a store.
+		// An entry is a directory, so any other file in a store is none.
 		if !item.IsDir() {
 			continue
 		}

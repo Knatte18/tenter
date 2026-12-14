@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/internal/landlock"
@@ -859,7 +860,7 @@ func TestFillPlaceholdersTakesTheGivenValueOrTheStartRootAndRefusesABadOne(t *te
 	}
 }
 
-func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T) {
+func TestCheckApprovalStoreRefusesAGrantThatReachesTheApprovalRecord(t *testing.T) {
 	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -881,7 +882,41 @@ func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T
 		t.Fatal(err)
 	}
 	throughDangling, belowAFile := filepath.Join(dangling, "approved"), filepath.Join(plain, "approved")
+	// Beside the store lie the change log, the writers' lock and a staging directory a writer left.
+	beside := filepath.Dir(store)
+	changeLog, lock := filepath.Join(beside, "standing-changes.jsonl"), store+".lock"
+	staging := store + ".new-left"
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{changeLog, lock} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// linkedState is a link in work to the directory that holds the store.
+	work := filepath.Join(home, "work")
+	linkedState := filepath.Join(work, "state")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(beside, linkedState); err != nil {
+		t.Fatal(err)
+	}
+	throughALink := filepath.Join(linkedState, "approved")
+	except := func(path, access string, names ...string) grants.Grant {
+		grant := pathGrant(path, access)
+		grant.Except = names
+		return grant
+	}
 	covers := "tenter: the grant g covers the approval store %s with write or socket, so the program could rewrite an approval"
+	coversLock := "tenter: the grant g covers the approval store's lock file " + lock +
+		", so the program could hold the lock and block every approval"
+	coversLog := "tenter: the grant g covers the standing change log " + changeLog +
+		" with write or socket, so the program could erase what standing approvals let through"
+	passesLink := "tenter: the path " + throughALink + " of the approval store passes through the link " + linkedState +
+		", which lies in a directory the grant g covers with write or socket; " +
+		"the program could replace the link and point the path elsewhere"
 	tests := []struct {
 		name    string
 		grant   grants.Grant
@@ -895,7 +930,19 @@ func TestCheckApprovalStoreRefusesAWriteOrSocketGrantOverOrInsideIt(t *testing.T
 			"tenter: the grant g lies inside the approval store " + store +
 				" with write or socket, so the program could rewrite an approval"},
 		{"WriteGrantOverAStoreNotYetMadeIsRefused", pathGrant(home, "write"), unmade, fmt.Sprintf(covers, unmade)},
-		{"ReadGrantOnTheHomeIsAccepted", pathGrant(home, "read"), store, ""},
+		{"ReadGrantOnTheHomeIsRefusedForTheLockFile", pathGrant(home, "read"), store, coversLock},
+		{"ReadGrantOnTheLockFileIsRefused", pathGrant(lock, "read"), store, coversLock},
+		{"ReadGrantOnTheStoreIsAccepted", pathGrant(store, "read"), store, ""},
+		{"ListingBesideTheStoreThatReadsNoRecordIsAccepted",
+			except(beside, "read", "approved", "approved.lock", "standing-changes.jsonl"), store, ""},
+		{"WriteGrantOnTheChangeLogIsRefused", pathGrant(changeLog, "write"), store, coversLog},
+		{"WriteGrantBesideTheStoreThatExceptsItAndItsLockIsRefusedForTheChangeLog",
+			except(beside, "write", "approved", "approved.lock", "approved.new-left"), store, coversLog},
+		{"WriteGrantOnAStagingDirectoryIsRefused", pathGrant(staging, "write"), store,
+			"tenter: the grant g lies inside a staging directory of the approval store " + store +
+				" with write or socket, so the program could rewrite an approval"},
+		{"WriteGrantOverALinkOnTheStoresPathIsRefused", pathGrant(work, "write"), throughALink, passesLink},
+		{"SocketGrantOverALinkOnTheStoresPathIsRefused", pathGrant(work, "socket"), throughALink, passesLink},
 		{"WriteGrantOnASiblingIsAccepted", pathGrant(other, "write"), store, ""},
 		{"WriteGrantOverTheTargetOfADanglingLinkOnTheStoresPathIsRefused", pathGrant(other, "write"), throughDangling,
 			fmt.Sprintf(covers, throughDangling)},
@@ -1279,6 +1326,11 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 			grants.ProtectedFile{Name: "the daily state file", Path: daily, RenamedByTenter: true}, readOnlyState,
 			"tenter: the grant g covers the daily state file " + daily +
 				" with the right to remove files, so the program could remove it"},
+		{"SocketGrantIsRefusedWhenALinkOnTheFilesPathLiesInADirectoryItCovers", pathGrant(state, "socket"),
+			grants.ProtectedFile{Name: "the events file", Path: filepath.Join(innerLink, "events.jsonl")},
+			map[string]grants.ReadOnlyPath{"sub": {Path: sub}},
+			"tenter: the grant g covers the events file " + filepath.Join(innerLink, "events.jsonl") +
+				" with the right to remove files, so the program could remove it"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1368,7 +1420,8 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 	proj, plain := filepath.Join(home, "proj"), filepath.Join(home, "plain")
 	gitDir, keys := filepath.Join(proj, ".git"), filepath.Join(proj, "keys")
 	subHooks := filepath.Join(gitDir, "modules", "sub", "hooks")
-	for _, made := range []string{subHooks, keys, outside, plain} {
+	served := filepath.Join(home, "served")
+	for _, made := range []string{subHooks, keys, outside, plain, served} {
 		if err := os.MkdirAll(made, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -1383,6 +1436,7 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 		homeLink:                          home,
 		filepath.Join(proj, "inner-link"): gitDir,
 		filepath.Join(outside, "link"):    config,
+		filepath.Join(served, "link"):     gitDir,
 	}
 	for link, target := range links {
 		if err := os.Symlink(target, link); err != nil {
@@ -1393,6 +1447,8 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 	resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{
 		"proj":  pathGrant("~/proj", "read", "write"),
 		"plain": pathGrant("~/plain", "read", "write"),
+		// served lets the program remove and bind, and write nothing.
+		"served": pathGrant("~/served", "socket"),
 	}, places)
 	if err != nil {
 		t.Fatal(err)
@@ -1428,7 +1484,13 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 			map[string]grants.ReadOnlyPath{"linked": {Path: "~/proj/inner-link/config"}},
 			grants.ReadOnlyPlan{},
 			"tenter: the read-only path linked reaches " + filepath.Join(homeLink, "proj", "inner-link", "config") +
-				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write; " +
+				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write or socket; " +
+				"the program could replace the link and point the path elsewhere"},
+		{"ALinkInASocketCoveredDirectoryIsRefused",
+			map[string]grants.ReadOnlyPath{"linked": {Path: "~/served/link/config"}},
+			grants.ReadOnlyPlan{},
+			"tenter: the read-only path linked reaches " + filepath.Join(homeLink, "served", "link", "config") +
+				" through the link " + filepath.Join(served, "link") + ", which lies in a directory the grant served covers with write or socket; " +
 				"the program could replace the link and point the path elsewhere"},
 		{"AMissingPathIsRefusedUnderRefuse",
 			map[string]grants.ReadOnlyPath{"absent": {Path: "~/proj/absent"}},
@@ -1495,11 +1557,11 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 			map[string]grants.ReadOnlyPath{"linked": {Path: "~/proj/inner-link/commondir", Missing: "forbid"}},
 			grants.ReadOnlyPlan{},
 			"tenter: the read-only path linked reaches " + filepath.Join(homeLink, "proj", "inner-link", "commondir") +
-				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write; " +
+				" through the link " + filepath.Join(proj, "inner-link") + ", which lies in a directory the grant proj covers with write or socket; " +
 				"the program could replace the link and point the path elsewhere"},
 		{"ATypeFileEntryOnADirectoryIsSkippedWithNoLine",
 			map[string]grants.ReadOnlyPath{"git-file": {Path: "~/proj/.git", Missing: "forbid", Type: "file"}},
-			grants.ReadOnlyPlan{}, ""},
+			grants.ReadOnlyPlan{SkippedByType: []grants.SkippedReadOnlyPath{{Name: "git-file", Path: gitDir}}}, ""},
 		{"ATypeFileEntryOnARegularFileIsMounted",
 			map[string]grants.ReadOnlyPath{"config": {Path: "~/proj/.git/config", Missing: "forbid", Type: "file"}},
 			grants.ReadOnlyPlan{Mounts: []grants.ReadOnlyMount{{Name: "config", Path: config}}, Pins: []string{gitDir}}, ""},
@@ -1692,6 +1754,83 @@ func TestExpandGrantPathExpandsTheHomeDirectoryAndAnOpeningPlaceholder(t *testin
 	}
 }
 
+func TestResolvePathGrantsRefusesALinkAGrantLetsTheProgramRemove(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, outside := filepath.Join(base, "work"), filepath.Join(base, "outside")
+	for _, made := range []string{filepath.Join(work, "keys"), filepath.Join(outside, "lib")} {
+		if err := os.MkdirAll(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canary := filepath.Join(outside, "canary")
+	if err := os.WriteFile(canary, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirLink, fileLink := filepath.Join(work, "dir-link"), filepath.Join(work, "file-link")
+	match, alias := filepath.Join(work, "keys", "planted.pem"), filepath.Join(base, "alias")
+	dangling := filepath.Join(work, "dangling")
+	links := map[string]string{
+		dirLink: outside, fileLink: canary, match: canary, alias: outside, dangling: filepath.Join(base, "nothing"),
+	}
+	for link, target := range links {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refusal := func(named, link, covering string) string {
+		return "tenter: the grant g reaches " + named + " through the link " + link +
+			", which lies in a directory the grant " + covering + " covers with write or socket; " +
+			"the program could replace the link and point the grant elsewhere"
+	}
+	excepting := pathGrant(dirLink, "read")
+	excepting.Except = []string{"absent"}
+	writes := pathGrant(work, "write")
+	tests := []struct {
+		name string
+		// grant is the grant g, beside the grant around it.
+		grant, around grants.Grant
+		// wantPaths are the paths the grant g resolves to when the list is accepted.
+		wantPaths []string
+		wantErr   string
+	}{
+		{"ADirectory", pathGrant(dirLink, "read"), writes, nil, refusal(dirLink, dirLink, "around")},
+		{"AFile", pathGrant(fileLink, "read"), writes, nil, refusal(fileLink, fileLink, "around")},
+		{"APatternMatch", pathGrant(filepath.Join(work, "keys", "*.pem"), "read"), writes, nil,
+			refusal(match, match, "around")},
+		{"AParentOfTheGrant", pathGrant(filepath.Join(dirLink, "lib"), "read"), writes, nil,
+			refusal(filepath.Join(dirLink, "lib"), dirLink, "around")},
+		{"AnExceptDirectory", excepting, writes, nil, refusal(dirLink, dirLink, "around")},
+		{"APlaceholderValue", pathGrant("${link}", "read"), writes, nil, refusal(dirLink, dirLink, "around")},
+		{"ALinkOutsideEveryWriteGrant", pathGrant(alias, "read"), writes, []string{outside}, ""},
+		{"ALinkUnderASocketGrantAlone", pathGrant(dirLink, "read"), pathGrant(work, "socket"), nil,
+			refusal(dirLink, dirLink, "around")},
+		{"ADanglingLinkGrantsNothing", pathGrant(dangling, "read"), writes, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved, err := grants.ResolvePathGrants(map[string]grants.Grant{"g": tt.grant, "around": tt.around},
+				grants.GrantPlaces{Placeholders: map[string]string{"link": dirLink}})
+			if got := errorText(err); got != tt.wantErr {
+				t.Fatalf("ResolvePathGrants() error = %q; want %q", got, tt.wantErr)
+			}
+			var paths []string
+			for _, grant := range resolved {
+				if grant.Name == "g" {
+					paths = append(paths, grant.Path)
+				}
+			}
+			if diff := cmp.Diff(tt.wantPaths, paths); diff != "" {
+				t.Errorf("the paths of the grant g mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -1718,6 +1857,10 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 	if err := os.Symlink(filepath.Join(state, "a"), filepath.Join(state, "link")); err != nil {
 		t.Fatal(err)
 	}
+	// A second name of the excepted file is left out with it.
+	if err := os.Link(filepath.Join(state, "secret"), filepath.Join(state, "second-name")); err != nil {
+		t.Fatal(err)
+	}
 	stateExcept := pathGrant("~/state", "read")
 	stateExcept.Except = []string{"secret", "absent"}
 	grantList := map[string]grants.Grant{
@@ -1737,18 +1880,23 @@ func TestRulesFromPathGrantsOfAResolvedList(t *testing.T) {
 
 	// write grants every ABI 9 right below resolve-unix but execute; on a single file only the file rights stay.
 	// socket on a single file keeps no right, so it gets no rule.
-	// except gives the directory listing alone and each child but the excepted one and the link its own rule.
+	// except gives the directory listing alone.
+	// Each child but the excepted one, its second name and the link gets its own rule.
+	// Every rule follows no link.
 	const writeOnDir uint64 = 0xfffe
 	want := []landlock.Rule{
-		{Path: filepath.Join(ssh, "config"), Access: writeFile | readFile | truncate | ioctlDev, Source: "config"},
-		{Path: filepath.Join(ssh, "a.pub"), Access: readFile, Source: "keys"},
-		{Path: filepath.Join(ssh, "b.pub"), Access: readFile, Source: "keys"},
-		{Path: data, Access: writeOnDir, Source: "linked", Dir: true},
-		{Path: state, Access: readDir, Source: "state-except", Dir: true},
-		{Path: filepath.Join(state, "a"), Access: readFile, Source: "state-except", Listed: true},
-		{Path: filepath.Join(state, "sub"), Access: readFile | readDir, Source: "state-except", Dir: true, Listed: true},
+		{Path: filepath.Join(ssh, "config"), Access: writeFile | readFile | truncate | ioctlDev, Source: "config",
+			NoLinks: true},
+		{Path: filepath.Join(ssh, "a.pub"), Access: readFile, Source: "keys", NoLinks: true},
+		{Path: filepath.Join(ssh, "b.pub"), Access: readFile, Source: "keys", NoLinks: true},
+		{Path: data, Access: writeOnDir, Source: "linked", Dir: true, NoLinks: true},
+		{Path: state, Access: readDir, Source: "state-except", Dir: true, NoLinks: true},
+		{Path: filepath.Join(state, "a"), Access: readFile, Source: "state-except", Listed: true, NoLinks: true},
+		{Path: filepath.Join(state, "sub"), Access: readFile | readDir, Source: "state-except", Dir: true, Listed: true,
+			NoLinks: true},
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	// A listed child's identity is the machine's to give; a start that compares it is driven through tenter run.
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(landlock.Rule{}, "Identity")); diff != "" {
 		t.Errorf("RulesFromPathGrants(ResolvePathGrants()) mismatch (-want +got):\n%s", diff)
 	}
 }

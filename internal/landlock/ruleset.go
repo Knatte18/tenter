@@ -43,8 +43,25 @@ type Rule struct {
 	// Dir reports whether Path is a directory, and not a single file.
 	Dir bool
 	// Listed marks a path read from its directory's listing when the start began.
-	// Such a path may be gone, or be a link, by the time the rule is opened, and the rule then grants nothing.
+	// Such a path may be gone, or name another entry, by the time the rule is opened, and the rule then grants nothing.
+	// It names another entry when a link lies anywhere on it, or when it is a directory and Dir is unset or the reverse.
+	// It also does when its file differs from a set Identity.
 	Listed bool
+	// NoLinks marks a Path that held no symbolic link, its last name included, when the rule was made.
+	// Such a rule follows none.
+	// A link on the path, or a directory or file where Dir says the other, fails the restriction.
+	// Under Listed the rule grants nothing instead.
+	// A rule without it follows every link.
+	NoLinks bool
+	// Identity is the file Path named when the rule was made, or zero for a rule that takes whatever Path names.
+	// Only a Listed rule compares it.
+	Identity FileIdentity
+}
+
+// FileIdentity names a file by its device and inode, which a rename keeps.
+type FileIdentity struct {
+	Device uint64
+	Inode  uint64
 }
 
 // TCPFence is the Landlock TCP layer of a restriction.

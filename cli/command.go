@@ -584,11 +584,17 @@ func runTenter(
 		layout = layoutWithoutNamespaces
 	}
 	start, err := prepareStart(config, policy, placeholderValues, layout)
+	// refuse ends a start refused before startConfined takes it over.
+	// A forbidden path made since the read-only paths resolved is renamed aside first.
+	refuse := func(status int, err error) int {
+		printForbiddenRenames(start.readOnly.Forbidden, at)
+		return fail(at, status, err)
+	}
 	if errors.Is(err, tenter.ErrUndeclaredPlaceholder) {
 		err = fmt.Errorf("%w; usage: %s", err, useLine)
 	}
 	if err != nil {
-		return fail(at, exitRefused, err)
+		return refuse(exitRefused, err)
 	}
 	start.withoutLandlock = containsLayer(missing, approval.LayerLandlock)
 	start.withoutPrivateProc = nested || containsLayer(missing, approval.LayerProc)
@@ -597,7 +603,7 @@ func runTenter(
 	// A nested start's is the outer start's, which holds an entry for every pid of the outer PID namespace.
 	if !start.withoutNamespaces && !start.withoutPrivateProc && !start.withoutLandlock {
 		if err := checkRulesInPrivateProc(start.rules); err != nil {
-			return fail(at, exitRefused, err)
+			return refuse(exitRefused, err)
 		}
 	}
 	for _, skipped := range start.readOnly.Skipped {
@@ -607,14 +613,14 @@ func runTenter(
 	// The record comes after the refusals above, so none of them leaves refused files approved.
 	if change != nil {
 		if err := change.Record(store, time.Now()); err != nil {
-			return fail(at, exitRefused, err)
+			return refuse(exitRefused, err)
 		}
 		at.printLine(fmt.Errorf("tenter: config %s changed since its standing approval; the change is logged to %s",
 			config.Path, approval.ChangeLogPath(store)))
 	}
 	program, err := lookUpProgram(command[0])
 	if err != nil {
-		return fail(at, programFailureStatus(err), fmt.Errorf("tenter: %w", err))
+		return refuse(programFailureStatus(err), fmt.Errorf("tenter: %w", err))
 	}
 	status, err := startConfined(start, program, command, steps, at)
 	if err != nil {
@@ -736,10 +742,11 @@ type preparedStart struct {
 // With namespaces the config directory is a read-only path too, whatever the grants say.
 // With or without them it refuses a grants file's own read-only path of the name that entry takes.
 // It likewise refuses a config directory whose path holds `${` or has a `*` in its last element.
-// It refuses one reached through a link in a directory a write grant covers.
+// It refuses one reached through a link in a directory a write or socket grant covers.
+// With namespaces it refuses one whose path no longer leads where its files were read.
 // It refuses a read-only path that matches no existing path under missing: refuse.
 // One missing under missing: forbid yields the element the start keeps from appearing.
-// It refuses one that passes through a link in a directory a write grant covers.
+// It refuses one that passes through a link in a directory a write or socket grant covers.
 // It resolves the git_check entries, refusing one whose path does not exist or is no directory.
 // It refuses one whose path passes through a link in a directory a write grant covers.
 // With a git_check entry it finds tenter's own cgroup, below which the start makes its cgroup.
@@ -753,7 +760,8 @@ type preparedStart struct {
 // Without namespaces nothing can be mounted: it resolves none of the file's read-only paths, and none lifts a refusal.
 // It refuses one that covers a lock file or a credential file with any access.
 // A nested start creates none of those files, and checks only those that exist.
-// It refuses a write or socket grant that covers the approval store or lies inside it.
+// It refuses a write or socket grant that covers the approval store or lies inside it,
+// and every other grant that reaches the approval record.
 // It refuses one that covers a config directory approved as standing or lies inside one.
 // A read-only mount at or above that directory lifts this refusal; a start without namespaces mounts none.
 // It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
@@ -762,6 +770,7 @@ type preparedStart struct {
 // It then reads each trusted route's credential, unless the start is nested.
 // The events file stays open until tenter exits,
 // and the files and the socket file stay on disk when a later step refuses the start.
+// A refusal after the read-only paths resolved answers them in the start beside its error.
 func prepareStart(
 	config configdir.Directory, policy tenter.Policy, placeholderValues map[string]string, layout startLayout,
 ) (preparedStart, error) {
@@ -813,6 +822,12 @@ func prepareStart(
 		if start.readOnly, err = tenter.ResolveReadOnlyPaths(readOnly, places, resolved); err != nil {
 			return preparedStart{}, err
 		}
+		// The directory's files were read at config.Path, and a link on the way to it may have been repointed since.
+		atReadPath := func(mount tenter.ReadOnlyMount) bool { return mount.Path == config.Path }
+		if !slices.ContainsFunc(start.readOnly.Mounts, atReadPath) {
+			return start, fmt.Errorf("tenter: the path of the config directory %s changed while the start "+
+				"was prepared; start again", config.Named)
+		}
 		err = tenter.CheckProtectedFilesUnderReadOnlyPaths(resolved, protected, start.readOnly.Mounts)
 	} else {
 		// Nothing is mounted, and the resolution serves for its refusal of a link the program could replace.
@@ -823,52 +838,56 @@ func prepareStart(
 		err = tenter.CheckProtectedFiles(resolved, protected)
 	}
 	if err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	start.resolved = resolved
 	if start.gitCheck, err = tenter.ResolveGitCheckTrees(policy.GitCheck, places, resolved); err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	if len(start.gitCheck) > 0 {
 		if start.cgroupParent, err = checkGitCheckCgroup(resolved, start.nested); err != nil {
-			return preparedStart{}, err
+			return start, err
 		}
 		if start.registrations, err = registrationDirectory(); err != nil {
-			return preparedStart{}, err
+			return start, err
 		}
 		if err := grants.CheckRegistrationGrants(resolved, start.registrations); err != nil {
-			return preparedStart{}, err
+			return start, err
 		}
 	}
 	store, err := approvalStore()
 	if err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	standing, err := approval.StandingDirectories(store)
 	if err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	if err := grants.CheckStandingDirectories(resolved, standing, start.readOnly.Mounts); err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	if err := grants.CheckDevptsEntries(policy.Grants, places, resolved); err != nil {
-		return preparedStart{}, err
+		return start, err
 	}
 	// A nested start's /dev/pts is the outer start's.
 	if layout == layoutWithoutNamespaces {
 		if err := tenter.CheckDevptsWithoutNamespaces(resolved); err != nil {
-			return preparedStart{}, err
+			return start, err
 		}
 	}
 	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
+	resolvedStore, err := filepath.EvalSymlinks(store)
+	if err != nil {
+		return start, fmt.Errorf("tenter: resolve the approval store %s: %w", store, err)
+	}
 	start.rules = append(tenter.RulesFromPathGrants(resolved),
-		readRule(config.Path, "the config directory"), readRule(store, "the approval store"))
+		readRule(config.Path, "the config directory"), readRule(resolvedStore, "the approval store"))
 	if proxy != nil && !start.nested {
 		if start.routes, err = trustedRoutes(*proxy, places); err != nil {
-			return preparedStart{}, err
+			return start, err
 		}
 	}
 	return start, nil
@@ -959,8 +978,9 @@ func withConfigDirectory(readOnly map[string]tenter.ReadOnlyPath, dir string) ma
 }
 
 // readRule answers the Landlock rule that lets a process read the directory dir, labelled source.
+// dir holds no symbolic link.
 func readRule(dir, source string) tenter.Rule {
-	return tenter.Rule{Path: dir, Access: tenter.GrantAccess([]string{"read"}), Source: source, Dir: true}
+	return tenter.Rule{Path: dir, Access: tenter.GrantAccess([]string{"read"}), Source: source, Dir: true, NoLinks: true}
 }
 
 // approvalStore answers the approval store's directory: approvalStoreForTests when set.

@@ -8,7 +8,7 @@ What tenter leaves open, and what a caller has to close itself.
 
 | Layer | A start without it lets through |
 | --- | --- |
-| `landlock` | The program reads every file you can and connects to any unix socket, so through a service there that runs commands, such as your session bus, it can rewrite the [approval store](config-directory.md#the-approval-store) and approve its own change. Without `namespaces` too, it writes every file you can, the store included, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
+| `landlock` | The program reads every file you can and connects to any unix socket, so through a service there that runs commands, such as your session bus, it can rewrite the [approval store](config-directory.md#the-approval-store) and approve its own change. It writes into every fifo and device you can open, since a read-only mount stops neither. Without `namespaces` too, it writes every file you can, the store included, every TCP connect and bind is open, and it can signal every process you run and connect to every abstract unix socket of the machine. |
 | `namespaces` | The program can change the times, mode, group and extended attributes of every file you own outside its grants. No read-only path is mounted, the config directory included: a grant that writes it lets the program change it, and, while `landlock` keeps the approval store, the next start refuses until you approve the change, unless the program put a link to another approved config directory in its place. Processes that leave the program's group can outlive tenter, and a killed child leaves the whole program running, unless the start has a `git_check` section, where tenter kills the start's cgroup once the child exits. UDP to the host and the internet is open. Under `access: proxy` the program's TCP connects reach the proxy's port number on any address, and the proxy listens on the host's `127.0.0.1`, where every local process reaches it and its trusted routes; a second such start on one port is refused. |
 | `proc` | `/proc` is the host's: the program lists every process of the machine and the descriptor numbers each holds, and a pid from `getpid` or `$$` names another process's entry. |
 | `terminal` | The program can push input into your shell through TIOCSTI. |
@@ -41,6 +41,20 @@ A rename or hard link between two sibling grants, such as a temp directory and t
 `mv` falls back to a copy, and a caller that needs the rename grants a common parent instead.
 The Go package's `Restrict` and its other entry points make no mount,
 so a process they confine can change the metadata of any file its user owns.
+
+**Running a file outside every `exec` grant.**
+`exec` bounds `execve` alone.
+A dynamic loader or an interpreter the program may execute runs any file the program may read,
+so a binary under a `read` or `write` grant runs as an argument of `/lib64/ld-linux-x86-64.so.2`.
+
+**A link planted under another config's grant.**
+tenter refuses a grant whose path passes through a link lying in a directory that a `write` or `socket` grant
+of the same config covers.
+It reads no other config, so a link that a start of another config planted,
+in a directory that only the other config's grant covers, is followed.
+A link this config's own program planted under a `write` grant is followed too once that grant's path stops resolving,
+as when a start with a `socket` grant, or a host process, removes a link on it.
+Keep the paths a config names outside the trees that other configs write.
 
 **The machine's `/proc` without the `proc` layer.**
 A start without the `proc` layer leaves `/proc` the host's, reachable through a grant.
@@ -108,6 +122,7 @@ these stay the caller's to close:
   - a hard link made before the start, or a host bind mount,
     that shows a read-only file under another path a grant covers;
   - what the program planted before this start, such as a hook an earlier start without the entry wrote;
+  - content the program writes into a read-only fifo or device, and a connect to a read-only socket;
   - a path `missing: skip` skipped, an entry `type: file` skipped, and a name a pattern did not match at the start;
   - the window [`missing: forbid`](grants-file.md#forbidding-a-missing-path) leaves:
     a host process that reads a forbidden path between its appearance and the start's end follows it;

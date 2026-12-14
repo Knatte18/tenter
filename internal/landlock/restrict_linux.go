@@ -60,7 +60,8 @@ func LandlockABI() (int, error) {
 // The filter kills a process that calls prctl with ProbeOption.
 // The order is fixed, since landlock_restrict_self refuses a thread without no_new_privs.
 // It fails naming the path of a rule whose path cannot be opened.
-// A Listed rule whose path is gone or is a link adds nothing instead.
+// It fails the same way for a NoLinks rule whose path has since come to name another entry.
+// A Listed rule whose path is gone or names another entry adds nothing instead.
 func Restrict(rules []Rule, tcp TCPFence, filter Filter, connectPorts ...uint16) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -171,28 +172,40 @@ func createRuleset(tcp TCPFence) (int, error) {
 	return int(fd), nil
 }
 
+// openRulePath answers an O_PATH descriptor of rule's path.
+// For a rule that follows no link it fails with ELOOP when a link lies anywhere on the path.
+// A link put there since the path was resolved would carry the rule to its target, which no grant may cover.
+func openRulePath(rule Rule) (int, error) {
+	const flags = unix.O_PATH | unix.O_CLOEXEC
+	if !rule.NoLinks && !rule.Listed {
+		return unix.Open(rule.Path, flags, 0)
+	}
+	return unix.Openat2(unix.AT_FDCWD, rule.Path, &unix.OpenHow{Flags: flags, Resolve: unix.RESOLVE_NO_SYMLINKS})
+}
+
 // addRule adds rule to the ruleset, dropping the rights Landlock refuses on a path that is not a directory.
 func addRule(rulesetFD int, rule Rule) error {
-	flags := unix.O_PATH | unix.O_CLOEXEC
-	// A link put in a listed path's place would carry the rule to its target, which the listing may have left out.
-	if rule.Listed {
-		flags |= unix.O_NOFOLLOW
-	}
-	parentFD, err := unix.Open(rule.Path, flags, 0)
-	if rule.Listed && errors.Is(err, unix.ENOENT) {
+	parentFD, err := openRulePath(rule)
+	if rule.Listed && (errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR)) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("tenter: open the path of a Landlock rule %s: %w", rule.Path, err)
 	}
 	defer unix.Close(parentFD)
-	if rule.Listed {
+	if rule.NoLinks || rule.Listed {
 		var stat unix.Stat_t
 		if err := unix.Fstat(parentFD, &stat); err != nil {
 			return fmt.Errorf("tenter: read the type of the path of a Landlock rule %s: %w", rule.Path, err)
 		}
-		if stat.Mode&unix.S_IFMT == unix.S_IFLNK {
+		replaced := (stat.Mode&unix.S_IFMT == unix.S_IFDIR) != rule.Dir
+		identity := FileIdentity{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}
+		if rule.Listed && (replaced || rule.Identity != FileIdentity{} && identity != rule.Identity) {
 			return nil
+		}
+		if replaced {
+			return fmt.Errorf("tenter: the path of a Landlock rule %s is no longer the kind of entry it was "+
+				"when the start resolved it; start again", rule.Path)
 		}
 	}
 	access := rule.Access

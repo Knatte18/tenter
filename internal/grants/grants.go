@@ -69,6 +69,8 @@ type PathGrant struct {
 	Dir bool
 	// Listed marks a path read from its directory's listing, which may be gone by the time a start restricts itself.
 	Listed bool
+	// Identity is the file resolution found at Path.
+	Identity landlock.FileIdentity
 }
 
 // Writes reports whether the grant lets a process write files at its path.

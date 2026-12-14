@@ -3,7 +3,8 @@
 // watch_linux.go watches, from the parent, the directories that hold a start's read-only paths and pins.
 // A host process that replaces, removes or renames one of them detaches its mount, so the watch ends the start.
 // It also watches the directories where a forbidden element would appear, and ends the start when one does.
-// Once the start has ended, it renames aside each forbidden element that exists.
+// It adds each watch on a directory it has opened without following a link, and records which file that was.
+// Once the start has ended, it renames aside each forbidden element that exists, following no link to it.
 // It also renames aside each path the git check finds, relative to its directory opened without following a link.
 // That rename restores the owner's permissions on each directory it owns from the git_check entry's path down.
 // It words the git check's lines.
@@ -55,6 +56,8 @@ type replaceWatch struct {
 	forbidden map[int32]map[string]tenter.ForbiddenPath
 	// paths lists every read-only path, pin and watched forbidden element, sorted, for the line of a lost event.
 	paths []string
+	// directories are the watched directories, each with the file it was when its watch was added.
+	directories []watchedDirectory
 	// replaced carries the error that ends the start, at the first replace, appearance or lost event.
 	replaced chan error
 	// done closes once the reading of events has stopped.
@@ -64,6 +67,7 @@ type replaceWatch struct {
 // watchReadOnlyPaths watches the directory of each read-only mount and pin of plan, and answers the watch.
 // It also watches the directory of each forbidden element of plan marked watched.
 // It answers nil for a plan with none of them.
+// It follows no link to a directory, so it refuses one a link now leads to.
 // It refuses a watch the kernel refuses, naming the path when the refused watch is a directory's.
 // A refusal at an inotify limit also names the settings that bound inotify.
 func watchReadOnlyPaths(plan tenter.ReadOnlyPlan) (*replaceWatch, error) {
@@ -99,12 +103,15 @@ func watchReadOnlyPaths(plan tenter.ReadOnlyPlan) (*replaceWatch, error) {
 	}
 	addWatch := func(path, what string) (int32, error) {
 		dir := filepath.Dir(path)
-		watchDescriptor, err := unix.InotifyAddWatch(descriptor, dir, replaceEvents|unix.IN_ONLYDIR)
+		watchDescriptor, identity, err := addDirectoryWatch(descriptor, dir)
 		if err != nil {
 			watch.file.Close()
 			return 0, watchRefusal(fmt.Sprintf("watch the directory %s for the %s %s", dir, what, path), err)
 		}
-		return int32(watchDescriptor), nil
+		if held := (watchedDirectory{dir, identity}); !slices.Contains(watch.directories, held) {
+			watch.directories = append(watch.directories, held)
+		}
+		return watchDescriptor, nil
 	}
 	for _, path := range replaced {
 		watchDescriptor, err := addWatch(path, "read-only path or pin")
@@ -128,6 +135,33 @@ func watchReadOnlyPaths(plan tenter.ReadOnlyPlan) (*replaceWatch, error) {
 	}
 	go watch.readEvents()
 	return watch, nil
+}
+
+// addDirectoryWatch adds a watch of replaceEvents on the directory dir to instance, an inotify descriptor.
+// It follows no link to dir.
+// It answers the watch descriptor and the identity of the directory the watch holds.
+func addDirectoryWatch(instance int, dir string) (int32, tenter.FileIdentity, error) {
+	directory, err := openFollowingNoLink(dir, unix.O_DIRECTORY)
+	if err != nil {
+		return 0, tenter.FileIdentity{}, err
+	}
+	defer unix.Close(directory)
+	found, err := entryOf(directory)
+	if err != nil {
+		return 0, tenter.FileIdentity{}, err
+	}
+	// The descriptor's /proc/self/fd entry names the opened directory, whatever stands at its path now.
+	watchDescriptor, err := unix.InotifyAddWatch(instance, fmt.Sprintf("/proc/self/fd/%d", directory),
+		replaceEvents|unix.IN_ONLYDIR)
+	return int32(watchDescriptor), found.Identity, err
+}
+
+// watchedDirectories answers the directories the watch holds, and none without a watch.
+func (watch *replaceWatch) watchedDirectories() []watchedDirectory {
+	if watch == nil {
+		return nil
+	}
+	return watch.directories
 }
 
 // watchRefusal answers the failure err of step, a step of the watch.
@@ -255,6 +289,30 @@ func (watch *replaceWatch) close() {
 	}
 }
 
+// changesBeforeTheWatch answers a line for each change to plan's paths that no event of the watch reports.
+// Such a change is made between the paths' resolution and the watch.
+// It runs once the watch is armed and before any process of the start runs.
+// Each forbidden element that exists is renamed aside.
+// A mount or pin that is a link is a change, since a resolved path holds none.
+func changesBeforeTheWatch(plan tenter.ReadOnlyPlan) []error {
+	lines := renameForbiddenAside(plan.Forbidden)
+	paths := slices.Clone(plan.Pins)
+	for _, mount := range plan.Mounts {
+		paths = append(paths, mount.Path)
+	}
+	slices.Sort(paths)
+	for _, path := range slices.Compact(paths) {
+		// A path that is gone fails its mount.
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			lines = append(lines, fmt.Errorf("tenter: a process outside the start put a link at %s, "+
+				"a read-only path or pin, while the start was being prepared, so the program is not started; "+
+				"check where the link leads", path))
+		}
+	}
+	return lines
+}
+
 // renameForbiddenAside renames aside each element of forbidden that exists, and answers a line for each.
 // It runs once no confined process remains, so nothing of the start can occupy the new name first.
 // The new name is the element's name followed by forbiddenSuffix and random hex, in the same directory.
@@ -262,48 +320,56 @@ func (watch *replaceWatch) close() {
 // The line of a renamed element names the entries that forbid it and both names.
 // The line of a rename that fails names the element and says to run no git where it leads.
 // So does the line of an element whose existence cannot be told, as below a directory without search permission.
+// So does the line of an element with a link now in the place of a directory above it, whose target is left as it is.
 func renameForbiddenAside(forbidden []tenter.ForbiddenPath) []error {
 	var lines []error
 	for _, element := range forbidden {
-		entries := strings.Join(element.Names, ", ")
-		_, err := os.Lstat(element.Element)
-		// ENOTDIR is the answer for an element below a file.
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
-			continue
+		if line := renameForbiddenElementAside(element); line != nil {
+			lines = append(lines, line)
 		}
-		if err != nil {
-			lines = append(lines, fmt.Errorf("tenter: check %s, where missing: forbid on %s keeps it from appearing: "+
-				"%w; run no git where it leads until you have checked it", element.Element, entries, err))
-			continue
-		}
-		aside, err := renameWithRandomSuffix(element.Element)
-		if err != nil {
-			lines = append(lines, fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
-				"keeps it from appearing, and renaming it aside failed: %w; run no git where it leads until you remove it",
-				element.Element, entries, err))
-			continue
-		}
-		lines = append(lines, fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
-			"keeps it from appearing; it is renamed to %s; check what it holds before you run git where it leads",
-			element.Element, entries, aside))
 	}
 	return lines
 }
 
-// renameWithRandomSuffix renames path to its name followed by forbiddenSuffix and 16 random hex digits.
-// It renames with RENAME_NOREPLACE, draws new digits while the new name exists, and answers the new path.
-func renameWithRandomSuffix(path string) (string, error) {
-	for {
-		aside := asideName(path)
-		err := unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, aside, unix.RENAME_NOREPLACE)
-		if errors.Is(err, unix.EEXIST) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		return aside, nil
+// printForbiddenRenames renames aside each element of forbidden that exists, and prints the line of each at at.
+// It ends a start refused before its child starts.
+func printForbiddenRenames(forbidden []tenter.ForbiddenPath, at mountPoint) {
+	for _, line := range renameForbiddenAside(forbidden) {
+		at.printLine(line)
 	}
+}
+
+// renameForbiddenElementAside renames element aside where it exists and answers its line, or nil where it does not.
+// It reaches the element's directory without following a link, so a link put on the way renames nothing it leads to.
+func renameForbiddenElementAside(element tenter.ForbiddenPath) error {
+	entries := strings.Join(element.Names, ", ")
+	parent, name := filepath.Dir(element.Element), filepath.Base(element.Element)
+	directory, err := openFollowingNoLink(parent, unix.O_DIRECTORY)
+	if err == nil {
+		defer unix.Close(directory)
+		var info unix.Stat_t
+		err = unix.Fstatat(directory, name, &info, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	switch {
+	// ENOTDIR is the answer for an element below a file.
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return nil
+	case errors.Is(err, unix.ELOOP):
+		return fmt.Errorf("tenter: a link took the place of a directory above %s, where missing: forbid on %s "+
+			"keeps it from appearing; run no git where it leads until you have checked it", element.Element, entries)
+	case err != nil:
+		return fmt.Errorf("tenter: check %s, where missing: forbid on %s keeps it from appearing: "+
+			"%w; run no git where it leads until you have checked it", element.Element, entries, err)
+	}
+	aside, err := renameAsideInDirectory(directory, name)
+	if err != nil {
+		return fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
+			"keeps it from appearing, and renaming it aside failed: %w; run no git where it leads until you remove it",
+			element.Element, entries, err)
+	}
+	return fmt.Errorf("tenter: %s appeared during the start, where missing: forbid on %s "+
+		"keeps it from appearing; it is renamed to %s; check what it holds before you run git where it leads",
+		element.Element, entries, filepath.Join(parent, aside))
 }
 
 // renameAttempts is the most times renameAsideBeneath tries a rename the kernel refuses for permission.

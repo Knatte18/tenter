@@ -65,11 +65,11 @@ type ReadOnlyMount struct {
 	Path string
 }
 
-// SkippedReadOnlyPath is an entry under MissingSkip whose path matched no existing path, so nothing keeps it read-only.
+// SkippedReadOnlyPath is a path of a read_only entry that a start mounts nothing on, so nothing keeps it read-only.
 type SkippedReadOnlyPath struct {
 	// Name is the entry's name.
 	Name string
-	// Path is the entry's path with its `~` expanded.
+	// Path is the entry's path with its `~` expanded, or one existing path of it with every symbolic link resolved.
 	Path string
 }
 
@@ -98,7 +98,12 @@ type ReadOnlyPlan struct {
 	// So is each directory above that ancestor that lies in a directory a write grant covers.
 	Pins []string
 	// Skipped are the entries under MissingSkip that matched no existing path, in the order of their names.
+	// Each holds the entry's path.
 	Skipped []SkippedReadOnlyPath
+	// SkippedByType are the existing paths that entries of ReadOnlyTypeFile skipped as no regular file.
+	// They come in the order of the entries' names.
+	// Each holds the resolved path, which a start reads again before its program runs.
+	SkippedByType []SkippedReadOnlyPath
 	// Forbidden are the elements the entries under MissingForbid keep from appearing, sorted by element, each once.
 	Forbidden []ForbiddenPath
 }
@@ -161,10 +166,10 @@ func checkReadOnlyPath(entry ReadOnlyPath, declared map[string]Placeholder) erro
 // A path whose last element holds a `*` stands for every path it matches; a name created later is not covered.
 // A path that matches no existing path refuses under MissingRefuse, and is skipped under MissingSkip.
 // Under MissingForbid such a path yields its element, which entries sharing it share.
-// An entry of ReadOnlyTypeFile whose existing path is no regular file is skipped and yields nothing.
+// An entry of ReadOnlyTypeFile whose existing path is no regular file yields no mount, and the path in SkippedByType.
 // The mount sits on the path with every symbolic link resolved.
-// It refuses a path that passes through a link lying in a directory a write grant covers.
-// The program could replace that link and leave the mount on its old target, or the element on another path.
+// It refuses a path that passes through a link lying in a directory a write or socket grant covers.
+// The program could replace or remove that link and leave the mount on its old target, or the element on another path.
 // A path missing under MissingRefuse or MissingSkip is not checked for such a link.
 // Each directory above a mount that lies in a directory a write grant covers is a pin.
 // So is a forbidden element's nearest existing ancestor, and each directory above it lying in such a directory.
@@ -189,7 +194,7 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 		}
 		matches := []string{path}
 		if strings.Contains(filepath.Base(path), globMeta) {
-			if matches, err = filepath.Glob(path); err != nil {
+			if matches, err = matchPattern(path); err != nil {
 				return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s holds no valid pattern: %w", name, err)
 			}
 		}
@@ -206,9 +211,9 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 				continue
 			}
 			for _, link := range resolution.links {
-				if grant, covered := writeGrantCovering(link.dir, resolved); covered {
+				if grant, covered := removingGrantCovering(link.dir, resolved); covered {
 					return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s reaches %s through the link %s, "+
-						"which lies in a directory the grant %s covers with write; "+
+						"which lies in a directory the grant %s covers with write or socket; "+
 						"the program could replace the link and point the path elsewhere", name, match, link.path, grant.Name)
 				}
 			}
@@ -230,12 +235,18 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 				continue
 			}
 			if entry.Type == ReadOnlyTypeFile {
-				info, err := os.Lstat(resolution.target)
+				regular, err := isRegularFileFollowingNoLink(resolution.target)
+				// The target held no link and lay below directories when it was resolved.
+				if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+					return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s %s changed while it was resolved: %w; "+
+						"start again", name, match, err)
+				}
 				if err != nil {
 					return ReadOnlyPlan{}, fmt.Errorf("tenter: resolve the read-only path %s %s: %w", name, match, err)
 				}
-				if !info.Mode().IsRegular() {
+				if !regular {
 					skippedByType = true
+					plan.SkippedByType = append(plan.SkippedByType, SkippedReadOnlyPath{Name: name, Path: resolution.target})
 					continue
 				}
 			}
@@ -334,6 +345,19 @@ func resolveLinks(path string) (linkResolution, error) {
 func writeGrantCovering(dir string, resolved []PathGrant) (PathGrant, bool) {
 	for _, grant := range resolved {
 		if grant.Writes() && liesAtOrBeneath(dir, grant.Path) {
+			return grant, true
+		}
+	}
+	return PathGrant{}, false
+}
+
+// removingGrantCovering answers a grant of resolved that removes files and whose path is dir or lies above it.
+// Write and socket grants remove files.
+// Under such a grant a program can remove a link lying in dir and put another entry in its place.
+// dir is a directory with every link resolved.
+func removingGrantCovering(dir string, resolved []PathGrant) (PathGrant, bool) {
+	for _, grant := range resolved {
+		if grant.Removes() && liesAtOrBeneath(dir, grant.Path) {
 			return grant, true
 		}
 	}

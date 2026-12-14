@@ -21,8 +21,12 @@ With `namespaces`, tenter mounts it read-only as a [`read_only`](grants-file.md#
 named `tenter-config` with `missing: refuse`, whatever the grants say;
 a grants file that names an entry `tenter-config` refuses the start, with `namespaces` or without.
 So does a directory whose path holds `${` or has a `*` in its last element,
-and one reached through a link that lies in a directory a `write` grant covers,
+and one reached through a link that lies in a directory a `write` or `socket` grant covers,
 since the program could point the link at another approved directory.
+With `namespaces`, a start also refuses a directory whose path no longer resolves to the path its files were read at,
+as when a link on the way is repointed while the start is prepared.
+A directory or a parent made again in place is no such change,
+and neither is a repointed link when a `read_only` entry of the grants file mounts the directory the files were read in.
 Every start's rules let the program read the directory and the [approval store](#the-approval-store).
 A `write` grant over the directory, such as a template's on its work directory, therefore writes nothing in it,
 and a `tenter run` nested in the program reads both.
@@ -205,6 +209,17 @@ A start joins it to the protected paths:
 a `write` or `socket` grant that covers the store or lies at or inside it refuses the start with 125,
 whether or not the store exists yet.
 The program could otherwise rewrite an approval.
+
+The rest of the approval record joins it, all beside the store in `.local/state/tenter/`:
+
+- a `write` or `socket` grant that covers the [change log](#standing-approvals) `standing-changes.jsonl`,
+  or lies inside a directory named `approved.new-...` that a writer builds an entry in, refuses the start;
+- any grant that covers the writers' lock file `approved.lock` refuses the start, one that only reads included,
+  since a process that opens the file can hold its lock and block every approval,
+  so a grant of `read` on the home directory is refused;
+- a `write` or `socket` grant on a directory that holds a link on the store's or the change log's path refuses the start,
+  since the program could point the path at a store of its own.
+
 Every start's rules let the program read the store, so a confined program reads every entry:
 the approved copies, reports and directory paths of every config directory approved on the machine.
 A config directory's files are therefore readable to every program tenter confines on that machine.

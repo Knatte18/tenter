@@ -4,6 +4,8 @@
 // Its user, mount, network and PID namespaces are its own, unless the start goes on without the namespaces layer.
 // In its first role it brings lo up and makes every mount read-only but the clones of the grants that change files.
 // It then mounts a private /proc and makes the read-only mounts and pins.
+// It refuses the start when a directory the parent watches is no longer the one the watch holds.
+// It refuses it too when a path a type: file entry skipped is a regular file by then.
 // Where a grant reaches /dev/pts it then mounts a private devpts instance there and at /dev/ptmx.
 // It does none of them without namespaces.
 // It then clears its capabilities and runs its own binary again.
@@ -53,7 +55,7 @@ func runConfinementProbe(at mountPoint) int {
 // With args naming the proxy's port, it listens on that port on 127.0.0.1 and passes the listener to its parent.
 // It reads the mount plan from its parent before it clears its capabilities.
 // It makes every mount read-only but the plan's clones and mounts the plan's private /proc.
-// It then makes its pins and read-only mounts.
+// It then makes its pins and read-only mounts, and checks the plan's watched directories and paths skipped by type.
 // With the plan's private devpts it then mounts a new devpts instance on /dev/pts and binds its ptmx over /dev/ptmx.
 // A plan without namespaces has it leave lo, the interfaces and the mounts alone.
 // The new image takes the restricting role and keeps the pid,
@@ -99,6 +101,13 @@ func runChild(args []string, at mountPoint) int {
 			}
 		}
 		if err := makeMounts(plan); err != nil {
+			return reportFailure(at, status, exitRefused, err)
+		}
+		// The check follows the mounts, so a directory replaced while they were made is seen too.
+		if err := checkWatchedDirectories(plan); err != nil {
+			return reportFailure(at, status, exitRefused, err)
+		}
+		if err := checkPathsSkippedByType(plan); err != nil {
 			return reportFailure(at, status, exitRefused, err)
 		}
 		// The devpts mounts follow every other, so no bind of an ancestor such as /dev covers them.

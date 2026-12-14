@@ -53,8 +53,10 @@ type Contract struct {
 	Outside OutsideContract `json:"outside"`
 }
 
-// InsideContract lists each path a ruleset grants once among Read, Execute and Write, under the widest it allows.
+// InsideContract lists each path a ruleset grants among Read, Execute and Write, by what the process may do with it.
+// A path it may write and execute lands in Write and in Execute, and one it may neither write nor execute in Read.
 // A path the process may make sockets in without write lands in Sockets as well, or alone when it allows none of those.
+// A path the process may make ioctl calls on as a device lands in Ioctl as well.
 // A directory the process may list and nothing more lands in List.
 // The right to list it reaches every directory beneath it too.
 // Each path granted below such a directory lands by its own access.
@@ -64,7 +66,8 @@ type InsideContract struct {
 	// A path Sockets also names allows what Sockets states as well.
 	// A directory the process may list and nothing more is in List instead.
 	Read []string `json:"read"`
-	// Execute lists the paths the process may read and execute, and not write.
+	// Execute lists the paths the process may execute, those Write also names included.
+	// The right bounds execve alone: a loader or an interpreter the process may execute runs any file it may read.
 	// A path Sockets also names allows what Sockets states as well.
 	Execute []string `json:"execute"`
 	// Write lists the paths the process may write to.
@@ -76,6 +79,8 @@ type InsideContract struct {
 	List []string `json:"list"`
 	// Sockets lists the directories the process may create its own sockets in and remove files from, writing nothing else.
 	Sockets []string `json:"sockets"`
+	// Ioctl lists the paths whose devices the process may make ioctl calls on, those of every write grant included.
+	Ioctl []string `json:"ioctl"`
 }
 
 // OutsideContract lists what a restricted process reaches beyond the paths its ruleset grants.
@@ -90,9 +95,11 @@ type OutsideContract struct {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
-// A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
+// A rule that grants write lands in Write and one that grants execute in Execute, a rule that grants both in each.
+// A rule that grants neither and reads a file lands in Read.
 // A directory rule that grants listing and none of those lands in List.
-// A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
+// A rule that grants making sockets without write lands in Sockets as well.
+// A rule that grants device ioctl lands in Ioctl, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp.
 // Under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds for a program `tenter run` starts with every layer enforced.
@@ -104,7 +111,9 @@ type OutsideContract struct {
 // It panics on a network policy the network check refuses.
 func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholders map[string]grants.Placeholder) Contract {
 	contract := Contract{
-		Inside: InsideContract{Read: []string{}, Execute: []string{}, Write: []string{}, List: []string{}, Sockets: []string{}},
+		Inside: InsideContract{
+			Read: []string{}, Execute: []string{}, Write: []string{}, List: []string{}, Sockets: []string{}, Ioctl: []string{},
+		},
 		Outside: OutsideContract{
 			Connect: []string{},
 			Network: networkReachOf(network, placeholders),
@@ -113,18 +122,26 @@ func ContractOf(rules []landlock.Rule, network grants.NetworkPolicy, placeholder
 	}
 	inside := &contract.Inside
 	for _, rule := range rules {
-		switch {
-		case rule.Access&landlock.AccessWriteFile != 0:
+		writes := rule.Access&landlock.AccessWriteFile != 0
+		executes := rule.Access&landlock.AccessExecute != 0
+		if writes {
 			inside.Write = append(inside.Write, rule.Path)
-		case rule.Access&landlock.AccessExecute != 0:
+		}
+		if executes {
 			inside.Execute = append(inside.Execute, rule.Path)
+		}
+		switch {
+		case writes || executes:
 		case rule.Access&landlock.AccessReadFile != 0:
 			inside.Read = append(inside.Read, rule.Path)
 		case rule.Access&landlock.AccessReadDir != 0:
 			inside.List = append(inside.List, rule.Path)
 		}
-		if rule.Access&landlock.AccessWriteFile == 0 && rule.Access&landlock.AccessMakeSocket != 0 {
+		if !writes && rule.Access&landlock.AccessMakeSocket != 0 {
 			inside.Sockets = append(inside.Sockets, rule.Path)
+		}
+		if rule.Access&landlock.AccessIoctlDev != 0 {
+			inside.Ioctl = append(inside.Ioctl, rule.Path)
 		}
 		if rule.Access&landlock.AccessResolveUnix != 0 {
 			contract.Outside.Connect = append(contract.Outside.Connect, rule.Path)

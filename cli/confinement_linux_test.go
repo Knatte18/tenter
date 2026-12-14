@@ -953,6 +953,8 @@ func TestTheProgramsGroupEndsWhenTenterIsSignalledOrOrphaned(t *testing.T) {
 		{name: "SIGHUPWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGHUP,
 			wantStatus: killedStatus},
 		{name: "SIGKILLWithoutNamespaces", missing: approval.LayerNamespaces, signal: syscall.SIGKILL, wantStatus: -1},
+		{name: "SIGKILLWithoutLandlockAndNamespaces",
+			missing: approval.LayerLandlock + "," + approval.LayerNamespaces, signal: syscall.SIGKILL, wantStatus: -1},
 		{name: "KilledParentWithoutNamespaces", missing: approval.LayerNamespaces, killParent: true,
 			signal: syscall.SIGKILL, wantStatus: -1},
 		{name: "SIGKILLWithoutNamespacesUnderGitCheck", missing: approval.LayerNamespaces, gitCheck: true,

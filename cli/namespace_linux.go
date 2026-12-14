@@ -4,6 +4,10 @@
 // the bring-up of lo, the interface check and the capability drop before an exec.
 // It makes the child's mount namespace read-only outside the clones of the grants that change the filesystem.
 // It also makes the read-only mounts, the pins, the private /proc and the private devpts instance there.
+// It reaches each clone, pin and read-only path without following a symbolic link.
+// It binds each pin and read-only path as an entry of the very directory the parent's watch holds.
+// It then finds each directory the parent watches again, so no mount sits where the watch reports no change.
+// It reads each path a type: file entry skipped again, so none that is a regular file by now stays writable.
 // It words a refusal the namespaces cause.
 // It also holds the namespaces probe, run in a child of its own.
 // The probe tries the bring-up of lo, the read-only root, a read-only mount and the private /proc.
@@ -15,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/tenter"
 )
 
 // loopbackName is the name of the loopback interface, the one interface a new network namespace holds.
@@ -108,8 +112,11 @@ func readMountPlan() (mountPlan, error) {
 // A clone keeps the flags its mounts had, so a mount made read-only before stays so.
 // A path beneath another of clones follows it.
 // The working directory stays on the read-only mount until it is changed again by its path.
-// A path of clones that listed holds too is passed over once it is gone or is a link.
-func makeRootReadOnlyAroundClones(clones, listed []string) error {
+// It follows no symbolic link to a path, so a link put on the way to one makes nothing it leads to writable.
+// A listed path is passed over when it is gone, a link stands above it, or it holds another entry.
+// A path named outright is passed over only for that last reason, and fails the clone for either of the other two.
+// Every other path that cannot be reached fails.
+func makeRootReadOnlyAroundClones(clones []string, listed map[string][]fileEntry) error {
 	type clonedTree struct {
 		descriptor int
 		path       string
@@ -120,20 +127,20 @@ func makeRootReadOnlyAroundClones(clones, listed []string) error {
 			unix.Close(tree.descriptor)
 		}
 	}()
-	passedOver := func(path string) bool {
-		if !slices.Contains(listed, path) {
+	passedOver := func(path string, err error) bool {
+		entries := listed[path]
+		if len(entries) == 0 {
 			return false
 		}
-		info, err := os.Lstat(path)
-		return errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode()&fs.ModeSymlink != 0
+		if errors.Is(err, errAnotherEntry) {
+			return true
+		}
+		return entries[0].Listed &&
+			(errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR))
 	}
 	for _, path := range clones {
-		if passedOver(path) {
-			continue
-		}
-		descriptor, err := unix.OpenTree(unix.AT_FDCWD, path, unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.O_CLOEXEC)
-		// The path may have gone since the look above.
-		if err != nil && passedOver(path) {
+		descriptor, err := cloneTreeAt(path, listed[path])
+		if passedOver(path, err) {
 			continue
 		}
 		if err != nil {
@@ -146,8 +153,8 @@ func makeRootReadOnlyAroundClones(clones, listed []string) error {
 		return fmt.Errorf("tenter: mount / read-only in the program's mount namespace: %w", err)
 	}
 	for _, tree := range trees {
-		err := unix.MoveMount(tree.descriptor, "", unix.AT_FDCWD, tree.path, unix.MOVE_MOUNT_F_EMPTY_PATH)
-		if err != nil && !passedOver(tree.path) {
+		err := attachTreeAt(tree.descriptor, tree.path)
+		if err != nil && !passedOver(tree.path, err) {
 			return fmt.Errorf("tenter: attach the clone of %s back in the program's mount namespace: %w",
 				tree.path, err)
 		}
@@ -155,27 +162,215 @@ func makeRootReadOnlyAroundClones(clones, listed []string) error {
 	return nil
 }
 
+// openFollowingNoLink opens path, a clean absolute path, as an O_PATH descriptor with flags added.
+// It follows no symbolic link: one anywhere on the way, the last element included, fails with ELOOP.
+func openFollowingNoLink(path string, flags uint64) (int, error) {
+	how := unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC | flags, Resolve: unix.RESOLVE_NO_SYMLINKS}
+	return unix.Openat2(unix.AT_FDCWD, path, &how)
+}
+
+// cloneTree answers a detached clone of the tree at the descriptor at, with every mount beneath it.
+func cloneTree(at int) (int, error) {
+	return unix.OpenTree(at, "", unix.OPEN_TREE_CLONE|unix.AT_RECURSIVE|unix.AT_EMPTY_PATH|unix.O_CLOEXEC)
+}
+
+// attachTree mounts the detached tree on what the descriptor target names.
+func attachTree(tree, target int) error {
+	return unix.MoveMount(tree, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+}
+
+// entryOf answers the entry the descriptor names.
+func entryOf(descriptor int) (fileEntry, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstat(descriptor, &stat); err != nil {
+		return fileEntry{}, err
+	}
+	return fileEntry{
+		Dir:      stat.Mode&unix.S_IFMT == unix.S_IFDIR,
+		Identity: tenter.FileIdentity{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)},
+	}, nil
+}
+
+// errAnotherEntry is the failure of a clone whose path holds an entry other than the ones listed there.
+var errAnotherEntry = errors.New("another entry stands where the listed one was")
+
+// cloneTreeAt answers a detached clone of the tree at path, reached without following a link.
+// With listed, it fails with errAnotherEntry when the entry at path is none of them.
+func cloneTreeAt(path string, listed []fileEntry) (int, error) {
+	source, err := openFollowingNoLink(path, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(source)
+	if len(listed) > 0 {
+		found, err := entryOf(source)
+		if err != nil {
+			return -1, err
+		}
+		if !slices.ContainsFunc(listed, found.isAs) {
+			return -1, errAnotherEntry
+		}
+	}
+	return cloneTree(source)
+}
+
+// attachTreeAt mounts the detached tree on path, reached without following a link.
+func attachTreeAt(tree int, path string) error {
+	target, err := openFollowingNoLink(path, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(target)
+	return attachTree(tree, target)
+}
+
+// replacedDirectory is the refusal of a start at the directory it names, another file than the watch holds there.
+// The watch reports no change to the mounts made in such a directory.
+type replacedDirectory string
+
+func (dir replacedDirectory) Error() string {
+	return fmt.Sprintf("tenter: a process outside the start replaced the directory %s while the start was "+
+		"being prepared, so the program is not started; start again", string(dir))
+}
+
+// openWatchedDirectory opens the directory dir, following no link.
+// It refuses one that is another file than a watch of plan holds at dir.
+// A directory at or below /proc is another file under a private /proc, and is not compared there.
+func openWatchedDirectory(plan mountPlan, dir string) (int, error) {
+	directory, err := openFollowingNoLink(dir, unix.O_DIRECTORY)
+	if err != nil || plan.PrivateProc && liesAtOrBeneathPath(dir, "/proc") {
+		return directory, err
+	}
+	found, err := entryOf(directory)
+	replaced := func(watched watchedDirectory) bool {
+		return watched.Path == dir && watched.Identity != found.Identity
+	}
+	if err == nil && slices.ContainsFunc(plan.Watched, replaced) {
+		err = replacedDirectory(dir)
+	}
+	if err != nil {
+		unix.Close(directory)
+		return -1, err
+	}
+	return directory, nil
+}
+
+// openForBind opens path, which a bind is to cover, as an O_PATH descriptor, following no link.
+// It opens path's directory as openWatchedDirectory does, and then path's name in that very directory.
+// So no swap of a directory above path, put back later, leaves the bind on an entry the watch does not hold.
+func openForBind(plan mountPlan, path string) (int, error) {
+	directory, err := openWatchedDirectory(plan, filepath.Dir(path))
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(directory)
+	how := unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS}
+	return unix.Openat2(directory, filepath.Base(path), &how)
+}
+
+// bindOverItself binds path, with every mount beneath it, over itself, reaching it as openForBind does under plan.
+// With attr set, the bind and every mount beneath it take attr before the bind is attached.
+func bindOverItself(plan mountPlan, path string, attr *unix.MountAttr) error {
+	// The root can be neither renamed nor removed, and a mount over it would not reach the calling process's paths,
+	// so it takes attr where it stands.
+	if path == "/" {
+		if attr == nil {
+			return nil
+		}
+		return unix.MountSetattr(unix.AT_FDCWD, path, unix.AT_RECURSIVE, attr)
+	}
+	target, err := openForBind(plan, path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(target)
+	tree, err := cloneTree(target)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(tree)
+	if attr != nil {
+		if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, attr); err != nil {
+			return err
+		}
+	}
+	return attachTree(tree, target)
+}
+
 // makeMounts makes plan's pins and then its read-only mounts in the calling process's mount namespace.
 // A pin binds a path over itself, so no process of the namespace can rename it, remove it or rename over it.
 // A read-only mount binds a path over itself and makes it read-only with every mount beneath it.
 // Every bind takes the mounts beneath its path along, since a bind of a tree holding a mount copied from the host must.
+// It follows no symbolic link to a path, so a link put on the way to one fails.
+// Each bind refuses a directory of its path that is another file than plan's watch holds.
 // It then changes the working directory again by its path, so the directory sits on the new mounts.
 func makeMounts(plan mountPlan) error {
 	for _, pin := range plan.Pins {
-		if err := unix.Mount(pin, pin, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			return fmt.Errorf("tenter: pin %s in the program's mount namespace: %w", pin, err)
+		if err := bindOverItself(plan, pin, nil); err != nil {
+			return mountStepFailure("pin "+pin, err)
 		}
 	}
 	readOnly := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
 	for _, path := range plan.ReadOnly {
-		if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			return fmt.Errorf("tenter: mount %s read-only in the program's mount namespace: %w", path, err)
-		}
-		if err := unix.MountSetattr(unix.AT_FDCWD, path, unix.AT_RECURSIVE, &readOnly); err != nil {
-			return fmt.Errorf("tenter: mount %s read-only in the program's mount namespace: %w", path, err)
+		if err := bindOverItself(plan, path, &readOnly); err != nil {
+			return mountStepFailure("mount "+path+" read-only", err)
 		}
 	}
 	return changeToWorkingDirectoryAgain()
+}
+
+// mountStepFailure answers the failure err of step, one of the mounts.
+// The refusal of a replaced directory names its own cause and stays as it is.
+func mountStepFailure(step string, err error) error {
+	if errors.As(err, new(replacedDirectory)) {
+		return err
+	}
+	return fmt.Errorf("tenter: %s in the program's mount namespace: %w", step, err)
+}
+
+// checkWatchedDirectories refuses when a watched directory of plan is now another file than the watch holds.
+// It follows no link to a directory.
+// A directory at or below /proc is another file under a private /proc, and is passed over there.
+func checkWatchedDirectories(plan mountPlan) error {
+	for _, watched := range plan.Watched {
+		if plan.PrivateProc && liesAtOrBeneathPath(watched.Path, "/proc") {
+			continue
+		}
+		directory, err := openWatchedDirectory(plan, watched.Path)
+		if err != nil {
+			return mountStepFailure("open the watched directory "+watched.Path, err)
+		}
+		unix.Close(directory)
+	}
+	return nil
+}
+
+// checkPathsSkippedByType refuses when a path of plan that a type: file entry skipped as no regular file is one now.
+// Such a path changed while the start was being prepared, and the program could write the file.
+// It follows no link, and refuses a path it cannot read but one that is gone.
+// A path at or below /proc is another file under a private /proc, and is passed over there.
+func checkPathsSkippedByType(plan mountPlan) error {
+	for _, skipped := range plan.SkippedByType {
+		if plan.PrivateProc && liesAtOrBeneathPath(skipped.Path, "/proc") {
+			continue
+		}
+		var stat unix.Stat_t
+		descriptor, err := openFollowingNoLink(skipped.Path, 0)
+		if err == nil {
+			err = unix.Fstat(descriptor, &stat)
+			unix.Close(descriptor)
+		}
+		switch {
+		case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		case err != nil:
+			return fmt.Errorf("tenter: the read-only path %s %s changed while the start was being prepared: %w; "+
+				"start again", skipped.Name, skipped.Path, err)
+		case stat.Mode&unix.S_IFMT == unix.S_IFREG:
+			return fmt.Errorf("tenter: the read-only path %s %s became a regular file after type: file skipped it, "+
+				"so the program is not started; start again", skipped.Name, skipped.Path)
+		}
+	}
+	return nil
 }
 
 // changeToWorkingDirectoryAgain changes the working directory again by its path, so it sits on the mounts made since.

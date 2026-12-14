@@ -86,6 +86,17 @@ With `namespaces`, the program runs in new user, mount, network and PID namespac
   is mounted read-only with every mount beneath it.
   Each directory above one that a `write` grant could let the program move is pinned in place,
   as is the nearest existing ancestor of each [forbidden path](grants-file.md#forbidding-a-missing-path).
+- tenter follows no link to a path it keeps writable, pins or mounts read-only:
+  a link put on the way after the grants resolved refuses the start,
+  and a child of a grant with `except` behind such a link stays out of the program's reach.
+  Without `landlock`, a link put at a grant's own path can leave the start running with no line
+  and that grant read-only,
+  and a working directory swapped for a link after the mounts is followed.
+- A child of a grant with `except` that another entry has replaced since the start resolved it stays read-only.
+- A directory holding a read-only path, a pin or a watched forbidden path that is made again
+  or swapped for another while the start is prepared refuses the start.
+- A path a [`type: file`](grants-file.md#read-only-paths) entry skipped that is a regular file
+  once the mounts are made refuses the start.
 - With the `proc` layer, `/proc` is a new instance that lists the processes of the program's PID namespace alone.
   Under `landlock` too, a grant that resolves to the `/proc` entry of a process other than pid 1 is refused,
   as `/proc/self`, `/proc/mounts` and `/proc/net` do.
@@ -141,6 +152,7 @@ its line listing every read-only path, pin and watched forbidden path.
 A name a [`missing: forbid`](grants-file.md#forbidding-a-missing-path) entry keeps from appearing
 ends the start the same way when it appears, and once the start has ended tenter renames it aside and exits 125.
 Each of these ends kills the program's group.
+One made while the start was being prepared, before the watch was armed, keeps the program from starting.
 
 tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SIGCONT and SIGTSTP
 to the program's process group, and sends the program no other signal but the SIGKILL that follows.
@@ -209,6 +221,7 @@ Approval and layers:
 - a config directory that is not approved or whose approval cannot be read;
 - a change a [standing approval](config-directory.md#standing-approvals) passes that cannot be logged or recorded;
 - an entry of the approval store whose record cannot be read, which every start reads for the standing approvals;
+- a standing config directory whose path cannot be resolved, such as one below a directory without search permission;
 - a layer enforced at the approval and missing now;
 - a missing layer under `required: true`;
 - `network.local_tcp: allow` without the `namespaces` layer;
@@ -219,16 +232,24 @@ Config directory and grants file:
 - a config directory that is missing, cannot be read or holds an entry that is no regular file;
 - a config directory with no grants file, or a bad grants file;
 - a config directory whose path holds `${` or has a `*` in its last element,
-  or one reached through a link in a directory a `write` grant covers;
+  or one reached through a link in a directory a `write` or `socket` grant covers;
+- with the `namespaces` layer, a config directory whose path no longer resolves to the path its files were read at
+  once the start is prepared;
 - a placeholder without a value or with a refused value;
 - a read-only path named `tenter-config`;
 - a grant whose path holds a malformed pattern;
-- a read-only path that matches no existing path under `missing: refuse`,
-  or passes through a link in a directory a `write` grant covers.
+- a grant whose path passes through a link in a directory a `write` or `socket` grant covers;
+- `except` on a path that is no directory, or on a directory tenter cannot list or whose children it cannot read;
+- a read-only path that matches no existing path under `missing: refuse`, that cannot be resolved,
+  that passes through a link in a directory a `write` or `socket` grant covers,
+  or, under `type: file`, that a link is put on the way to while it is resolved.
 
 Grants that reach what tenter protects:
 
-- a `write` or `socket` grant that covers the approval store or lies inside it;
+- a `write` or `socket` grant that covers the approval store or lies inside it,
+  covers the standing change log or lies inside a directory the store's writers build an entry in;
+- a grant with any access that covers the approval store's lock file;
+- a link on the path of the approval store or the change log, in a directory a `write` or `socket` grant covers;
 - a `write` or `socket` grant that covers a config directory approved with `--standing` or lies inside it,
   where no read-only path at or above the directory keeps it, as in every start without the `namespaces` layer and every nested start;
 - a grant on one entry under `/dev/pts` other than `/dev/pts/ptmx`;
@@ -253,16 +274,21 @@ Proxy and its files:
 Setting up the restriction:
 
 - a watch the kernel refuses on a read-only path's or a forbidden path's directory, or one that loses events;
+- such a directory reached through a link put there while the start prepares, or replaced while it prepares;
+- a path `type: file` skipped that is a regular file, or has a link on the way to it, once the child has made its mounts;
 - a pipe, socket pair or pidfd of the child that tenter cannot make;
 - a refused namespace, `lo` that does not come up or an interface beside it;
 - a grant clone, the read-only root or a re-attach of a clone the child cannot make;
 - a private `/proc`, private devpts instance, pin or read-only mount the child cannot make;
+- a grant's path removed or replaced while the start prepares, so its rule cannot be made or its clone mounted;
+- a link put on the way to a path the child clones, pins or mounts read-only, but a child of a grant with `except`;
 - a failed capability drop, or a refused restriction.
 
 Ends during or after a start:
 
 - a start that a host replace of a read-only path or pin ended;
 - a start a forbidden path ended by appearing;
+- a start before whose program a forbidden path appeared or a link took the place of a read-only path or pin;
 - a start after which a forbidden path was renamed aside, or could not be checked or renamed.
 
 The git check's trees and index:

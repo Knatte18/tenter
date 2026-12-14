@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Knatte18/tenter/internal/grants"
 )
 
-// A program that can read the store can hold its lock, so the wait for it is bounded.
+// A process that can open the lock file can hold its lock, so the wait for it is bounded.
 const (
 	lockWait  = 10 * time.Second
 	lockRetry = 50 * time.Millisecond
@@ -28,7 +29,7 @@ func exchange(newPath, oldPath string) error {
 
 // lockStore takes the exclusive lock of the store's writers, which closing the answered file releases.
 func lockStore(store string) (*os.File, error) {
-	lockPath := filepath.Join(store, lockName)
+	lockPath := grants.ApprovalLockPath(store)
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -46,8 +47,7 @@ func lockStore(store string) (*os.File, error) {
 		if time.Now().After(deadline) {
 			lock.Close()
 			return nil, fmt.Errorf("the approval store's lock %s is still held; "+
-				"end the process that holds it, a running tenter approve or a program that can read the store, "+
-				"and approve again", lockPath)
+				"end the process that holds it, such as a running tenter approve, and approve again", lockPath)
 		}
 		time.Sleep(lockRetry)
 	}

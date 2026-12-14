@@ -14,14 +14,19 @@
 // The package resolves the path grants on the machine and builds the Landlock rules they yield.
 // A grant on a directory may leave out named children.
 // It then resolves into a grant on each other child present at the start, and listing alone on the directory.
+// The excepted files and the children are read through one handle on the directory.
+// It refuses a grant whose path passes through a link the program can remove under a write or socket grant of the list.
 // It resolves the read-only paths into the read-only mounts of a start and the pins on the directories above them.
 // It also resolves those under missing: forbid that do not exist into the elements a start keeps from appearing.
+// On Linux it reads the type a type: file entry asks for following no link.
+// It keeps each path such an entry skips as no regular file, for a start to read again before its program runs.
 // It resolves the git_check entries into the directories a start checks.
 // It also tells whether a start can write a path: under a write grant and under none of its read-only mounts.
 // It lists the files tenter trusts and refuses a grant that lets the program write or remove one.
 // A read-only mount of the start over such a file lifts that refusal.
 // It also refuses one that lets the program open a lock file or a credential file at all.
-// It refuses a write or socket grant that covers the approval store or lies inside it.
+// It refuses a write or socket grant that covers the approval store or lies inside it,
+// and every other grant that reaches the store's change log, lock file, staging directories or a link on its path.
 // It refuses one that covers a config directory approved as standing or lies inside one.
 // A read-only mount of the start over that directory lifts this refusal.
 // For a git_check start it refuses a grant on tenter's own cgroup.

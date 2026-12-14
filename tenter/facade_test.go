@@ -105,6 +105,7 @@ var (
 	_ = (*tenter.DailyCounter).Day
 
 	_ tenter.Rule
+	_ tenter.FileIdentity
 	_ tenter.TCPFence
 	_ tenter.Grant
 	_ tenter.GrantPlaces

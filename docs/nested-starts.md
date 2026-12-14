@@ -18,10 +18,10 @@ tenter decides this before the approval check, and a nested start:
   neither counts as dropped against its approval, neither appears in the `not enforced` line,
   and `required: true` passes on them;
 - resolves no [`read_only`](grants-file.md#read-only-paths) entry,
-  and still refuses a config directory reached through a link in a directory a `write` grant covers,
+  and still refuses a config directory reached through a link in a directory a `write` or `socket` grant covers,
   and a grant over a protected file that exists;
-- refuses a `write` or `socket` grant over or inside the [approval store](config-directory.md#the-approval-store)
-  with 125, as every start does;
+- refuses a `write` or `socket` grant over or inside the [approval store](config-directory.md#the-approval-store),
+  and every other grant that reaches the approval record, with 125, as every start does;
 - refuses a `write` or `socket` grant over or inside a config directory approved as
   [standing](config-directory.md#standing-approvals) with 125, since it mounts no read-only path that would keep it;
 - refuses a grant on one entry under `/dev/pts` with 125, as every start does,

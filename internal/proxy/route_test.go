@@ -717,7 +717,7 @@ func TestTrustedRouteReusesOnlyItsOwnUpstreamConnectionsUntilShutdown(t *testing
 				event["bytes_out"], event["bytes_in"] = float64(len(request.request)), float64(len(replies[i]))
 				wantEvents[i] = event
 			}
-			if diff := cmp.Diff(wantEvents, readEvents(t, written.String())); diff != "" {
+			if diff := cmp.Diff(wantEvents, sortByConnection(readEvents(t, written.String()))); diff != "" {
 				t.Errorf("the events mismatch (-want +got):\n%s", diff)
 			}
 			for i, connection := range upstream.dialedConnections() {

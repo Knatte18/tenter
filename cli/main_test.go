@@ -87,6 +87,15 @@ const nestedEnv = "TENTER_COMMAND_NESTED"
 // terminationGraceEnv names the variable that, when set, holds the child copy's termination grace as a Go duration.
 const terminationGraceEnv = "TENTER_COMMAND_TERMINATION_GRACE"
 
+// reportHoldEnv, childStartHoldEnv and restrictHoldEnv each name a variable that, when set, names a fifo.
+// The child copy's start reads it before the layer report, the confined child's start or the child's restriction.
+// That step goes on once a writer of the fifo has closed it.
+const (
+	reportHoldEnv     = "TENTER_COMMAND_REPORT_HOLD"
+	childStartHoldEnv = "TENTER_COMMAND_CHILD_START_HOLD"
+	restrictHoldEnv   = "TENTER_COMMAND_RESTRICT_HOLD"
+)
+
 // landlockABIEnv names the variable that, when set, answers the child copy's report for the kernel's Landlock ABI.
 // It holds a number or ENOSYS.
 const landlockABIEnv = "TENTER_COMMAND_LANDLOCK_ABI"
@@ -292,6 +301,8 @@ func runWithFreshStore(m *testing.M) int {
 		return 2
 	}
 	defer os.RemoveAll(store)
+	// The writers' lock lies beside the store.
+	defer os.Remove(store + ".lock")
 	approvalStoreForTests, approval.StoreForTests = store, store
 	// The copies a test starts with the test's environment take the same store.
 	if err := os.Setenv(approvalStoreEnv, store); err != nil {
@@ -337,6 +348,7 @@ func newHostRoot(tenter *cobra.Command) *cobra.Command {
 // and its start is not nested.
 // When nestedEnv is 1, its start is nested.
 // When terminationGraceEnv is set, its termination grace is that variable's duration.
+// When reportHoldEnv, childStartHoldEnv or restrictHoldEnv is set, that step waits for its fifo first.
 func confinementUnderTest() confinement {
 	steps := realConfinement
 	if missing := os.Getenv(reportEnv); missing != "" {
@@ -361,6 +373,33 @@ func confinementUnderTest() confinement {
 	}
 	if outsideHost := os.Getenv(outsideHostEnv); outsideHost != "" {
 		steps.proxyNetwork = outsideHostNetwork(outsideHost, strings.Split(os.Getenv(realHostsEnv), ","))
+	}
+	// A hold is a read of its fifo, which returns once the fifo's writer has closed it.
+	held := func(fifo string) { _, _ = os.ReadFile(fifo) }
+	if fifo := os.Getenv(reportHoldEnv); fifo != "" {
+		report := steps.report
+		steps.report = func(commandPath []string, settingPath string) approval.Report {
+			held(fifo)
+			return report(commandPath, settingPath)
+		}
+	}
+	if fifo := os.Getenv(childStartHoldEnv); fifo != "" {
+		start := steps.startChild
+		steps.startChild = func(child *exec.Cmd) error {
+			held(fifo)
+			return start(child)
+		}
+	}
+	if fifo := os.Getenv(restrictHoldEnv); fifo != "" {
+		restrict, withoutLandlock := steps.restrict, steps.restrictWithoutLandlock
+		steps.restrict = func(rules []tenter.Rule, tcp tenter.TCPFence, filter landlock.Filter, ports ...uint16) error {
+			held(fifo)
+			return restrict(rules, tcp, filter, ports...)
+		}
+		steps.restrictWithoutLandlock = func(filter landlock.Filter) error {
+			held(fifo)
+			return withoutLandlock(filter)
+		}
 	}
 	return steps
 }
@@ -910,8 +949,18 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkedRefusal := "tenter: the read-only path tenter-config reaches " + linkedConfig + " through the link " +
-		linkedConfig + ", which lies in a directory the grant linked covers with write; " +
+		linkedConfig + ", which lies in a directory the grant linked covers with write or socket; " +
 		"the program could replace the link and point the path elsewhere\n"
+	// plainLink is a link, outside every write grant, to an approved config directory.
+	plainTarget, plainLink := filepath.Join(dir, "plain-cfg"), filepath.Join(dir, "plain-link")
+	if err := os.Mkdir(plainTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, plainTarget, configdir.GrantsFileName, systemGrants+sections, 0o600)
+	approveConfigDir(t, approvalStoreForTests, plainTarget, "", everyLayerMissing())
+	if err := os.Symlink(plainTarget, plainLink); err != nil {
+		t.Fatal(err)
+	}
 	envSet := writeConfigDir(t, systemGrants+"env:\n  keep: [PATH]\n  set: {GIVEN: ~/given, LITERAL: a~/b}\n"+
 		"network:\n  access: none\n  local_tcp: deny\n")
 	absent := filepath.Join(dir, "absent")
@@ -1125,6 +1174,13 @@ func TestRunExitsWithTheProgramsStatusOrItsOwnWithOneLine(t *testing.T) {
 				stderr: "tenter: not enforced: namespaces (injected)\n" + linkedRefusal,
 				status: exitRefused,
 			},
+		},
+		{
+			"ConfigDirectoryThroughALinkOutsideEveryWriteGrantStarts",
+			nil,
+			plainLink,
+			[]string{"run", "--", "/bin/true"},
+			tenterResult{},
 		},
 		{
 			"PlaceholderValuePuttingAWriteGrantOverTheApprovalStoreExits125",
@@ -1390,7 +1446,7 @@ func TestReadOnlyPathThatCannotBeMountedRefusesOrSkipsTheStart(t *testing.T) {
 			configWith(readOnlyEntry("linked", link, "")),
 			tenterResult{
 				stderr: "tenter: the read-only path linked reaches " + link + " through the link " + link +
-					", which lies in a directory the grant tree covers with write; " +
+					", which lies in a directory the grant tree covers with write or socket; " +
 					"the program could replace the link and point the path elsewhere\n",
 				status: exitRefused,
 			},

@@ -34,10 +34,8 @@ func StorePath() (string, error) {
 	return grants.ApprovalStorePath()
 }
 
-// The names inside a store: the file writers lock, and an entry's parts.
-// No entry takes the lock's name, since an entry's name is a hex hash.
+// The names of an entry's parts.
 const (
-	lockName  = ".lock"
 	entryName = "entry.json"
 	filesName = "files"
 )
@@ -100,7 +98,7 @@ func lockForWriting(store string) (*os.File, error) {
 	if err := restoreMode(store, 0o700); err != nil {
 		return nil, err
 	}
-	if err := restoreMode(filepath.Join(store, lockName), 0o600); err != nil {
+	if err := restoreMode(grants.ApprovalLockPath(store), 0o600); err != nil {
 		return nil, err
 	}
 	return lockStore(store)
@@ -110,7 +108,7 @@ func lockForWriting(store string) (*os.File, error) {
 func writeLocked(store string, entry Entry) error {
 	// The entry is built beside the store, so no reader of the store sees it unfinished.
 	parent := filepath.Dir(store)
-	prefix := filepath.Base(store) + ".new-"
+	prefix := filepath.Base(grants.ApprovalStagingPrefix(store))
 	if err := removeLeftovers(parent, prefix); err != nil {
 		return err
 	}
@@ -206,7 +204,8 @@ func Read(store, dir string) (Entry, error) {
 // loadEntry reads the entry directory at target; its error matches fs.ErrNotExist only when there is none.
 func loadEntry(target string) (Entry, error) {
 	for {
-		root, err := os.OpenRoot(target)
+		// The trailing separator fails the open on anything but a directory, where an open of a fifo waits for a writer.
+		root, err := os.OpenRoot(target + string(filepath.Separator))
 		if err != nil {
 			return Entry{}, err
 		}

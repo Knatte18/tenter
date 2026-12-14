@@ -4,7 +4,14 @@
 
 package cli
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/Knatte18/tenter/tenter"
+)
+
+// printForbiddenRenames does nothing: no start on this platform mounts anything, so none keeps a path from appearing.
+func printForbiddenRenames([]tenter.ForbiddenPath, mountPoint) {}
 
 // errNoNamespaces is the refusal of a start on a platform other than Linux.
 var errNoNamespaces = errors.New("tenter: starting a confined program needs the namespaces of Linux")

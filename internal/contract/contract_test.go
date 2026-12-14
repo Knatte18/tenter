@@ -22,6 +22,7 @@ const (
 	readDir     uint64 = 1 << 3
 	removeFile  uint64 = 1 << 5
 	makeSocket  uint64 = 1 << 9
+	ioctlDev    uint64 = 1 << 15
 	resolveUnix uint64 = 1 << 16
 )
 
@@ -37,20 +38,28 @@ func TestContractOfListsEachRuleUnderTheWidestAccessItGrants(t *testing.T) {
 		{Path: "/run/shared", Access: readFile | readDir | resolveUnix, Dir: true},
 		{Path: "/run/served", Access: readFile | readDir | makeSocket | removeFile, Dir: true},
 		{Path: "/srv/listed", Access: readDir, Dir: true},
+		{Path: "/srv/tool", Access: readFile | writeFile | execute | ioctlDev},
+		{Path: "/dev/zero", Access: readFile | ioctlDev},
+		// A single file a pattern matched, a listed child of a grant with except, a device under write and a socket file.
+		{Path: "/opt/bin/tool-a", Access: readFile | execute},
+		{Path: "/srv/state/child", Access: readFile | readDir | execute | ioctlDev, Dir: true, Listed: true},
+		{Path: "/dev/tty", Access: readFile | writeFile | ioctlDev},
+		{Path: "/run/daemon.sock", Access: writeFile | ioctlDev | resolveUnix},
 	}
 	got := contract.ContractOf(rules, grants.NetworkPolicy{Access: "none", LocalTCP: "deny"}, nil)
 
 	wantInside := contract.InsideContract{
-		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared", "/run/served"},
-		Execute: []string{"/usr"},
-		Write:   []string{"/srv/write"},
+		Read:    []string{"/etc/hosts", "/srv/read", "/run/shared", "/run/served", "/dev/zero"},
+		Execute: []string{"/usr", "/srv/tool", "/opt/bin/tool-a", "/srv/state/child"},
+		Write:   []string{"/srv/write", "/srv/tool", "/dev/tty", "/run/daemon.sock"},
 		List:    []string{"/srv/listed"},
 		Sockets: []string{"/run/sockets", "/run/served"},
+		Ioctl:   []string{"/srv/tool", "/dev/zero", "/srv/state/child", "/dev/tty", "/run/daemon.sock"},
 	}
 	if diff := cmp.Diff(wantInside, got.Inside); diff != "" {
 		t.Errorf("ContractOf().Inside mismatch (-want +got):\n%s", diff)
 	}
-	wantConnect := []string{"/run/agent.sock", "/run/shared"}
+	wantConnect := []string{"/run/agent.sock", "/run/shared", "/run/daemon.sock"}
 	if diff := cmp.Diff(wantConnect, got.Outside.Connect); diff != "" {
 		t.Errorf("ContractOf().Outside.Connect mismatch (-want +got):\n%s", diff)
 	}
@@ -88,6 +97,7 @@ func TestContractOfNamesTheDirectoryOfAGrantWithExceptUnderListAndEachReachableC
 		Write:   []string{},
 		List:    []string{dir},
 		Sockets: []string{},
+		Ioctl:   []string{},
 	}
 	if diff := cmp.Diff(want, got.Inside); diff != "" {
 		t.Errorf("ContractOf().Inside mismatch (-want +got):\n%s", diff)

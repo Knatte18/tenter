@@ -24,6 +24,9 @@ import (
 // Rule is one Landlock path rule of a ruleset: a path, the rights granted on it and a label naming its source.
 type Rule = landlock.Rule
 
+// FileIdentity names a file by its device and inode, which a rule may hold to grant that file alone.
+type FileIdentity = landlock.FileIdentity
+
 // TCPFence is the Landlock TCP layer of a restriction:
 // unfenced, or fenced against every TCP bind and every connect but those a port rule allows.
 type TCPFence = landlock.TCPFence
@@ -58,7 +61,7 @@ type ReadOnlyPath = grants.ReadOnlyPath
 // It holds the entry's name and the resolved path a start mounts read-only.
 type ReadOnlyMount = grants.ReadOnlyMount
 
-// SkippedReadOnlyPath is a read-only path under MissingSkip that matched no existing path, so nothing keeps it read-only.
+// SkippedReadOnlyPath is a path of a read_only entry that a start mounts nothing on, so nothing keeps it read-only.
 type SkippedReadOnlyPath = grants.SkippedReadOnlyPath
 
 // ForbiddenPath is the element a start keeps from appearing for the read-only paths under MissingForbid that share it:
@@ -342,7 +345,8 @@ func CheckLegacyTIOCSTI(value string) error {
 // The filter kills a process that makes the confinement probe's prctl call.
 // It confines no network: the ruleset handles no network right, for a caller that confines the network itself.
 // It fails naming the path of a rule whose path cannot be opened.
-// A Listed rule whose path is gone or is a link adds nothing instead.
+// It fails the same way for a NoLinks rule whose path has since come to name another entry.
+// A Listed rule whose path is gone or names another entry adds nothing instead.
 // It refuses with errors.ErrUnsupported everywhere but Linux amd64 and arm64.
 func Restrict(rules []Rule) error {
 	return landlock.Restrict(rules, landlock.TCPUnfenced, landlock.Filter{})
@@ -404,9 +408,12 @@ func ApprovalStorePath() (string, error) {
 	return grants.ApprovalStorePath()
 }
 
-// CheckApprovalStore refuses a resolved grant with write or socket that covers store, the approval store's directory.
-// It refuses one whose path lies inside store as well.
-// store need not exist: its links are resolved as far as its path exists.
+// CheckApprovalStore refuses a resolved grant that reaches the approval record of store, the approval store's directory.
+// A grant with write or socket must not cover the store or the change log beside it.
+// Nor may it lie inside the store or a directory beside it that a writer builds an entry in.
+// No grant may cover the writers' lock file beside the store, though listing its directory alone does not count.
+// No link on the path of the store or the change log may lie in a directory a write or socket grant covers.
+// None of these need exist: their links are resolved as far as their paths exist.
 func CheckApprovalStore(resolved []PathGrant, store string) error {
 	return grants.CheckApprovalStore(resolved, store)
 }
@@ -512,7 +519,7 @@ func CheckProtectedFiles(resolved []PathGrant, files []ProtectedFile) error {
 
 // CheckProtectedFilesUnderReadOnlyPaths refuses what CheckProtectedFiles refuses, for a start that mounts mounts.
 // It lifts the write and removal refusal for a file that lies at or beneath a mount once its links are resolved.
-// The refusal stays when a link on the file's path lies in a directory a write grant covers.
+// The refusal stays when a link on the file's path lies in a directory a write or socket grant covers.
 // The refusal stays for a file whose AnyAccess or RenamedByTenter is set, such as a lock file or the daily state file.
 // It holds only for a start that mounts mounts before the program starts, as `tenter run` does.
 func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []ProtectedFile, mounts []ReadOnlyMount) error {
@@ -526,8 +533,8 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 // Under MissingForbid it yields its element, which entries sharing it share, and the element's nearest ancestor is a pin.
 // An entry of ReadOnlyTypeFile whose existing path is no regular file yields nothing.
 // The mount sits on the path with every symbolic link resolved.
-// It refuses a path that passes through a link lying in a directory a write grant covers.
-// Each directory above a mount, or above a forbidden element's ancestor, that lies in such a directory is a pin.
+// It refuses a path that passes through a link lying in a directory a write or socket grant covers.
+// A directory above a mount or above a forbidden element's ancestor is a pin where a write grant covers its parent.
 func ResolveReadOnlyPaths(readOnly map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
 	return grants.ResolveReadOnlyPaths(readOnly, places, resolved)
 }
@@ -704,8 +711,10 @@ func GrantsOf(grantList map[string]Grant, kind string) []Grant {
 // A path that does not exist gets no grant, so a grant naming a file this machine lacks grants nothing.
 // A grant carries the path with every symbolic link resolved, which is what its rule covers.
 // A grant with except on a directory resolves into one grant on each child the directory holds now.
-// It leaves out the excepted names and every link, and adds a grant of listing alone on the directory.
+// It leaves out the excepted names, every further name of an excepted file and every link.
+// It adds a grant of listing alone on the directory.
 // It refuses a grant with except on an existing path that is no directory, and on a directory it cannot list.
+// It refuses a grant whose path passes through a link lying in a directory a write or socket grant covers.
 func ResolvePathGrants(grantList map[string]Grant, places GrantPlaces) ([]PathGrant, error) {
 	return grants.ResolvePathGrants(grantList, places)
 }
@@ -733,9 +742,11 @@ func GrantAccess(names []string) uint64 {
 
 // ContractOf answers the contract of the Landlock rules rules, which keeps their order, under the network policy network.
 // placeholders are the grants file's declared placeholders, which a token file's path may open with.
-// A rule that grants write lands in Write, else one that grants execute in Execute, else one reading a file in Read.
+// A rule that grants write lands in Write and one that grants execute in Execute, a rule that grants both in each.
+// A rule that grants neither and reads a file lands in Read.
 // A directory rule that grants listing and none of those lands in List.
-// A rule that grants making sockets without write lands in Sockets as well, and one that grants connecting in Connect.
+// A rule that grants making sockets without write lands in Sockets as well.
+// A rule that grants device ioctl lands in Ioctl, and one that grants connecting in Connect.
 // The network reach follows network's access and local_tcp;
 // under access proxy it names the ports a tunnel may reach and the hosts of the trusted routes.
 // It holds only for a program `tenter run` starts with every layer enforced;

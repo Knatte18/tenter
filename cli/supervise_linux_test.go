@@ -500,6 +500,8 @@ func TestClonedGrantPathsAreTheOutermostDirectoriesAndFilesOfTheGrantsThatChange
 	rules := []tenter.Rule{
 		{Path: filepath.Join(dir, "listed-gone"), Access: write, Source: "listed-gone", Listed: true},
 		{Path: link, Access: write, Source: "listed-link", Listed: true},
+		// A link now in the place of a resolved path is left to the rule's own refusal.
+		{Path: link, Access: write, Source: "resolved-link", Dir: true, NoLinks: true},
 		{Path: filepath.Join(dir, "tree", "nested"), Access: write, Source: "nested", Dir: true},
 		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree", Dir: true},
 		{Path: filepath.Join(dir, "tree"), Access: write, Source: "tree-again", Dir: true},

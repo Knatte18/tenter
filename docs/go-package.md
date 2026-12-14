@@ -41,7 +41,9 @@ Protected files and read-only paths:
 Approval and terminals:
 
 - `ApprovalStorePath` answers the [approval store](config-directory.md#the-approval-store)'s directory,
-  and `CheckApprovalStore` refuses a resolved grant with `write` or `socket` over it or inside it.
+  and `CheckApprovalStore` refuses a resolved grant that reaches the approval record: with `write` or `socket`
+  over the store or inside it, over its change log or through a link on either path,
+  and with any access over its lock file.
 - `CheckDevptsWithoutNamespaces` refuses a resolved grant that reaches `/dev/pts`.
   It is for a process restricted without namespaces, where no private devpts instance can be shown.
 - `CheckApproval` answers the approval check a start from a working directory makes, and writes nothing:
@@ -75,6 +77,8 @@ Credentials, budgets and restricting:
 - `ContractOf` states the network reach of the policy it is given,
   which holds only for a start through `tenter run` that enforces every layer.
   It reads the rules alone, so it lists a path under a read-only path under `Write` when a rule grants write there.
+  Its JSON lists a path the process may write and execute under both `write` and `execute`,
+  and under `ioctl` each path whose devices it may make ioctl calls on.
   Its JSON names a directory the process may list and nothing more under `list`,
   such as the directory of a grant with `except`, whose reachable children it names by their access.
   The right to list such a directory reaches every directory beneath it too.

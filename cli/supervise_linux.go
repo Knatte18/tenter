@@ -5,7 +5,7 @@
 // A start that goes on without the namespaces layer keeps the child in the caller's own.
 // It hands the child the paths to keep writable when it makes every other mount read-only.
 // It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
-// It tells it whether to mount a private devpts instance.
+// It tells it whether to mount a private devpts instance, and which directories the read-only watch holds.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
@@ -140,25 +140,54 @@ type mountPlan struct {
 	WithoutNamespaces bool
 	// Clones are the paths the child keeps as writable as they were when it makes every other mount read-only, sorted.
 	Clones []string
-	// Listed are the paths read from a directory's listing, any of which may be gone when the child clones it.
-	Listed []string
+	// Listed maps each clone's path to what tenter found there when it was resolved.
+	// An entry comes from a directory's listing, or from a rule naming the path outright with no listing covering it.
+	// The child passes over a listed entry that is gone or holds another entry.
+	// One named outright passes over only holding another entry, and refuses the start on being gone instead.
+	Listed map[string][]fileEntry
+	// Watched are the directories the read-only watch holds, each of which the child finds again once it has mounted.
+	Watched []watchedDirectory
 	// PrivateProc is set when the child mounts a new proc instance of its PID namespace over /proc.
 	PrivateProc bool
 	// Pins are the paths the child binds over themselves, outermost first.
 	Pins []string
 	// ReadOnly are the paths the child mounts read-only with every mount beneath them, outermost first.
 	ReadOnly []string
+	// SkippedByType are the paths type: file entries skipped, which the child refuses as regular files by then.
+	SkippedByType []tenter.SkippedReadOnlyPath
 	// PrivateDevpts is set when the child mounts a new devpts instance on /dev/pts and binds its ptmx over /dev/ptmx.
 	PrivateDevpts bool
 }
 
-// mountPlanOf answers the mount plan of plan: its pins and the paths of its mounts.
+// fileEntry is which file a path named, whether it was a directory, and whether that was read from a listing.
+type fileEntry struct {
+	Dir bool
+	// Listed marks an entry read from a directory's listing.
+	// Such an entry is passed over once it is gone or holds another entry, rather than refusing the start.
+	// A path named outright passes over only the latter.
+	Listed   bool
+	Identity tenter.FileIdentity
+}
+
+// isAs reports whether found, the entry at a path, is listed, the one read there: of the same kind,
+// and the same file where listed names one.
+func (found fileEntry) isAs(listed fileEntry) bool {
+	return found.Dir == listed.Dir && (listed.Identity == tenter.FileIdentity{} || found.Identity == listed.Identity)
+}
+
+// watchedDirectory is a directory the read-only watch holds: its path, and the file it was when the watch was added.
+type watchedDirectory struct {
+	Path     string
+	Identity tenter.FileIdentity
+}
+
+// mountPlanOf answers the mount plan of plan: its pins, the paths of its mounts and the paths it skipped by type.
 func mountPlanOf(plan tenter.ReadOnlyPlan) mountPlan {
 	readOnly := make([]string, 0, len(plan.Mounts))
 	for _, mount := range plan.Mounts {
 		readOnly = append(readOnly, mount.Path)
 	}
-	return mountPlan{Pins: plan.Pins, ReadOnly: readOnly}
+	return mountPlan{Pins: plan.Pins, ReadOnly: readOnly, SkippedByType: plan.SkippedByType}
 }
 
 // clonedGrantPaths answers the paths the child keeps writable, sorted.
@@ -166,7 +195,8 @@ func mountPlanOf(plan tenter.ReadOnlyPlan) mountPlan {
 // A path beneath another of them is left out.
 // A write to a device, fifo or socket is no write to its mount, so a rule on one needs no clone.
 // A path that cannot be read fails, naming the rule's source.
-// A Listed rule's path that is gone or is a link is left out instead.
+// A link now in the place of a NoLinks or Listed rule's path is left out, for the rule's open to meet.
+// A Listed rule's path that is gone is left out as well.
 func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 	var paths []string
 	for _, rule := range rules {
@@ -174,7 +204,7 @@ func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 			continue
 		}
 		stat := os.Stat
-		if rule.Listed {
+		if rule.NoLinks || rule.Listed {
 			stat = os.Lstat
 		}
 		info, err := stat(rule.Path)
@@ -200,15 +230,31 @@ func clonedGrantPaths(rules []tenter.Rule) ([]string, error) {
 	return outermost, nil
 }
 
-// listedPaths answers the paths of the Listed rules among rules.
-func listedPaths(rules []tenter.Rule) []string {
-	var paths []string
+// listedEntries answers what tenter found at each modifying rule's path when it resolved the grant.
+// An entry is a Listed (except-child) rule's own entry, or an outright-named rule's own identity.
+// An outright-named entry applies only where no Listed rule also covers its path.
+// A path both an outright-named rule and a Listed rule cover is left out.
+// The outright rule grants whatever stands there regardless.
+func listedEntries(rules []tenter.Rule) map[string][]fileEntry {
+	listed := map[string][]fileEntry{}
+	named := map[string]fileEntry{}
 	for _, rule := range rules {
-		if rule.Listed {
-			paths = append(paths, rule.Path)
+		switch {
+		case rule.Access&landlock.AccessModifying == 0:
+		case rule.Listed:
+			listed[rule.Path] = append(listed[rule.Path], fileEntry{Dir: rule.Dir, Listed: true, Identity: rule.Identity})
+		default:
+			named[rule.Path] = fileEntry{Dir: rule.Dir, Identity: rule.Identity}
 		}
 	}
-	return paths
+	for path, entry := range named {
+		if _, shared := listed[path]; shared {
+			delete(listed, path)
+			continue
+		}
+		listed[path] = []fileEntry{entry}
+	}
+	return listed
 }
 
 // rulesReachDevpts reports whether one of rules reaches /dev/pts.
@@ -426,6 +472,7 @@ func registrationOf(start preparedStart, cgroupDir string, watcherPid int) regis
 // A failure of the proxy that leaves the run going is printed at the mount point.
 // A nested start serves no proxy: its program reaches the outer start's.
 // With namespaces and Landlock it has the child mount a private devpts instance when a rule reaches /dev/pts.
+// A refusal before the child starts renames aside each of start's forbidden paths that exists, with a line for each.
 func startConfined(
 	start preparedStart, program string, command []string, steps confinement, at mountPoint,
 ) (int, error) {
@@ -451,17 +498,21 @@ func startConfined(
 	mounts := mountPlanOf(start.readOnly)
 	mounts.WithoutNamespaces = start.withoutNamespaces
 	mounts.PrivateProc = !start.withoutPrivateProc
+	refuse := func(err error) (int, error) {
+		printForbiddenRenames(start.readOnly.Forbidden, at)
+		return exitRefused, err
+	}
 	if !start.withoutNamespaces {
 		clones, err := clonedGrantPaths(start.rules)
 		if err != nil {
-			return exitRefused, err
+			return refuse(err)
 		}
 		mounts.Clones = clones
-		mounts.Listed = listedPaths(start.rules)
+		mounts.Listed = listedEntries(start.rules)
 		// Without Landlock the program reaches every pseudo-terminal of the user, as it reaches every other file.
 		if !start.withoutLandlock {
 			if mounts.PrivateDevpts, err = rulesReachDevpts(start.rules); err != nil {
-				return exitRefused, err
+				return refuse(err)
 			}
 		}
 	}
@@ -474,6 +525,9 @@ func startConfined(
 // A record that fails, and a watch refused at an inotify limit, answer exitRefused.
 // It then watches the directories of start's read-only mounts and pins, and those of its watched forbidden paths.
 // A watch the kernel refuses answers exitRefused.
+// So does a change made to those paths between their resolution and the watch, before any child starts.
+// It hands the child the watched directories in mounts.
+// A refusal before the child starts renames aside each of start's forbidden paths that exists, with a line for each.
 // With a git_check tree it creates the start's cgroup below start's cgroup parent, in which the child starts.
 // A cgroup that cannot be created answers exitRefused.
 // It then starts the git check's watcher through steps before the child, handing it the record and the cgroup.
@@ -503,30 +557,41 @@ func superviseChild(
 ) (status int, err error) {
 	var gitRecord *tenter.GitRecord
 	var events *os.File
+	refuse := func(err error) (int, error) {
+		printForbiddenRenames(start.readOnly.Forbidden, at)
+		return exitRefused, err
+	}
 	if len(start.gitCheck) > 0 {
 		descriptor, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 		if err != nil {
-			return exitRefused, watchRefusal("open an inotify instance for the git check's watch", err)
+			return refuse(watchRefusal("open an inotify instance for the git check's watch", err))
 		}
 		events = os.NewFile(uintptr(descriptor), "git check events")
 		defer events.Close()
 		addWatch := gitAddWatch(descriptor, steps.inotifyAddWatch)
 		gitRecord, err = tenter.SnapshotGitPlaces(start.gitCheck, start.resolved, start.readOnly.Mounts, addWatch)
 		if err != nil {
-			return exitRefused, err
+			return refuse(err)
 		}
 	}
 	watch, err := watchReadOnlyPaths(start.readOnly)
 	if err != nil {
-		return exitRefused, err
+		return refuse(err)
 	}
 	defer watch.close()
+	mounts.Watched = watch.watchedDirectories()
+	if changed := changesBeforeTheWatch(start.readOnly); len(changed) > 0 {
+		for _, line := range changed[:len(changed)-1] {
+			at.printLine(line)
+		}
+		return exitRefused, changed[len(changed)-1]
+	}
 	var group *startCgroup
 	var watcher *gitWatcher
 	var registered *registeredStart
 	if events != nil {
 		if group, err = createStartCgroup(start.cgroupParent); err != nil {
-			return exitRefused, err
+			return refuse(err)
 		}
 		defer group.file.Close()
 		appearing := slices.DeleteFunc(slices.Clone(start.readOnly.Forbidden), func(element tenter.ForbiddenPath) bool {
@@ -535,13 +600,13 @@ func superviseChild(
 		if watcher, err = steps.startGitWatcher(at, gitRecord, appearing, group.dir, events); err != nil {
 			// No process has started in the cgroup.
 			_ = cgroup.Remove(group.dir)
-			return exitRefused, fmt.Errorf("tenter: start the git check's watcher: %s", strings.TrimPrefix(err.Error(), "tenter: "))
+			return refuse(fmt.Errorf("tenter: start the git check's watcher: %s", strings.TrimPrefix(err.Error(), "tenter: ")))
 		}
 		if registered, err = registerStart(start.registrations, registrationOf(start, group.dir, watcher.pid)); err != nil {
 			watcher.kill()
 			// No process has started in the cgroup.
 			_ = cgroup.Remove(group.dir)
-			return exitRefused, err
+			return refuse(err)
 		}
 	}
 	if proxy != nil {

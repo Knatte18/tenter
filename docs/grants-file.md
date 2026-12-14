@@ -44,6 +44,11 @@ a program outside every `exec` grant does not start.
 - `path` is absolute, or opens with `~` for the home directory or with a [placeholder](#placeholders), `${<name>}`.
   A `*` in its last element matches files and directories, such as `~/.ssh/*.pub`.
   A path that does not exist on the machine gets no rule.
+  A grant covers its path with every symbolic link resolved.
+  tenter refuses the start with 125, naming the grant and the link,
+  when a link on the way to the path, or to a name a `*` matches, lies in a directory a `write` or `socket` grant
+  covers:
+  a program under that grant could remove or replace the link, and the next start would follow the path elsewhere.
 - `access` lists some of:
   - `read`: read files and list directories;
   - `write`: every filesystem right but executing and connecting;
@@ -69,12 +74,21 @@ a program outside every `exec` grant does not start.
 Landlock grants a directory's rights on everything beneath it,
 so tenter builds a grant with `except` from the directory's children as they stand when the start begins:
 
-- Each child, but the excepted names, gets a rule with the grant's `access`.
+- Each child gets a rule with the grant's `access`,
+  but the excepted names and every other child that is the same file as one, such as a hard link to it.
+  Those alone are left out: a hard link to an excepted file deeper inside a granted child still reaches its content,
+  and a hard link to a file inside an excepted directory, a direct child of the grant included, reaches that file.
 - The directory itself gets only the right to list it, where `access` holds `read`, `exec` or `write`.
   Listing reaches every directory beneath too,
-  so the program can list the names inside an excepted directory, though it reads none of its files.
+  so the program can list the names inside an excepted directory.
+  It reads none of the files there by their paths in it, but one with a hard link directly under the grant,
+  since that link's rule follows the file.
 - A child created during the start gets no rule, so the program cannot reach it in that start.
-- A child removed, or replaced by a link, while the start is being prepared gets no rule.
+- A child removed, or replaced by another entry, while the start is being prepared gets no rule,
+  and no writable mount.
+- A rule follows the entry it was made on, not its name,
+  so an excepted entry that a process outside the start moves beneath a granted child,
+  during the start or while it is prepared, is reachable there.
 - The directory itself takes no new file, socket or directory, and none of its children can be removed or renamed,
   whatever `access` holds.
 - Under `write`, each child is a grant of its own.
@@ -83,6 +97,7 @@ so tenter builds a grant with `except` from the directory's children as they sta
 - A child that is a link gets no rule, and neither does an excepted name that is one:
   as under a grant on the whole directory, the program reaches a link's target only where a rule covers the target.
 - With a `*` in the path, each directory the pattern matches is treated so.
+- A link on the way to the directory refuses the start as for any grant.
 
 An excepted name is one plain name: it holds no `/` and is not `.` or `..`; the grants file refuses any other.
 `except` on an existing path that is no directory, or on a directory tenter cannot list, refuses the start with 125;
@@ -119,6 +134,8 @@ A value is cleaned of `.` and `..` elements first.
 It must be absolute, hold no `${`, no line break and none of `*`, `?`, `[` and `\`, and not be `/`.
 A checkout whose path holds one of those four characters is refused as a value, even where no grant holds a `*`.
 It must resolve, through every link, to an existing entry of the declared kind and not to `/`.
+The kind is checked when the value is filled;
+an entry replaced before the grants resolve is granted as it then stands.
 The [protected-file check](#refusals) runs after the values are filled.
 
 A token file that opens with a placeholder follows the value the start gives,
@@ -154,6 +171,10 @@ read_only:
 - `type` is optional, and its one value is `file`: the entry then covers its path only where it is a regular file.
   An existing path of another type skips the entry, with no line; a missing path follows `missing`.
   A skipped entry protects nothing.
+  tenter reads the type following no link, so a link put on the way after the path resolved refuses the start with 125.
+  With the `namespaces` layer, a start that is not nested reads each skipped path again once its mounts are made,
+  and exits 125 before the program starts when the path is a regular file by then, or a link is on the way to it.
+  A change after that read leaves the path writable.
 
 An entry grants nothing: the program reaches the path only through a grant that covers it.
 tenter mounts each path read-only, with every mount beneath it, in the program's mount namespace.
@@ -163,6 +184,8 @@ so there `missing: refuse` refuses nothing, `skip` prints no line and no link is
 - A read-only path wins over every grant beneath it:
   under a read-only `.git`, a `write` grant on `.git/objects` writes nothing.
 - Writing, truncating, creating, removing and renaming inside the path fail with `EROFS`.
+- An entry keeps a fifo, a socket or a device node in place and unchanged,
+  but stops neither content written into a fifo or a device nor a connect to a socket.
 - Every path outside the `write` and `socket` grants is read-only at the mount level already;
   an entry adds the refusal under such a grant.
 - A pattern covers the names it matched at the start;
@@ -170,9 +193,9 @@ so there `missing: refuse` refuses nothing, `skip` prints no line and no link is
 
 The mount sits on the path with its links resolved.
 tenter refuses the start with 125, naming the entry and the link,
-when a link on the way to the path lies in a directory a `write` grant covers:
+when a link on the way to the path lies in a directory a `write` or `socket` grant covers:
 the program could replace that link and leave the mount behind on its old target.
-A directory a `write` grant covers is the grant's path, with its links resolved, or a directory beneath it.
+A directory a grant covers is the grant's path, with its links resolved, or a directory beneath it.
 
 Each directory above a read-only path that lies in a directory a `write` grant covers is pinned:
 
@@ -194,7 +217,8 @@ and [the caller's duties](limits.md#the-callers-duties) what a read-only path le
 No mount keeps a name from appearing in a writable directory, so `missing: forbid` watches for it instead.
 For a path that does not exist at the start, tenter resolves every link on the way,
 and takes its element: the first name on the way that does not exist.
-A link on the way that lies in a directory a `write` grant covers refuses the start with 125, as for an existing path.
+A link on the way that lies in a directory a `write` or `socket` grant covers refuses the start with 125,
+as for an existing path.
 
 - The element's nearest existing ancestor is pinned, whatever its parent, so a watched directory stays in place,
   and so is each directory above it that lies in a directory a `write` grant covers.
@@ -209,11 +233,13 @@ A link on the way that lies in a directory a `write` grant covers refuses the st
   its line listing every read-only path, pin and watched forbidden path.
   An ancestor outside those grants is read-only at the mount level already, so tenter watches nothing there.
 - Once the start has ended and no confined process remains, however it ended
-  (a failed child start or proxy included), tenter checks each element again.
+  (a refusal after the read-only paths resolved, a refused watch, a failed child start or proxy included),
+  tenter checks each element again.
   It renames one that exists, once however many entries share it,
   to `<element>.tenter-forbidden-<random hex>` in the same directory, never over an existing name,
   prints a `tenter:` line naming the entries and both names, and exits 125.
-  When the rename fails, or tenter cannot tell whether the element exists,
+  It follows no link to the element's directory, so a link now in the place of a directory above it renames nothing.
+  For such a link, a rename that fails or an element tenter cannot tell the existence of,
   the line names the element and says to run no git where it leads, and tenter exits 125.
 
 Entries that share an element share one watch.
@@ -357,7 +383,7 @@ A [read-only path](#read-only-paths) over the events file or a token file lifts 
 since the program writes and removes nothing under it.
 The refusal stays:
 
-- when a link on the file's path lies in a directory a `write` grant covers;
+- when a link on the file's path lies in a directory a `write` or `socket` grant covers;
 - when `missing: skip` or `type: file` skipped the path;
 - in a start that mounts nothing: one without the `namespaces` layer or a [nested](nested-starts.md) one;
 - for the daily state file, which tenter replaces at every budget update, so a read-only path would end the start.
@@ -384,6 +410,14 @@ since listing its directory opens no file.
 tenter refuses a start whose watch on the read-only paths, pins and forbidden paths the kernel refuses.
 The line names the path when the refused watch is a directory's,
 and `fs.inotify.max_user_watches` and `fs.inotify.max_user_instances` at an inotify limit.
+tenter follows no link to a directory it watches, so a link now leading to one refuses the start too.
+
+A start also exits 125 before the program starts when, after the paths were resolved and before the watch was armed,
+a forbidden path appeared, which tenter renames aside, or a link took the place of a read-only path or pin.
+With the `namespaces` layer, a start that is not nested also exits 125 when, once its mounts are made,
+a watched directory is another one than the watch holds,
+as when it was made again or swapped while the start was being prepared, even if it is put back later,
+or when a path [`type: file`](#read-only-paths) skipped is a regular file.
 
 A running start also ends with 125:
 

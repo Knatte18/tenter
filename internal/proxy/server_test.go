@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,6 +185,16 @@ func exchange(t testing.TB, address, request string) string {
 		t.Fatalf("read the proxy's reply to %q: %v", request, err)
 	}
 	return string(reply)
+}
+
+// sortByConnection sorts events by their connection, keeping the order of each connection's own events.
+// A client reads the end of its answer before the connection's last event is written,
+// so the events of the client's next connection can land ahead of that one.
+func sortByConnection(events []map[string]any) []map[string]any {
+	slices.SortStableFunc(events, func(a, b map[string]any) int {
+		return int(a["conn"].(float64) - b["conn"].(float64))
+	})
+	return events
 }
 
 // readEvents decodes each line of text, the events of one start.
@@ -632,7 +643,7 @@ func TestProxyHoldsUntrustedHostsToTheirBudgets(t *testing.T) {
 			if diff := cmp.Diff(tt.wantReplies, replies); diff != "" {
 				t.Errorf("the proxy's replies mismatch (-want +got):\n%s", diff)
 			}
-			gotEvents := readEvents(t, strings.ReplaceAll(written.String(), state, "<state>"))
+			gotEvents := sortByConnection(readEvents(t, strings.ReplaceAll(written.String(), state, "<state>")))
 			if diff := cmp.Diff(tt.wantEvents, gotEvents); diff != "" {
 				t.Errorf("the events mismatch (-want +got):\n%s", diff)
 			}

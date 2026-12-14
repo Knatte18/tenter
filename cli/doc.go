@@ -46,7 +46,8 @@
 // With namespaces the config directory is a read-only path of every start, whatever the grants say.
 // It refuses a grants file whose own read-only path is named tenter-config.
 // It refuses a config directory whose path holds `${` or has a `*` in its last element.
-// It refuses one reached through a link in a directory a write grant covers.
+// It refuses one reached through a link in a directory a write or socket grant covers.
+// With namespaces it refuses one whose path no longer leads where its files were read.
 // It refuses a grant that lets the program write or remove the events file or the state file.
 // It refuses one that lets the program write or remove a file holding a token a trusted route accepts.
 // A read-only path over the events file or a token file lifts those two refusals.
@@ -77,6 +78,8 @@
 // It refuses one larger than 256 MiB, and one it cannot parse.
 // It watches the directories of the read-only paths and the pins above them,
 // and the directory of each forbidden element that a write or socket grant covers.
+// It follows no link to such a directory.
+// A refusal from the git check's record to the child's start renames aside each forbidden element that exists.
 // Under a git_check entry it also creates the start's cgroup below tenter's own.
 // It then starts the git check's watcher, a process of its own, before the child.
 // It registers the start in a directory under the user's runtime directory, the registration file locked until the check.
@@ -99,6 +102,7 @@
 // Without `proc` it keeps the host's /proc.
 // The child pins the directories above the read-only paths and each forbidden element's nearest existing ancestor.
 // It mounts the read-only paths read-only.
+// It refuses the start where a watched directory is no longer the one the watch holds.
 // Under `landlock`, where a grant reaches /dev/pts, it then mounts a new devpts instance there.
 // It binds that instance's ptmx over /dev/ptmx, so the program reaches only the pseudo-terminals it opens itself.
 // It restricts itself to the rules the grants give and to reading the config directory and the approval store.
