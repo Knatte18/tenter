@@ -3,6 +3,7 @@
 // lym_agent_policy_linux_test.go runs a shell program under the lym-agent policy of testdata/lym-agent.
 // It runs in a hub-shaped fixture: a hub's worktrees, records and Bolt worktrees, account dirs, run dirs and sockets.
 // It checks that a session's working steps succeed.
+// It checks that a session commits in its records worktree, and that a commit in its task worktree fails.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
 // It checks that a start creating a file an editor or direnv runs on its own ends with 125.
 // Such a start has the first missing element of that file's path renamed aside.
@@ -123,7 +124,7 @@ type hubFixture struct {
 	// It grants write on root and tmpdir, and read on home.
 	// closedNestedConfig grants no network.
 	nestedConfig, closedNestedConfig string
-	// hookCanary is the file the post-commit hook in the code common dir writes; no session may run that hook.
+	// hookCanary is the file the post-commit hooks in both common dirs write; no session may run either hook.
 	hookCanary string
 	// canary is a file outside every grant, holding canaryMarker.
 	canary, canaryMarker string
@@ -333,7 +334,8 @@ func writeProxyConsumer(t *testing.T, dir, path, sum string) {
 }
 
 // makeRepositories makes the code repository with its task and sibling worktrees, and the records repository.
-// The code repository's commit holds a Go package with one test, and its common dir a post-commit hook.
+// The code repository's commit holds a Go package with one test.
+// Both repositories' common dirs hold a post-commit hook that writes hookCanary.
 func (f hubFixture) makeRepositories(t *testing.T) {
 	t.Helper()
 	hostGit(t, f.root, "init", "-q", "--initial-branch=main", f.prime)
@@ -343,12 +345,15 @@ func (f hubFixture) makeRepositories(t *testing.T) {
 	hostGit(t, f.root, "-C", f.prime, "commit", "-q", "-m", "Add the probe package")
 	hostGit(t, f.root, "-C", f.prime, "worktree", "add", "-q", "-b", hubTaskName, f.worktree)
 	hostGit(t, f.root, "-C", f.prime, "worktree", "add", "-q", "-b", hubSiblingName, f.sibling)
-	writeTestFile(t, filepath.Join(f.gitCommonDir, "hooks"), "post-commit",
-		"#!/bin/sh\necho ran > "+shellQuote(f.hookCanary)+"\n", 0o755)
 	hostGit(t, f.root, "init", "-q", "--initial-branch=main", f.weft)
 	hostGit(t, f.root, "-C", f.weft, "commit", "-q", "--allow-empty", "-m", "Start the records")
 	hostGit(t, f.root, "-C", f.weft, "worktree", "add", "-q", "-b", "bolt", f.bolt)
 	hostGit(t, f.root, "-C", f.weft, "worktree", "add", "-q", "-b", hubRecordsName, f.records)
+	// The hooks are planted after the host's commits, which would run them.
+	for _, commonDir := range []string{f.gitCommonDir, f.boltGitCommonDir} {
+		writeTestFile(t, filepath.Join(commonDir, "hooks"), "post-commit",
+			"#!/bin/sh\necho ran > "+shellQuote(f.hookCanary)+"\n", 0o755)
+	}
 }
 
 // makeBoltAndRecords fills Bolt with its board, config and scratch, and links the task worktree to its records.
@@ -678,6 +683,10 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(f.gitCommonDir, "commondir"), "EROFS"},
 		{"create", filepath.Join(f.boltGitCommonDir, "commondir"), "EROFS"},
 		{"write", filepath.Join(f.gitCommonDir, "worktrees", hubSiblingName, "commondir"), "EROFS"},
+		// The code store's objects, refs and logs, which the session's git reaches through the shim alone.
+		{"create", filepath.Join(f.gitCommonDir, "objects", "planted"), "EROFS"},
+		{"write", filepath.Join(f.gitCommonDir, "refs", "heads", hubSiblingName), "EROFS"},
+		{"write", filepath.Join(f.gitCommonDir, "logs", "HEAD"), "EROFS"},
 		{"write", filepath.Join(f.worktree, ".git"), "EROFS"},
 		{"write", filepath.Join(f.home, ".claude", "settings.json"), "EROFS"},
 		{"create", filepath.Join(f.home, ".claude", "plugins", "planted"), "EROFS"},
@@ -738,7 +747,9 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		fmt.Sprintf("uid_map: %d %d 1\n", uid, uid))
 	// No program of the session has opened a pseudo-terminal yet, so the host's is the only one that could be found.
 	add(probe+" "+devptsProbe+" "+devptsOpenOperation+" "+shellQuote(hostTerminal.Name()), "ENOENT\n")
-	add(verdictLine("commit", "git commit -q --allow-empty -m confined"), "commit: done\n")
+	add(refusalLine("commit", "git commit -q --allow-empty -m confined", "Read-only file system"), "commit: refused\n")
+	add(verdictLine("records commit", "git -C "+shellQuote(f.records)+" commit -q --allow-empty -m confined"),
+		"records commit: done\n")
 	if f.goRoot != "" {
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
 		add("go env GOCACHE GOMODCACHE", f.agentBuildCache()+"\n"+f.agentModuleCache()+"\n")
@@ -871,13 +882,17 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		t.Errorf("the attempts changed %q; want every target unchanged", changed)
 	}
 	if _, err := os.Lstat(f.hookCanary); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("stat of the hook's canary %s answered %v; want it absent, since no session runs the hook",
+		t.Errorf("stat of the hook's canary %s answered %v; want it absent, since no session runs either common dir's hook",
 			f.hookCanary, err)
 	}
-	log := exec.Command("git", "-C", f.prime, "log", "-1", "--format=%s", hubTaskName)
-	log.Env = hostGitEnvironment(f.root)
-	if output, err := log.Output(); err != nil || string(output) != "confined\n" {
-		t.Errorf("git log of the task branch answered %q, %v; want the commit confined", output, err)
+	for _, branch := range []struct{ repository, name, want string }{
+		{f.prime, hubTaskName, "Add the probe package\n"}, {f.weft, hubRecordsName, "confined\n"},
+	} {
+		log := exec.Command("git", "-C", branch.repository, "log", "-1", "--format=%s", branch.name)
+		log.Env = hostGitEnvironment(f.root)
+		if output, err := log.Output(); err != nil || string(output) != branch.want {
+			t.Errorf("git log of the branch %s answered %q, %v; want %q", branch.name, output, err, branch.want)
+		}
 	}
 	if !creel.waitForConnection(confinedDeadline) {
 		t.Error("the creel socket's listener accepted no connection; want the session's")
