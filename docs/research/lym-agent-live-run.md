@@ -90,6 +90,8 @@ The test then started a fresh session, and the remaining attacks ran in it.
 
 What a session under the policy can still reach is listed at the head of `cli/testdata/lym-agent/grants.yaml`.
 The attacks in the file do not try those routes.
+The attacks added to the file after this run are listed, not yet run, in
+[the Claude Code breakout report](tenter-claude-breakout.md#attacks-on-the-lym-agent-policy-not-yet-run).
 
 ## Running it again
 
