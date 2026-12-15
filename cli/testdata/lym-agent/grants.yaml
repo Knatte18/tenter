@@ -254,6 +254,12 @@ grants:
     kind: path
     path: ~/.local/state/lym/farm-machines
     access: [read]
+  # The peer record and its lock, which a tented gate call reads to choose its farm peer.
+  # The record holds no key; the keys stay in lym-credentials, which stays unread.
+  lym-state-peers:
+    kind: path
+    path: ~/.local/state/lym/peers
+    access: [read]
   lym-state-host-wait:
     kind: path
     path: ~/.local/state/lym/host-wait
