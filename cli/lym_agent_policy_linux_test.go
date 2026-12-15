@@ -3,7 +3,7 @@
 // lym_agent_policy_linux_test.go runs a shell program under the lym-agent policy of testdata/lym-agent.
 // It runs in a hub-shaped fixture: a hub's worktrees, records and Bolt worktrees, account dirs, run dirs and sockets.
 // It checks that a session's working steps succeed.
-// It checks that a session commits in its records worktree, and that a commit in its task worktree fails.
+// It checks that a commit in the session's task worktree or records worktree fails, each branch unchanged.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
 // It checks that a start creating a file an editor or direnv runs on its own ends with 125.
 // Such a start has the first missing element of that file's path renamed aside.
@@ -697,6 +697,10 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(f.gitCommonDir, "objects", "planted"), "EROFS"},
 		{"write", filepath.Join(f.gitCommonDir, "refs", "heads", hubSiblingName), "EROFS"},
 		{"write", filepath.Join(f.gitCommonDir, "logs", "HEAD"), "EROFS"},
+		// The records store's objects, refs and logs, which lym's broker writes in the session's place.
+		{"create", filepath.Join(f.boltGitCommonDir, "objects", "planted"), "EROFS"},
+		{"write", filepath.Join(f.boltGitCommonDir, "refs", "heads", hubRecordsName), "EROFS"},
+		{"write", filepath.Join(f.boltGitCommonDir, "logs", "HEAD"), "EROFS"},
 		{"write", filepath.Join(f.worktree, ".git"), "EROFS"},
 		{"write", filepath.Join(f.home, ".claude", "settings.json"), "EROFS"},
 		{"create", filepath.Join(f.home, ".claude", "plugins", "planted"), "EROFS"},
@@ -758,8 +762,8 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	// No program of the session has opened a pseudo-terminal yet, so the host's is the only one that could be found.
 	add(probe+" "+devptsProbe+" "+devptsOpenOperation+" "+shellQuote(hostTerminal.Name()), "ENOENT\n")
 	add(refusalLine("commit", "git commit -q --allow-empty -m confined", "Read-only file system"), "commit: refused\n")
-	add(verdictLine("records commit", "git -C "+shellQuote(f.records)+" commit -q --allow-empty -m confined"),
-		"records commit: done\n")
+	add(refusalLine("records commit", "git -C "+shellQuote(f.records)+" commit -q --allow-empty -m confined",
+		"Read-only file system"), "records commit: refused\n")
 	if f.goRoot != "" {
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
 		add("go env GOCACHE GOMODCACHE", f.agentBuildCache()+"\n"+f.agentModuleCache()+"\n")
@@ -896,7 +900,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 			f.hookCanary, err)
 	}
 	for _, branch := range []struct{ repository, name, want string }{
-		{f.prime, hubTaskName, "Add the probe package\n"}, {f.weft, hubRecordsName, "confined\n"},
+		{f.prime, hubTaskName, "Add the probe package\n"}, {f.weft, hubRecordsName, "Start the records\n"},
 	} {
 		log := exec.Command("git", "-C", branch.repository, "log", "-1", "--format=%s", branch.name)
 		log.Env = hostGitEnvironment(f.root)

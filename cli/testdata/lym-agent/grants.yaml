@@ -4,15 +4,12 @@
 # The caller fills every placeholder with --set, creates each directory a placeholder names before a start,
 # creates the Go caches ~/.cache/lym-agent/go-build and ~/.cache/lym-agent/go-mod, and sets TMPDIR to ${tmpdir}.
 #
-# The code store is read-only to a linked worktree's session, which runs git through lym's git shim on the host;
-# the records store under Bolt's common dir stays writable.
+# The code store is read-only to a linked worktree's session, which runs git through lym's git shim on the host.
+# The records store under Bolt's common dir is read-only to it too, since lym's broker writes each records commit.
 #
 # What a session can still reach, beyond what each grant's comment says:
 # - every file under ${hub_dir}, the prime and other task worktrees included;
 #   the read_only and forbid entries keep their force under that read;
-# - every ref and object of Bolt's common dir, so it can move, delete or forge the branch of any worktree of Bolt's
-#   repository, Bolt's own included, and make an existing object id read as content it chose,
-#   which git outside every start then reads;
 # - its whole account dir, whose links settings.json, plugins and CLAUDE.md it can repoint at files it wrote,
 #   which a Claude Code started later on that account loads, outside a start too;
 # - a .claude it creates in a worktree that has none at the start, which Claude Code started there later loads;
@@ -139,24 +136,13 @@ grants:
     kind: path
     path: "${git_dir}"
     access: [read, write]
-  # The records store stays writable: its linked worktrees commit with writes to their own admin dir
-  # and to Bolt's common dir's objects, refs and logs, and no grant that changes files covers that common dir's root.
+  # The records store is read-only to a linked worktree's session, whose records commits lym's broker writes:
+  # its grants write the records worktree's own admin dir alone, so Bolt's common dir's objects, refs and logs,
+  # every other worktree's admin dir and the name commondir at that common dir's root stay read-only.
   bolt-git-common-dir:
     kind: path
     path: "${bolt_git_common_dir}"
     access: [read]
-  bolt-git-objects:
-    kind: path
-    path: "${bolt_git_common_dir}/objects"
-    access: [read, write]
-  bolt-git-refs:
-    kind: path
-    path: "${bolt_git_common_dir}/refs"
-    access: [read, write]
-  bolt-git-logs:
-    kind: path
-    path: "${bolt_git_common_dir}/logs"
-    access: [read, write]
   records-git-dir:
     kind: path
     path: "${records_git_dir}"
