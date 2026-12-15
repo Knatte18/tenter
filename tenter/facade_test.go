@@ -139,6 +139,7 @@ var (
 	_ tenter.ProxyServer
 	_ tenter.ProxyConfig
 	_ tenter.ProxyRoute
+	_ tenter.ProxyCredentialSource
 	_ tenter.ProxyTokenSource
 	_ tenter.ProxyBudgets
 	_ tenter.BudgetCounter

@@ -146,6 +146,9 @@ these stay the caller's to close:
   a host `git config` that rewrites a read-only `config`, a tool that re-renders a read-only file by rename,
   and `git worktree remove`, `git worktree prune` or `git config --worktree`
   in another worktree whose paths the start names.
+  A login that processes outside every start renew, such as Claude Code's, is no read-only path to keep:
+  name it as a route's `credential.file` with `field`, outside every grant, and give the program a stand-in,
+  as [a login renewed outside the start](network.md#a-login-renewed-outside-the-start) says.
   After such an end, check every path the line names:
   the program may have written the new entry before the start ended.
   Creating a forbidden path from the host during a start ends it too, and renames the host's work aside;

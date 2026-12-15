@@ -36,7 +36,7 @@ const placeholderOpening = "${"
 
 // placeholderPlaces names the places a placeholder may stand, for a refusal to end with.
 const placeholderPlaces = "a placeholder may open the path of a grant, a read-only path, a git_check entry " +
-	"or an authorization_tokens file alone"
+	"or a trusted route's credential or authorization_tokens file alone"
 
 // placeholderNamePattern is what a placeholder's name must match.
 var placeholderNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -45,8 +45,9 @@ var placeholderNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var ErrUndeclaredPlaceholder = errors.New("which the grants file does not declare under placeholders")
 
 // Placeholder is an entry of a grants file's placeholders section: a name a path may open with as `${<name>}`.
-// Only the path of a grant, a read-only path or a git_check entry, or a trusted route's token file, may name it,
-// and each start fills it with a value of its kind.
+// Only the path of a grant, a read-only path or a git_check entry may name it,
+// and so may a trusted route's credential or token file.
+// Each start fills it with a value of its kind.
 type Placeholder struct {
 	// Kind is PlaceholderKindDir or PlaceholderKindFile.
 	Kind string `yaml:"kind"`
@@ -104,7 +105,7 @@ func isDotElement(element string) bool {
 
 // checkPlaceholderPlaces refuses data, a grants file, holding `${` anywhere but in an entry's path.
 // The entries are those of the grants, read_only and git_check sections.
-// The file of a trusted route's authorization_tokens entry may hold one as well.
+// The file of a trusted route's credential or authorization_tokens entry may hold one as well.
 // A key holding `${` is refused too.
 // It refuses data whose aliases are recursive or excessive.
 func checkPlaceholderPlaces(data []byte) error {
@@ -168,7 +169,7 @@ func checkPlaceholderPlacesIn(node *yaml.Node, keys []string) error {
 	case yaml.ScalarNode:
 		pathOfAnEntry := len(keys) == 3 && slices.Contains([]string{"grants", "read_only", "git_check"}, keys[0]) &&
 			keys[2] == "path"
-		if strings.Contains(node.Value, placeholderOpening) && !pathOfAnEntry && !isTokenFileKey(keys) {
+		if strings.Contains(node.Value, placeholderOpening) && !pathOfAnEntry && !isRouteFileKey(keys) {
 			return fmt.Errorf("sets %s to %q, where no placeholder may stand; %s",
 				strings.ReplaceAll(strings.Join(keys, "."), ".[", "["), node.Value, placeholderPlaces)
 		}
@@ -176,11 +177,15 @@ func checkPlaceholderPlacesIn(node *yaml.Node, keys []string) error {
 	return nil
 }
 
-// isTokenFileKey reports whether keys, a scalar's keys in a grants file, are those of a token entry's file:
-// network.proxy.trusted.<route>.authorization_tokens[<index>].file.
-func isTokenFileKey(keys []string) bool {
-	return len(keys) == 7 && keys[0] == "network" && keys[1] == "proxy" && keys[2] == "trusted" &&
-		keys[4] == "authorization_tokens" && keys[6] == "file"
+// isRouteFileKey reports whether keys, a scalar's keys in a grants file, are those of a trusted route's file:
+// network.proxy.trusted.<route>.credential.file or network.proxy.trusted.<route>.authorization_tokens[<index>].file.
+func isRouteFileKey(keys []string) bool {
+	if len(keys) < 6 || keys[0] != "network" || keys[1] != "proxy" || keys[2] != "trusted" {
+		return false
+	}
+	credentialFile := len(keys) == 6 && keys[4] == "credential" && keys[5] == "file"
+	tokenFile := len(keys) == 7 && keys[4] == "authorization_tokens" && keys[6] == "file"
+	return credentialFile || tokenFile
 }
 
 // FillPlaceholders answers the value of each placeholder declared declares for one start, by name.

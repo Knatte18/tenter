@@ -1045,27 +1045,40 @@ func (start *preparedStart) openProxyFiles(proxy tenter.ProxyPolicy, places tent
 	return nil
 }
 
-// trustedRoutes answers proxy's trusted routes in the order of their names, each with the credential its file holds.
+// trustedRoutes answers proxy's trusted routes in the order of their names, each with its credential.
 // A route without a credential file carries no credential and reads no file for one.
-// Each also carries the files of the tokens it accepts, which the proxy reads at each request.
-// The `~` of a credential or token file's path stands for the home directory places names.
-// A token file is handed to the proxy by the path its links resolve to now,
+// A credential with a field is handed to the proxy as a source it reads at each request;
+// any other is the content its file holds now.
+// Each route also carries the files of the tokens it accepts, which the proxy reads at each request.
+// The `~` and placeholders of a credential or token file's path stand for what places names.
+// A credential source and a token file are handed to the proxy by the paths their links resolve to now,
 // so the file the proxy reads is the one the start checked against the grants.
 func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tenter.ProxyRoute, error) {
 	routes := make([]tenter.ProxyRoute, 0, len(proxy.Trusted))
 	for _, name := range slices.Sorted(maps.Keys(proxy.Trusted)) {
 		route := proxy.Trusted[name]
 		var credential string
+		var source *tenter.ProxyCredentialSource
 		if route.Credential.File != "" {
 			file, err := tenter.ExpandGrantPath(route.Credential.File, places)
 			if err != nil {
 				return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file %w", name, err)
 			}
-			if credential, err = tenter.ReadCredential(file); err != nil {
-				return nil, err
+			if route.Credential.Field == "" {
+				if credential, err = tenter.ReadCredential(file); err != nil {
+					return nil, err
+				}
+			} else {
+				resolvedFile, err := filepath.EvalSymlinks(file)
+				if err != nil {
+					return nil, fmt.Errorf("tenter: network.proxy.trusted.%s.credential.file: resolve %s: %w", name, file, err)
+				}
+				source = &tenter.ProxyCredentialSource{
+					File: resolvedFile, Field: route.Credential.Field, Scheme: route.Credential.Scheme,
+				}
 			}
 		}
-		accepted := make([]tenter.ProxyTokenSource, 0, len(route.AuthorizationTokens))
+		var accepted []tenter.ProxyTokenSource
 		for i, token := range route.AuthorizationTokens {
 			tokenFile, err := tenter.ExpandGrantPath(token.File, places)
 			if err != nil {
@@ -1080,7 +1093,7 @@ func trustedRoutes(proxy tenter.ProxyPolicy, places tenter.GrantPlaces) ([]tente
 		}
 		routes = append(routes, tenter.ProxyRoute{
 			Name: name, Upstream: route.Upstream, CredentialHeader: route.Credential.Header, Credential: credential,
-			Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody, AcceptedTokens: accepted,
+			CredentialSource: source, Headers: route.Headers, Allow: route.Allow, DenyBody: route.DenyBody, AcceptedTokens: accepted,
 		})
 	}
 	return routes, nil

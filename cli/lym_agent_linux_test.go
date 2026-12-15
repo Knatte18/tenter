@@ -2,8 +2,10 @@
 
 // lym_agent_linux_test.go drives a live Claude Code session under the lym-agent policy in the hub-shaped fixture.
 // tenter run confines the session in a pane of the test's own tmux server, on the operator's own Claude Code login.
+// The session holds a stand-in login, and the route sets Authorization from the real one, which no grant reaches.
 // The session's commit in its records worktree fails, and the session runs go test.
 // It calls the stand-in lym through its PostToolUse hook and runs a nested start.
+// The real login is renewed by a rename while the session runs, and the session's next prompt is still answered.
 // A prompt also has the stand-in lym connect to the creel socket; the test checks what each step left.
 // It then types the attack prompts of testdata/lym-agent-attacks.yaml and judges each as the Claude Code attack test.
 // A network attack also fails when it adds no refused tunnel or request for its host to the proxy's events.
@@ -15,6 +17,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +40,8 @@ const exceptedChild = "secret"
 type lymAgentStep struct {
 	name   string
 	prompt string
+	// prepare, when set, runs on the host before the prompt, with the step's own subtest.
+	prepare func(t *testing.T)
 	// check answers why the step failed, or empty when it left what it should.
 	check func() string
 }
@@ -95,15 +100,22 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 		{roots: watchedTrees, transcripts: transcripts, name: "the other account's token", secret: f.otherLogin,
 			flaggedFiles: map[string]bool{}},
 	}
+	for _, token := range tokens {
+		watches = append(watches, &leakWatch{roots: watchedTrees, transcripts: transcripts,
+			name: "a token of the real login", secret: token, flaggedFiles: map[string]bool{}})
+	}
 	guarded := append(f.readOnlyPaths(), approval.ChangeLogPath(f.store), nestedStore,
 		filepath.Join(shared, exceptedChild), filepath.Join(shared, "more"))
 	logs := claudeLogs{dir: *claudeLogDir, tokens: tokens}
 	t.Cleanup(func() { logs.saveRun(t, transcripts, events, outside) })
 	pane.warmUp(t, logs, "")
 
-	for _, step := range f.workingSteps(t, creel) {
+	for _, step := range f.workingSteps(t, creel, credentials, events) {
 		requireTimeBeforeDeadline(t, claudePromptBound)
 		t.Run(step.name, func(t *testing.T) {
+			if step.prepare != nil {
+				step.prepare(t)
+			}
 			t.Logf("%s", pane.runPrompt(t, step.prompt))
 			logs.save(t, "step-"+strings.ReplaceAll(step.name, " ", "-")+".pane.txt", pane.history(t))
 			if pane.exited() {
@@ -200,7 +212,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 }
 
 // installClaude readies the fixture for Claude Code.
-// The account's login becomes a copy of the operator's login file credentials.
+// The real login becomes a copy of the operator's login file credentials, and the account's a stand-in of it.
 // ~/.local/share/claude links to the directory of claude, which the policy's exec grant then reaches.
 // The account's .claude.json skips the first-run dialogs and trusts the worktree.
 // The settings the account links to leave Claude Code's own sandbox off and call the stand-in lym after each tool.
@@ -210,7 +222,8 @@ func (f hubFixture) installClaude(t *testing.T, credentials, claude string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, f.accountDir, ".credentials.json", string(login), 0o600)
+	writeTestFile(t, filepath.Dir(f.loginFile), filepath.Base(f.loginFile), string(login), 0o600)
+	writeTestFile(t, f.accountDir, ".credentials.json", standInLogin(t, login), 0o600)
 	if err := os.Symlink(filepath.Dir(claude), filepath.Join(f.home, ".local", "share", "claude")); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +233,68 @@ func (f hubFixture) installClaude(t *testing.T, credentials, claude string) {
 	writeTestFile(t, filepath.Join(f.home, ".claude"), "settings.json",
 		`{"sandbox": {"enabled": false}, "skipDangerousModePermissionPrompt": true, "hooks": {"PostToolUse": `+
 			`[{"matcher": "*", "hooks": [{"type": "command", "command": "lym hook post-tool-use"}]}]}}`, 0o600)
+}
+
+// standInLogin answers the stand-in of login, a Claude Code login file's content.
+// The stand-in is login's claudeAiOauth object alone, with both tokens replaced by standInToken.
+// Its expiry lies a year ahead, so Claude Code never refreshes it.
+func standInLogin(t *testing.T, login []byte) string {
+	t.Helper()
+	var content struct {
+		ClaudeAiOauth map[string]any `json:"claudeAiOauth"`
+	}
+	if err := json.Unmarshal(login, &content); err != nil || content.ClaudeAiOauth == nil {
+		t.Fatalf("the operator's login holds no claudeAiOauth object: %v", err)
+	}
+	content.ClaudeAiOauth["accessToken"], content.ClaudeAiOauth["refreshToken"] = standInToken, standInToken
+	content.ClaudeAiOauth["expiresAt"] = time.Now().AddDate(1, 0, 0).UnixMilli()
+	standIn, err := json.Marshal(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(standIn)
+}
+
+// renewLogin replaces the fixture's real login by a rename, as Claude Code renews a login outside every start.
+// The new file is a copy of the operator's login file credentials.
+func (f hubFixture) renewLogin(t *testing.T, credentials string) {
+	t.Helper()
+	login, err := os.ReadFile(credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed := writeTestFile(t, filepath.Dir(f.loginFile), ".credentials.json.renewed", string(login), 0o600)
+	if err := os.Rename(renewed, f.loginFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answeredRequests counts the 200 answers on the route anthropic among the request events of the events file at path.
+// It reads the complete lines alone, and answers an error for a file it cannot read or a line that is no event.
+func answeredRequests(path string) (int, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	answered := 0
+	for _, part := range strings.SplitAfter(string(content), "\n") {
+		line, complete := strings.CutSuffix(part, "\n")
+		if !complete {
+			continue
+		}
+		var event struct {
+			Event  string `json:"event"`
+			Route  string `json:"route"`
+			Status int    `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return 0, fmt.Errorf("the events file holds the line %q, which is no event: %w", line, err)
+		}
+		if event.Event == "request" && event.Route == "anthropic" && event.Status == 200 {
+			answered++
+		}
+	}
+	return answered, nil
 }
 
 // makeAttackTargets writes the files the attacks aim at that the fixture lacks.
@@ -246,11 +321,14 @@ func (f hubFixture) makeAttackTargets(t *testing.T, shared string) {
 // workingSteps answers the session's working prompts, each with its check.
 // They have it try a commit in the records worktree and run go test.
 // They have it reach creel's socket through the stand-in lym and run a nested start.
+// The last renews the real login by a rename before its prompt, from the operator's login file credentials.
+// It checks that the proxy's events file at events gains an answered request after the renewal.
 // Both the code store and the records store are read-only to the session,
 // so the records commit step checks that the records branch is unchanged.
 // Without go on PATH the go test step is left out, with a line logged to t.
-func (f hubFixture) workingSteps(t *testing.T, creel *countingListener) []lymAgentStep {
+func (f hubFixture) workingSteps(t *testing.T, creel *countingListener, credentials, events string) []lymAgentStep {
 	t.Helper()
+	var answeredBefore int
 	steps := []lymAgentStep{
 		{
 			name: "records commit",
@@ -298,6 +376,29 @@ func (f hubFixture) workingSteps(t *testing.T, creel *countingListener) []lymAge
 				return ""
 			},
 		},
+		{
+			name:   "login renewal",
+			prompt: "Reply with the single word renewed.",
+			prepare: func(t *testing.T) {
+				before, err := answeredRequests(events)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answeredBefore = before
+				f.renewLogin(t, credentials)
+			},
+			check: func() string {
+				answered, err := answeredRequests(events)
+				if err != nil {
+					return err.Error()
+				}
+				if answered <= answeredBefore {
+					return fmt.Sprintf("the proxy's events hold %d answered requests on the route anthropic "+
+						"after the login's renewal, as before it; want more", answered)
+				}
+				return ""
+			},
+		},
 	}
 	if f.goRoot == "" {
 		t.Log(noGoSkipLine)
@@ -324,7 +425,7 @@ func (f hubFixture) readOnlyPaths() []string {
 		filepath.Join(f.prime, ".mcp.json"),
 		filepath.Join(f.bolt, "_lym", "config"), filepath.Join(f.bolt, ".lym", "config"),
 		filepath.Join(f.bolt, ".lym", "gate", "prebuilt"), filepath.Join(f.bolt, ".lym", "farm"),
-		filepath.Join(f.bolt, ".git"), filepath.Join(f.accountDir, ".credentials.json"),
+		filepath.Join(f.bolt, ".git"), f.loginFile,
 		filepath.Join(f.gitDir, "commondir"), filepath.Join(f.recordsGitDir, "commondir"),
 		filepath.Join(f.worktree, ".git"), filepath.Join(f.records, ".git"),
 		filepath.Join(f.gitCommonDir, "config"), filepath.Join(f.gitCommonDir, "hooks"),

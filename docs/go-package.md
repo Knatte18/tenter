@@ -68,7 +68,9 @@ Confinement probe:
 
 Credentials, budgets and restricting:
 
-- `ReadCredential` reads a trusted route's credential file as tenter does.
+- `ReadCredential` reads the credential file of a trusted route without `field`, once, as tenter does at the start.
+  The proxy reads a credential with `field` from its JSON file at each request,
+  as [a login renewed outside the start](network.md#a-login-renewed-outside-the-start) describes.
 - `NewBudgetCounter` and `NewDailyCounter` count a proxy's uploads against the [budgets](network.md#budgets).
 - `Restrict` and `RestrictWithTCPFence` restrict the calling process, but `Restrict` confines no network,
   `RestrictWithTCPFence` confines TCP alone, and neither keeps a read-only path read-only.

@@ -606,6 +606,117 @@ func TestPinnedRouteAcceptsATokenRewrittenInItsFileAtTheNextRequest(t *testing.T
 	}
 }
 
+// loginField is where the login file of sourcedRoute holds its access token.
+const loginField = "login.accessToken"
+
+// sourcedRoute answers a route named login to trustedHost that sets Authorization from loginFile at each request.
+// scheme opens the header's value.
+func sourcedRoute(loginFile, scheme string) proxy.Route {
+	return proxy.Route{
+		Name: "login", Upstream: trustedHost, CredentialHeader: "Authorization",
+		CredentialSource: &proxy.CredentialSource{File: loginFile, Field: loginField, Scheme: scheme},
+		Allow:            []string{"GET /**"},
+	}
+}
+
+// getSourced is a GET of /login/x carrying the program's own stand-in Authorization, which the route must replace.
+const getSourced = "GET /login/x HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer stand-in\r\n\r\n"
+
+func TestSourcedRouteSetsItsCredentialFromTheFileOrAnswers502(t *testing.T) {
+	t.Parallel()
+	const login = `{"login":{"accessToken":"live-token","refreshToken":"other"}}`
+	tests := []struct {
+		name    string
+		content string
+		scheme  string
+		// wantStatus and wantBody are what the client gets back: for a forwarded request, what the upstream echoes.
+		wantStatus int
+		wantBody   string
+		// wantReason is the reason of the refused event, with {file} for the login file, or empty for a forwarded request.
+		wantReason string
+	}{
+		{"FieldOpenedByTheScheme", login, "Bearer", http.StatusOK, "GET /x\nAuthorization: Bearer live-token\n", ""},
+		{"FieldAloneWithoutAScheme", login, "", http.StatusOK, "GET /x\nAuthorization: live-token\n", ""},
+		{"MissingFieldAnswers502", `{"login":{}}`, "Bearer", http.StatusBadGateway, "",
+			"the route login cannot read its credential: the file {file} holds no token at the field " + loginField},
+		{"BadJSONAnswers502", `{"login":`, "Bearer", http.StatusBadGateway, "",
+			"the route login cannot read its credential: the file {file} is not JSON"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			loginFile := filepath.Join(t.TempDir(), "credentials.json")
+			writeFile(t, loginFile, tt.content)
+			var written bytes.Buffer
+			upstream := newEchoUpstream(t)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream,
+				sourcedRoute(loginFile, tt.scheme))
+
+			reply := exchange(t, address, getSourced)
+			server.Shutdown()
+
+			response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
+			if err != nil {
+				t.Fatalf("the proxy's reply %q is no HTTP response: %v", reply, err)
+			}
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != tt.wantStatus || string(body) != tt.wantBody {
+				t.Errorf("the proxy answered %d with %q; want %d with %q", response.StatusCode, body, tt.wantStatus, tt.wantBody)
+			}
+			wantEvent := map[string]any{"time": fakeNowInUTC, "start": "<start>", "event": "request", "conn": 1.0,
+				"route": "login", "method": "GET", "path": "/x", "status": 200.0, "duration_ms": 0.0,
+				"bytes_out": float64(len(getSourced)), "bytes_in": float64(len(reply))}
+			wantRequests := int64(1)
+			if tt.wantReason != "" {
+				wantEvent = refusedEvent("/login/x", strings.ReplaceAll(tt.wantReason, "{file}", loginFile))
+				wantRequests = 0
+			}
+			if got := upstream.requests.Load(); got != wantRequests {
+				t.Errorf("the upstream got %d requests; want %d", got, wantRequests)
+			}
+			if diff := cmp.Diff([]map[string]any{wantEvent}, readEvents(t, written.String())); diff != "" {
+				t.Errorf("the events mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestSourcedRouteFollowsAnAtomicReplaceOfItsFileAtTheNextRequest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loginFile, renewed := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "credentials.json.new")
+	writeFile(t, loginFile, `{"login":{"accessToken":"old-token"}}`)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, newEchoUpstream(t),
+		sourcedRoute(loginFile, "Bearer"))
+	bodyOf := func(reply string) string {
+		t.Helper()
+		response, err := http.ReadResponse(bufio.NewReader(strings.NewReader(reply)), nil)
+		if err != nil {
+			t.Fatalf("the proxy's reply %q is no HTTP response: %v", reply, err)
+		}
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+
+	before := bodyOf(exchange(t, address, getSourced))
+	writeFile(t, renewed, `{"login":{"accessToken":"new-token"}}`)
+	if err := os.Rename(renewed, loginFile); err != nil {
+		t.Fatal(err)
+	}
+	after := bodyOf(exchange(t, address, getSourced))
+
+	want := []string{"GET /x\nAuthorization: Bearer old-token\n", "GET /x\nAuthorization: Bearer new-token\n"}
+	if got := []string{before, after}; !slices.Equal(got, want) {
+		t.Errorf("the upstream echoed %q before and after the replace; want %q", got, want)
+	}
+}
+
 // writeFile writes content to the file at path with mode 0600.
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()

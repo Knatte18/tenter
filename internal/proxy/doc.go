@@ -5,6 +5,8 @@
 // It resolves the tunnel's host itself and dials one address it has vetted:
 // a global unicast address that is not the machine's own and lies inside none of its interfaces' on-link prefixes.
 // It forwards a plain-HTTP request on a trusted route over TLS to the route's upstream, with the caller's credential.
+// A route may read its credential from a JSON file at each request, so a login renewed there counts at once;
+// a file it cannot read answers the request 502, and nothing is forwarded.
 // Each route keeps its own upstream connections alive for its later requests, over HTTP/2 where the upstream offers it.
 // It vets the address of each new connection as a tunnel's, and the proxy closes them all when it shuts down.
 // A route refuses a request asking for an Upgrade, since it would forward the request as a plain one.

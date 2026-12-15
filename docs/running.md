@@ -153,6 +153,9 @@ A name a [`missing: forbid`](grants-file.md#forbidding-a-missing-path) entry kee
 ends the start the same way when it appears, and once the start has ended tenter renames it aside and exits 125.
 Each of these ends kills the program's group.
 One made while the start was being prepared, before the watch was armed, keeps the program from starting.
+A file outside every grant is neither a read-only path nor a pin, so a host process that replaces it ends no start:
+a login renewed in a route's credential file under `field` counts at the proxy's next request,
+as [a login renewed outside the start](network.md#a-login-renewed-outside-the-start) says.
 
 tenter forwards SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH, SIGCONT and SIGTSTP
 to the program's process group, and sends the program no other signal but the SIGKILL that follows.
@@ -267,8 +270,8 @@ Proxy and its files:
 - a `unix_socket` tenter cannot bind,
   such as one another process serves or a path holding a file that is no socket;
 - a start whose proxy could not write an event before the `end` event;
-- a credential file that cannot be read, is empty or holds a line break inside its credential;
-- a route's token file whose path does not resolve;
+- a credential file without `field` that cannot be read, is empty or holds a line break inside its credential;
+- a route's token file, or credential file with `field`, whose path does not resolve;
 - a proxy port the child cannot listen on.
 
 Setting up the restriction:

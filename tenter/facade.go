@@ -173,6 +173,10 @@ type ProxyConfig = proxy.Config
 // and the sources of the tokens the program's own Authorization may carry.
 type ProxyRoute = proxy.Route
 
+// ProxyCredentialSource is a JSON file a proxy reads a trusted route's credential from at each request.
+// It names the field path of the credential in the file and the scheme that opens the header's value.
+type ProxyCredentialSource = proxy.CredentialSource
+
 // ProxyTokenSource is a file a proxy reads at each request for a token the program's own Authorization may carry.
 // It names the JSON field path of the token in the file, or none for the whole file.
 type ProxyTokenSource = proxy.TokenSource

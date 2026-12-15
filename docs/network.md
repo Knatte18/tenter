@@ -132,7 +132,9 @@ an untrusted tunnel to the same host, where the ports allow one, passes without 
 | --- | --- |
 | `upstream`, required | the host name the route forwards to, on port 443 |
 | `credential.header`, required unless the route sets `authorization_tokens` and no credential | the request header the proxy sets to the credential |
-| `credential.file`, required unless the route sets `authorization_tokens` and no credential | the file holding the credential, absolute or opening with `~`, read once at start and trimmed of its final newline |
+| `credential.file`, required unless the route sets `authorization_tokens` and no credential | the file holding the credential, absolute or opening with `~` or a [placeholder](grants-file.md#placeholders); without `field` it is read once at start and trimmed of its final newline |
+| `credential.field` | the path of the JSON string member holding the credential, nested member names joined by `.`, read at each request; see [a login renewed outside the start](#a-login-renewed-outside-the-start) |
+| `credential.scheme`, only with `credential.field` | an HTTP token, such as `Bearer`, that opens the header's value, one space before the credential |
 | `headers` | request headers the route forwards beside the standard ones |
 | `allow`, required | `METHOD /path` patterns, of which a request must match one; `*` matches within one path segment and `**` across segments |
 | `deny_body` | selectors that refuse a JSON body one of them matches |
@@ -156,14 +158,15 @@ Before it forwards a request it:
 2. refuses with 403 a request asking for a protocol upgrade, such as a websocket, by an `Upgrade` header;
 3. refuses a method and path no `allow` pattern matches;
 4. with `authorization_tokens` set, refuses a request whose `Authorization` carries no token of the listed files;
-5. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
+5. with `credential.field` set, reads the credential, and answers 502 when it cannot, forwarding nothing;
+6. with `deny_body` set, reads the body whole, up to 16 MiB (16777216 bytes),
    and refuses a body over that size, one that is not empty and not JSON,
    one nesting objects and arrays deeper than 10000 levels,
    one naming a member of an object twice, and one a selector matches;
-6. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
+7. forwards `Content-Type`, `Content-Encoding`, `Accept`, `User-Agent` and the route's `headers`,
    and the body with its length and transfer encoding (one read under `deny_body` with its length alone),
    and drops every other header the program sent;
-7. sets the credential header to the credential, over any value the program sent.
+8. sets the credential header to the credential, over any value the program sent.
 
 A route with `authorization_tokens` may leave out `credential`:
 it then sets no header, and tenter reads and protects no credential file for it.
@@ -187,6 +190,37 @@ then optionally `=` and a value pattern in which `*` matches any characters.
 `mcp_servers` refuses a body whose top-level object holds that member, whatever its value;
 `tools[].type=web_fetch*` refuses one in which an element of `tools` has a `type` opening with `web_fetch`.
 A value pattern matches a string by its content and a number, boolean or `null` by its JSON text.
+
+### A login renewed outside the start
+
+With `credential.field` set, the proxy reads `credential.file` as JSON at each request
+and sets the header to the string member at that path, after `credential.scheme` and one space where that is set:
+
+```yaml
+claude:
+  upstream: api.anthropic.com
+  credential: {header: Authorization, file: ~/.claude-login/.credentials.json, field: claudeAiOauth.accessToken, scheme: Bearer}
+  headers: [anthropic-version, anthropic-beta]
+  allow: ["POST /v1/messages"]
+```
+
+A login another process renews, by rewriting the file or by replacing it with a rename,
+counts at the next request without a restart.
+A file the proxy cannot read, one that is not JSON and one holding no string at the field
+answer the request 502 with a `refused` event naming the route and why, and nothing is forwarded.
+No event holds the credential.
+A file whose path does not resolve at the start fails the start with 125;
+tenter reads the file at the path its links resolve to at the start, as it reads a
+[token file](#the-programs-own-authorization).
+
+The program never holds the login:
+the grants file [refuses](grants-file.md#protected-files) a grant that reaches a credential file with any access,
+and the header the route sets replaces any value the program sends.
+A file outside every grant is no read-only path, so a host process that replaces it ends no start.
+A program that reads a login file of its own, as Claude Code does, gets a stand-in the caller writes before the start,
+holding no real token and an expiry far enough ahead that the program never refreshes it.
+Claude Code reads its login from `.credentials.json` in the directory `CLAUDE_CONFIG_DIR` names, which its grants cover,
+so the real login lies outside that directory.
 
 ## The program's own Authorization
 

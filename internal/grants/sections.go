@@ -233,6 +233,8 @@ func ExpandEnvSet(env EnvPolicy, places GrantPlaces) EnvPolicy {
 // It refuses a trusted route whose name is not letters, digits, `.`, `_` and `-`.
 // It refuses a route without an upstream host name or an allow pattern.
 // It refuses one without a credential header and file, unless it sets authorization_tokens and no credential at all.
+// It refuses a credential file that is neither absolute nor opens with `~` or a placeholder declared declares.
+// It refuses a malformed credential field path, and a credential scheme without a field or that is no HTTP token.
 // It refuses a route holding a header name that is no HTTP token, or a malformed allow pattern or body selector.
 // It refuses authorization_tokens on a route that does not forward the program's own Authorization,
 // and a token entry with a malformed field path.

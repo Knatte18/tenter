@@ -59,7 +59,8 @@
 // It refuses a grant on one entry under /dev/pts other than /dev/pts/ptmx.
 // A start without `namespaces` that is not nested refuses a grant that reaches /dev/pts.
 // Such a grant lies at, beneath or above /dev/pts with read-file, write-file or device ioctl rights.
-// It reads each trusted route's credential, where the route has one.
+// It reads each trusted route's credential, where the route has one and names no field;
+// a credential with a field the proxy reads at each request.
 // Under a private /proc and Landlock it then refuses a grant that resolves to a process's /proc entry, pid 1's excepted.
 // It resolves the git_check entries, refusing one whose path does not exist or is no directory.
 // It refuses one whose path passes through a link in a directory a write grant covers.

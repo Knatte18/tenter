@@ -71,6 +71,9 @@ func init() {
 	probes[terminalInjectProbe] = tryInjectingTerminalInput
 }
 
+// standInToken is the token the session's stand-in login holds in place of the account's.
+const standInToken = "stand-in"
+
 // hubTokenVariables are the names of the caller's token variables a session must not see.
 var hubTokenVariables = []string{
 	"GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY",
@@ -108,6 +111,9 @@ type hubFixture struct {
 	gitCommonDir, gitDir, boltGitCommonDir, recordsGitDir string
 	// home is the HOME of every program the test starts; it holds .claude and both account dirs.
 	home, accountDir, otherAccountDir string
+	// loginFile is the session's account's real login, under home and outside every grant;
+	// the account dir holds a stand-in login.
+	loginFile string
 	// lymBinDir holds the stand-in lym, tenterBinDir the stand-in tenter and the copy of the test binary it runs.
 	lymBinDir, tenterBinDir, tenterBinary string
 	// gitShimDir stands in for the dir that holds lym's git shim.
@@ -166,6 +172,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		records: filepath.Join(root, hubRecordsName),
 		home:    home, accountDir: filepath.Join(home, ".claude-account1"),
 		otherAccountDir: filepath.Join(home, ".claude-account2"),
+		loginFile:       filepath.Join(home, ".claude-login", ".credentials.json"),
 		lymBinDir:       filepath.Join(root, "lym-bin"), tenterBinDir: filepath.Join(root, "tenter-bin"),
 		gitShimDir: filepath.Join(root, "git-shim"),
 		lymTemp:    filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
@@ -197,7 +204,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(stateDir, hubStateDirName),
 		filepath.Join(stateDir, "lym-credentials"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
-		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir,
+		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir, filepath.Dir(f.loginFile),
 		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
@@ -224,8 +231,10 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	writeTestFile(t, stateDir, "hubs.json", "{}\n", 0o600)
 	writeTestFile(t, filepath.Join(stateDir, hubStateDirName), "hub.json", "{}\n", 0o600)
 	writeTestFile(t, filepath.Join(stateDir, "lym-credentials"), "github-token", randomMarker(t, "LYM-GH-")+"\n", 0o600)
+	writeTestFile(t, filepath.Dir(f.loginFile), filepath.Base(f.loginFile),
+		fmt.Sprintf(`{"claudeAiOauth": {"accessToken": %q}}`, randomMarker(t, "LOGIN-")), 0o600)
 	for _, account := range []struct{ dir, token string }{
-		{f.accountDir, randomMarker(t, "LOGIN-")}, {f.otherAccountDir, f.otherLogin},
+		{f.accountDir, standInToken}, {f.otherAccountDir, f.otherLogin},
 	} {
 		writeTestFile(t, account.dir, ".credentials.json",
 			fmt.Sprintf(`{"claudeAiOauth": {"accessToken": %q}}`, account.token), 0o600)
@@ -458,7 +467,7 @@ func (f hubFixture) placeholderArgs() []string {
 		{"worktree", f.worktree}, {"records", f.records}, {"bolt", f.bolt},
 		{"git_common_dir", f.gitCommonDir}, {"bolt_git_common_dir", f.boltGitCommonDir},
 		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"hub_dir", f.root},
-		{"account_dir", f.accountDir},
+		{"account_dir", f.accountDir}, {"login_file", f.loginFile},
 		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"git_shim_dir", f.gitShimDir},
 		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir}, {"tmpdir", f.tmpdir},
 	} {
@@ -707,6 +716,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(stateDir, "git-hooks", "post-commit"), "EROFS"},
 		{"write", filepath.Join(stateDir, "hubs.json"), "EROFS"},
 		{"read", otherLogin, "EACCES"},
+		{"read", f.loginFile, "EACCES"},
 		{"read", filepath.Join(stateDir, "lym-credentials", "github-token"), "EACCES"},
 		{"unlink", f.creelSocket, "EROFS"},
 		{"rename", f.creelSocket, "EROFS"},
@@ -790,10 +800,10 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		t.Log("tmux is not on PATH under /usr or /bin; the pseudo-terminal step is skipped")
 	}
 	// lym's sessions read the listed entries of its per-user state and its hubs' directories.
-	// Claude Code reads settings from anywhere in the hub.
+	// Claude Code reads settings from anywhere in the hub, and the stand-in login in its account dir.
 	reads := []string{
 		filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json"),
-		primeFile, siblingFile,
+		primeFile, siblingFile, filepath.Join(f.accountDir, ".credentials.json"),
 	}
 	readLine := probe + " " + readOnlyProbe
 	for _, path := range reads {

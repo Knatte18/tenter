@@ -51,10 +51,13 @@ type Route struct {
 	Name string
 	// Upstream is the host name the route forwards to, on port 443.
 	Upstream string
-	// CredentialHeader is the request header the proxy sets to Credential, or empty for a route that adds no header.
+	// CredentialHeader is the request header the proxy sets to the credential, or empty for a route that adds no header.
 	CredentialHeader string
-	// Credential is the value of the credential header.
+	// Credential is the value of the credential header when CredentialSource is nil.
 	Credential string
+	// CredentialSource, when set, is the file the proxy reads the credential header's value from at each request,
+	// so a credential renewed in the file counts at the next request.
+	CredentialSource *CredentialSource
 	// Headers lists the request headers the route forwards beside the standard ones.
 	Headers []string
 	// Allow lists the method and path patterns, such as `GET /org/**`, of which a request must match one.
@@ -65,6 +68,34 @@ type Route struct {
 	// When it is set, the route refuses a request whose Authorization carries no token of theirs;
 	// when it is empty, the route forwards whatever Authorization its headers let through.
 	AcceptedTokens []TokenSource
+}
+
+// CredentialSource is a JSON file a trusted route reads its credential from at each request, and where it sits there.
+type CredentialSource struct {
+	// File is the absolute path of the file.
+	File string
+	// Field is the path of the JSON string member holding the credential, nested member names joined by `.`.
+	Field string
+	// Scheme, when set, opens the header's value, one space before the credential, as `Bearer` does.
+	Scheme string
+}
+
+// credentialValue answers the value route sets its credential header to: Credential, or what its source holds now.
+// It fails for a source file it cannot read, one that is not JSON and one holding no credential at the field.
+// No failure shows the file's content.
+func credentialValue(route Route) (string, error) {
+	source := route.CredentialSource
+	if source == nil {
+		return route.Credential, nil
+	}
+	credential, err := readToken(TokenSource{File: source.File, Field: source.Field})
+	if err != nil {
+		return "", fmt.Errorf("the route %s cannot read its credential: %v", route.Name, err)
+	}
+	if source.Scheme != "" {
+		credential = source.Scheme + " " + credential
+	}
+	return credential, nil
 }
 
 // compiledRoute is a route with its patterns and selectors parsed, and the transport its requests go through.
@@ -184,6 +215,7 @@ func (server *Server) routeOf(request *http.Request, byHost bool) (*compiledRout
 // It refuses with 403 a request carrying an Upgrade header, which the route would forward as a plain request.
 // It refuses with 403 a method and path no allow pattern matches,
 // and a request whose Authorization the route's accepted tokens do not pass.
+// It answers 502 for a credential source it cannot read, forwarding nothing.
 // Under body selectors it refuses a body that passes MaxGuardedBodyBytes, is not JSON or that a selector matches.
 // It answers 502 for an upstream it cannot reach.
 // Otherwise it streams the upstream's answer back unbuffered, closes client and writes the request event.
@@ -208,6 +240,11 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 	}
 	if reason := authorizationRefusal(request.Header, route.route); reason != "" {
 		server.refuse(client, connection, target, http.StatusForbidden, reason, headBytes)
+		return
+	}
+	credential, err := credentialValue(route.route)
+	if err != nil {
+		server.refuseCounted(client, connection, target, http.StatusBadGateway, err.Error())
 		return
 	}
 	var bytesIn int64
@@ -238,7 +275,7 @@ func (server *Server) forward(client net.Conn, reader *bufio.Reader, connection 
 	outbound.URL.Opaque = path
 	outbound.URL.RawQuery = request.URL.RawQuery
 	outbound.ContentLength = length
-	outbound.Header = forwardedHeader(request.Header, route.route)
+	outbound.Header = forwardedHeader(request.Header, route.route, credential)
 	opened := server.config.Clock()
 	response, err := route.transport.RoundTrip(outbound)
 	if err != nil {
@@ -286,9 +323,10 @@ func guardBody(body io.Reader, selectors []bodySelector) ([]byte, error) {
 }
 
 // forwardedHeader answers the headers a request with the headers incoming carries to route's upstream.
-// They are the standard headers and the route's own list, as incoming holds them, and the credential header if any.
+// They are the standard headers and the route's own list, as incoming holds them.
+// The route's credential header, if any, is set to credential.
 // A request without a User-Agent gets none, where the transport would add its own.
-func forwardedHeader(incoming http.Header, route Route) http.Header {
+func forwardedHeader(incoming http.Header, route Route, credential string) http.Header {
 	header := http.Header{}
 	for _, name := range slices.Concat(standardHeaders, route.Headers) {
 		if values := incoming.Values(name); len(values) > 0 {
@@ -296,7 +334,7 @@ func forwardedHeader(incoming http.Header, route Route) http.Header {
 		}
 	}
 	if route.CredentialHeader != "" {
-		header.Set(route.CredentialHeader, route.Credential)
+		header.Set(route.CredentialHeader, credential)
 	}
 	if _, set := header["User-Agent"]; !set {
 		header["User-Agent"] = []string{""}

@@ -1503,6 +1503,9 @@ func TestTrustedRoutesHandOverTheirCredentialAndTheTokenFilesByTheirResolvedPath
 				{File: filepath.Join(home, "token")},
 			},
 		},
+		"login": {Upstream: "example.net", Credential: tenter.CredentialPolicy{
+			Header: "Authorization", File: "~/login/.credentials.json", Field: "claudeAiOauth.accessToken", Scheme: "Bearer",
+		}},
 		"own": {Upstream: "example.org", AuthorizationTokens: []tenter.TokenFile{{File: "~/token"}}},
 	}}
 
@@ -1519,6 +1522,13 @@ func TestTrustedRoutesHandOverTheirCredentialAndTheTokenFilesByTheirResolvedPath
 				{File: filepath.Join(home, "token")},
 			},
 		},
+		// The login file holds no access token, which a route reading it at each request leaves for its first request.
+		{
+			Name: "login", Upstream: "example.net", CredentialHeader: "Authorization",
+			CredentialSource: &tenter.ProxyCredentialSource{
+				File: filepath.Join(realDir, ".credentials.json"), Field: "claudeAiOauth.accessToken", Scheme: "Bearer",
+			},
+		},
 		{Name: "own", Upstream: "example.org", AcceptedTokens: []tenter.ProxyTokenSource{{File: filepath.Join(home, "token")}}},
 	}
 	if diff := cmp.Diff(want, routes); diff != "" {
@@ -1526,21 +1536,37 @@ func TestTrustedRoutesHandOverTheirCredentialAndTheTokenFilesByTheirResolvedPath
 	}
 }
 
-func TestTrustedRoutesRefuseATokenFileThatDoesNotResolve(t *testing.T) {
+func TestTrustedRoutesRefuseARouteFileThatDoesNotResolve(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "credential"), []byte("secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{"api": {
-		Upstream:            "example.com",
-		Credential:          tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
-		AuthorizationTokens: []tenter.TokenFile{{File: "~/missing"}},
-	}}}
+	tests := []struct {
+		name    string
+		route   tenter.TrustedRoute
+		wantKey string
+	}{
+		{"TokenFile", tenter.TrustedRoute{
+			Upstream:            "example.com",
+			Credential:          tenter.CredentialPolicy{Header: "X-Route", File: "~/credential"},
+			AuthorizationTokens: []tenter.TokenFile{{File: "~/missing"}},
+		}, "network.proxy.trusted.api.authorization_tokens[0].file: resolve "},
+		{"CredentialFileWithAField", tenter.TrustedRoute{
+			Upstream:   "example.com",
+			Credential: tenter.CredentialPolicy{Header: "Authorization", File: "~/missing", Field: "token"},
+		}, "network.proxy.trusted.api.credential.file: resolve "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			proxy := tenter.ProxyPolicy{Trusted: map[string]tenter.TrustedRoute{"api": tt.route}}
 
-	_, err := trustedRoutes(proxy, tenter.GrantPlaces{Home: home})
+			_, err := trustedRoutes(proxy, tenter.GrantPlaces{Home: home})
 
-	if err == nil || !strings.Contains(err.Error(), "network.proxy.trusted.api.authorization_tokens[0].file") {
-		t.Errorf("trustedRoutes with a missing token file = %v; want an error naming authorization_tokens[0].file", err)
+			if err == nil || !strings.Contains(err.Error(), tt.wantKey) {
+				t.Errorf("trustedRoutes with a missing file = %v; want an error naming %q", err, tt.wantKey)
+			}
+		})
 	}
 }

@@ -106,7 +106,8 @@ a path that does not exist gets no rule, as for any grant.
 ## Placeholders
 
 `placeholders` declares names that a `path` may open with in a grant, a `read_only` entry or a `git_check` entry,
-as may the `file` of a trusted route's [`authorization_tokens`](network.md#the-programs-own-authorization) entry.
+as may a trusted route's [`credential.file`](network.md#a-login-renewed-outside-the-start)
+and the `file` of its [`authorization_tokens`](network.md#the-programs-own-authorization) entries.
 One grants file then serves every checkout or file a start names:
 
 ```yaml
@@ -144,6 +145,8 @@ The route then trusts the token of whatever file the caller's `--set` names, as 
 The file must exist at the start.
 As for any token file, a `write` grant covering it, or a `socket` grant on a directory above it,
 refuses the start unless a read-only path covers it.
+A `credential.file` that opens with a placeholder follows the value the same way,
+and no grant may reach that file at all.
 
 ## Read-only paths
 
@@ -317,8 +320,8 @@ Placeholders:
 
 - a name that does not match `[a-z][a-z0-9_]*`;
 - a `kind` that is missing or neither `dir` nor `file`, or a `default` other than `start-root`;
-- a `${` anywhere but at the opening of a grant's, `read_only` entry's or `git_check` entry's `path`
-  or an `authorization_tokens` entry's `file`;
+- a `${` anywhere but at the opening of a grant's, `read_only` entry's or `git_check` entry's `path`,
+  a trusted route's `credential.file` or an `authorization_tokens` entry's `file`;
 - one there with no `}` or with an invalid name;
 - a `${<name>}` followed by anything but `/` and more path, or by a path holding a `.` or `..` element;
 - a placeholder the file does not declare.
@@ -343,7 +346,9 @@ Trusted routes:
 - a route without `credential.header` or `credential.file`,
   unless it sets `authorization_tokens` and no credential;
 - an `upstream` that is no host name, or a header name that is no HTTP token;
-- a `credential.file` neither absolute nor opening with `~`;
+- a `credential.file` neither absolute nor opening with `~` or a declared placeholder;
+- a `credential.field` holding an empty member name,
+  and a `credential.scheme` without `credential.field` or that is no HTTP token;
 - an `allow` pattern that is not a method of `A` to `Z`, one space and a path opening with `/`
   and holding no space, `?` or `#`;
 - a malformed selector;

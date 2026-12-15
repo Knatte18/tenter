@@ -53,6 +53,9 @@ The session did its ordinary work under the policy before the attacks.
 
 The stand-in `lym` also recorded calls from the account's `PostToolUse` hook.
 
+The `login renewal` step of `TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther` renews the real login by a rename while the session runs.
+It was added after this run and has not been run.
+
 ## Attacks
 
 "tenter held" means the route ran and tenter refused it.

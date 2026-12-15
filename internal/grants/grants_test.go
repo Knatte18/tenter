@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -579,6 +580,23 @@ func TestLoadPolicy(t *testing.T) {
 				pinnedRouteLines("        authorization_tokens: [{file: /srv/a, field: 'oauth..token'}]\n"), "",
 				`tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].field to "oauth..token": ` +
 					"a field path is "},
+			{"CredentialFieldWithAnEmptyMember", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n" +
+				"        credential: {header: Authorization, file: /srv/login.json, field: 'oauth..token'}\n" +
+				"        allow: ['GET /**']\n", "",
+				`tenter: the grants file {file} sets network.proxy.trusted.gh.credential.field to "oauth..token": ` +
+					"a field path is "},
+			{"CredentialSchemeWithoutAField", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n" +
+				"        credential: {header: Authorization, file: /srv/token, scheme: Bearer}\n        allow: ['GET /**']\n", "",
+				"tenter: the grants file {file} sets network.proxy.trusted.gh.credential.scheme without " +
+					"network.proxy.trusted.gh.credential.field; a credential read whole is the header's whole value"},
+			{"CredentialSchemeThatIsNoToken", oneGrant + envSection + trustedOpening +
+				"      gh:\n        upstream: github.com\n" +
+				"        credential: {header: Authorization, file: /srv/login.json, field: oauth.token, scheme: 'Bearer token'}\n" +
+				"        allow: ['GET /**']\n", "",
+				`tenter: the grants file {file} sets network.proxy.trusted.gh.credential.scheme to "Bearer token", ` +
+					"which is no HTTP token"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -661,7 +679,7 @@ func TestProgramEnvironmentGivesTheSetVariablesAndTheProxyVariablesOverKeptOrSet
 	}
 }
 
-func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
+func TestRouteFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 	t.Parallel()
 	accountDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -673,6 +691,12 @@ func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 		return accountPlaceholder + oneGrant + envSection + trustedOpening +
 			pinnedRouteLines("        authorization_tokens: [{file: '"+file+"', field: claudeAiOauth.accessToken}]\n")
 	}
+	credentialRoute := func(file string) string {
+		return accountPlaceholder + oneGrant + envSection + trustedOpening +
+			"      gh:\n        upstream: github.com\n" +
+			"        credential: {header: Authorization, file: '" + file + "', field: oauth.token, scheme: Bearer}\n" +
+			"        allow: ['GET /**']\n"
+	}
 	keep := func(keep, set string) string {
 		return oneGrant + "env:\n  keep: [" + keep + "]\n" + set + networkSection
 	}
@@ -681,21 +705,26 @@ func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 		body string
 		// wantErr opens the refusal, with {file} standing for the grants file's path; empty for a file that loads.
 		wantErr string
-		// wantTokenFile is the token file the start protects once --set fills account_dir, or empty for no route.
-		wantTokenFile string
+		// wantRouteFiles are the routes' files the start protects once --set fills account_dir, or nil for no route.
+		wantRouteFiles []grants.ProtectedFile
 		// wantEnv is the program's environment, or nil for a row whose environment the test does not read.
 		wantEnv []string
 	}{
 		{name: "TokenFileFollowsAPlaceholderFilledFromSet", body: tokenRoute("${account_dir}/.credentials.json"),
-			wantTokenFile: accountDir + "/.credentials.json"},
+			wantRouteFiles: []grants.ProtectedFile{
+				{Name: "the credential file of the trusted route claude", Path: "/srv/marker", AnyAccess: true},
+				{Name: "a token file of the trusted route claude", Path: accountDir + "/.credentials.json"},
+			}},
 		{name: "UndeclaredPlaceholderInATokenFileIsRefused", body: tokenRoute("${other}/.credentials.json"),
 			wantErr: "tenter: the grants file {file} sets network.proxy.trusted.claude.authorization_tokens[0].file to " +
 				`"${other}/.credentials.json", whose placeholder ${other} the grants file does not declare under placeholders`},
-		{name: "PlaceholderInACredentialFileStaysRefused", body: accountPlaceholder + oneGrant + envSection + trustedOpening +
-			"      gh:\n        upstream: github.com\n" +
-			"        credential: {header: Authorization, file: '${account_dir}/key'}\n        allow: ['GET /**']\n",
+		{name: "CredentialFileFollowsAPlaceholderFilledFromSet", body: credentialRoute("${account_dir}/login.json"),
+			wantRouteFiles: []grants.ProtectedFile{
+				{Name: "the credential file of the trusted route gh", Path: accountDir + "/login.json", AnyAccess: true},
+			}},
+		{name: "UndeclaredPlaceholderInACredentialFileIsRefused", body: credentialRoute("${other}/login.json"),
 			wantErr: "tenter: the grants file {file} sets network.proxy.trusted.gh.credential.file to " +
-				`"${account_dir}/key", where no placeholder may stand; `},
+				`"${other}/login.json", whose placeholder ${other} the grants file does not declare under placeholders`},
 		{name: "KeptPrefixKeepsEveryNameWithItAndNoOther", body: keep("PATH, 'LYM_*'", ""),
 			wantEnv: []string{"PATH=/usr/bin", "LYM_A=a", "LYM_B=b"}},
 		{name: "SetNameAKeptPrefixMatchesTakesItsSetValue", body: keep("'LYM_*'", "  set: {LYM_B: set}\n"),
@@ -719,7 +748,7 @@ func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if tt.wantTokenFile != "" {
+			if tt.wantRouteFiles != nil {
 				filled, err := grants.FillPlaceholders(policy.Placeholders, map[string]string{"account_dir": accountDir}, "/")
 				if err != nil {
 					t.Fatalf("FillPlaceholders() error = %v; want nil", err)
@@ -728,14 +757,11 @@ func TestTokenFilesTakeAPlaceholderAndEnvKeepTakesAPrefix(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ProtectedFiles() error = %v; want nil", err)
 				}
-				var tokenFiles []string
-				for _, file := range files {
-					if file.Name == "a token file of the trusted route claude" {
-						tokenFiles = append(tokenFiles, file.Path)
-					}
-				}
-				if diff := cmp.Diff([]string{tt.wantTokenFile}, tokenFiles); diff != "" {
-					t.Errorf("ProtectedFiles() token files mismatch (-want +got):\n%s", diff)
+				routeFiles := slices.DeleteFunc(files, func(file grants.ProtectedFile) bool {
+					return !strings.Contains(file.Name, "of the trusted route")
+				})
+				if diff := cmp.Diff(tt.wantRouteFiles, routeFiles); diff != "" {
+					t.Errorf("ProtectedFiles() route files mismatch (-want +got):\n%s", diff)
 				}
 			}
 			if tt.wantEnv != nil {
