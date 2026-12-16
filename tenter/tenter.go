@@ -47,4 +47,4 @@ package tenter
 // Version is tenter's version in semantic-version form, without a leading v.
 // On main it is the next release's version with a -dev suffix;
 // in the commit a release tag points at, it is that release's own version.
-const Version = "0.9.0"
+const Version = "0.10.0-dev"
