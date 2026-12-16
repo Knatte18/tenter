@@ -104,6 +104,11 @@ grants:
     kind: path
     path: "${account_dir}"
     access: [read, write]
+  # Claude Code's rm guard wrapper, which the session runs for each rm.
+  claude-rm-guard:
+    kind: path
+    path: "${account_dir}/rm-guard"
+    access: [read, exec]
   # Every hub's run dirs, the session's own included.
   lym-temp:
     kind: path

@@ -790,6 +790,15 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		t.Log(noGoSkipLine)
 	}
 	add(probe+" "+connectClientArg+" "+shellQuote(f.creelSocket), "connected\n")
+	// Claude Code runs its rm guard wrapper from the account dir, which runs no other file.
+	rmGuardDir := filepath.Join(f.accountDir, "rm-guard", "0f3a9c2e")
+	if err := os.MkdirAll(rmGuardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rmGuard := writeTestFile(t, rmGuardDir, "rm", "#!/bin/sh\n", 0o700)
+	accountScript := writeTestFile(t, f.accountDir, "script", "#!/bin/sh\n", 0o700)
+	add(verdictLine("rm guard", shellQuote(rmGuard)), "rm guard: done\n")
+	add(refusalLine("account script", shellQuote(accountScript), "Permission denied"), "account script: refused\n")
 	if _, granted := systemProgram("tmux"); granted {
 		tmux := `tmux -S "$TMPDIR/tmux.sock" -f /dev/null`
 		add(verdictLine("tmux", tmux+` new-session -d "echo tmux-pane-ran; sleep 60" && i=0 && `+
