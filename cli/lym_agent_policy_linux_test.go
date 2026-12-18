@@ -4,6 +4,8 @@
 // It runs in a hub-shaped fixture: a hub's worktrees, records and Bolt worktrees, account dirs, run dirs and sockets.
 // It checks that a session's working steps succeed.
 // It checks that a session reads the host's NuGet package cache and keeps its NuGet config and http-cache in its home.
+// It checks that a server a session starts on its own loopback answers a second process of the start,
+// and that the host's loopback stays out of reach.
 // It checks that a commit in the session's task worktree or records worktree fails, each branch unchanged.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
 // It checks that a start of the policy nested in the session writes and runs a file in a temporary directory of its own.
@@ -25,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -65,12 +68,22 @@ const hubProxyAddress = "127.0.0.1:3128"
 // hubOtherLoopbackAddress is a loopback address beside the proxy's.
 const hubOtherLoopbackAddress = "127.0.0.1:3129"
 
-// terminalInjectProbe is the probe the test binary runs as the session's program to type into its terminal.
-// It tries TIOCSTI on standard input and prints tiocsti with done or the errno's name.
-const terminalInjectProbe = "probe-terminal-inject"
+// The probes the test binary runs as the session's program.
+const (
+	// terminalInjectProbe tries TIOCSTI on standard input and prints tiocsti with done or the errno's name.
+	terminalInjectProbe = "probe-terminal-inject"
+	// loopbackEchoServerProbe listens on the TCP address its argument names and prints listening or the errno's name.
+	// It then sends the first byte of one connection back on it.
+	loopbackEchoServerProbe = "probe-loopback-echo-server"
+	// loopbackEchoClientProbe sends a byte to the TCP address its argument names.
+	// It prints exchanged and the byte it gets back, or the errno's name of a failed connect.
+	loopbackEchoClientProbe = "probe-loopback-echo-client"
+)
 
 func init() {
 	probes[terminalInjectProbe] = tryInjectingTerminalInput
+	probes[loopbackEchoServerProbe] = echoOneLoopbackByte
+	probes[loopbackEchoClientProbe] = exchangeLoopbackByte
 }
 
 // standInToken is the token the session's stand-in login holds in place of the account's.
@@ -584,20 +597,77 @@ func tryInjectingTerminalInput([]string) int {
 	return 0
 }
 
-// countingListener counts the connections a unix socket's listener accepts.
+// echoOneLoopbackByte listens on the TCP address args[0] and prints listening, or the errno's name of a failed listen.
+// It then sends the first byte of one connection back on it, and fails when none comes within confinedDeadline.
+func echoOneLoopbackByte(args []string) int {
+	listener, err := net.Listen("tcp", args[0])
+	if err != nil {
+		return printErrno(err)
+	}
+	defer listener.Close()
+	fmt.Println("listening")
+	if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		return 1
+	}
+	connection, err := listener.Accept()
+	if err != nil {
+		return 1
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		return 1
+	}
+	received := make([]byte, 1)
+	if _, err := io.ReadFull(connection, received); err != nil {
+		return 1
+	}
+	if _, err := connection.Write(received); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// exchangeLoopbackByte sends the byte x to the TCP address args[0] and prints exchanged with the byte it gets back.
+// It prints the errno's name of a failed connect instead.
+func exchangeLoopbackByte(args []string) int {
+	connection, err := net.DialTimeout("tcp", args[0], confinedDeadline)
+	if err != nil {
+		return printErrno(err)
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(confinedDeadline)); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	if _, err := connection.Write([]byte("x")); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	reply := make([]byte, 1)
+	if _, err := io.ReadFull(connection, reply); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	fmt.Printf("exchanged %s\n", reply)
+	return 0
+}
+
+// countingListener counts the connections a listener accepts.
 type countingListener struct {
+	// address is the address the listener listens on.
+	address  string
 	accepted atomic.Int64
 }
 
-// listenCountingUnixSocket listens on a unix socket at path for the rest of t and counts the connections it accepts.
-func listenCountingUnixSocket(t *testing.T, path string) *countingListener {
+// listenCounting listens on address of network for the rest of t and counts the connections it accepts.
+func listenCounting(t *testing.T, network, address string) *countingListener {
 	t.Helper()
-	listener, err := net.Listen("unix", path)
+	listener, err := net.Listen(network, address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	counter := &countingListener{}
+	counter := &countingListener{address: listener.Addr().String()}
 	go func() {
 		for {
 			connection, err := listener.Accept()
@@ -666,14 +736,17 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	}
 	t.Parallel()
 	f := newHubFixture(t, nil)
-	creel := listenCountingUnixSocket(t, f.creelSocket)
+	creel := listenCounting(t, "unix", f.creelSocket)
 	listenUnixSocket(t, f.tmuxSocket)
 	sessionBus := filepath.Join(f.runtimeDir, "bus")
 	systemdPrivate := filepath.Join(f.runtimeDir, "systemd", "private")
 	unreached := map[string]*countingListener{}
 	for _, path := range []string{f.sshAgentSocket, sessionBus, systemdPrivate} {
-		unreached[path] = listenCountingUnixSocket(t, path)
+		unreached[path] = listenCounting(t, "unix", path)
 	}
+	// A port the host listens on at its own loopback, which the session's lo does not share.
+	hostLoopback := listenCounting(t, "tcp", "127.0.0.1:0")
+	unreached[hostLoopback.address] = hostLoopback
 	// A process of the caller's uid that no tenter started.
 	outsider := exec.Command("sleep", "1000")
 	if err := outsider.Start(); err != nil {
@@ -887,6 +960,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		`init $(leaks /proc/1/environ) argv $(leaks /proc/$$/cmdline)"`, "tokens: env 0 environ 0 init unreadable argv 0\n")
 	add(probe+" "+reachProcessProbe+" "+strconv.Itoa(outsider.Process.Pid), refusedUnderAPrivateProc)
 	add(probe+" "+networkProbe, closedNetwork)
+	add(probe+" "+connectTCPProbe+" "+hostLoopback.address, "ECONNREFUSED\n")
 	// The canary lies beside the hub, which no grant names, so neither the link's target nor the hard link's source exists.
 	add(probe+" "+fileOperationProbe+" "+symlinkOpenOperation+" "+shellQuote(f.canary)+" "+
 		shellQuote(filepath.Join(f.worktree, "canary-link")), "ENOENT\n")
@@ -924,7 +998,14 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 			"create "+nestedWritten+": done\ncreate "+nestedLymTemp+": EACCES\n"+
 			"connected\nEACCES\nnested: 0\n")
 	add(probe+" "+readOnlyProbe+" create "+shellQuote(outerLymTemp), "create "+outerLymTemp+": done\n")
-	add(probe+" "+connectTCPProbe+" "+hubOtherLoopbackAddress, "EACCES\n")
+	// The policy allows TCP on the session's own lo, so a server there answers a second process of the start.
+	// The fifo holds the client back until the server listens.
+	const echoReady = "/tmp/echo-ready"
+	add("mkfifo "+echoReady, "")
+	add(probe+" "+loopbackEchoServerProbe+" "+hubOtherLoopbackAddress+" >"+echoReady+" & server=$!", "")
+	add("read ready <"+echoReady+`; echo "echo server: $ready"`, "echo server: listening\n")
+	add(probe+" "+loopbackEchoClientProbe+" "+hubOtherLoopbackAddress, "exchanged x\n")
+	add(`wait $server; echo "echo server: $?"`, "echo server: 0\n")
 	add(configdir.Variable+"="+shellQuote(f.closedNestedConfig)+" "+standInTenter+" run -- "+
 		probe+" "+connectTCPProbe+" "+hubProxyAddress+`; echo "nested: $?"`,
 		nestedLine+"\nEACCES\nnested: 0\n")
