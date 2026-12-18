@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -32,10 +33,22 @@ const approveWithoutProcessesProbe = "probe-approve-without-processes"
 // checkApprovalProbe is the probe that prints what tenter.CheckApproval answers for the work directory it is given.
 const checkApprovalProbe = "probe-check-approval"
 
+// heldNamespacesProbe is the probe that reads the fifo it is given, then prints what the namespaces probe answers.
+const heldNamespacesProbe = "probe-held-namespaces"
+
 func init() {
 	probes[confinedProbe] = printConfined
 	probes[approveWithoutProcessesProbe] = approveWithoutProcesses
 	probes[checkApprovalProbe] = printCheckApproval
+	probes[heldNamespacesProbe] = printNamespacesAfterHold
+}
+
+// printNamespacesAfterHold reads the fifo args names until its writer closes it.
+// It then prints the two errors approval.ProbeNamespaces answers.
+func printNamespacesAfterHold(args []string) int {
+	_, _ = os.ReadFile(args[0])
+	fmt.Println(approval.ProbeNamespaces(nil))
+	return 0
 }
 
 // printCheckApproval prints what tenter.CheckApproval answers for the work directory args names, from the binary's root.
@@ -247,6 +260,59 @@ func TestConfinedAnswersFromTheProbeChildsEnd(t *testing.T) {
 			t.Parallel()
 			if got := tt.got(t); got != tt.want {
 				t.Errorf("the probe answered %+v; want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNamespacesProbePassesAfterTheRunningBinaryIsReplaced(t *testing.T) {
+	requireRestriction(t)
+	t.Parallel()
+	config := writeConfigDir(t, systemGrants+policySections(tenter.LocalTCPDeny, "PATH"))
+	// The approval holds the namespaces layer enforced, so a start whose probe cannot make them refuses.
+	approveConfigDir(t, approvalStoreForTests, config, "",
+		injectedReport(approval.LayerLandlock+","+approval.LayerProc+","+approval.LayerTerminal))
+	tests := []struct {
+		name string
+		// env and args answer the child's environment and arguments, given the fifo it holds at before its probe.
+		env  func(fifo string) []string
+		args func(fifo string) []string
+		want tenterResult
+	}{
+		{
+			name: "ProbeMakesItsNamespacesAndAPrivateProc",
+			env:  func(string) []string { return os.Environ() },
+			args: func(fifo string) []string { return []string{heldNamespacesProbe, fifo} },
+			want: tenterResult{stdout: "<nil> <nil>\n"},
+		},
+		{
+			name: "StartWithTheNamespacesLayerEnforcedRunsItsProgram",
+			env: func(fifo string) []string {
+				return append(withConfigDir(os.Environ(), config), reportHoldEnv+"="+fifo)
+			},
+			args: func(string) []string { return []string{"run", "--", "sh", "-c", "echo started"} },
+			want: tenterResult{stdout: "started\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fifo := newFifo(t)
+			// A hard link of the test binary shares its inode, which no other test's fork holds open for writing.
+			// Another test's fork can hold a fresh copy open for writing.
+			dir, err := os.MkdirTemp(filepath.Dir(testBinary(t)), "replaced-binary-")
+			mustSucceed(t, err)
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			binary := filepath.Join(dir, "tenter")
+			mustSucceed(t, os.Link(testBinary(t), binary))
+			replace := func() {
+				mustSucceed(t, os.Rename(writeTestFile(t, dir, "tenter.new", "replaced\n", 0o700), binary))
+			}
+
+			got := runHeldBinary(t, binary, tt.env(fifo), []startHold{{fifo, replace}}, tt.args(fifo)...)
+
+			if got != tt.want {
+				t.Errorf("the child run after a rename over its file left %+v; want %+v", got, tt.want)
 			}
 		})
 	}

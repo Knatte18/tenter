@@ -291,7 +291,13 @@ type startHold struct {
 // The start must reach the first hold; one that ends before a later hold passes it over.
 func runHeld(t *testing.T, env []string, holds []startHold, args ...string) tenterResult {
 	t.Helper()
-	child := exec.Command(testBinary(t), args...)
+	return runHeldBinary(t, testBinary(t), env, holds, args...)
+}
+
+// runHeldBinary is runHeld with the child run from the file binary, the test binary or a copy or hard link of it.
+func runHeldBinary(t *testing.T, binary string, env []string, holds []startHold, args ...string) tenterResult {
+	t.Helper()
+	child := exec.Command(binary, args...)
 	child.Env = append(env[:len(env):len(env)], childEnv+"=1")
 	var stdout, stderr bytes.Buffer
 	child.Stdout, child.Stderr = &stdout, &stderr

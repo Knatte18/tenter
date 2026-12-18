@@ -36,8 +36,9 @@ const loopbackName = "lo"
 
 // runNamespacesProbe runs the namespaces probe's role, in the new namespaces its caller started it in.
 // It brings lo up, then makes the steps of a start's mounts with two clones, of a directory and of a file:
-// the directory of the running binary and the binary itself.
+// /dev and /dev/null.
 // It clones both, makes / read-only and attaches both clones back, then mounts the directory read-only.
+// It makes the same mounts whether or not the running binary's file was replaced or removed since it started.
 // It then writes the probe's line, mounts a private /proc and writes the line of that.
 // A failed step before the first line is printed at the mount point and answers exitRefused.
 // A refused /proc mount writes its error alone on standard error and answers 0.
@@ -45,13 +46,11 @@ func runNamespacesProbe(at mountPoint) int {
 	if err := bringUpLoopback(); err != nil {
 		return fail(at, exitRefused, fmt.Errorf("tenter: bring up lo in the probe's network namespace: %w", err))
 	}
-	// The directory exists, since the probe runs from it, and no variable of the caller's chooses it.
-	self, err := os.Readlink("/proc/self/exe")
-	if err != nil {
-		return fail(at, exitRefused, fmt.Errorf("tenter: find the running binary: %w", err))
-	}
-	dir := filepath.Dir(self)
-	if err := makeRootReadOnlyAroundClones([]string{dir, self}, nil); err != nil {
+	// Both paths exist on an ordinary Linux system, and no variable of the caller's chooses them;
+	// without them the probe fails.
+	// The running binary's path is no choice: once an install renames a new file over it, no path reaches it.
+	const dir, file = "/dev", "/dev/null"
+	if err := makeRootReadOnlyAroundClones([]string{dir, file}, nil); err != nil {
 		return fail(at, exitRefused, err)
 	}
 	if err := makeMounts(mountPlan{ReadOnly: []string{dir}}); err != nil {
