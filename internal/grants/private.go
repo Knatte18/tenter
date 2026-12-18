@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,6 +40,37 @@ type PrivatePolicy struct {
 type PrivatePlacePolicy struct {
 	// Access lists the access names the place's Landlock rule grants on its tmpfs, as a path grant's do.
 	Access []string `yaml:"access"`
+	// Size is the most the place's tmpfs holds as the file writes it: bytes with an optional binary suffix, such as 8GiB.
+	// Empty leaves the kernel's default.
+	Size string `yaml:"size"`
+	// SizeBytes is Size in bytes, set when the grants file loads, or 0 where Size is empty.
+	SizeBytes uint64 `yaml:"-"`
+}
+
+// placeSizeUnits maps each suffix a place's size takes to the bytes it stands for.
+var placeSizeUnits = map[string]uint64{"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
+
+// maxPlaceSize is the most bytes a place's size names, 16777215TiB.
+// The kernel rounds a size up to whole pages, which wraps to 0, no bound, within a page of what 64 bits hold.
+const maxPlaceSize = 16777215 << 40
+
+// parsePlaceSize answers the bytes text names:
+// a whole number above zero, optionally followed by KiB, MiB, GiB or TiB.
+// It refuses any other text, and a size above 16777215TiB.
+func parsePlaceSize(text string) (uint64, error) {
+	refusal := errors.New("must be a whole number of bytes above zero, optionally followed by KiB, MiB, GiB or TiB, " +
+		"and at most 16777215TiB")
+	number, unit := text, uint64(1)
+	for suffix, bytes := range placeSizeUnits {
+		if trimmed, found := strings.CutSuffix(text, suffix); found {
+			number, unit = trimmed, bytes
+		}
+	}
+	count, err := strconv.ParseUint(number, 10, 64)
+	if err != nil || count == 0 || count > maxPlaceSize/unit {
+		return 0, refusal
+	}
+	return count * unit, nil
 }
 
 // PrivatePlace is a private place resolved on the machine.
@@ -49,6 +81,8 @@ type PrivatePlace struct {
 	Path string
 	// Access is the mask of Landlock rights the place's rule grants.
 	Access uint64
+	// Size is the most bytes the place's tmpfs holds, or 0 for the kernel's default.
+	Size uint64
 }
 
 // PrivateBind is a host path a start binds into a private place at its own path.
@@ -80,6 +114,8 @@ type PrivateMount struct {
 	Path string
 	// Access is the mask of Landlock rights the place's rule grants.
 	Access uint64
+	// Size is the most bytes the place's tmpfs holds, or 0 for the kernel's default.
+	Size uint64
 	// Dirs are the directories the start makes in the tmpfs and pins, outermost first:
 	// those on the way to a bind or a link, and the path of a private place mounted inside this one.
 	Dirs []string
@@ -102,6 +138,7 @@ func (private PrivatePolicy) Places() []string {
 }
 
 // checkPrivate refuses a place of private with no access, and one naming an access a path grant does not take.
+// It also refuses a size that does not parse, is zero or is too large, and sets each place's SizeBytes from its Size.
 // The refusal reads as a predicate on the section's file, such as `sets private.tmp.access to no access; ...`.
 func checkPrivate(private PrivatePolicy) error {
 	for _, place := range []struct {
@@ -120,6 +157,14 @@ func checkPrivate(private PrivatePolicy) error {
 				return fmt.Errorf("lists %q under private.%s.access; must be one of %s", access, place.name, known)
 			}
 		}
+		if place.policy.Size == "" {
+			continue
+		}
+		size, err := parsePlaceSize(place.policy.Size)
+		if err != nil {
+			return fmt.Errorf("sets private.%s.size to %q; %w", place.name, place.policy.Size, err)
+		}
+		place.policy.SizeBytes = size
 	}
 	return nil
 }
@@ -153,7 +198,7 @@ func ResolvePrivatePlaces(private PrivatePolicy, home string) ([]PrivatePlace, e
 				"and a private place never covers the whole file system", place.name, place.path)
 		}
 		places = append(places, PrivatePlace{
-			Name: place.name, Path: resolved, Access: GrantAccess(place.policy.Access),
+			Name: place.name, Path: resolved, Access: GrantAccess(place.policy.Access), Size: place.policy.SizeBytes,
 		})
 	}
 	if len(places) == 2 && places[0].Path == places[1].Path {
@@ -304,7 +349,7 @@ func PlanPrivateMounts(
 	}
 	planned := make([]PrivateMount, len(private))
 	for i, place := range private {
-		planned[i] = PrivateMount{Name: place.Name, Path: place.Path, Access: place.Access}
+		planned[i] = PrivateMount{Name: place.Name, Path: place.Path, Access: place.Access, Size: place.Size}
 	}
 	for _, path := range slices.Sorted(maps.Keys(binds)) {
 		bind := binds[path]

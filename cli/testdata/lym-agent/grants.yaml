@@ -1,8 +1,8 @@
 # The grants file of a task session that a hub runs: Claude Code working in one task worktree of a hub,
 # beside the task's records worktree, the hub's own Bolt worktree and the hub's run directories.
 # The cli package's tests copy it into a hub-shaped fixture's <bolt>/_tenter and start with TENTER_CONFIG_DIR naming it.
-# The caller fills every placeholder with --set, creates each directory a placeholder names before a start,
-# and creates the Go caches ~/.cache/lym-agent/go-build and ~/.cache/lym-agent/go-mod.
+# The caller fills every placeholder with --set, and creates each directory a placeholder names before a start,
+# ${agent_cache} included; the tools create their caches inside it.
 # The caller sets no TMPDIR and creates no session temp directory: the session's programs use the private /tmp.
 #
 # The session holds no real login: the anthropic route sets Authorization from ${login_file}, which no grant reaches,
@@ -12,6 +12,7 @@
 #
 # The code store is read-only to a linked worktree's session, which runs git through lym's git shim on the host.
 # The records store under Bolt's common dir is read-only to it too, since lym's broker writes each records commit.
+# No grant reaches the user's git config, so a session's git finds no global config in the private home.
 #
 # What a session can still reach, beyond what each grant's comment says:
 # - every file under ${hub_dir}, the prime and other task worktrees included;
@@ -23,8 +24,9 @@
 #   it reads what is typed there and writes to it;
 # - every hub's creel socket and Bolt's farm listener, and a creel post under another sender's name;
 # - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read;
-# - the sessions' own Go caches under ~/.cache/lym-agent, which every later start builds with,
-#   so a session can plant a build-cache entry or an extracted module that a later session's build links;
+# - the hub's ${agent_cache}, which every later start of the hub reads and runs from,
+#   so a session can plant a build-cache entry, a package or a tool config file there,
+#   which the hub's later starts follow;
 # - the host's NuGet package cache, read-only, so a restore reads every package a host restore put there;
 # - the private places, each an empty tmpfs per start that holds what the grants and read_only entries name beneath it,
 #   and nothing else of the host's /tmp or home;
@@ -37,10 +39,13 @@
 # The mount flags hold write and exec to the grants: a bind is read-only unless a write grant covers it,
 # and noexec unless a grant at or above it gives exec.
 #
-# A start of this policy without the namespaces layer has no writable temporary directory,
-# so go test, go run and Claude Code's own temporary files fail there.
-# A nested start gets a directory of its own under the session's /tmp, named in TMPDIR, and removed at its end.
-# A nested tenter that is killed with SIGKILL leaves that directory in place.
+# Each private place's size bounds one start: many sessions running at once can still pass the machine's RAM together.
+# A nested start gets a directory of its own under the session's /tmp, named in TMPDIR, and removed at its end;
+# the session's /tmp size bounds it. A nested tenter that is killed with SIGKILL leaves that directory in place.
+
+# A start on a machine that lacks one of tenter's layers is refused;
+# a nested start counts the outer start's namespaces and /proc as its own.
+required: true
 
 placeholders:
   # The task worktree the session works in.
@@ -71,6 +76,8 @@ placeholders:
   lym_temp: {kind: dir}
   # The creel root under lym_temp, which holds one dir per hub with that hub's creel socket.
   creel_dir: {kind: dir}
+  # The hub's cache dir for its sessions, where lym points the build and package tools' cache variables.
+  agent_cache: {kind: dir}
 
 grants:
   # The system's programs and libraries.
@@ -91,10 +98,14 @@ grants:
     path: /lib64
     access: [exec]
   # The system's configuration, such as the name service, locale, TLS roots and git's system config.
+  # except leaves out the login environment, the package, service, network and print setup and the machine's id,
+  # which a session has no use for; a child of /etc made during the start is unread too.
   etc:
     kind: path
     path: /etc
     access: [read]
+    except: [environment, environment.d, profile.d, default, fstab, apt, systemd, openvpn, samba, NetworkManager,
+      cups, ppp, chatscripts, machine-id, sudoers.d]
   # /proc, which Claude Code's runtime and go read about their own processes.
   proc:
     kind: path
@@ -129,16 +140,12 @@ grants:
     kind: path
     path: "${lym_temp}"
     access: [read, write]
-  # The sessions' own Go build and module caches, which env.set points go at;
-  # GOTOOLCHAIN=auto runs a toolchain it downloads into the module cache.
+  # The hub's cache for its sessions' build and package tools, whose cache variables lym sets inside the start;
+  # GOTOOLCHAIN=auto runs a toolchain go downloads into its module cache there.
   # The host's own caches, which host builds link from, stay outside every grant.
-  agent-go-build-cache:
+  agent-cache:
     kind: path
-    path: ~/.cache/lym-agent/go-build
-    access: [read, write, exec]
-  agent-go-module-cache:
-    kind: path
-    path: ~/.cache/lym-agent/go-mod
+    path: "${agent_cache}"
     access: [read, write, exec]
   # The host's module download cache, which GOPROXY reads before proxy.golang.org.
   # go checks each module it fetches against go.sum and the checksum database, so a planted zip fails the build.
@@ -194,6 +201,24 @@ grants:
   local-bin:
     kind: path
     path: ~/.local/bin
+    access: [exec]
+  # The toolchains installed in the home at their default paths: uv's Pythons, fnm's Node versions, rustup and cargo's.
+  # A toolchain missing on the host binds nothing.
+  uv-python:
+    kind: path
+    path: ~/.local/share/uv/python
+    access: [exec]
+  fnm-node:
+    kind: path
+    path: ~/.local/share/fnm/node-versions
+    access: [exec]
+  rustup:
+    kind: path
+    path: ~/.rustup
+    access: [exec]
+  cargo-bin:
+    kind: path
+    path: ~/.cargo/bin
     access: [exec]
   lym-bin:
     kind: path
@@ -285,15 +310,6 @@ grants:
   lym-state-host-wait:
     kind: path
     path: ~/.local/state/lym/host-wait
-    access: [read]
-  # The user's git config.
-  gitconfig:
-    kind: path
-    path: ~/.gitconfig
-    access: [read]
-  git-user-config:
-    kind: path
-    path: ~/.config/git
     access: [read]
   # Programs open /dev/null to discard output.
   dev-null:
@@ -431,9 +447,9 @@ read_only:
 private:
   # The session's temporary directory, where go test and go run run the binaries they link.
   # connect reaches the sockets under ${lym_temp}.
-  tmp: {access: [read, write, exec, connect]}
+  tmp: {access: [read, write, exec, connect], size: 8GiB}
   # The session's home, which holds the grants beneath it at their own paths and nothing else of the host's.
-  home: {access: [read, write, exec]}
+  home: {access: [read, write, exec], size: 1GiB}
 
 env:
   # Each XDG_*_HOME name is exact, so XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are dropped, as are TMUX*,
@@ -442,13 +458,12 @@ env:
     XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, MSBUILDDISABLENODEREUSE, DOTNET_CLI_USE_MSBUILD_SERVER,
     GOPATH, GOFLAGS, GOTOOLCHAIN]
   # The caller sets CLAUDE_CONFIG_DIR to ${account_dir} in its copy of the file.
+  # lym sets GOCACHE, GOMODCACHE and the other tools' cache variables under ${agent_cache} inside the start.
   set:
     # The port is network.proxy.port: change both together.
     ANTHROPIC_BASE_URL: http://127.0.0.1:3128/anthropic
     DISABLE_AUTOUPDATER: "1"
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-    GOCACHE: ~/.cache/lym-agent/go-build
-    GOMODCACHE: ~/.cache/lym-agent/go-mod
     GOPROXY: file://~/go/pkg/mod/cache/download,https://proxy.golang.org
 
 network:

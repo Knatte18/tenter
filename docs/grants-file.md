@@ -272,6 +272,9 @@ private:
 - `tmp` turns on the private `/tmp`, and `home` the private home at the home directory `~` expands to,
   each at its path with every link resolved.
 - `access` lists at least one of the access names a grant takes.
+- `size` is optional, and is the most the place's tmpfs holds:
+  a whole number of bytes above zero, optionally followed by `KiB`, `MiB`, `GiB` or `TiB`, such as `8GiB`,
+  and at most `16777215TiB`.
 - A file without `private`, or without one of its keys, leaves that place's paths to the grants.
 
 In a start with the `namespaces` layer each place is a new tmpfs, `nosuid` and `nodev`,
@@ -280,8 +283,14 @@ It is empty at the start, and no host process shares it.
 It is gone once the start's processes have ended and no descriptor of a file in it is left open;
 a descriptor the program passes out over a granted socket keeps that file alive.
 Nothing is kept between starts: a cache that must persist is a grant beneath the place, which the start binds from the host.
-tenter sets no `size` on the tmpfs, so each place holds up to the kernel's default of half the machine's RAM,
-and the two places together can hold all of it; tenter sets no other memory bound.
+A place with a `size` holds at most that much, rounded up to whole pages, and a write past it fails with `ENOSPC`.
+A place without one holds up to the kernel's default of half the machine's RAM,
+and the two places together can hold all of it.
+Each size bounds one start: many starts running at once can still pass the machine's RAM together,
+and tenter sets no other memory bound.
+A [nested start](#where-no-place-is-made) mounts no place;
+its temporary directory lies under `/tmp` as the outer start shows it,
+so an outer private `/tmp` with a `size` bounds it.
 tenter sets no variable for the places: the program's `HOME` and `TMPDIR` are what [`env`](#environment) keeps or sets,
 but for the `TMPDIR` of a [nested start](#where-no-place-is-made).
 
@@ -460,7 +469,8 @@ are checked and loaded as what their anchors mark.
 
 `private`:
 
-- a place with an empty or missing `access`, or an access name a grant does not take.
+- a place with an empty or missing `access`, or an access name a grant does not take;
+- a `size` that does not parse, is zero, or is above `16777215TiB`.
 
 ### Private places
 

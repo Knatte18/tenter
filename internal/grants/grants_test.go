@@ -326,6 +326,13 @@ func TestLoadPolicy(t *testing.T) {
 				"OnePlace", "private:\n  home: {access: [read]}\n",
 				grants.PrivatePolicy{Home: &grants.PrivatePlacePolicy{Access: []string{"read"}}},
 			},
+			{
+				"SizeWithASuffixAndWithout", "private:\n  tmp: {access: [read], size: 8GiB}\n  home: {access: [read], size: 4096}\n",
+				grants.PrivatePolicy{
+					Tmp:  &grants.PrivatePlacePolicy{Access: []string{"read"}, Size: "8GiB", SizeBytes: 8589934592},
+					Home: &grants.PrivatePlacePolicy{Access: []string{"read"}, Size: "4096", SizeBytes: 4096},
+				},
+			},
 			{"NoSection", "", grants.PrivatePolicy{}},
 		}
 		for _, tt := range tests {
@@ -492,6 +499,14 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grants file {file} sets private.tmp.access to no access; must hold some of "},
 			{"PrivatePlaceWithAnUnknownAccess", oneGrant + sections + "private:\n  home: {access: [read, own]}\n", "",
 				`tenter: the grants file {file} lists "own" under private.home.access; must be one of `},
+			{"PrivatePlaceWithASizeThatDoesNotParse", oneGrant + sections + "private:\n  tmp: {access: [read], size: 8GB}\n", "",
+				`tenter: the grants file {file} sets private.tmp.size to "8GB"; must be a whole number of bytes above zero, ` +
+					"optionally followed by KiB, MiB, GiB or TiB"},
+			{"PrivatePlaceWithASizeAboveTheMost", oneGrant + sections +
+				"private:\n  tmp: {access: [read], size: 18446744073709551615}\n", "",
+				`tenter: the grants file {file} sets private.tmp.size to "18446744073709551615"; `},
+			{"PrivatePlaceWithAZeroSize", oneGrant + sections + "private:\n  home: {access: [read], size: 0GiB}\n", "",
+				`tenter: the grants file {file} sets private.home.size to "0GiB"; must be a whole number of bytes above zero, `},
 			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
 			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
 				"tenter: the grants file {file} sets no network.access; must be one of [none proxy]"},

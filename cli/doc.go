@@ -106,7 +106,7 @@
 // The child pins the directories above the read-only paths and each forbidden element's nearest existing ancestor.
 // It mounts the read-only paths read-only.
 // It refuses the start where a watched directory is no longer the one the watch holds.
-// Under a private section it mounts each private place, /tmp or the home, as an empty tmpfs.
+// Under a private section it mounts each private place, /tmp or the home, as an empty tmpfs, bounded by its size.
 // It binds into the place what the grants and read-only paths name beneath it, and makes the links on the way.
 // Under `landlock` each place adds a rule with its access; without `namespaces`, or nested, no place is mounted.
 // For private.tmp a nested start makes a new directory under /tmp and adds a rule on it with the place's access.

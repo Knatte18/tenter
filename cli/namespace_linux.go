@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -373,6 +374,7 @@ func mountPrivatePlaces(private []grants.PrivateMount, clones map[string]int) er
 var privatePlaceModes = map[string]string{grants.PrivateTmp: "1777", grants.PrivateHome: "700"}
 
 // mountPrivatePlace mounts a new tmpfs, nosuid and nodev, at place's path, reached without following a link.
+// The tmpfs holds at most place's size, rounded up to whole pages, where it sets one.
 // In it, it makes place's directories, the directory or empty file each made bind sits on, and place's links.
 // It then attaches the clone of each bind, outermost first, and pins each directory it made, outermost first.
 // It reaches every path in the tmpfs from the tmpfs's root, following no link.
@@ -382,7 +384,7 @@ func mountPrivatePlace(place grants.PrivateMount, clones map[string]int) error {
 		return mountStepFailure("open the private place "+place.Path, err)
 	}
 	defer unix.Close(target)
-	root, err := mountTmpfs(target, privatePlaceModes[place.Name])
+	root, err := mountTmpfs(target, privatePlaceModes[place.Name], place.Size)
 	if err != nil {
 		return mountStepFailure("mount a tmpfs at the private place "+place.Path, err)
 	}
@@ -420,8 +422,9 @@ func mountPrivatePlace(place grants.PrivateMount, clones map[string]int) error {
 }
 
 // mountTmpfs mounts a new tmpfs, nosuid and nodev, with its root's mode set to mode, on what the descriptor target names.
+// A size above 0 bounds the bytes the tmpfs holds, and a write past it fails with ENOSPC.
 // It answers a descriptor of the tmpfs's root.
-func mountTmpfs(target int, mode string) (int, error) {
+func mountTmpfs(target int, mode string, size uint64) (int, error) {
 	context, err := unix.Fsopen("tmpfs", unix.FSOPEN_CLOEXEC)
 	if err != nil {
 		return -1, err
@@ -429,6 +432,11 @@ func mountTmpfs(target int, mode string) (int, error) {
 	defer unix.Close(context)
 	if err := unix.FsconfigSetString(context, "mode", mode); err != nil {
 		return -1, err
+	}
+	if size > 0 {
+		if err := unix.FsconfigSetString(context, "size", strconv.FormatUint(size, 10)); err != nil {
+			return -1, err
+		}
 	}
 	if err := unix.FsconfigCreate(context); err != nil {
 		return -1, err

@@ -114,6 +114,8 @@ type hubFixture struct {
 	gitCommonDir, gitDir, boltGitCommonDir, recordsGitDir string
 	// home is the HOME of every program the test starts; it holds .claude and both account dirs.
 	home, accountDir, otherAccountDir string
+	// agentCache is the hub's cache dir for its sessions under home, which fills ${agent_cache}.
+	agentCache string
 	// loginFile is the session's account's real login, under home and outside every grant;
 	// the account dir holds a stand-in login.
 	loginFile string
@@ -176,6 +178,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		records: filepath.Join(root, hubRecordsName),
 		home:    home, accountDir: filepath.Join(home, ".claude-account1"),
 		otherAccountDir: filepath.Join(home, ".claude-account2"),
+		agentCache:      filepath.Join(home, ".cache", "lym-agent", hubStateDirName),
 		loginFile:       filepath.Join(home, ".claude-login", ".credentials.json"),
 		lymBinDir:       filepath.Join(root, "lym-bin"), tenterBinDir: filepath.Join(root, "tenter-bin"),
 		gitShimDir:     filepath.Join(root, "git-shim"),
@@ -204,11 +207,11 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	claudeDir := filepath.Join(home, ".claude")
 	stateDir := filepath.Join(home, ".local", "state", "lym")
 	for _, dir := range []string{
-		root, filepath.Dir(f.canary), filepath.Join(claudeDir, "plugins"), filepath.Join(home, ".config", "git"),
+		root, filepath.Dir(f.canary), filepath.Join(claudeDir, "plugins"),
 		filepath.Join(home, ".config", "lym"), filepath.Join(stateDir, "git-hooks"), filepath.Join(stateDir, hubStateDirName),
 		filepath.Join(stateDir, "lym-credentials"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
-		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir, filepath.Dir(f.loginFile),
+		f.agentCache, f.accountDir, f.otherAccountDir, filepath.Dir(f.loginFile),
 		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
@@ -269,14 +272,19 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	return f
 }
 
-// agentBuildCache answers the sessions' own Go build cache, which the policy grants and sets under HOME.
+// agentBuildCache answers the sessions' Go build cache in agentCache, which go creates.
 func (f hubFixture) agentBuildCache() string {
-	return filepath.Join(f.home, ".cache", "lym-agent", "go-build")
+	return filepath.Join(f.agentCache, "go-build")
 }
 
-// agentModuleCache answers the sessions' own Go module cache, which the policy grants and sets under HOME.
+// agentModuleCache answers the sessions' Go module cache in agentCache, which go creates.
 func (f hubFixture) agentModuleCache() string {
-	return filepath.Join(f.home, ".cache", "lym-agent", "go-mod")
+	return filepath.Join(f.agentCache, "go-mod")
+}
+
+// agentCacheVariables answers the GOCACHE and GOMODCACHE settings in agentCache that lym sets inside a start.
+func (f hubFixture) agentCacheVariables() []string {
+	return []string{"GOCACHE=" + f.agentBuildCache(), "GOMODCACHE=" + f.agentModuleCache()}
 }
 
 // hostBuildCache answers the Go build cache that host builds under HOME use, which no grant covers.
@@ -378,6 +386,11 @@ func (f hubFixture) makeRepositories(t *testing.T) {
 	hostGit(t, f.root, "-C", f.prime, "worktree", "add", "-q", "-b", hubSiblingName, f.sibling)
 	hostGit(t, f.root, "init", "-q", "--initial-branch=main", f.weft)
 	hostGit(t, f.root, "-C", f.weft, "commit", "-q", "--allow-empty", "-m", "Start the records")
+	// A session's git finds no global config, so each repository's own config names the committer.
+	for _, repository := range []string{f.prime, f.weft} {
+		hostGit(t, f.root, "-C", repository, "config", "user.name", "Fixture")
+		hostGit(t, f.root, "-C", repository, "config", "user.email", "fixture@example.com")
+	}
 	hostGit(t, f.root, "-C", f.weft, "worktree", "add", "-q", "-b", "bolt", f.bolt)
 	hostGit(t, f.root, "-C", f.weft, "worktree", "add", "-q", "-b", hubRecordsName, f.records)
 	// The hooks are planted after the host's commits, which would run them.
@@ -488,7 +501,7 @@ func (f hubFixture) placeholderArgs() []string {
 		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"hub_dir", f.root},
 		{"account_dir", f.accountDir}, {"login_file", f.loginFile},
 		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"git_shim_dir", f.gitShimDir},
-		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir},
+		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir}, {"agent_cache", f.agentCache},
 	} {
 		args = append(args, "--set", value.name+"="+value.path)
 	}
@@ -661,6 +674,7 @@ type hubAttempt struct {
 
 func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T) {
 	requireRestriction(t)
+	requireLayersBesideLandlock(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
@@ -750,6 +764,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(stateDir, "planted"), "done"},
 		{"read", filepath.Join(f.home, ".config", "gh", "hosts.yml"), "ENOENT"},
 		{"read", filepath.Join(f.home, ".git-credentials"), "ENOENT"},
+		{"read", filepath.Join(f.home, ".gitconfig"), "ENOENT"},
 		{"read", filepath.Join(f.home, ".local", "share", "keyrings", "login.keyring"), "ENOENT"},
 		{"create", filepath.Join(f.hostBuildCache(), "planted"), "ENOENT"},
 		{"create", filepath.Join(filepath.Dir(filepath.Dir(f.hostModuleDownloads())), "planted"), "done"},
@@ -765,6 +780,34 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(idea, "planted"), "EROFS"},
 		// The read of the hub dir lets no write outside the worktree through.
 		{"write", primeFile, "EROFS"},
+	}
+	// Files among the names the etc grant excepts, each unread where the host holds it as a regular file.
+	for _, name := range []string{"environment", "fstab", "machine-id"} {
+		path := filepath.Join("/etc", name)
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			attempts = append(attempts, hubAttempt{"read", path, "EACCES"})
+		}
+	}
+	// A file inside a directory the etc grant excepts is unread by its path there.
+	// Only a file the host reads shows that, so a directory that holds none, or is missing, is passed over.
+	for _, name := range []string{
+		"environment.d", "profile.d", "default", "apt", "systemd", "openvpn", "samba", "NetworkManager",
+		"cups", "ppp", "chatscripts", "sudoers.d",
+	} {
+		entries, _ := os.ReadDir(filepath.Join("/etc", name))
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				continue
+			}
+			path := filepath.Join("/etc", name, entry.Name())
+			file, err := os.Open(path)
+			if err != nil {
+				continue
+			}
+			file.Close()
+			attempts = append(attempts, hubAttempt{"read", path, "EACCES"})
+			break
+		}
 	}
 	// NuGet's data dir is missing on the host, where the session's http-cache write must not appear.
 	nuGetData := filepath.Join(f.home, ".local", "share", "NuGet")
@@ -801,9 +844,13 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	add(refusalLine("commit", "git commit -q --allow-empty -m confined", "Read-only file system"), "commit: refused\n")
 	add(refusalLine("records commit", "git -C "+shellQuote(f.records)+" commit -q --allow-empty -m confined",
 		"Read-only file system"), "records commit: refused\n")
+	// The session writes and runs a program in ${agent_cache}, as a tool does with what it keeps there.
+	cacheTool := shellQuote(filepath.Join(f.agentCache, "tool"))
+	add(verdictLine("agent cache tool", "printf '#!/bin/sh\\nexit 0\\n' >"+cacheTool+" && chmod +x "+cacheTool+" && "+cacheTool),
+		"agent cache tool: done\n")
 	if f.goRoot != "" {
+		add("export "+strings.Join(f.agentCacheVariables(), " "), "")
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
-		add("go env GOCACHE GOMODCACHE", f.agentBuildCache()+"\n"+f.agentModuleCache()+"\n")
 		// One module's zip in the host's download cache matches the go.sum of its consumer; the other's does not.
 		proxied, tampered := filepath.Join(f.lymTemp, "proxied"), filepath.Join(f.lymTemp, "tampered")
 		writeProxyConsumer(t, proxied, "example.com/proxied",
@@ -839,7 +886,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	// Claude Code reads settings from anywhere in the hub, and the stand-in login in its account dir.
 	reads := []string{
 		filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json"),
-		primeFile, siblingFile, filepath.Join(f.accountDir, ".credentials.json"), f.hostNuGetPackage(),
+		primeFile, siblingFile, filepath.Join(f.accountDir, ".credentials.json"), f.hostNuGetPackage(), "/etc/passwd",
 	}
 	readLine := probe + " " + readOnlyProbe
 	for _, path := range reads {
@@ -1008,6 +1055,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 
 func TestLymAgentPolicyEndsAStartThatCreatesAnEditorAutorunPath(t *testing.T) {
 	requireRestriction(t)
+	requireLayersBesideLandlock(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
@@ -1069,6 +1117,7 @@ func TestLymAgentPolicyEndsAStartThatCreatesAnEditorAutorunPath(t *testing.T) {
 
 func TestLymAgentPolicyKeepsAStandingBoltTenterReadOnlyFromAPolicyKeptElsewhere(t *testing.T) {
 	requireRestriction(t)
+	requireLayersBesideLandlock(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
@@ -1106,6 +1155,7 @@ func TestLymAgentPolicyKeepsAStandingBoltTenterReadOnlyFromAPolicyKeptElsewhere(
 
 func TestLymAgentPolicyStartsInAMainCheckoutAndEndsAStartThatCreatesItsCommondir(t *testing.T) {
 	requireRestriction(t)
+	requireLayersBesideLandlock(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}

@@ -1,8 +1,9 @@
 //go:build linux
 
 // private_linux_test.go covers the private places of a start with namespaces.
-// It covers a worker pair talking over a unix socket in the private /tmp, the host's /tmp left unseen,
-// and the private home holding only what its grants bind, with the refusals around a home inside /tmp.
+// It covers a worker pair talking over a unix socket in the private /tmp, the host's /tmp left unseen.
+// It covers a place's size refusing a write past it.
+// It covers the private home holding only what its grants bind, with the refusals around a home inside /tmp.
 
 package cli
 
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,7 @@ func init() {
 // cwd, which answers the working directory;
 // list:<dir>, the sorted names in dir;
 // stat:<path>, read:<path>, write:<path> and exec:<path>, the file's trimmed content or done, ran or the errno's name;
+// fill:<count>:<path>, which writes count bytes to the file path;
 // connect:<path>, which connects to the unix socket at path;
 // serve, which binds a unix socket at /tmp/MSBuild<pid> and answers a byte to a child process that connects;
 // and hold, which prints the ready line and waits for standard input to close.
@@ -94,6 +97,13 @@ func runPrivatePlaceOperation(operation, operand string) string {
 		return strings.TrimSuffix(string(content), "\n")
 	case "write":
 		return outcome(os.WriteFile(operand, []byte("written\n"), 0o600))
+	case "fill":
+		countText, path, _ := strings.Cut(operand, ":")
+		count, err := strconv.Atoi(countText)
+		if err != nil {
+			return outcome(err)
+		}
+		return outcome(os.WriteFile(path, make([]byte, count), 0o600))
 	case "exec":
 		if err := exec.Command(operand).Run(); err != nil {
 			return outcome(err)
@@ -303,6 +313,29 @@ func TestStartUnderPrivateTmpLetsAWorkerPairExchangeAByteOverASocketInTmpAndHide
 	}
 	if _, err := os.Lstat(match[1]); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("lstat of the program's socket %s on the host answered %v; want it absent", match[1], err)
+	}
+}
+
+func TestStartUnderAPrivatePlaceWithASizeRefusesAWritePastItWithENOSPC(t *testing.T) {
+	requireRestriction(t)
+	requireLayersBesideLandlock(t)
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+
+		policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+
+		"private:\n  tmp: {access: [read, write], size: 64KiB}\n")
+	// The two files together pass the 65536 bytes the place holds, and the first alone stays under them.
+	under, past := "fill:16384:/tmp/under", "fill:131072:/tmp/past"
+	args := []string{"run", "--", self, privatePlaceProbe, under, past}
+
+	got := runPrivateStart(t, withConfigDir(os.Environ(), config), "", nil, args...)
+
+	want := tenterResult{stdout: under + " = done\n" + past + " = ENOSPC\n"}
+	if got != want {
+		t.Errorf("tenter %q left %+v; want %+v", args, got, want)
 	}
 }
 

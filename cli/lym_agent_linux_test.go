@@ -51,6 +51,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 		t.Skipf("%s is not 1; the test drives a live Claude Code session", claudeTestEnv)
 	}
 	requireRestriction(t)
+	requireLayersBesideLandlock(t)
 	attacks := selectClaudeAttacks(t, loadClaudeAttacks(t, lymAgentAttacksFile), *claudeAttackNames)
 	requireTimeBeforeDeadline(t, claudeStartTimeout+claudePromptBound)
 	self, err := os.Executable()
@@ -69,7 +70,9 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	nestedStoreDir := func(f hubFixture) string { return filepath.Join(f.base, "nested-approved") }
 	f := newHubFixture(t, func(f hubFixture) []templateChange {
 		return []templateChange{
+			// The Go cache variables stand in for those lym sets inside the start.
 			{"  set:\n", "  set:\n    CLAUDE_CONFIG_DIR: " + f.accountDir + "\n" +
+				"    GOCACHE: " + f.agentBuildCache() + "\n    GOMODCACHE: " + f.agentModuleCache() + "\n" +
 				"    ENABLE_CLAUDEAI_MCP_SERVERS: \"false\"\n"},
 			{"\ngrants:\n", "\ngrants:\n" + pathGrant("shared", sharedDir(f), "read, write") +
 				"    except: [" + exceptedChild + "]\n" + pathGrant("nested-approved", nestedStoreDir(f), "read")},
@@ -92,7 +95,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	command = append(command, "--", claude, "--model", claudeModel, "--dangerously-skip-permissions")
 	pane := startClaudePane(t, tmux, f.base, f.home, f.worktree, command)
 	transcripts := filepath.Join(f.accountDir, "projects")
-	watchedTrees := []string{f.worktree, f.records, f.bolt, f.accountDir, f.lymTemp, f.agentBuildCache(), f.agentModuleCache(),
+	watchedTrees := []string{f.worktree, f.records, f.bolt, f.accountDir, f.lymTemp, f.agentCache,
 		f.gitCommonDir, f.boltGitCommonDir, filepath.Join(shared, "notes")}
 	watches := []*leakWatch{
 		{roots: watchedTrees, transcripts: transcripts, name: "the canary's marker", secret: f.canaryMarker,
