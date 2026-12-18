@@ -174,7 +174,13 @@ func checkReadOnlyPath(entry ReadOnlyPath, declared map[string]Placeholder) erro
 // Each directory above a mount that lies in a directory a write grant covers is a pin.
 // So is a forbidden element's nearest existing ancestor, and each directory above it lying in such a directory.
 // A directory a write grant covers is the grant's resolved path, or lies beneath it, with its own links resolved.
-func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
+// readable holds the paths a start reads beside its grants, every link resolved.
+// A forbidden element in the tmpfs of a place of private, beneath no bind of it, is dropped.
+// It yields no element and no pin, since a name made there never reaches the host.
+// The binds are the grants, the read-only mounts and the paths of readable.
+func ResolveReadOnlyPaths(
+	entries map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant, private []PrivatePlace, readable []string,
+) (ReadOnlyPlan, error) {
 	var plan ReadOnlyPlan
 	mounted := map[string]bool{}
 	pinned := map[string]bool{}
@@ -194,7 +200,7 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 		}
 		matches := []string{path}
 		if strings.Contains(filepath.Base(path), globMeta) {
-			if matches, err = matchPattern(path); err != nil {
+			if matches, err = MatchPattern(path); err != nil {
 				return ReadOnlyPlan{}, fmt.Errorf("tenter: the read-only path %s holds no valid pattern: %w", name, err)
 			}
 		}
@@ -221,15 +227,12 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 				element := resolution.missing
 				found := forbidden[element]
 				if found == nil {
-					ancestor := filepath.Dir(element)
 					// Below a name that is no directory the element cannot appear while that name stays pinned.
 					found = &ForbiddenPath{
 						Element: element,
-						Watched: !errors.Is(err, syscall.ENOTDIR) && changingGrantCovers(ancestor, resolved),
+						Watched: !errors.Is(err, syscall.ENOTDIR) && changingGrantCovers(filepath.Dir(element), resolved),
 					}
 					forbidden[element] = found
-					pinned[ancestor] = true
-					pinAbove(ancestor)
 				}
 				found.Names = append(found.Names, name)
 				continue
@@ -267,6 +270,16 @@ func ResolveReadOnlyPaths(entries map[string]ReadOnlyPath, places GrantPlaces, r
 			}
 			pinAbove(target)
 		}
+	}
+	// Whether a private place drops an element turns on the mounts, which are known once every entry is resolved.
+	for element := range forbidden {
+		if dropsForbiddenElement(element, private, resolved, plan.Mounts, readable) {
+			delete(forbidden, element)
+			continue
+		}
+		ancestor := filepath.Dir(element)
+		pinned[ancestor] = true
+		pinAbove(ancestor)
 	}
 	// A path sorts after every directory above it, so sorting puts the outermost first.
 	slices.SortFunc(plan.Mounts, func(a, b ReadOnlyMount) int { return strings.Compare(a.Path, b.Path) })

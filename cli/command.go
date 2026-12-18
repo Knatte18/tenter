@@ -40,7 +40,10 @@ const (
 	// and that of a refused namespace and a refused restriction.
 	// So is that of a grant on a process's /proc entry that the program's private /proc does not hold.
 	// So is that of a grant on one entry under /dev/pts, and of a grant reaching /dev/pts without namespaces.
-	// A failed mount or capability drop of the confined child takes it as well.
+	// So is that of a private place that resolves to / or to no directory, and of a grant on a private place's own path.
+	// So is that of a grant with except at or beneath a private place, or that lists one among its children.
+	// So is that of a working directory in a private place beneath no bind.
+	// A failed mount or capability drop of the confined child takes it as well, a private place's mounts included.
 	// So does a start that a host replace of a read-only path ends, or a forbidden path that appears.
 	// So does a start whose end check renames a forbidden path aside, or cannot check or rename one.
 	// So does a refused git_check entry, and a git check that cannot record its trees before the program starts.
@@ -591,6 +594,9 @@ func runTenter(
 	case !namespaces:
 		layout = layoutWithoutNamespaces
 	}
+	if places := policy.Private.Places(); len(places) > 0 && layout != layoutNamespaces {
+		at.printLine(privatePlacesLine(places))
+	}
 	start, err := prepareStart(config, policy, placeholderValues, layout)
 	// refuse ends a start refused before startConfined takes it over.
 	// A forbidden path made since the read-only paths resolved is renamed aside first.
@@ -683,6 +689,17 @@ func gitCheckWithoutLandlockRefusal(missing []approval.Layer) error {
 		"way forward: restore the landlock layer, or drop git_check and approve again", reason)
 }
 
+// privatePlacesLine answers the line of a start that mounts nothing of its own.
+// Such a start makes none of the private places names.
+func privatePlacesLine(names []string) error {
+	keys := make([]string, len(names))
+	for i, name := range names {
+		keys[i] = "private." + name
+	}
+	return fmt.Errorf("tenter: the private places %s are not made, since this start mounts nothing of its own: "+
+		"each place's paths reach only what the grants reach", strings.Join(keys, ", "))
+}
+
 // notEnforcedLine answers the line of a start that goes on without the layers missing.
 // A start without `landlock` or `terminal` lets the program rewrite the approval store at store,
 // so the reason of each ends with the step that clears it.
@@ -709,6 +726,12 @@ type preparedStart struct {
 	readOnly tenter.ReadOnlyPlan
 	// resolved are the start's resolved grants, by which the git check tells what the program can write.
 	resolved []tenter.PathGrant
+	// private are the private places the policy sets, resolved, outermost first.
+	private []grants.PrivatePlace
+	// named are the paths the grants and read-only paths name, whose links beneath a private place the place holds.
+	named []string
+	// readable are the config directory and the approval store, which the program reads beside its grants.
+	readable []string
 	// gitCheck are the trees of the grants file's git_check entries in the order of their names, or nil without one.
 	gitCheck []tenter.GitCheckTree
 	// cgroupParent is the directory of tenter's own cgroup, below which a git_check start makes its cgroup.
@@ -745,8 +768,12 @@ type preparedStart struct {
 // A grant on one of them then resolves.
 // A nested start instead takes the outer start's proxy port from its own HTTPS_PROXY, http://127.0.0.1:<port>.
 // The policy it answers names that port.
+// It resolves the private places the policy sets, refusing one that resolves to / or to no directory,
+// and a home that resolves to the private /tmp's path.
 // It then resolves the grants and the read-only paths.
 // In their paths `~` stands for the home directory, and a placeholder for its value.
+// It refuses a grant on a private place's own path, and a grant with except at or beneath one or listing one.
+// With namespaces a forbidden path in a private place's tmpfs beneath no bind is dropped.
 // With namespaces the config directory is a read-only path too, whatever the grants say.
 // With or without them it refuses a grants file's own read-only path of the name that entry takes.
 // It likewise refuses a config directory whose path holds `${` or has a `*` in its last element.
@@ -817,17 +844,38 @@ func prepareStart(
 	if start.nested {
 		protected = existingProtectedFiles(protected)
 	}
+	if start.private, err = grants.ResolvePrivatePlaces(policy.Private, home); err != nil {
+		return preparedStart{}, err
+	}
 	resolved, err := tenter.ResolvePathGrants(policy.Grants, places)
 	if err != nil {
+		return preparedStart{}, err
+	}
+	if err := grants.CheckPrivatePlaceGrants(policy.Grants, places, resolved, start.private); err != nil {
 		return preparedStart{}, err
 	}
 	if err := checkConfigDirectoryEntry(policy.ReadOnly, config.Named); err != nil {
 		return preparedStart{}, err
 	}
+	store, err := approvalStore()
+	if err != nil {
+		return preparedStart{}, err
+	}
+	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
+	resolvedStore, err := filepath.EvalSymlinks(store)
+	if err != nil {
+		return preparedStart{}, fmt.Errorf("tenter: resolve the approval store %s: %w", store, err)
+	}
+	start.readable = []string{config.Path, resolvedStore}
 	// The entry takes the path the directory was found at, so that resolving it meets every link on the way.
 	if layout == layoutNamespaces {
 		readOnly := withConfigDirectory(policy.ReadOnly, config.Named)
-		if start.readOnly, err = tenter.ResolveReadOnlyPaths(readOnly, places, resolved); err != nil {
+		if start.readOnly, err = grants.ResolveReadOnlyPaths(
+			readOnly, places, resolved, start.private, start.readable,
+		); err != nil {
+			return preparedStart{}, err
+		}
+		if start.named, err = namedPaths(resolved, readOnly, places); err != nil {
 			return preparedStart{}, err
 		}
 		// The directory's files were read at config.Path, and a link on the way to it may have been repointed since.
@@ -863,10 +911,6 @@ func prepareStart(
 			return start, err
 		}
 	}
-	store, err := approvalStore()
-	if err != nil {
-		return start, err
-	}
 	if err := tenter.CheckApprovalStore(resolved, store); err != nil {
 		return start, err
 	}
@@ -885,11 +929,6 @@ func prepareStart(
 		if err := tenter.CheckDevptsWithoutNamespaces(resolved); err != nil {
 			return start, err
 		}
-	}
-	// A confined program, and a tenter run nested in it, reads the directory and its approval, and writes neither.
-	resolvedStore, err := filepath.EvalSymlinks(store)
-	if err != nil {
-		return start, fmt.Errorf("tenter: resolve the approval store %s: %w", store, err)
 	}
 	start.rules = append(tenter.RulesFromPathGrants(resolved),
 		readRule(config.Path, "the config directory"), readRule(resolvedStore, "the approval store"))
@@ -983,6 +1022,34 @@ func withConfigDirectory(readOnly map[string]tenter.ReadOnlyPath, dir string) ma
 	}
 	with[configDirectoryEntry] = tenter.ReadOnlyPath{Path: dir, Missing: tenter.MissingRefuse}
 	return with
+}
+
+// namedPaths answers the paths resolved and readOnly name before their links are resolved, with places for the `~`.
+// A read-only path whose last element holds a `*` names its directory and each path it matches.
+func namedPaths(
+	resolved []tenter.PathGrant, readOnly map[string]tenter.ReadOnlyPath, places tenter.GrantPlaces,
+) ([]string, error) {
+	named := make([]string, 0, len(resolved)+len(readOnly))
+	for _, grant := range resolved {
+		named = append(named, grant.Named)
+	}
+	for _, name := range slices.Sorted(maps.Keys(readOnly)) {
+		path, err := tenter.ExpandGrantPath(readOnly[name].Path, places)
+		if err != nil {
+			return nil, fmt.Errorf("tenter: the read-only path %s %w", name, err)
+		}
+		if strings.Contains(filepath.Base(path), "*") {
+			// A match may be a link, which the way to its directory does not pass through.
+			matches, err := grants.MatchPattern(path)
+			if err != nil {
+				return nil, fmt.Errorf("tenter: the read-only path %s holds no valid pattern: %w", name, err)
+			}
+			named = append(named, matches...)
+			path = filepath.Dir(path)
+		}
+		named = append(named, path)
+	}
+	return named, nil
 }
 
 // readRule answers the Landlock rule that lets a process read the directory dir, labelled source.

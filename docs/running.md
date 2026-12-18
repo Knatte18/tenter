@@ -102,12 +102,20 @@ With `namespaces`, the program runs in new user, mount, network and PID namespac
   as `/proc/self`, `/proc/mounts` and `/proc/net` do.
 - Under `landlock`, a grant that reaches `/dev/pts` gets a
   [private devpts instance](limits.md#what-the-restriction-leaves-open).
+- Under [`private`](grants-file.md#private-places), `/tmp`, the home or both are each a new empty tmpfs.
+  It holds only the binds of what the grants and read-only paths name beneath it,
+  the directories on the way to them and the links the named paths pass through;
+  nothing else of the host's copy is there.
+  Under `landlock` each place adds one rule with its access, which also reaches the binds beneath it;
+  without `landlock` the program reaches each place within the mount flags alone.
 
 The mounts and pins live in the program's mount namespace and propagate to no other,
 so the host's mount table holds none of them, during the start or after it.
 
 Without `namespaces`, the program runs in the caller's namespaces with nothing mounted,
 no read-only path lifts a refusal, and the proxy listens on the host's `127.0.0.1`.
+No private place is made: each place's paths reach only what the grants reach,
+and a grants file that sets one prints [one line](grants-file.md#where-no-place-is-made) saying so.
 A config directory reached through a link the program could repoint is still refused.
 Without `landlock`, the seccomp filter is installed and no Landlock ruleset is.
 Without `proc`, `/proc` is the host's.
@@ -217,6 +225,7 @@ Usage and start:
   a `--set` for a placeholder the grants file does not declare, or no program name;
 - a relative `TENTER_CONFIG_DIR`;
 - a working directory tenter cannot find or return to after the mounts;
+- with the `namespaces` layer, a working directory in a [private place](grants-file.md#private-places) beneath no bind;
 - no home directory.
 
 Approval and layers:
@@ -245,7 +254,10 @@ Config directory and grants file:
 - `except` on a path that is no directory, or on a directory tenter cannot list or whose children it cannot read;
 - a read-only path that matches no existing path under `missing: refuse`, that cannot be resolved,
   that passes through a link in a directory a `write` or `socket` grant covers,
-  or, under `type: file`, that a link is put on the way to while it is resolved.
+  or, under `type: file`, that a link is put on the way to while it is resolved;
+- a private home that resolves to `/` or to no directory, or to `/tmp`'s path with both places set;
+- a grant on a private place's own path, a grant with `except` at or beneath a place,
+  or one with `except` on a place's parent that leaves the place among its children.
 
 Grants that reach what tenter protects:
 
@@ -283,6 +295,8 @@ Setting up the restriction:
 - a refused namespace, `lo` that does not come up or an interface beside it;
 - a grant clone, the read-only root or a re-attach of a clone the child cannot make;
 - a private `/proc`, private devpts instance, pin or read-only mount the child cannot make;
+- a private place's tmpfs, bind, made directory, made link or pin the child cannot make,
+  as when a security module refuses the tmpfs type, naming the step;
 - a grant's path removed or replaced while the start prepares, so its rule cannot be made or its clone mounted;
 - a link put on the way to a path the child clones, pins or mounts read-only, but a child of a grant with `except`;
 - a failed capability drop, or a refused restriction.

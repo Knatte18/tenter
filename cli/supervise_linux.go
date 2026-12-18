@@ -6,6 +6,7 @@
 // It hands the child the paths to keep writable when it makes every other mount read-only.
 // It also hands it the read-only paths and pins to mount, whether to mount a private /proc, and the checked policy.
 // It tells it whether to mount a private devpts instance, and which directories the read-only watch holds.
+// It hands it the plan of each private place, and adds each place's Landlock rule to the policy it hands.
 // It then forwards signals to the child, follows the child's reports and exits as the child ends.
 // While the child runs, the death of tenter's own parent counts as a SIGTERM to tenter.
 // Under network.access proxy it serves the proxy meanwhile.
@@ -157,6 +158,8 @@ type mountPlan struct {
 	SkippedByType []tenter.SkippedReadOnlyPath
 	// PrivateDevpts is set when the child mounts a new devpts instance on /dev/pts and binds its ptmx over /dev/ptmx.
 	PrivateDevpts bool
+	// Private are the private places the child mounts, outermost first, each with its binds, directories and links.
+	Private []grants.PrivateMount
 }
 
 // fileEntry is which file a path named, whether it was a directory, and whether that was read from a listing.
@@ -255,6 +258,37 @@ func listedEntries(rules []tenter.Rule) map[string][]fileEntry {
 		listed[path] = []fileEntry{entry}
 	}
 	return listed
+}
+
+// privatePlaceRules answers the Landlock rule of each place of private on its tmpfs root, with the place's access.
+// Landlock applies a rule beneath its path across mount points, so the rule also reaches every bind in the place.
+func privatePlaceRules(private []grants.PrivateMount) []tenter.Rule {
+	rules := make([]tenter.Rule, 0, len(private))
+	for _, place := range private {
+		rules = append(rules, tenter.Rule{
+			Path: place.Path, Access: place.Access, Source: "the private place " + place.Path, Dir: true, NoLinks: true,
+		})
+	}
+	return rules
+}
+
+// checkWorkingDirectoryInPrivatePlaces refuses a working directory in the tmpfs of a place of private beneath no bind.
+// The program would find nothing there of the directory it was started in.
+func checkWorkingDirectoryInPrivatePlaces(private []grants.PrivateMount) error {
+	workDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("tenter: find the working directory: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return fmt.Errorf("tenter: resolve the working directory %s: %w", workDir, err)
+	}
+	if place, alone := grants.LiesInPrivatePlaceAlone(resolved, private); alone {
+		return fmt.Errorf("tenter: the working directory %s lies in the private place %s beneath no grant, "+
+			"so the program would start where nothing of it is; "+
+			"way forward: start in a directory a grant beneath the place names, or outside the place", workDir, place)
+	}
+	return nil
 }
 
 // rulesReachDevpts reports whether one of rules reaches /dev/pts.
@@ -472,6 +506,8 @@ func registrationOf(start preparedStart, cgroupDir string, watcherPid int) regis
 // A failure of the proxy that leaves the run going is printed at the mount point.
 // A nested start serves no proxy: its program reaches the outer start's.
 // With namespaces and Landlock it has the child mount a private devpts instance when a rule reaches /dev/pts.
+// With namespaces it has the child mount start's private places, and with Landlock adds each place's rule to spec.
+// It refuses a working directory in a private place beneath no bind.
 // A refusal before the child starts renames aside each of start's forbidden paths that exists, with a line for each.
 func startConfined(
 	start preparedStart, program string, command []string, steps confinement, at mountPoint,
@@ -514,6 +550,29 @@ func startConfined(
 			if mounts.PrivateDevpts, err = rulesReachDevpts(start.rules); err != nil {
 				return refuse(err)
 			}
+		}
+		// The program starts from this working directory, so a relative path of its own is named from there.
+		// The joined path is not cleaned, since a `..` after a link leads from the link's target.
+		located := program
+		if !filepath.IsAbs(located) {
+			directory, err := os.Getwd()
+			if err != nil {
+				return refuse(fmt.Errorf("tenter: find the working directory: %w", err))
+			}
+			located = directory + "/" + located
+		}
+		named := append(slices.Clone(start.named), located)
+		mounts.Private, err = grants.PlanPrivateMounts(
+			start.private, start.resolved, start.readOnly.Mounts, start.readable, named)
+		if err != nil {
+			return refuse(err)
+		}
+		if err := checkWorkingDirectoryInPrivatePlaces(mounts.Private); err != nil {
+			return refuse(err)
+		}
+		// The place rules join the restriction alone: no clone, mount or check above reads them.
+		if !start.withoutLandlock {
+			spec.Rules = append(slices.Clone(spec.Rules), privatePlaceRules(mounts.Private)...)
 		}
 	}
 	return superviseChild(spec, start, mounts, proxy, steps, at)

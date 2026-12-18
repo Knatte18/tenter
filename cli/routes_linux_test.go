@@ -2276,18 +2276,36 @@ func TestEveryRefusalOfAStartExits125BeforeTheProgramRuns(t *testing.T) {
 		alias := fmt.Sprintf("*x%d", i-1)
 		aliasBomb += fmt.Sprintf("x%d: &x%d [%s%s]\n", i, i, strings.Repeat(alias+", ", 8), alias)
 	}
+	// A row that sets a private home takes this directory as its HOME, so the place lies beneath the test's own directory.
+	// Its parent has the child other beside home, and home has the child sub.
+	home := dir + "/parent/home"
+	makeDirectories(t, home+"/sub", dir+"/parent/other")
+	const privateTmp, privateHome = "private:\n  tmp: {access: [read]}\n", "private:\n  home: {access: [read]}\n"
+	// startOptions are the arguments after run and the environment entries a row adds to its start.
+	type startOptions struct{ arguments, env []string }
+	options := map[string]startOptions{
+		"PlaceholderGrantResolvingToTmpUnderPrivateTmp": {arguments: []string{"--set", "t=/tmp"}},
+		"GrantAtHomeUnderPrivateHome":                   {env: []string{"HOME=" + home}},
+		"ExceptGrantBeneathPrivateHome":                 {env: []string{"HOME=" + home}},
+		"ExceptGrantOnParentListingPrivateHome":         {env: []string{"HOME=" + home}},
+	}
 	rows := map[string]string{
-		"ExceptOnAnUnlistableDirectory": systemGrants + exceptGrant("g", dir+"/unlistable", "read", "x") + sections,
-		"ReadOnlyLinkLoop":              readOnly(dir + "/loop/a"),
-		"ReadOnlyPathHoldingNUL":        readOnly("\"" + dir + "/a\\0b\""),
-		"ReadOnlyNameTooLong":           readOnly(dir + "/" + strings.Repeat("n", 300)),
-		"YAMLAliasBomb":                 aliasBomb + base,
-		"YAMLRecursiveAlias":            base + "read_only:\n  e: &a\n    path: *a\n",
-		"YAMLDeepNesting":               base + "read_only: " + strings.Repeat("[", 200000) + "\n",
-		"YAMLInvalidUTF8":               base + "read_only:\n  e: {path: \"/\xff\xfe\"}\n",
-		"YAMLNULByte":                   base + "\x00\x01\n",
-		"YAMLSecondDocument":            base + "---\ngrants: {}\n",
-		"EmptyGrantsFile":               "",
+		"PlaceholderGrantResolvingToTmpUnderPrivateTmp": "placeholders:\n  t: {kind: dir}\n" + systemGrants +
+			pathGrant("g", "'${t}'", "read") + sections + privateTmp,
+		"GrantAtHomeUnderPrivateHome":           systemGrants + pathGrant("g", "~", "read") + sections + privateHome,
+		"ExceptGrantBeneathPrivateHome":         systemGrants + exceptGrant("g", home+"/sub", "read", "x") + sections + privateHome,
+		"ExceptGrantOnParentListingPrivateHome": systemGrants + exceptGrant("g", dir+"/parent", "read", "other") + sections + privateHome,
+		"ExceptOnAnUnlistableDirectory":         systemGrants + exceptGrant("g", dir+"/unlistable", "read", "x") + sections,
+		"ReadOnlyLinkLoop":                      readOnly(dir + "/loop/a"),
+		"ReadOnlyPathHoldingNUL":                readOnly("\"" + dir + "/a\\0b\""),
+		"ReadOnlyNameTooLong":                   readOnly(dir + "/" + strings.Repeat("n", 300)),
+		"YAMLAliasBomb":                         aliasBomb + base,
+		"YAMLRecursiveAlias":                    base + "read_only:\n  e: &a\n    path: *a\n",
+		"YAMLDeepNesting":                       base + "read_only: " + strings.Repeat("[", 200000) + "\n",
+		"YAMLInvalidUTF8":                       base + "read_only:\n  e: {path: \"/\xff\xfe\"}\n",
+		"YAMLNULByte":                           base + "\x00\x01\n",
+		"YAMLSecondDocument":                    base + "---\ngrants: {}\n",
+		"EmptyGrantsFile":                       "",
 	}
 	for name, body := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -2296,8 +2314,9 @@ func TestEveryRefusalOfAStartExits125BeforeTheProgramRuns(t *testing.T) {
 				t.Skip("root lists a directory without permission")
 			}
 
-			got := runTenterChild(t, withConfigDir(os.Environ(), writeConfigDir(t, body)),
-				"run", "--", "/bin/sh", "-c", "echo ran")
+			args := append(append([]string{"run"}, options[name].arguments...), "--", "/bin/sh", "-c", "echo ran")
+
+			got := runTenterChild(t, withConfigDir(append(os.Environ(), options[name].env...), writeConfigDir(t, body)), args...)
 
 			if got.status != exitRefused || got.stdout != "" || strings.Count(got.stderr, "\n") != 1 {
 				t.Errorf("the start left %+v; want the status %d, one line and no program", got, exitRefused)

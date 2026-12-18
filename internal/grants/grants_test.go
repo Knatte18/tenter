@@ -308,6 +308,41 @@ func TestLoadPolicy(t *testing.T) {
 		}
 	})
 
+	t.Run("APrivateSectionLoadsEachPlaceItSetsWithItsAccess", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name    string
+			section string
+			want    grants.PrivatePolicy
+		}{
+			{
+				"BothPlaces", "private:\n  tmp: {access: [read, write, exec, connect]}\n  home: {access: [read, write, exec]}\n",
+				grants.PrivatePolicy{
+					Tmp:  &grants.PrivatePlacePolicy{Access: []string{"read", "write", "exec", "connect"}},
+					Home: &grants.PrivatePlacePolicy{Access: []string{"read", "write", "exec"}},
+				},
+			},
+			{
+				"OnePlace", "private:\n  home: {access: [read]}\n",
+				grants.PrivatePolicy{Home: &grants.PrivatePlacePolicy{Access: []string{"read"}}},
+			},
+			{"NoSection", "", grants.PrivatePolicy{}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				path := writeGrantsFile(t, oneGrant+envSection+networkSection+tt.section)
+				got, err := grants.LoadPolicy(path)
+				if err != nil {
+					t.Fatalf("LoadPolicy() error = %v; want nil", err)
+				}
+				if diff := cmp.Diff(tt.want, got.Private); diff != "" {
+					t.Errorf("LoadPolicy().Private mismatch (-want +got):\n%s", diff)
+				}
+			})
+		}
+	})
+
 	t.Run("APatternWithAStarInACharacterClassLoads", func(t *testing.T) {
 		t.Parallel()
 		path := writeGrantsFile(t, "grants:\n  keys:\n    kind: path\n    path: '/srv/id*[*[]'\n    access: [read]\n"+
@@ -449,6 +484,14 @@ func TestLoadPolicy(t *testing.T) {
 				"tenter: the grants file {file} is not valid: "},
 			{"UnknownKeyInAPlaceholder", "placeholders:\n  repo: {kind: dir, mode: ro}\n" + oneGrant + sections, "",
 				"tenter: the grants file {file} is not valid: "},
+			{"UnknownPlaceInPrivate", oneGrant + sections + "private:\n  var: {access: [read]}\n", "",
+				"tenter: the grants file {file} is not valid: "},
+			{"UnknownKeyInAPrivatePlace", oneGrant + sections + "private:\n  tmp: {access: [read], mode: ro}\n", "",
+				"tenter: the grants file {file} is not valid: "},
+			{"PrivatePlaceWithAnEmptyAccessList", oneGrant + sections + "private:\n  tmp: {access: []}\n", "",
+				"tenter: the grants file {file} sets private.tmp.access to no access; must hold some of "},
+			{"PrivatePlaceWithAnUnknownAccess", oneGrant + sections + "private:\n  home: {access: [read, own]}\n", "",
+				`tenter: the grants file {file} lists "own" under private.home.access; must be one of `},
 			{"MissingNetwork", oneGrant + envSection, "", "tenter: the grants file {file} holds no network section"},
 			{"MissingAccess", oneGrant + envSection + "network:\n  local_tcp: deny\n", "",
 				"tenter: the grants file {file} sets no network.access; must be one of [none proxy]"},
@@ -1370,7 +1413,7 @@ func TestCheckProtectedFilesRefusesAGrantCoveringOne(t *testing.T) {
 			if tt.readOnly == nil {
 				err = grants.CheckProtectedFiles(resolved, files)
 			} else {
-				plan, planErr := grants.ResolveReadOnlyPaths(tt.readOnly, places, resolved)
+				plan, planErr := grants.ResolveReadOnlyPaths(tt.readOnly, places, resolved, nil, nil)
 				if planErr != nil {
 					t.Fatal(planErr)
 				}
@@ -1595,7 +1638,7 @@ func TestResolveReadOnlyPathsAnswersTheMountsAndPinsOfAStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := grants.ResolveReadOnlyPaths(tt.readOnly, places, resolved)
+			got, err := grants.ResolveReadOnlyPaths(tt.readOnly, places, resolved, nil, nil)
 			if errorText(err) != tt.wantErr {
 				t.Fatalf("ResolveReadOnlyPaths() error = %q; want %q", errorText(err), tt.wantErr)
 			}

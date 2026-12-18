@@ -159,6 +159,34 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 			}
 		})
 	}
+	// The row runs a real outer start, which the table's injected layers cannot stand for.
+	t.Run("PrivatePlacesOfTheOuterStartHoldTheNestedStartsFile", func(t *testing.T) {
+		t.Parallel()
+		const shared = "/tmp/nested-shared"
+		inner := writeConfigDir(t, systemGrants+pathGrant("shared", shared, "read, write")+
+			policySections(tenter.LocalTCPDeny, "PATH")+"private:\n  tmp: {access: [read, write]}\n")
+		outer := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+pathGrant("proc", "/proc", "read")+
+			pathGrant("inner", inner, "read")+policySections(tenter.LocalTCPDeny, "PATH", "HOME", "GOCOVERDIR", "TENTER_COMMAND_*")+
+			"private:\n  tmp: {access: [read, write, exec]}\n  home: {access: [read, write, exec]}\n")
+		// The outer start runs from the test's directory, which lies in neither place under this HOME.
+		home := filepath.Join(resolvedTempDir(t), "home")
+		makeDirectories(t, home)
+		// $1 is the nested config directory and $2 the test binary, which runs as the nested tenter.
+		const script = `mkdir ` + shared + ` && TENTER_CONFIG_DIR="$1" "$2" run -- sh -c 'echo made > ` + shared + `/file'; ` +
+			`echo "nested: $?"; cat ` + shared + `/file`
+		env := append(base[:len(base):len(base)], "HOME="+home)
+
+		got := runTenterChild(t, withConfigDir(env, outer), "run", "--", "sh", "-c", script, "sh", inner, self)
+
+		want := tenterResult{
+			stdout: "nested: 0\nmade\n",
+			stderr: nestedLine + "\ntenter: the private places private.tmp are not made, " +
+				"since this start mounts nothing of its own: each place's paths reach only what the grants reach\n",
+		}
+		if got != want {
+			t.Errorf("the outer start left %+v; want %+v", got, want)
+		}
+	})
 }
 
 func TestNestedStartWithItsApprovalMissingOrOutOfReachIsRefusedAsNotApproved(t *testing.T) {

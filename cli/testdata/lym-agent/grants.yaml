@@ -2,7 +2,8 @@
 # beside the task's records worktree, the hub's own Bolt worktree and the hub's run directories.
 # The cli package's tests copy it into a hub-shaped fixture's <bolt>/_tenter and start with TENTER_CONFIG_DIR naming it.
 # The caller fills every placeholder with --set, creates each directory a placeholder names before a start,
-# creates the Go caches ~/.cache/lym-agent/go-build and ~/.cache/lym-agent/go-mod, and sets TMPDIR to ${tmpdir}.
+# and creates the Go caches ~/.cache/lym-agent/go-build and ~/.cache/lym-agent/go-mod.
+# The caller sets no TMPDIR and creates no session temp directory: the session's programs use the private /tmp.
 #
 # The session holds no real login: the anthropic route sets Authorization from ${login_file}, which no grant reaches,
 # reading it at each request, so a renewal there outside the start ends nothing and counts at the next request.
@@ -23,7 +24,18 @@
 # - every hub's creel socket and Bolt's farm listener, and a creel post under another sender's name;
 # - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read;
 # - the sessions' own Go caches under ~/.cache/lym-agent, which every later start builds with,
-#   so a session can plant a build-cache entry or an extracted module that a later session's build links.
+#   so a session can plant a build-cache entry or an extracted module that a later session's build links;
+# - the private places, each an empty tmpfs per start that holds what the grants and read_only entries name beneath it,
+#   and nothing else of the host's /tmp or home;
+# - the connect the private /tmp gives on every socket under ${lym_temp}, a /tmp path, the creel and farm sockets included.
+#
+# A private place's access also reaches the binds beneath it for read, connect and ioctl,
+# so the private home's read reaches a grant beneath the home that names exec alone.
+# The mount flags hold write and exec to the grants: a bind is read-only unless a write grant covers it,
+# and noexec unless a grant at or above it gives exec.
+#
+# A start of this policy without the namespaces layer, or nested, has no writable temporary directory,
+# so go test, go run and Claude Code's own temporary files fail there.
 
 placeholders:
   # The task worktree the session works in.
@@ -54,8 +66,6 @@ placeholders:
   lym_temp: {kind: dir}
   # The creel root under lym_temp, which holds one dir per hub with that hub's creel socket.
   creel_dir: {kind: dir}
-  # The session's own TMPDIR.
-  tmpdir: {kind: dir}
 
 grants:
   # The system's programs and libraries.
@@ -114,11 +124,6 @@ grants:
     kind: path
     path: "${lym_temp}"
     access: [read, write]
-  # go test and go run run the binaries they link under TMPDIR.
-  tmpdir:
-    kind: path
-    path: "${tmpdir}"
-    access: [read, write, exec]
   # The sessions' own Go build and module caches, which env.set points go at;
   # GOTOOLCHAIN=auto runs a toolchain it downloads into the module cache.
   # The host's own caches, which host builds link from, stay outside every grant.
@@ -411,12 +416,19 @@ read_only:
     path: "${creel_dir}"
     missing: refuse
 
+private:
+  # The session's temporary directory, where go test and go run run the binaries they link.
+  # connect reaches the sockets under ${lym_temp}.
+  tmp: {access: [read, write, exec, connect]}
+  # The session's home, which holds the grants beneath it at their own paths and nothing else of the host's.
+  home: {access: [read, write, exec]}
+
 env:
   # Each XDG_*_HOME name is exact, so XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are dropped, as are TMUX*,
   # which would name the hub's tmux server, and SSH_AUTH_SOCK.
   keep: [PATH, HOME, USER, LOGNAME, SHELL, TERM, COLORTERM, LANG, LC_*, TZ, LYM_*,
     XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, MSBUILDDISABLENODEREUSE, DOTNET_CLI_USE_MSBUILD_SERVER,
-    GOPATH, GOFLAGS, GOTOOLCHAIN, TMPDIR]
+    GOPATH, GOFLAGS, GOTOOLCHAIN]
   # The caller sets CLAUDE_CONFIG_DIR to ${account_dir} in its copy of the file.
   set:
     # The port is network.proxy.port: change both together.

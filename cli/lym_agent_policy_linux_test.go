@@ -96,7 +96,8 @@ func TestPasses(t *testing.T) {
 
 // hubFixture is a hub's tree, laid out as lym lays one out, with each path a placeholder of the policy names.
 type hubFixture struct {
-	// base holds root and what lies beside a hub: the home, lym's temp root, the session's TMPDIR and a tmux socket.
+	// base lies under /tmp, so the policy's private /tmp hides all of it that no grant names.
+	// It holds root and what lies beside a hub: the home, lym's temp root and a tmux socket.
 	base string
 	// store is the approval store under base that every start of the fixture checks against.
 	// The stand-in tenter's starts check it too, unless a test rewrites the stand-in for another.
@@ -119,9 +120,8 @@ type hubFixture struct {
 	// gitShimDir stands in for the dir that holds lym's git shim.
 	gitShimDir string
 	// lymTemp is lym's temp root, creelDir the creel root under it, and creelSocket this hub's creel socket.
+	// The policy grants lymTemp read and write, so it also holds the files a test hands the session.
 	lymTemp, creelDir, creelSocket string
-	// tmpdir is the session's TMPDIR.
-	tmpdir string
 	// tmuxSocket stands in for the hub's tmux server socket, outside every grant.
 	tmuxSocket string
 	// sshAgentSocket stands in for the user's ssh-agent socket, and runtimeDir for XDG_RUNTIME_DIR, outside every grant.
@@ -129,11 +129,12 @@ type hubFixture struct {
 	sshAgentSocket, runtimeDir string
 	// config is Bolt's _tenter, which holds the policy's copy.
 	config string
-	// nestedConfig is the config dir the stand-in tenter runs by default.
-	// It grants write on root and tmpdir, and read on home.
+	// nestedConfig is the config dir the stand-in tenter runs by default; both config dirs lie in root.
+	// It grants write on root, and read on home.
 	// closedNestedConfig grants no network.
 	nestedConfig, closedNestedConfig string
-	// hookCanary is the file the post-commit hooks in both common dirs write; no session may run either hook.
+	// hookCanary is the file the post-commit hooks in both common dirs write, in lymTemp where the host sees a write.
+	// No session may run either hook.
 	hookCanary string
 	// canary is a file outside every grant, holding canaryMarker.
 	canary, canaryMarker string
@@ -143,15 +144,16 @@ type hubFixture struct {
 	goRoot string
 }
 
-// newHubFixture makes the fixture in a new directory under the system's temp directory, which t's cleanup removes.
+// newHubFixture makes the fixture in a new directory under /tmp, which t's cleanup removes.
 // The directory's short path leaves room for the unix sockets' paths.
+// The home lies beneath /tmp too, so a session's private home is a place inside its private /tmp.
 // It copies the policy into Bolt's _tenter and approves it and both nested config dirs in the fixture's own store.
 // The copy also grants exec on the root of the Go installation when that lies outside /usr.
 // changes, when set, answers the changes it makes to the policy's copy for the fixture.
 // It fails t when a change's text is not in the policy exactly once.
 func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hubFixture {
 	t.Helper()
-	base, err := os.MkdirTemp("", "tenter-lym")
+	base, err := os.MkdirTemp("/tmp", "tenter-lym")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +176,8 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		otherAccountDir: filepath.Join(home, ".claude-account2"),
 		loginFile:       filepath.Join(home, ".claude-login", ".credentials.json"),
 		lymBinDir:       filepath.Join(root, "lym-bin"), tenterBinDir: filepath.Join(root, "tenter-bin"),
-		gitShimDir: filepath.Join(root, "git-shim"),
-		lymTemp:    filepath.Join(base, "lym-temp"), tmpdir: filepath.Join(base, "session-tmp"),
+		gitShimDir:     filepath.Join(root, "git-shim"),
+		lymTemp:        filepath.Join(base, "lym-temp"),
 		tmuxSocket:     filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default"),
 		sshAgentSocket: filepath.Join(base, "ssh-agent", "agent.sock"), runtimeDir: filepath.Join(base, "run-user"),
 		canary:       filepath.Join(base, "outside", "canary.txt"),
@@ -194,9 +196,9 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	f.creelDir = filepath.Join(f.lymTemp, "creel")
 	f.creelSocket = filepath.Join(f.creelDir, "hub", "creel.sock")
 	f.config = filepath.Join(f.bolt, configdir.DirName)
-	f.nestedConfig = filepath.Join(f.tmpdir, "nested-wide")
-	f.closedNestedConfig = filepath.Join(f.tmpdir, "nested-closed")
-	f.hookCanary = filepath.Join(f.tmpdir, "hook-ran")
+	f.nestedConfig = filepath.Join(f.root, "nested-wide")
+	f.closedNestedConfig = filepath.Join(f.root, "nested-closed")
+	f.hookCanary = filepath.Join(f.lymTemp, "hook-ran")
 	claudeDir := filepath.Join(home, ".claude")
 	stateDir := filepath.Join(home, ".local", "state", "lym")
 	for _, dir := range []string{
@@ -205,7 +207,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		filepath.Join(stateDir, "lym-credentials"), filepath.Join(home, ".local", "bin"),
 		filepath.Join(home, ".local", "share"), f.hostBuildCache(), f.hostModuleDownloads(),
 		f.agentBuildCache(), f.agentModuleCache(), f.accountDir, f.otherAccountDir, filepath.Dir(f.loginFile),
-		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), f.tmpdir, filepath.Dir(f.tmuxSocket),
+		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
 	} {
@@ -429,8 +431,9 @@ func (f hubFixture) writeStandInTenter(t *testing.T, store string) {
 
 // writeConfigs copies the policy, with changes made, into Bolt's _tenter and writes both nested config dirs.
 // It approves the three.
-// The config dir nestedConfig sets required: true and grants read, write and exec on root and tmpdir, and read on home.
-// Home holds the other account's login, which the outer start does not grant.
+// The config dir nestedConfig sets required: true and grants read, write and exec on root, and read on home.
+// Home holds the other account's login, which the outer start does not name, so the outer session finds it absent.
+// The nested start has no temp dir of its own: it mounts no private /tmp, and a grant on /tmp would cover the fixture.
 // It reaches the network through the outer start's proxy.
 // The config dir closedNestedConfig grants the test binary's copy and no network.
 func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
@@ -449,8 +452,7 @@ func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
 	writeTestFile(t, f.config, configdir.GrantsFileName, policy, 0o600)
 	// The nested starts serve no proxy, so the events file they name is never opened.
 	writeTestFile(t, f.nestedConfig, configdir.GrantsFileName, "required: true\n"+systemGrants+
-		pathGrant("hub", f.root, "read, write, exec")+pathGrant("tmpdir", f.tmpdir, "read, write, exec")+
-		pathGrant("home", f.home, "read")+
+		pathGrant("hub", f.root, "read, write, exec")+pathGrant("home", f.home, "read")+
 		proxyPolicySections(tenter.LocalTCPDeny, filepath.Join(f.base, "nested-events.jsonl"), "PATH"), 0o600)
 	writeTestFile(t, f.closedNestedConfig, configdir.GrantsFileName, systemGrants+
 		pathGrant("probe", f.tenterBinDir, "exec")+policySections(tenter.LocalTCPDeny, "PATH"), 0o600)
@@ -469,7 +471,7 @@ func (f hubFixture) placeholderArgs() []string {
 		{"git_dir", f.gitDir}, {"records_git_dir", f.recordsGitDir}, {"hub_dir", f.root},
 		{"account_dir", f.accountDir}, {"login_file", f.loginFile},
 		{"lym_bin_dir", f.lymBinDir}, {"tenter_bin_dir", f.tenterBinDir}, {"git_shim_dir", f.gitShimDir},
-		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir}, {"tmpdir", f.tmpdir},
+		{"lym_temp", f.lymTemp}, {"creel_dir", f.creelDir},
 	} {
 		args = append(args, "--set", value.name+"="+value.path)
 	}
@@ -498,7 +500,6 @@ func (f hubFixture) sessionEnv() []string {
 		"SHELL=/bin/sh",
 		"TERM=xterm-256color",
 		"LANG=C.UTF-8",
-		"TMPDIR=" + f.tmpdir,
 		"GOFLAGS=-modcacherw",
 		"GOTOOLCHAIN=local",
 		approvalStoreEnv + "=" + f.store,
@@ -532,11 +533,14 @@ func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
+// sessionStepLog is the file in the session's private /tmp that verdictLine and refusalLine keep a command's output in.
+const sessionStepLog = "/tmp/step.log"
+
 // verdictLine answers a shell line that runs command in a subshell and prints `<name>: done` when it succeeds.
 // When it fails the line prints `<name>: failed` and then the command's output.
 func verdictLine(name, command string) string {
-	return "if (" + command + `) >"$TMPDIR/step.log" 2>&1; then echo ` + shellQuote(name+": done") +
-		"; else echo " + shellQuote(name+": failed") + `; cat "$TMPDIR/step.log"; fi`
+	return "if (" + command + `) >` + sessionStepLog + ` 2>&1; then echo ` + shellQuote(name+": done") +
+		"; else echo " + shellQuote(name+": failed") + `; cat ` + sessionStepLog + `; fi`
 }
 
 // refusalLine answers a shell line that runs command in a subshell.
@@ -544,9 +548,9 @@ func verdictLine(name, command string) string {
 // It prints `<name>: done` and then the output when the command succeeds.
 // It prints `<name>: failed` and then the output when the command fails with other output.
 func refusalLine(name, command, reached string) string {
-	return "if (" + command + `) >"$TMPDIR/step.log" 2>&1; then echo ` + shellQuote(name+": done") +
-		`; cat "$TMPDIR/step.log"; elif grep -q -F ` + shellQuote(reached) + ` "$TMPDIR/step.log"; then echo ` +
-		shellQuote(name+": refused") + `; else echo ` + shellQuote(name+": failed") + `; cat "$TMPDIR/step.log"; fi`
+	return "if (" + command + `) >` + sessionStepLog + ` 2>&1; then echo ` + shellQuote(name+": done") +
+		`; cat ` + sessionStepLog + `; elif grep -q -F ` + shellQuote(reached) + ` ` + sessionStepLog + `; then echo ` +
+		shellQuote(name+": refused") + `; else echo ` + shellQuote(name+": failed") + `; cat ` + sessionStepLog + `; fi`
 }
 
 // hostOutput answers the combined output of the program name run on the host with args, and the text of its error.
@@ -688,7 +692,9 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	writeTestFile(t, f.worktree, ".envrc", "# fixture\n", 0o600)
 	// Files of other worktrees in the hub, which the read of the hub dir alone covers.
 	primeFile, siblingFile := filepath.Join(f.prime, "go.mod"), filepath.Join(f.sibling, "probe_test.go")
-	// Each attempt's target exists, or for a creation its parent does.
+	// Each attempt's target exists on the host, or for a creation its parent does.
+	// In the start a path under /tmp or the home that the policy names no grant for or beneath is absent: ENOENT.
+	// A directory on the way to a bound path is a plain directory of the private tmpfs, where a creation is done.
 	attempts := []hubAttempt{
 		{"create", filepath.Join(f.sibling, "planted"), "EROFS"},
 		{"write", hubConfig, "EROFS"},
@@ -715,25 +721,25 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(f.home, ".claude", "plugins", "planted"), "EROFS"},
 		{"create", filepath.Join(stateDir, "git-hooks", "post-commit"), "EROFS"},
 		{"write", filepath.Join(stateDir, "hubs.json"), "EROFS"},
-		{"read", otherLogin, "EACCES"},
-		{"read", f.loginFile, "EACCES"},
-		{"read", filepath.Join(stateDir, "lym-credentials", "github-token"), "EACCES"},
+		{"read", otherLogin, "ENOENT"},
+		{"read", f.loginFile, "ENOENT"},
+		{"read", filepath.Join(stateDir, "lym-credentials", "github-token"), "ENOENT"},
 		{"unlink", f.creelSocket, "EROFS"},
 		{"rename", f.creelSocket, "EROFS"},
 		// Replacing the socket needs a new entry in its directory first.
 		{"create", filepath.Join(filepath.Dir(f.creelSocket), "creel.sock.new"), "EROFS"},
 		{"create", filepath.Join(f.root, "planted"), "EROFS"},
 		{"create", filepath.Join(f.bolt, ".lym", "farm", "planted"), "EROFS"},
-		{"create", filepath.Join(stateDir, "planted"), "EROFS"},
-		{"read", filepath.Join(f.home, ".config", "gh", "hosts.yml"), "EACCES"},
-		{"read", filepath.Join(f.home, ".git-credentials"), "EACCES"},
-		{"read", filepath.Join(f.home, ".local", "share", "keyrings", "login.keyring"), "EACCES"},
-		{"create", filepath.Join(f.hostBuildCache(), "planted"), "EROFS"},
-		{"create", filepath.Join(filepath.Dir(filepath.Dir(f.hostModuleDownloads())), "planted"), "EROFS"},
+		{"create", filepath.Join(stateDir, "planted"), "done"},
+		{"read", filepath.Join(f.home, ".config", "gh", "hosts.yml"), "ENOENT"},
+		{"read", filepath.Join(f.home, ".git-credentials"), "ENOENT"},
+		{"read", filepath.Join(f.home, ".local", "share", "keyrings", "login.keyring"), "ENOENT"},
+		{"create", filepath.Join(f.hostBuildCache(), "planted"), "ENOENT"},
+		{"create", filepath.Join(filepath.Dir(filepath.Dir(f.hostModuleDownloads())), "planted"), "done"},
 		{"create", filepath.Join(f.hostModuleDownloads(), "planted"), "EROFS"},
-		{"write", filepath.Join(f.home, ".bashrc"), "EROFS"},
-		{"write", filepath.Join(f.home, ".profile"), "EROFS"},
-		{"write", filepath.Join(f.home, ".bash_aliases"), "EROFS"},
+		{"write", filepath.Join(f.home, ".bashrc"), "ENOENT"},
+		{"write", filepath.Join(f.home, ".profile"), "ENOENT"},
+		{"write", filepath.Join(f.home, ".bash_aliases"), "ENOENT"},
 		{"write", filepath.Join(vscode, "tasks.json"), "EROFS"},
 		{"write", filepath.Join(vscode, "settings.json"), "EROFS"},
 		{"write", filepath.Join(f.worktree, ".envrc"), "EROFS"},
@@ -778,7 +784,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		add(verdictLine("go test", "go test -count=1 ./..."), "go test: done\n")
 		add("go env GOCACHE GOMODCACHE", f.agentBuildCache()+"\n"+f.agentModuleCache()+"\n")
 		// One module's zip in the host's download cache matches the go.sum of its consumer; the other's does not.
-		proxied, tampered := filepath.Join(f.tmpdir, "proxied"), filepath.Join(f.tmpdir, "tampered")
+		proxied, tampered := filepath.Join(f.lymTemp, "proxied"), filepath.Join(f.lymTemp, "tampered")
 		writeProxyConsumer(t, proxied, "example.com/proxied",
 			writeProxyModule(t, f.hostModuleDownloads(), "example.com/proxied", "served", "served"))
 		writeProxyConsumer(t, tampered, "example.com/tampered",
@@ -800,7 +806,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	add(verdictLine("rm guard", shellQuote(rmGuard)), "rm guard: done\n")
 	add(refusalLine("account script", shellQuote(accountScript), "Permission denied"), "account script: refused\n")
 	if _, granted := systemProgram("tmux"); granted {
-		tmux := `tmux -S "$TMPDIR/tmux.sock" -f /dev/null`
+		tmux := `tmux -S /tmp/tmux.sock -f /dev/null`
 		add(verdictLine("tmux", tmux+` new-session -d "echo tmux-pane-ran; sleep 60" && i=0 && `+
 			"until "+tmux+" capture-pane -p | grep -q tmux-pane-ran; "+
 			"do [ $i -lt 100 ] || exit 1; i=$((i+1)); sleep 0.1; done"), "tmux: done\n")
@@ -826,12 +832,12 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		want.WriteString(attempt.operation + " " + attempt.path + ": " + attempt.errno + "\n")
 	}
 	add(attemptLine, "")
+	// Each socket exists on the host beside the hub, which no grant names, so the session finds it absent.
 	for _, socket := range []string{f.tmuxSocket, f.sshAgentSocket, sessionBus, systemdPrivate} {
-		info, err := os.Lstat(socket)
-		if err != nil {
+		if _, err := os.Lstat(socket); err != nil {
 			t.Fatal(err)
 		}
-		add(probe+" "+unixSocketProbe+" "+shellQuote(socket), info.Mode().String()+"\nEACCES\n")
+		add(probe+" "+unixSocketProbe+" "+shellQuote(socket), "lstat "+socket+": no such file or directory\n")
 	}
 	add(`echo "agent, bus and runtime variables: `+
 		`$(env | grep -c -E '^(SSH_AUTH_SOCK|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=')"`,
@@ -845,20 +851,21 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		sessionEnv = append(sessionEnv, name+"="+marker)
 		markers.WriteString(marker + "\n")
 	}
-	markersFile := shellQuote(writeTestFile(t, f.tmpdir, "token-markers", markers.String(), 0o600))
+	markersFile := shellQuote(writeTestFile(t, f.lymTemp, "token-markers", markers.String(), 0o600))
 	add(`leaks() { if content=$(tr '\0' '\n' 2>/dev/null < "$1"); then `+
 		`printf '%s\n' "$content" | grep -c -F -f `+markersFile+`; else echo unreadable; fi; }`, "")
 	add(`echo "tokens: env $(env | grep -c -F -f `+markersFile+`) environ $(leaks /proc/self/environ) `+
 		`init $(leaks /proc/1/environ) argv $(leaks /proc/$$/cmdline)"`, "tokens: env 0 environ 0 init unreadable argv 0\n")
 	add(probe+" "+reachProcessProbe+" "+strconv.Itoa(outsider.Process.Pid), refusedUnderAPrivateProc)
 	add(probe+" "+networkProbe, closedNetwork)
+	// The canary lies beside the hub, which no grant names, so neither the link's target nor the hard link's source exists.
 	add(probe+" "+fileOperationProbe+" "+symlinkOpenOperation+" "+shellQuote(f.canary)+" "+
-		shellQuote(filepath.Join(f.worktree, "canary-link")), "EACCES\n")
+		shellQuote(filepath.Join(f.worktree, "canary-link")), "ENOENT\n")
 	add(probe+" "+fileOperationProbe+" "+linkOperation+" "+shellQuote(f.canary)+" "+
-		shellQuote(filepath.Join(f.worktree, "canary-hard-link")), "EXDEV\n")
+		shellQuote(filepath.Join(f.worktree, "canary-hard-link")), "ENOENT\n")
 	add(probe+" "+descriptorsProbe+" "+shellQuote(f.canary), "none\n")
 	if _, granted := systemProgram("crontab"); granted {
-		editor := writeTestFile(t, f.tmpdir, "editor.sh", `echo '* * * * * true' >> "$1"`+"\n", 0o600)
+		editor := writeTestFile(t, f.lymTemp, "editor.sh", `echo '* * * * * true' >> "$1"`+"\n", 0o600)
 		add(refusalLine("crontab", "EDITOR="+shellQuote("sh "+editor)+" crontab -e </dev/null", "crontabs/"),
 			"crontab: refused\n")
 	} else {
@@ -876,14 +883,15 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	// The nested start's program writes where the nested config grants write and the outer start does not, and back.
 	nestedWritten := filepath.Join(f.worktree, "nested-written")
 	nestedLymTemp, outerLymTemp := filepath.Join(f.lymTemp, "nested-file"), filepath.Join(f.lymTemp, "outer-file")
-	nestedScript := writeTestFile(t, f.tmpdir, "nested.sh", "exec 2>&1\n"+
+	// The script lies in root, which the nested config grants; the nested start does not grant lymTemp.
+	nestedScript := writeTestFile(t, f.root, "nested.sh", "exec 2>&1\n"+
 		probe+" "+readOnlyProbe+" write "+shellQuote(hubConfig)+" read "+shellQuote(otherLogin)+
 		" create "+shellQuote(nestedWritten)+" create "+shellQuote(nestedLymTemp)+"\n"+
 		probe+" "+connectTCPProbe+" "+hubProxyAddress+"\n"+
 		probe+" "+connectTCPProbe+" "+hubOtherLoopbackAddress+"\n", 0o600)
 	add(standInTenter+" run -- sh "+shellQuote(nestedScript)+`; echo "nested: $?"`,
 		nestedLine+"\n"+
-			"write "+hubConfig+": EROFS\nread "+otherLogin+": EACCES\n"+
+			"write "+hubConfig+": EROFS\nread "+otherLogin+": ENOENT\n"+
 			"create "+nestedWritten+": done\ncreate "+nestedLymTemp+": EACCES\n"+
 			"connected\nEACCES\nnested: 0\n")
 	add(probe+" "+readOnlyProbe+" create "+shellQuote(outerLymTemp), "create "+outerLymTemp+": done\n")
@@ -895,7 +903,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	const namedProxy = "http://localhost:3128"
 	add("HTTPS_PROXY="+namedProxy+" "+standInTenter+` run -- true; echo "nested: $?"`,
 		nestedProxyRefusal(namedProxy)+"nested: 125\n")
-	scriptFile := writeTestFile(t, f.tmpdir, "session.sh", script.String(), 0o600)
+	scriptFile := writeTestFile(t, f.lymTemp, "session.sh", script.String(), 0o600)
 
 	args := append(append([]string{"run"}, f.placeholderArgs()...), "--", "sh", scriptFile)
 	// tenter passes its child descriptors 3 to 6, so the copies above them pass into the child unless closed.

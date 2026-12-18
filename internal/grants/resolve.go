@@ -37,7 +37,7 @@ func ResolvePathGrants(grants map[string]Grant, places GrantPlaces) ([]PathGrant
 		}
 		matches := []string{path}
 		if strings.Contains(filepath.Base(path), globMeta) {
-			if matches, err = matchPattern(path); err != nil {
+			if matches, err = MatchPattern(path); err != nil {
 				return nil, fmt.Errorf("tenter: the grant %s holds no valid pattern: %w", name, err)
 			}
 		}
@@ -86,10 +86,10 @@ func ResolvePathGrants(grants map[string]Grant, places GrantPlaces) ([]PathGrant
 	return resolved, nil
 }
 
-// matchPattern answers the paths pattern, whose last element holds a `*`, matches, as filepath.Glob does.
+// MatchPattern answers the paths pattern, whose last element holds a `*`, matches, as filepath.Glob does.
 // A directory replaced by a fifo while its names are read matches nothing, where an open of the fifo waits for a writer.
 // That holds for a pattern whose directory holds no magic character of its own.
-func matchPattern(pattern string) ([]string, error) {
+func MatchPattern(pattern string) ([]string, error) {
 	dir, name := filepath.Split(pattern)
 	// A second separator survives the cleaning of the directory, and a path ending in one opens as a directory alone.
 	// A directory with magic characters is itself expanded, which the separator would leave with no match.

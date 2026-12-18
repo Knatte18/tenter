@@ -1,5 +1,5 @@
 // grantlist.go loads the caller's grants file, the one source of what a restriction allows:
-// its grant list, its read-only paths, its git_check trees, and its env and network sections.
+// its grant list, its read-only paths, its git_check trees, and its env, network and private sections.
 
 package grants
 
@@ -27,6 +27,7 @@ type policyFile struct {
 	GitCheck map[string]yaml.Node `yaml:"git_check"`
 	Env      *EnvPolicy           `yaml:"env"`
 	Network  *NetworkPolicy       `yaml:"network"`
+	Private  *PrivatePolicy       `yaml:"private"`
 }
 
 // Policy is a checked grants file: its grants, read-only paths, git_check trees and placeholders by name.
@@ -46,6 +47,8 @@ type Policy struct {
 	Env EnvPolicy
 	// Network is the file's network section.
 	Network NetworkPolicy
+	// Private is the file's private section, with no place set for a file without one.
+	Private PrivatePolicy
 }
 
 // LoadPolicy answers the checked policy of the grants file at path, which is all a start built from it allows.
@@ -77,6 +80,7 @@ func LoadPolicy(path string) (Policy, error) {
 // It refuses one whose path a grant's path may not hold, or that holds a `*`.
 // It refuses a file without an env or a network section, and a section the env or network check refuses.
 // It refuses a network.proxy.untrusted.hosts key with no value.
+// It refuses a private place with no access, or with an access a grant does not take.
 func ParsePolicy(path string, data []byte) (Policy, error) {
 	file, err := decodePolicyFile(data)
 	if err != nil {
@@ -139,9 +143,16 @@ func ParsePolicy(path string, data []byte) (Policy, error) {
 	if err := checkHostsKey(data); err != nil {
 		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
 	}
+	var private PrivatePolicy
+	if file.Private != nil {
+		private = *file.Private
+	}
+	if err := checkPrivate(private); err != nil {
+		return Policy{}, fmt.Errorf("tenter: the grants file %s %w", path, err)
+	}
 	return Policy{
 		Required: file.Required, Placeholders: file.Placeholders, Grants: file.Grants, ReadOnly: readOnly,
-		GitCheck: gitCheck, Env: *file.Env, Network: *file.Network,
+		GitCheck: gitCheck, Env: *file.Env, Network: *file.Network, Private: private,
 	}, nil
 }
 

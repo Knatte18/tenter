@@ -19,6 +19,12 @@ tenter decides this before the approval check, and a nested start:
 - counts the `namespaces` and `proc` layers as provided by the outer start:
   neither counts as dropped against its approval, neither appears in the `not enforced` line,
   and `required: true` passes on them;
+- makes no [private place](grants-file.md#private-places) and adds no place rule,
+  and prints the line a start without `namespaces` prints for a grants file that sets one.
+  Its program reaches each place's paths only through its own grants;
+  under an outer start that made the place, those grants reach the outer start's private place.
+  Since a grant on a place's own path is refused, it cannot make a name at the place's root, such as `/tmp/MSBuild<pid>`:
+  a program that needs one runs in the outer start;
 - resolves no [`read_only`](grants-file.md#read-only-paths) entry,
   and still refuses a config directory reached through a link in a directory a `write` or `socket` grant covers,
   and a grant over a protected file that exists;

@@ -8,6 +8,8 @@
 // It binds each pin and read-only path as an entry of the very directory the parent's watch holds.
 // It then finds each directory the parent watches again, so no mount sits where the watch reports no change.
 // It reads each path a type: file entry skipped again, so none that is a regular file by now stays writable.
+// It mounts each private place as a tmpfs and binds the clones of what the policy names beneath it.
+// It makes and pins the directories and links on the way to them.
 // It words a refusal the namespaces cause.
 // It also holds the namespaces probe, run in a child of its own.
 // The probe tries the bring-up of lo, the read-only root, a read-only mount and the private /proc.
@@ -28,6 +30,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/approval"
+	"github.com/Knatte18/tenter/internal/grants"
 	"github.com/Knatte18/tenter/tenter"
 )
 
@@ -316,6 +319,177 @@ func makeMounts(plan mountPlan) error {
 		}
 	}
 	return changeToWorkingDirectoryAgain()
+}
+
+// clonePrivateBinds answers a detached clone of the tree at each bind of private, by the bind's path.
+// Each clone takes every mount beneath its path as the earlier mounts left it.
+// A bind under noexec takes noexec on each of those mounts.
+// It follows no symbolic link to a path.
+// On a failure it closes the clones taken so far.
+func clonePrivateBinds(private []grants.PrivateMount) (map[string]int, error) {
+	clones := map[string]int{}
+	noExec := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOEXEC}
+	for _, place := range private {
+		for _, bind := range place.Binds {
+			tree, err := cloneTreeAt(bind.Path, nil)
+			if err == nil && bind.NoExec {
+				if err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &noExec); err != nil {
+					unix.Close(tree)
+				}
+			}
+			if err != nil {
+				for _, taken := range clones {
+					unix.Close(taken)
+				}
+				return nil, mountStepFailure("clone "+bind.Path+" to bind it into the private place "+place.Path, err)
+			}
+			clones[bind.Path] = tree
+		}
+	}
+	return clones, nil
+}
+
+// mountPrivatePlaces mounts each place of private, outermost first, attaching the clones clonePrivateBinds took.
+// It closes every clone.
+// It then changes the working directory again by its path, so a directory in a bind sits on the bind.
+func mountPrivatePlaces(private []grants.PrivateMount, clones map[string]int) error {
+	defer func() {
+		for _, tree := range clones {
+			unix.Close(tree)
+		}
+	}()
+	for _, place := range private {
+		if err := mountPrivatePlace(place, clones); err != nil {
+			return err
+		}
+	}
+	if len(private) == 0 {
+		return nil
+	}
+	return changeToWorkingDirectoryAgain()
+}
+
+// privatePlaceModes maps each private place's name to the mode of its tmpfs root.
+var privatePlaceModes = map[string]string{grants.PrivateTmp: "1777", grants.PrivateHome: "700"}
+
+// mountPrivatePlace mounts a new tmpfs, nosuid and nodev, at place's path, reached without following a link.
+// In it, it makes place's directories, the directory or empty file each made bind sits on, and place's links.
+// It then attaches the clone of each bind, outermost first, and pins each directory it made, outermost first.
+// It reaches every path in the tmpfs from the tmpfs's root, following no link.
+func mountPrivatePlace(place grants.PrivateMount, clones map[string]int) error {
+	target, err := openFollowingNoLink(place.Path, unix.O_DIRECTORY)
+	if err != nil {
+		return mountStepFailure("open the private place "+place.Path, err)
+	}
+	defer unix.Close(target)
+	root, err := mountTmpfs(target, privatePlaceModes[place.Name])
+	if err != nil {
+		return mountStepFailure("mount a tmpfs at the private place "+place.Path, err)
+	}
+	defer unix.Close(root)
+	inPlace := func(path string) string { return strings.TrimPrefix(path, place.Path+"/") }
+	for _, dir := range place.Dirs {
+		if err := unix.Mkdirat(root, inPlace(dir), 0o755); err != nil {
+			return mountStepFailure("make the directory "+dir+" in the private place "+place.Path, err)
+		}
+	}
+	for _, bind := range place.Binds {
+		if !bind.Made {
+			continue
+		}
+		if err := makeBindTarget(root, inPlace(bind.Path), bind.Dir); err != nil {
+			return mountStepFailure("make the place of the bind "+bind.Path+" in the private place "+place.Path, err)
+		}
+	}
+	for _, link := range place.Links {
+		if err := unix.Symlinkat(link.Target, root, inPlace(link.Path)); err != nil {
+			return mountStepFailure("make the link "+link.Path+" in the private place "+place.Path, err)
+		}
+	}
+	for _, bind := range place.Binds {
+		if err := attachTreeBeneath(clones[bind.Path], root, inPlace(bind.Path)); err != nil {
+			return mountStepFailure("bind "+bind.Path+" into the private place "+place.Path, err)
+		}
+	}
+	for _, dir := range place.Dirs {
+		if err := pinBeneath(root, inPlace(dir)); err != nil {
+			return mountStepFailure("pin "+dir+" in the private place "+place.Path, err)
+		}
+	}
+	return nil
+}
+
+// mountTmpfs mounts a new tmpfs, nosuid and nodev, with its root's mode set to mode, on what the descriptor target names.
+// It answers a descriptor of the tmpfs's root.
+func mountTmpfs(target int, mode string) (int, error) {
+	context, err := unix.Fsopen("tmpfs", unix.FSOPEN_CLOEXEC)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(context)
+	if err := unix.FsconfigSetString(context, "mode", mode); err != nil {
+		return -1, err
+	}
+	if err := unix.FsconfigCreate(context); err != nil {
+		return -1, err
+	}
+	root, err := unix.Fsmount(context, unix.FSMOUNT_CLOEXEC, unix.MOUNT_ATTR_NOSUID|unix.MOUNT_ATTR_NODEV)
+	if err != nil {
+		return -1, err
+	}
+	if err := attachTree(root, target); err != nil {
+		unix.Close(root)
+		return -1, err
+	}
+	return root, nil
+}
+
+// openBeneath opens path, relative to the directory root, as an O_PATH descriptor with flags added.
+// It follows no symbolic link and never leaves root.
+func openBeneath(root int, path string, flags uint64) (int, error) {
+	how := unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_CLOEXEC | flags, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	}
+	return unix.Openat2(root, path, &how)
+}
+
+// makeBindTarget makes what a bind sits on at path, relative to the directory root.
+// It makes a directory for a directory's bind, and an empty file for a file's.
+func makeBindTarget(root int, path string, dir bool) error {
+	if dir {
+		return unix.Mkdirat(root, path, 0o755)
+	}
+	file, err := unix.Openat(root, path, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return err
+	}
+	return unix.Close(file)
+}
+
+// attachTreeBeneath mounts the detached tree on path, relative to the directory root, reached as openBeneath does.
+func attachTreeBeneath(tree, root int, path string) error {
+	target, err := openBeneath(root, path, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(target)
+	return attachTree(tree, target)
+}
+
+// pinBeneath binds the directory at path, relative to the directory root, over itself with every mount beneath it.
+// No process of the namespace can then rename or remove it.
+func pinBeneath(root int, path string) error {
+	target, err := openBeneath(root, path, unix.O_DIRECTORY)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(target)
+	tree, err := cloneTree(target)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(tree)
+	return attachTree(tree, target)
 }
 
 // mountStepFailure answers the failure err of step, one of the mounts.

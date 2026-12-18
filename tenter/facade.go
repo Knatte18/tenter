@@ -51,6 +51,12 @@ type PathGrant = grants.PathGrant
 // It also holds the environment and network its program gets.
 type Policy = grants.Policy
 
+// PrivatePolicy is a grants file's private section: the private /tmp and private home a start mounts, each optional.
+type PrivatePolicy = grants.PrivatePolicy
+
+// PrivatePlacePolicy is one place of a private section: the access its Landlock rule grants on its tmpfs.
+type PrivatePlacePolicy = grants.PrivatePlacePolicy
+
 // ReadOnlyPath is an entry of a grants file's read_only section: a path that stays read-only inside a start.
 // It stays read-only even where a write grant covers it, and its missing value says what a path matching nothing does.
 // Its type, when set to file, limits it to a path that is a regular file.
@@ -541,7 +547,7 @@ func CheckProtectedFilesUnderReadOnlyPaths(resolved []PathGrant, files []Protect
 // It refuses a path that passes through a link lying in a directory a write or socket grant covers.
 // A directory above a mount or above a forbidden element's ancestor is a pin where a write grant covers its parent.
 func ResolveReadOnlyPaths(readOnly map[string]ReadOnlyPath, places GrantPlaces, resolved []PathGrant) (ReadOnlyPlan, error) {
-	return grants.ResolveReadOnlyPaths(readOnly, places, resolved)
+	return grants.ResolveReadOnlyPaths(readOnly, places, resolved, nil, nil)
 }
 
 // ResolveGitCheckTrees resolves a policy's git_check entries on this machine against resolved, its resolved grants.

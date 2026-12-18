@@ -106,6 +106,9 @@
 // The child pins the directories above the read-only paths and each forbidden element's nearest existing ancestor.
 // It mounts the read-only paths read-only.
 // It refuses the start where a watched directory is no longer the one the watch holds.
+// Under a private section it mounts each private place, /tmp or the home, as an empty tmpfs.
+// It binds into the place what the grants and read-only paths name beneath it, and makes the links on the way.
+// Under `landlock` each place adds a rule with its access; without `namespaces`, or nested, no place is made.
 // Under `landlock`, where a grant reaches /dev/pts, it then mounts a new devpts instance there.
 // It binds that instance's ptmx over /dev/ptmx, so the program reaches only the pseudo-terminals it opens itself.
 // It restricts itself to the rules the grants give and to reading the config directory and the approval store.

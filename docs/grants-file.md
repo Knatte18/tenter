@@ -11,8 +11,8 @@ A grants file is YAML with three required top-level keys:
 - `env` is the [environment](#environment) the program keeps and is given.
 - `network` is [the network section](network.md#the-network-section).
 
-Four more are optional: [`read_only`](#read-only-paths), [`git_check`](git-check.md#the-git_check-section),
-[`placeholders`](#placeholders) and `required`.
+Five more are optional: [`read_only`](#read-only-paths), [`git_check`](git-check.md#the-git_check-section),
+[`placeholders`](#placeholders), [`private`](#private-places) and `required`.
 `required: true` refuses the start when the machine lacks any [layer](running.md#layers-and-requirements),
 whatever the approval shows.
 
@@ -259,6 +259,86 @@ as nothing there shows that no confined process remains.
   the element keeps its name, and a later start mounts it read-only as an existing path, with no line;
 - what the rename keeps: a git directory renamed aside stays one, and git run inside it follows its config.
 
+## Private places
+
+`private` gives the program a private `/tmp`, a private home, or both:
+
+```yaml
+private:
+  tmp: {access: [read, write, exec, connect]}
+  home: {access: [read, write, exec]}
+```
+
+- `tmp` turns on the private `/tmp`, and `home` the private home at the home directory `~` expands to,
+  each at its path with every link resolved.
+- `access` lists at least one of the access names a grant takes.
+- A file without `private`, or without one of its keys, leaves that place's paths to the grants.
+
+In a start with the `namespaces` layer each place is a new tmpfs, `nosuid` and `nodev`,
+with mode `1777` at `/tmp` and `0700` at the home.
+It is empty at the start, and no host process shares it.
+It is gone once the start's processes have ended and no descriptor of a file in it is left open;
+a descriptor the program passes out over a granted socket keeps that file alive.
+Nothing is kept between starts: a cache that must persist is a grant beneath the place, which the start binds from the host.
+tenter sets no `size` on the tmpfs, so each place holds up to the kernel's default of half the machine's RAM,
+and the two places together can hold all of it; tenter sets no other memory bound.
+tenter sets no variable for the places: the program's `HOME` and `TMPDIR` are what [`env`](#environment) keeps or sets.
+
+What the policy names beneath a place is bound into it from the host at its own path, one bind each, outer paths first:
+
+- each grant whose path, with its links resolved, lies beneath the place;
+- each [read-only path](#read-only-paths) that lies beneath the place and beneath no such grant;
+- the config directory and the approval store where they lie beneath the place, both read-only.
+
+A grant whose path does not exist gets no bind, as it gets no rule.
+A path beneath both places is bound into the inner one alone.
+Nothing else of the host's `/tmp` or home is reachable in the start:
+the user's tmux sockets under `/tmp/tmux-<uid>`, and other users' files there, are absent.
+
+- A bind is the host tree as the start's other mounts left it, with every mount beneath it:
+  a path no `write` or `socket` grant covers stays read-only, and the read-only paths and pins beneath it come along.
+- A bind takes `noexec` on each of its mounts where no grant at or above its path gives `exec`:
+  neither a grant above the place, such as `/` with `exec`,
+  nor an outer grant beneath it, such as `~/.claude/plugins` with `exec` around an inner `[read]` grant.
+  A grant that gives `exec` beneath a bind under `noexec` is bound on top of it, without `noexec`.
+- tenter makes the directories and empty files the binds sit on in the tmpfs, and pins each directory it makes,
+  so the program cannot rename or remove a directory on the way to a bind.
+- Each symbolic link beneath a place and beneath no bind that a grant's path, a read-only path's path
+  or the program's path passes through is made in the tmpfs with the host link's target.
+  Any other link beneath a place and beneath no bind is absent.
+- A file grant beneath a place is bound by its file, so a host rename over that file during the start
+  leaves the program reading the file as it was at the start, where without the place it is refused on the new file.
+- With both places set and one beneath the other, as a home under `/tmp`, the outer place is mounted first with its binds.
+  The inner place's tmpfs then sits on a directory tenter makes in it,
+  or on the host directory inside a bind of the outer place that holds the inner place's path.
+- A [`missing: forbid`](#forbidding-a-missing-path) entry whose element lies in a place,
+  with its nearest existing ancestor there too, and neither beneath a bind, gets no pin, no watch, no rename aside and no line:
+  a name made there in the start lies in the tmpfs and never reaches the host.
+
+### What a place's access reaches
+
+Under the `landlock` layer each place adds one rule on its tmpfs with its `access`.
+Landlock applies a rule to everything beneath its path, across mount points, so the place's access reaches every bind in it:
+an entry beneath a place takes what its own grants give together with what the place gives.
+The mounts hold write and exec to the grants:
+a bind that no grant at or above its path makes writable refuses every write with `EROFS`,
+and a bind under `noexec` refuses every exec.
+So `read`, `connect` and `ioctl` widen beneath a place,
+and so does `write` in a bind that a `socket` grant at or above its path makes writable.
+No widening reaches a host path the policy does not name.
+Keep each place's access as small as its tools need:
+`connect` on the private `/tmp` reaches every socket of every grant beneath `/tmp`.
+
+### Where no place is made
+
+A start without the `namespaces` layer, and a [nested](nested-starts.md#nested-starts) start, mounts nothing
+and adds no place rule, so each place's paths reach only what the grants reach.
+It prints one line, such as
+`tenter: the private places private.home, private.tmp are not made, since this start mounts nothing of its own: each place's paths reach only what the grants reach`.
+Under `required: true` a missing `namespaces` layer refuses the start instead.
+A start with the `namespaces` layer and without `landlock` mounts the places and binds and adds no rule:
+its program reaches each place within the mount flags alone, as it reaches the rest of the filesystem.
+
 ## Environment
 
 The program's environment holds:
@@ -368,6 +448,28 @@ Trusted routes:
 
 A `read_only` or `git_check` entry written as a YAML alias, such as `again: *hooks`, and a key in one written so,
 are checked and loaded as what their anchors mark.
+
+`private`:
+
+- a place with an empty or missing `access`, or an access name a grant does not take.
+
+### Private places
+
+tenter refuses a start whose grants file sets a [private place](#private-places), in every layout:
+
+- under `private.home`, a home that resolves to `/` or to no directory;
+- with both places set, a home that resolves to `/tmp`'s resolved path;
+- a grant whose path, its placeholders filled and its links resolved, is a place's own path:
+  `~` itself or `/tmp` itself;
+- a grant with `except` at or beneath a place;
+- a grant with `except` on a place's parent that does not list the place under `except`,
+  since the place's tmpfs would cover that child's rule.
+
+A grant above a place, such as `/`, keeps its rule and reaches into the place only what the place holds.
+A grant with `except` higher up, such as `/` with a place at `/home/<user>`, lists `/home`,
+on which nothing is mounted, and keeps its rule there.
+
+In a start with the `namespaces` layer, a working directory in a place beneath no bind refuses the start too.
 
 ### Protected files
 

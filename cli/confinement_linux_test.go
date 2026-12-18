@@ -794,6 +794,9 @@ func TestStartWithoutALayerKeepsTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxyConfig := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+sections)
+	privateConfig := writeConfigDir(t, systemGrants+pathGrant("probe", self, "exec")+pathGrant("proc", "/proc", "read")+
+		pathGrant("granted", granted, "read")+policySections(tenter.LocalTCPDeny, "PATH", "GOCOVERDIR")+
+		"private:\n  tmp: {access: [read, write, exec]}\n")
 	// $0 is the granted file, $1 the ungranted one, $2 the test binary, $3 the probe's name and $4 the test's pid.
 	const script = `cat "$0"; if cat "$1" >/dev/null 2>&1; then echo read; else echo refused; fi; "$2" "$3" plain`
 	tests := []struct {
@@ -812,6 +815,19 @@ func TestStartWithoutALayerKeepsTheOthers(t *testing.T) {
 			want: tenterResult{
 				stdout: "granted\nrefused\ntrue\n" + hostNetwork + "\n",
 				stderr: "tenter: not enforced: namespaces (injected)\n",
+			},
+		},
+		{
+			// No grant reaches /tmp, so the program creates no file there.
+			name: "PrivateTmpWithoutNamespacesIsNotMadeAndTmpStaysUngranted", missing: approval.LayerNamespaces,
+			config: privateConfig,
+			script: `cat "$0"; if touch "/tmp/private-$$" 2>/dev/null; then rm -f "/tmp/private-$$"; echo created; ` +
+				`else echo refused; fi`,
+			want: tenterResult{
+				stdout: "granted\nrefused\n",
+				stderr: "tenter: not enforced: namespaces (injected)\n" +
+					"tenter: the private places private.tmp are not made, since this start mounts nothing of its own: " +
+					"each place's paths reach only what the grants reach\n",
 			},
 		},
 		{

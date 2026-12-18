@@ -20,6 +20,10 @@
 // It also resolves those under missing: forbid that do not exist into the elements a start keeps from appearing.
 // On Linux it reads the type a type: file entry asks for following no link.
 // It keeps each path such an entry skips as no regular file, for a start to read again before its program runs.
+// Its private section turns on a private /tmp and a private home, each an empty tmpfs with its own access.
+// The package resolves each place, and refuses a grant on a place's own path and an except grant at or beneath one.
+// It plans what a start binds, makes and links in each place from the grants and read-only paths beneath it.
+// A forbidden path in a place's tmpfs beneath no bind is dropped, since a name made there never reaches the host.
 // It resolves the git_check entries into the directories a start checks.
 // It also tells whether a start can write a path: under a write grant and under none of its read-only mounts.
 // It lists the files tenter trusts and refuses a grant that lets the program write or remove one.
