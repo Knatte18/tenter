@@ -23,6 +23,8 @@
 # - in a start without the landlock layer, every pseudo-terminal of the user on the host, through /dev/pts:
 #   it reads what is typed there and writes to it;
 # - every hub's creel socket and Bolt's farm listener, and a creel post under another sender's name;
+# - TCP on the session's own lo, which lies in its network namespace and holds none of the host's loopback services:
+#   every port a process of the start binds there;
 # - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read;
 # - the hub's ${agent_cache}, which every later start of the hub reads and runs from,
 #   so a session can plant a build-cache entry, a package or a tool config file there,
@@ -468,7 +470,11 @@ env:
 
 network:
   access: proxy
-  local_tcp: deny
+  # vstest binds a TCP port on loopback to talk to its test host, which deny's Landlock TCP layer refuses,
+  # so under deny no .NET test runs in a session.
+  # The trade: the start loses the Landlock TCP layer, and its network namespace is its only network fence,
+  # which required: true keeps in every start.
+  local_tcp: allow
   proxy:
     port: 3128
     # Under ~/.local/state/tenter/, which no grant covers.

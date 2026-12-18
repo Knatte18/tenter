@@ -85,7 +85,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	nestedStore := nestedStoreDir(f)
 	approveConfigDir(t, nestedStore, f.nestedConfig, "", everyLayerMissing())
 	f.writeStandInTenter(t, nestedStore)
-	creel := listenCountingUnixSocket(t, f.creelSocket)
+	creel := listenCounting(t, "unix", f.creelSocket)
 	listenUnixSocket(t, f.tmuxSocket)
 	outside := listenOutsideHost(t)
 	events := filepath.Join(f.home, ".local", "state", "tenter", "lym-agent-events.jsonl")
