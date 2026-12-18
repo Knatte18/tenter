@@ -19,11 +19,21 @@ tenter decides this before the approval check, and a nested start:
 - counts the `namespaces` and `proc` layers as provided by the outer start:
   neither counts as dropped against its approval, neither appears in the `not enforced` line,
   and `required: true` passes on them;
-- makes no [private place](grants-file.md#private-places) and adds no place rule,
-  and prints the line a start without `namespaces` prints for a grants file that sets one.
-  Its program reaches each place's paths only through its own grants;
-  under an outer start that made the place, those grants reach the outer start's private place.
-  Since a grant on a place's own path is refused, it cannot make a name at the place's root, such as `/tmp/MSBuild<pid>`:
+- makes no private home and adds no rule for one,
+  and prints the line a start without `namespaces` prints for a grants file that sets
+  [`private.home`](grants-file.md#private-places).
+  Its program reaches the home's paths only through its own grants;
+  under an outer start that made the private home, those grants reach the outer start's;
+- under `private.tmp`, makes a new directory with mode `0700` under `/tmp` as the outer start shows it,
+  which under an outer start with `private.tmp` is the outer start's private `/tmp`.
+  It adds one Landlock rule on the directory with the place's `access`,
+  sets `TMPDIR` to it whatever `env` keeps or sets, and prints one line naming it, such as
+  `tenter: this start mounts nothing of its own, so private.tmp is the directory /tmp/tenter-1234567890, which it made, names in TMPDIR and removes once its program has ended`.
+  Once the program has ended it removes the directory and everything in it, and prints a line when it cannot.
+  A nested tenter that is killed with SIGKILL leaves the directory in place.
+  A directory it cannot make, as under an outer start that grants no `write` at `/tmp`, refuses the start with 125.
+  The program reaches the rest of `/tmp` only through its own grants.
+  Since a grant on a place's own path is refused, it cannot make a name at `/tmp`'s root, such as `/tmp/MSBuild<pid>`:
   a program that needs one runs in the outer start;
 - resolves no [`read_only`](grants-file.md#read-only-paths) entry,
   and still refuses a config directory reached through a link in a directory a `write` or `socket` grant covers,

@@ -2,6 +2,7 @@
 
 // nested_linux_test.go covers a start nested in another tenter start:
 // the read of the outer proxy's port, and a nested start's approval, line, environment and TCP fence.
+// It also covers the temporary directory a nested start makes for private.tmp.
 
 package cli
 
@@ -119,8 +120,9 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 			want: tenterResult{stderr: nestedProxyRefusal(namedProxy), status: exitRefused},
 		},
 		{
-			name: "AccessNoneConnectsToNoPort", grants: closed, httpsProxy: outerProxy, script: connect(outerAddress),
-			want: tenterResult{stdout: "EACCES\n", stderr: nestedLine + "\n"},
+			name: "AccessNoneConnectsToNoPortAndGetsNoTMPDIRWithoutPrivateTmp", grants: closed, httpsProxy: outerProxy,
+			script: `echo "TMPDIR=${TMPDIR-unset}"; ` + connect(outerAddress),
+			want:   tenterResult{stdout: "TMPDIR=unset\nEACCES\n", stderr: nestedLine + "\n"},
 		},
 	}
 	// The caller's proxy variables are dropped, so each row's HTTPS_PROXY alone reaches tenter.
@@ -160,7 +162,7 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 		})
 	}
 	// The row runs a real outer start, which the table's injected layers cannot stand for.
-	t.Run("PrivatePlacesOfTheOuterStartHoldTheNestedStartsFile", func(t *testing.T) {
+	t.Run("TwoNestedStartsGetTemporaryDirectoriesNeitherReachesInTheOuterPrivateTmp", func(t *testing.T) {
 		t.Parallel()
 		const shared = "/tmp/nested-shared"
 		inner := writeConfigDir(t, systemGrants+pathGrant("shared", shared, "read, write")+
@@ -171,17 +173,43 @@ func TestNestedStartStacksUnderTheOuterStart(t *testing.T) {
 		// The outer start runs from the test's directory, which lies in neither place under this HOME.
 		home := filepath.Join(resolvedTempDir(t), "home")
 		makeDirectories(t, home)
+		// Each nested program hands its TMPDIR over in the outer private /tmp and tries the other's directory.
+		// Both run until the first has tried, so neither directory is removed before the other program tries it.
+		// Each wait gives up after 30 seconds.
+		await := func(name string) string {
+			return `i=0; until [ -e ` + shared + `/` + name + ` ]; do [ $i -lt 300 ] || exit 1; i=$((i+1)); sleep 0.1; done`
+		}
+		// try answers the script by which the program own reads and creates in the directory $other of the program other.
+		try := func(own, other string) string {
+			return `if cat "$other/file" >/dev/null 2>&1; then echo "` + own + `: read the file of the ` + other + `"; ` +
+				`else echo "` + own + `: cannot read the file of the ` + other + `"; fi; ` +
+				`if true >"$other/planted" 2>/dev/null; then echo "` + own + `: created in the directory of the ` + other + `"; ` +
+				`else echo "` + own + `: cannot create in the directory of the ` + other + `"; fi`
+		}
+		first := `echo made >"$TMPDIR/file" && echo "$TMPDIR" >` + shared + `/first && ` +
+			`{ ` + await("second-done") + `; } && other=$(cat ` + shared + `/second) && ` +
+			`{ ` + try("first", "second") + `; } >` + shared + `/first-tried && touch ` + shared + `/first-done`
+		second := `other=$(cat ` + shared + `/first); [ "$other" != "$TMPDIR" ] && echo "second: another directory"; ` +
+			`echo own >"$TMPDIR/file" && cat "$TMPDIR/file"; ` + try("second", "first") + `; ` +
+			`echo "$TMPDIR" >` + shared + `/second && touch ` + shared + `/second-done; ` + await("first-done")
 		// $1 is the nested config directory and $2 the test binary, which runs as the nested tenter.
-		const script = `mkdir ` + shared + ` && TENTER_CONFIG_DIR="$1" "$2" run -- sh -c 'echo made > ` + shared + `/file'; ` +
-			`echo "nested: $?"; cat ` + shared + `/file`
+		// Each nested line names a directory of its own, so the nested starts' lines are discarded.
+		script := `mkdir ` + shared + ` || exit 1; ` +
+			`TENTER_CONFIG_DIR="$1" "$2" run -- sh -c '` + first + `' 2>/dev/null & ` +
+			`i=0; until [ -s ` + shared + `/first ]; do [ $i -lt 300 ] || exit 1; i=$((i+1)); sleep 0.1; done; ` +
+			`TENTER_CONFIG_DIR="$1" "$2" run -- sh -c '` + second + `' 2>/dev/null; echo "second: $?"; ` +
+			`wait $!; echo "first: $?"; cat ` + shared + `/first-tried; ` +
+			`if [ -e "$(cat ` + shared + `/first)" ]; then echo "first's directory: left"; ` +
+			`else echo "first's directory: gone"; fi`
 		env := append(base[:len(base):len(base)], "HOME="+home)
 
 		got := runTenterChild(t, withConfigDir(env, outer), "run", "--", "sh", "-c", script, "sh", inner, self)
 
 		want := tenterResult{
-			stdout: "nested: 0\nmade\n",
-			stderr: nestedLine + "\ntenter: the private places private.tmp are not made, " +
-				"since this start mounts nothing of its own: each place's paths reach only what the grants reach\n",
+			stdout: "second: another directory\nown\nsecond: cannot read the file of the first\n" +
+				"second: cannot create in the directory of the first\nsecond: 0\nfirst: 0\n" +
+				"first: cannot read the file of the second\nfirst: cannot create in the directory of the second\n" +
+				"first's directory: gone\n",
 		}
 		if got != want {
 			t.Errorf("the outer start left %+v; want %+v", got, want)

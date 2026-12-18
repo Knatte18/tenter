@@ -282,7 +282,8 @@ a descriptor the program passes out over a granted socket keeps that file alive.
 Nothing is kept between starts: a cache that must persist is a grant beneath the place, which the start binds from the host.
 tenter sets no `size` on the tmpfs, so each place holds up to the kernel's default of half the machine's RAM,
 and the two places together can hold all of it; tenter sets no other memory bound.
-tenter sets no variable for the places: the program's `HOME` and `TMPDIR` are what [`env`](#environment) keeps or sets.
+tenter sets no variable for the places: the program's `HOME` and `TMPDIR` are what [`env`](#environment) keeps or sets,
+but for the `TMPDIR` of a [nested start](#where-no-place-is-made).
 
 What the policy names beneath a place is bound into it from the host at its own path, one bind each, outer paths first:
 
@@ -331,11 +332,19 @@ Keep each place's access as small as its tools need:
 
 ### Where no place is made
 
-A start without the `namespaces` layer, and a [nested](nested-starts.md#nested-starts) start, mounts nothing
-and adds no place rule, so each place's paths reach only what the grants reach.
+A start without the `namespaces` layer mounts nothing and adds no place rule,
+so each place's paths reach only what the grants reach.
 It prints one line, such as
 `tenter: the private places private.home, private.tmp are not made, since this start mounts nothing of its own: each place's paths reach only what the grants reach`.
 Under `required: true` a missing `namespaces` layer refuses the start instead.
+
+A [nested](nested-starts.md#nested-starts) start mounts nothing either, and treats the private home the same way.
+For `private.tmp` it makes a new directory with mode `0700` under `/tmp` as the outer start shows it,
+adds one rule on it with the place's `access` and sets `TMPDIR` to it, whatever `env` keeps or sets.
+It removes the directory and everything in it once its program has ended.
+Its line names the directory in place of leaving `private.tmp` unmade.
+A nested tenter that is killed with SIGKILL leaves the directory in place.
+
 A start with the `namespaces` layer and without `landlock` mounts the places and binds and adds no rule:
 its program reaches each place within the mount flags alone, as it reaches the rest of the filesystem.
 

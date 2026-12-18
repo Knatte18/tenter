@@ -501,10 +501,39 @@ func registrationOf(start preparedStart, cgroupDir string, watcherPid int) regis
 	return entry
 }
 
+// temporaryDirectoryVariable names the variable through which a nested start gives the program its private /tmp.
+const temporaryDirectoryVariable = "TMPDIR"
+
+// nestedPrivateTmpLine answers the line of a nested start that made dir for the private /tmp.
+func nestedPrivateTmpLine(dir string) error {
+	return fmt.Errorf("tenter: this start mounts nothing of its own, so private.tmp is the directory %s, "+
+		"which it made, names in %s and removes once its program has ended", dir, temporaryDirectoryVariable)
+}
+
+// removeTemporaryDirectory removes dir and everything in it.
+// A directory beneath it that the program left without write or search permission is made 0700 first.
+func removeTemporaryDirectory(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	// The walk visits a directory before it lists it, so each listing follows the change of mode.
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
+
 // startConfined starts program, with the command line command, as start prepared it.
 // It answers the exit status tenter takes, with the error to print when the start failed.
 // A failure of the proxy that leaves the run going is printed at the mount point.
 // A nested start serves no proxy: its program reaches the outer start's.
+// A nested start under private.tmp makes a new directory with mode 0700 under /tmp as the outer start shows it.
+// It adds one rule on it with the place's access, sets TMPDIR to it whatever env keeps or sets, and prints one line.
+// It removes the directory once the child has ended, and prints a line when the removal fails.
+// A nested tenter that is killed with SIGKILL leaves the directory in place.
 // With namespaces and Landlock it has the child mount a private devpts instance when a rule reaches /dev/pts.
 // With namespaces it has the child mount start's private places, and with Landlock adds each place's rule to spec.
 // It refuses a working directory in a private place beneath no bind.
@@ -537,6 +566,26 @@ func startConfined(
 	refuse := func(err error) (int, error) {
 		printForbiddenRenames(start.readOnly.Forbidden, at)
 		return exitRefused, err
+	}
+	isPrivateTmp := func(place grants.PrivatePlace) bool { return place.Name == grants.PrivateTmp }
+	if tmp := slices.IndexFunc(start.private, isPrivateTmp); start.nested && tmp >= 0 {
+		place := start.private[tmp]
+		dir, err := os.MkdirTemp(place.Path, "tenter-")
+		if err != nil {
+			return refuse(fmt.Errorf("tenter: make the directory this nested start gives its program for private.tmp "+
+				"under %s: %w", place.Path, err))
+		}
+		defer func() {
+			if err := removeTemporaryDirectory(dir); err != nil {
+				at.printLine(fmt.Errorf("tenter: remove %s, the directory this nested start made for private.tmp: %w", dir, err))
+			}
+		}()
+		at.printLine(nestedPrivateTmpLine(dir))
+		madePlace := grants.PrivateMount{Name: place.Name, Path: dir, Access: place.Access}
+		spec.Rules = append(slices.Clone(spec.Rules), privatePlaceRules([]grants.PrivateMount{madePlace})...)
+		spec.Environment = append(slices.DeleteFunc(spec.Environment, func(entry string) bool {
+			return strings.HasPrefix(entry, temporaryDirectoryVariable+"=")
+		}), temporaryDirectoryVariable+"="+dir)
 	}
 	if !start.withoutNamespaces {
 		clones, err := clonedGrantPaths(start.rules)

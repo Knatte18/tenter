@@ -6,6 +6,7 @@
 // It checks that a session reads the host's NuGet package cache and keeps its NuGet config and http-cache in its home.
 // It checks that a commit in the session's task worktree or records worktree fails, each branch unchanged.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
+// It checks that a start of the policy nested in the session writes and runs a file in a temporary directory of its own.
 // It checks that a start creating a file an editor or direnv runs on its own ends with 125.
 // Such a start has the first missing element of that file's path renamed aside.
 // It checks that a session commits in the main checkouts of both repositories.
@@ -449,7 +450,7 @@ func (f hubFixture) writeStandInTenter(t *testing.T, store string) {
 // It approves the three.
 // The config dir nestedConfig sets required: true and grants read, write and exec on root, and read on home.
 // Home holds the other account's login, which the outer start does not name, so the outer session finds it absent.
-// The nested start has no temp dir of its own: it mounts no private /tmp, and a grant on /tmp would cover the fixture.
+// It sets no private.tmp, so its start gets no temp dir of its own, and a grant on /tmp would cover the fixture.
 // It reaches the network through the outer start's proxy.
 // The config dir closedNestedConfig grants the test binary's copy and no network.
 func (f hubFixture) writeConfigs(t *testing.T, changes []templateChange) {
@@ -928,6 +929,30 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		probe+" "+connectTCPProbe+" "+hubProxyAddress+`; echo "nested: $?"`,
 		nestedLine+"\nEACCES\nnested: 0\n")
 	add(probe+" "+connectTCPProbe+" "+hubProxyAddress, "connected\n")
+	// A start of the policy itself nested in the session gets a temporary directory under the session's private /tmp.
+	// Its login is a file of the session's private /tmp, which none of its grants reaches.
+	const nestedLogin = "/tmp/nested-login.json"
+	nestedSession := f
+	nestedSession.loginFile = nestedLogin
+	nestedStart := configdir.Variable + "=" + shellQuote(f.config) + " " + standInTenter + " run"
+	for _, arg := range nestedSession.placeholderArgs() {
+		nestedStart += " " + shellQuote(arg)
+	}
+	// The program writes and runs a file in its TMPDIR, as go test does; the outer script names the directory <dir>.
+	const temporaryProgram = `printf '#!/bin/sh\necho ran\n' >"$TMPDIR/program" && chmod +x "$TMPDIR/program" && ` +
+		`echo "TMPDIR=$TMPDIR" && "$TMPDIR/program" && stat -c %a "$TMPDIR"`
+	add("echo '{}' >"+nestedLogin, "")
+	add("out=$("+nestedStart+" -- sh -c "+shellQuote(temporaryProgram)+" 2>&1); status=$?", "")
+	add(`dir=$(printf '%s\n' "$out" | sed -n 's/^TMPDIR=//p'); printf '%s\n' "$out" | sed "s|$dir|<dir>|g"`,
+		nestedLine+"\n"+
+			"tenter: the private places private.home are not made, since this start mounts nothing of its own: "+
+			"each place's paths reach only what the grants reach\n"+
+			"tenter: this start mounts nothing of its own, so private.tmp is the directory <dir>, which it made, "+
+			"names in TMPDIR and removes once its program has ended\n"+
+			"TMPDIR=<dir>\nran\n700\n")
+	add(`echo "nested temporary directory: $status, under ${dir%/*}"; `+
+		`if [ -e "$dir" ]; then echo "<dir>: left"; else echo "<dir>: gone"; fi`,
+		"nested temporary directory: 0, under /tmp\n<dir>: gone\n")
 	const namedProxy = "http://localhost:3128"
 	add("HTTPS_PROXY="+namedProxy+" "+standInTenter+` run -- true; echo "nested: $?"`,
 		nestedProxyRefusal(namedProxy)+"nested: 125\n")

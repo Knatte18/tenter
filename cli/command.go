@@ -532,6 +532,8 @@ func parseSetValues(given []string) (map[string]string, error) {
 // Before that check it decides through steps whether the start is nested in another tenter start.
 // A nested start counts the namespaces and proc layers as provided by the outer start, and prints one line saying so.
 // It takes the layout layoutNested.
+// A start that mounts nothing prints one line naming the private places it does not make;
+// a nested start leaves private.tmp out of it, since it makes a directory for that place.
 // A layer the machine lacks refuses the start under required: true, and is otherwise printed in one line.
 // A missing `landlock` refuses a start with a git_check section, before anything of the start is prepared.
 // It reads the kernel's `dev.tty.legacy_tiocsti` setting from the file settingPath.
@@ -594,7 +596,12 @@ func runTenter(
 	case !namespaces:
 		layout = layoutWithoutNamespaces
 	}
-	if places := policy.Private.Places(); len(places) > 0 && layout != layoutNamespaces {
+	places := policy.Private.Places()
+	// A nested start makes a directory for private.tmp, and its own line names it once made.
+	if layout == layoutNested {
+		places = slices.DeleteFunc(places, func(name string) bool { return name == grants.PrivateTmp })
+	}
+	if len(places) > 0 && layout != layoutNamespaces {
 		at.printLine(privatePlacesLine(places))
 	}
 	start, err := prepareStart(config, policy, placeholderValues, layout)

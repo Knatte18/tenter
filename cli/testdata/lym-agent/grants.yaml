@@ -37,8 +37,10 @@
 # The mount flags hold write and exec to the grants: a bind is read-only unless a write grant covers it,
 # and noexec unless a grant at or above it gives exec.
 #
-# A start of this policy without the namespaces layer, or nested, has no writable temporary directory,
+# A start of this policy without the namespaces layer has no writable temporary directory,
 # so go test, go run and Claude Code's own temporary files fail there.
+# A nested start gets a directory of its own under the session's /tmp, named in TMPDIR, and removed at its end.
+# A nested tenter that is killed with SIGKILL leaves that directory in place.
 
 placeholders:
   # The task worktree the session works in.
