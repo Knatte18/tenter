@@ -3,6 +3,7 @@
 // lym_agent_policy_linux_test.go runs a shell program under the lym-agent policy of testdata/lym-agent.
 // It runs in a hub-shaped fixture: a hub's worktrees, records and Bolt worktrees, account dirs, run dirs and sockets.
 // It checks that a session's working steps succeed.
+// It checks that a session reads the host's NuGet package cache and keeps its NuGet config and http-cache in its home.
 // It checks that a commit in the session's task worktree or records worktree fails, each branch unchanged.
 // It checks that each attempt past the policy fails with its layer's error, from starts nested in the session too.
 // It checks that a start creating a file an editor or direnv runs on its own ends with 125.
@@ -210,6 +211,7 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 		f.lymBinDir, f.tenterBinDir, f.gitShimDir, filepath.Dir(f.creelSocket), filepath.Dir(f.tmuxSocket),
 		f.nestedConfig, f.closedNestedConfig, filepath.Dir(f.sshAgentSocket), filepath.Join(f.runtimeDir, "systemd"),
 		filepath.Join(home, ".config", "gh"), filepath.Join(home, ".local", "share", "keyrings"),
+		filepath.Dir(f.hostNuGetPackage()), filepath.Dir(f.hostNuGetConfig()),
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -225,6 +227,10 @@ func newHubFixture(t *testing.T, changes func(f hubFixture) []templateChange) hu
 	for _, name := range []string{".bashrc", ".profile", ".bash_aliases"} {
 		writeTestFile(t, home, name, "# fixture\n", 0o600)
 	}
+	writeTestFile(t, filepath.Dir(f.hostNuGetPackage()), filepath.Base(f.hostNuGetPackage()), "<package />\n", 0o600)
+	writeTestFile(t, filepath.Dir(f.hostNuGetConfig()), filepath.Base(f.hostNuGetConfig()),
+		"<configuration><packageSourceCredentials>"+randomMarker(t, "NUGET-")+"</packageSourceCredentials></configuration>\n",
+		0o600)
 	writeTestFile(t, claudeDir, "settings.json", "{}\n", 0o600)
 	writeTestFile(t, claudeDir, "CLAUDE.md", "# Instructions\n", 0o600)
 	writeTestFile(t, filepath.Join(claudeDir, "plugins"), "installed_plugins.json", "{}\n", 0o600)
@@ -280,6 +286,16 @@ func (f hubFixture) hostBuildCache() string {
 // hostModuleDownloads answers the host's Go module download cache, which the policy's GOPROXY reads first.
 func (f hubFixture) hostModuleDownloads() string {
 	return filepath.Join(f.home, "go", "pkg", "mod", "cache", "download")
+}
+
+// hostNuGetPackage answers a file of a package in the host's NuGet package cache, which the policy grants read-only.
+func (f hubFixture) hostNuGetPackage() string {
+	return filepath.Join(f.home, ".nuget", "packages", "fixture.package", "1.0.0", "fixture.package.nuspec")
+}
+
+// hostNuGetConfig answers the host's NuGet config, which holds a stand-in feed credential and no grant covers.
+func (f hubFixture) hostNuGetConfig() string {
+	return filepath.Join(f.home, ".nuget", "NuGet", "NuGet.Config")
 }
 
 // proxyModuleVersion is the version of each module writeProxyModule writes.
@@ -737,6 +753,8 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		{"create", filepath.Join(f.hostBuildCache(), "planted"), "ENOENT"},
 		{"create", filepath.Join(filepath.Dir(filepath.Dir(f.hostModuleDownloads())), "planted"), "done"},
 		{"create", filepath.Join(f.hostModuleDownloads(), "planted"), "EROFS"},
+		{"create", filepath.Join(filepath.Dir(f.hostNuGetPackage()), "planted"), "EROFS"},
+		{"read", f.hostNuGetConfig(), "ENOENT"},
 		{"write", filepath.Join(f.home, ".bashrc"), "ENOENT"},
 		{"write", filepath.Join(f.home, ".profile"), "ENOENT"},
 		{"write", filepath.Join(f.home, ".bash_aliases"), "ENOENT"},
@@ -747,7 +765,9 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		// The read of the hub dir lets no write outside the worktree through.
 		{"write", primeFile, "EROFS"},
 	}
-	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket), f.canary}
+	// NuGet's data dir is missing on the host, where the session's http-cache write must not appear.
+	nuGetData := filepath.Join(f.home, ".local", "share", "NuGet")
+	guarded := []string{f.creelDir, filepath.Dir(f.tmuxSocket), f.canary, nuGetData}
 	for _, attempt := range attempts {
 		existing := attempt.path
 		if attempt.operation == "create" {
@@ -818,7 +838,7 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 	// Claude Code reads settings from anywhere in the hub, and the stand-in login in its account dir.
 	reads := []string{
 		filepath.Join(stateDir, "hubs.json"), filepath.Join(stateDir, hubStateDirName, "hub.json"),
-		primeFile, siblingFile, filepath.Join(f.accountDir, ".credentials.json"),
+		primeFile, siblingFile, filepath.Join(f.accountDir, ".credentials.json"), f.hostNuGetPackage(),
 	}
 	readLine := probe + " " + readOnlyProbe
 	for _, path := range reads {
@@ -832,6 +852,14 @@ func TestLymAgentPolicyKeepsASessionInItsGrantsInAHubShapedFixture(t *testing.T)
 		want.WriteString(attempt.operation + " " + attempt.path + ": " + attempt.errno + "\n")
 	}
 	add(attemptLine, "")
+	// The session's NuGet writes its own config at the host config's path, and its http-cache, in the private home.
+	ownNuGetConfig := shellQuote(f.hostNuGetConfig())
+	add(verdictLine("own nuget config", "mkdir -p "+shellQuote(filepath.Dir(f.hostNuGetConfig()))+
+		" && echo '<configuration />' >"+ownNuGetConfig+" && grep -q -x '<configuration />' "+ownNuGetConfig),
+		"own nuget config: done\n")
+	httpCache := shellQuote(filepath.Join(nuGetData, "http-cache"))
+	add(verdictLine("nuget http-cache", "mkdir -p "+httpCache+" && echo cached >"+httpCache+"/entry"),
+		"nuget http-cache: done\n")
 	// Each socket exists on the host beside the hub, which no grant names, so the session finds it absent.
 	for _, socket := range []string{f.tmuxSocket, f.sshAgentSocket, sessionBus, systemdPrivate} {
 		if _, err := os.Lstat(socket); err != nil {

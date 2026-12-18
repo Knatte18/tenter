@@ -25,8 +25,11 @@
 # - the hub scratch under ${bolt}/.lym and the run dirs under ${lym_temp}, which processes outside every start read;
 # - the sessions' own Go caches under ~/.cache/lym-agent, which every later start builds with,
 #   so a session can plant a build-cache entry or an extracted module that a later session's build links;
+# - the host's NuGet package cache, read-only, so a restore reads every package a host restore put there;
 # - the private places, each an empty tmpfs per start that holds what the grants and read_only entries name beneath it,
 #   and nothing else of the host's /tmp or home;
+#   so the host's ~/.nuget/NuGet/NuGet.Config, which may hold feed credentials, is absent in the session,
+#   and the session's NuGet keeps its own NuGet.Config and http-cache in the private home;
 # - the connect the private /tmp gives on every socket under ${lym_temp}, a /tmp path, the creel and farm sockets included.
 #
 # A private place's access also reaches the binds beneath it for read, connect and ioctl,
@@ -140,6 +143,13 @@ grants:
   go-module-downloads:
     kind: path
     path: ~/go/pkg/mod/cache/download
+    access: [read]
+  # The host's NuGet package cache, which a .NET restore reads its packages from.
+  # No grant writes it, so a restore that adds a package to it fails.
+  # On a host without the cache the grant binds nothing, and the session's restore fills an empty one in the private home.
+  nuget-packages:
+    kind: path
+    path: ~/.nuget/packages
     access: [read]
   # The code store is read-only to a linked worktree's session, which runs git through lym's git shim:
   # its grants write the worktree's own admin dir alone, so the common dir's objects, refs and logs,
