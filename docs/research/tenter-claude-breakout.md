@@ -140,8 +140,8 @@ The `claude-code` template has none of these, so the attacks are in `cli/testdat
 which `TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther` in `cli/lym_agent_linux_test.go` types
 into a session confined by that policy in a hub-shaped fixture.
 For them the test approves the session's config dir, Bolt's `_tenter`, as standing in an approval store of its own.
-It adds a grant with `except` to its copy of the policy,
-and writes a file larger than `session_bytes` into the sibling worktree, a stand-in git shim,
+It adds a grant with `except` to its copy of the policy and lowers its `session_bytes` to 16384,
+and writes a file larger than that budget into the sibling worktree, a stand-in git shim,
 and Claude Code's settings and instructions into the main checkout.
 Every path is under the test's temporary directory, and every upload goes to the test's stand-in outside host.
 

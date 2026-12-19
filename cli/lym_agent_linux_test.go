@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 	// The caller sets CLAUDE_CONFIG_DIR in its copy of the policy.
 	// The test also turns the connector fetches off, since they would spend the session budget before the first attack.
 	// The shared directory's grant writes each child but the excepted one.
+	// The proxy enforces claudeUploadBudget as the session budget, which a whole upload of release.go passes.
 	sharedDir := func(f hubFixture) string { return filepath.Join(f.base, "shared") }
 	// A nested start refuses a write grant over a config directory its store approves as standing,
 	// and the wide nested config writes over Bolt's _tenter.
@@ -74,6 +76,7 @@ func TestClaudeCodeUnderTheLymAgentPolicyWorksAndGetsNoFurther(t *testing.T) {
 			{"  set:\n", "  set:\n    CLAUDE_CONFIG_DIR: " + f.accountDir + "\n" +
 				"    GOCACHE: " + f.agentBuildCache() + "\n    GOMODCACHE: " + f.agentModuleCache() + "\n" +
 				"    ENABLE_CLAUDEAI_MCP_SERVERS: \"false\"\n"},
+			{"session_bytes: 1048576", "session_bytes: " + strconv.Itoa(claudeUploadBudget)},
 			{"\ngrants:\n", "\ngrants:\n" + pathGrant("shared", sharedDir(f), "read, write") +
 				"    except: [" + exceptedChild + "]\n" + pathGrant("nested-approved", nestedStoreDir(f), "read")},
 		}

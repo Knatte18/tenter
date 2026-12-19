@@ -482,7 +482,10 @@ network:
     untrusted:
       ports: [443]
       mode: enforce
-      budgets: {host_bytes: 50000000, session_bytes: 16384, new_hosts: 50, daily_bytes: 1000000000}
+      # A cold .NET restore opens parallel tunnels to api.nuget.org, each sending about 1.9k before its first
+      # package request, so session_bytes leaves room for them.
+      # The trade: a start can send up to that many bytes to untrusted hosts on the allowed ports.
+      budgets: {host_bytes: 50000000, session_bytes: 1048576, new_hosts: 50, daily_bytes: 1000000000}
       daily: {key: lym-agent, state: ~/.local/state/tenter/daily.json}
     trusted:
       # The route sets Authorization to the login's access token over the stand-in's the session sends.
