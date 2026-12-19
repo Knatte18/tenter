@@ -427,7 +427,7 @@ func TestTrustedRouteForwardsOnlyWhatItsGuardsAllow(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := newEchoUpstream(t)
-			address, hostAddress, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
+			address, hostAddress, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, upstream)
 			if tt.byHost {
 				address = hostAddress
 			}
@@ -556,7 +556,7 @@ func TestPinnedRouteForwardsOnlyAnAuthorizationItsTokenFilesHold(t *testing.T) {
 			if tt.noCredential {
 				route.CredentialHeader, route.Credential = "", ""
 			}
-			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream, route)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, upstream, route)
 
 			reply := exchange(t, address, getPinned(tt.authorizations...))
 			server.Shutdown()
@@ -592,7 +592,7 @@ func TestPinnedRouteAcceptsATokenRewrittenInItsFileAtTheNextRequest(t *testing.T
 	jsonFile, plainFile := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "token")
 	writeFile(t, jsonFile, `{"oauth":{"accessToken":"old-token"}}`)
 	writeFile(t, plainFile, "plain-token\n")
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, newEchoUpstream(t),
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock, ""), nil, newEchoUpstream(t),
 		pinnedRoute(jsonFile, plainFile))
 
 	before := statusOf(t, exchange(t, address, getPinned("Bearer old-token")))
@@ -649,7 +649,7 @@ func TestSourcedRouteSetsItsCredentialFromTheFileOrAnswers502(t *testing.T) {
 			writeFile(t, loginFile, tt.content)
 			var written bytes.Buffer
 			upstream := newEchoUpstream(t)
-			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream,
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, upstream,
 				sourcedRoute(loginFile, tt.scheme))
 
 			reply := exchange(t, address, getSourced)
@@ -689,7 +689,7 @@ func TestSourcedRouteFollowsAnAtomicReplaceOfItsFileAtTheNextRequest(t *testing.
 	dir := t.TempDir()
 	loginFile, renewed := filepath.Join(dir, "credentials.json"), filepath.Join(dir, "credentials.json.new")
 	writeFile(t, loginFile, `{"login":{"accessToken":"old-token"}}`)
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, newEchoUpstream(t),
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock, ""), nil, newEchoUpstream(t),
 		sourcedRoute(loginFile, "Bearer"))
 	bodyOf := func(reply string) string {
 		t.Helper()
@@ -738,7 +738,7 @@ func statusOf(t testing.TB, reply string) int {
 func TestTrustedRouteStillForwardsAndRecordsPastASpentSessionBudget(t *testing.T) {
 	t.Parallel()
 	var written bytes.Buffer
-	events := proxy.NewEventWriter(&written, fakeClock)
+	events := proxy.NewEventWriter(&written, fakeClock, "")
 	// The first refused head passes a budget of 0.
 	budget := proxy.NewBudgetCounter(proxy.Budgets{Enforce: true, SessionBytes: new(int64(0))}, nil, events)
 	address, _, server := serveRoutes(t, events, budget, newEchoUpstream(t))
@@ -796,7 +796,7 @@ func TestTrustedRouteReusesOnlyItsOwnUpstreamConnectionsUntilShutdown(t *testing
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := startEchoUpstream(t, tt.offerHTTP2)
-			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
+			address, _, server := serveRoutes(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, upstream)
 			requests := make([]string, len(sent))
 			for i, request := range sent {
 				requests[i] = request.request
@@ -849,7 +849,7 @@ func TestALostEventCancelsATrustedRouteRequestInFlight(t *testing.T) {
 	t.Parallel()
 	upstream := newEchoUpstream(t)
 	writer := &failableWriter{}
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(writer, fakeClock), nil, upstream, stalledRoute)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(writer, fakeClock, ""), nil, upstream, stalledRoute)
 	// The upstream holds the first request unanswered, and the second stays in the lookup of its upstream.
 	for _, request := range []string{"GET /api/held", "GET /stalled/x"} {
 		connection, err := net.Dial("tcp", address)
@@ -888,7 +888,7 @@ func TestALostEventCancelsATrustedRouteRequestInFlight(t *testing.T) {
 func TestTrustedRouteStreamsTheResponseAsItArrives(t *testing.T) {
 	t.Parallel()
 	upstream := newEchoUpstream(t)
-	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock), nil, upstream)
+	address, _, _ := serveRoutes(t, proxy.NewEventWriter(io.Discard, fakeClock, ""), nil, upstream)
 	connection, err := net.Dial("tcp", address)
 	if err != nil {
 		t.Fatal(err)

@@ -76,6 +76,8 @@ the program shares the outer start's loopback, since a nested start makes no net
   do not apply.
   Its read-only paths hold only where the outer start keeps them read-only,
   and the outer proxy's routes and budgets apply to the program instead.
+- Its `--label` names no event, since it writes none, and it takes no label from the outer start:
+  the outer proxy records the program's traffic under the outer start's own label.
 - A grant that writes its events, daily state or token file is still refused where the file exists,
   though the nested start serves no proxy, since no read-only path lifts the refusal.
 - A nested config whose `write` grant covers the approval store, such as one on `/` or the home directory, is refused.

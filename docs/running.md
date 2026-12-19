@@ -35,13 +35,15 @@ see [the requirements of a `git_check` start](git-check.md#requirements-of-a-git
 ## Command line
 
 ```sh
-tenter run [--set <name>=<value>]... [--] [<program> [<args>]]
+tenter run [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]
 ```
 
 The policy is the grants file of the [config directory](config-directory.md#the-config-directory);
 no flag names another file, and `--grants` is an unknown flag.
 `--set` gives the value of a [placeholder](grants-file.md#placeholders) for this start, once per name.
 A second `--set` for one name, one without `<name>=` and one for an undeclared name are usage errors.
+`--label` gives the start a label, which each of its proxy [events](network.md#events) carries;
+an empty label, one past 256 bytes and one holding a control character or a byte that is no UTF-8 are usage errors.
 The program name is required,
 unless the host that mounts the command built it with `cli.WithDefaultProgram`; `cmd/tenter` does not.
 `-h` and `--help` print the help.
@@ -222,7 +224,7 @@ A mount step the child cannot make, such as a grant clone, the read-only root or
 Usage and start:
 
 - a usage error such as a `--set` without `<name>=`, a second `--set` for one name,
-  a `--set` for a placeholder the grants file does not declare, or no program name;
+  a `--set` for a placeholder the grants file does not declare, a refused `--label`, or no program name;
 - a relative `TENTER_CONFIG_DIR`;
 - a working directory tenter cannot find or return to after the mounts;
 - with the `namespaces` layer, a working directory in a [private place](grants-file.md#private-places) beneath no bind;

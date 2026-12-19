@@ -326,7 +326,8 @@ giving back a lease of a past day changes nothing.
 ## Events
 
 Each event is one JSON object on one line, written in one write, with `time` (RFC 3339, UTC),
-`start` (a random id every event of one start shares), `event`, and the event's own fields:
+`start` (a random id every event of one start shares), `label` (the start's label, where it has one),
+`event`, and the event's own fields:
 
 | `event` | Fields |
 | --- | --- |
@@ -337,6 +338,13 @@ Each event is one JSON object on one line, written in one write, with `time` (RF
 | `budget` | `conn`, `budget`, `limit`, `amount` (the count the bytes would reach), `enforced`, and `host` for `host_bytes` and `new_hosts` |
 | `refused` | `conn`, `target`, `reason`; [few](#budgets) once `session_bytes` is spent under `enforce` |
 | `end` | `status`, the status tenter exits with, 125 for a forbidden path or git check finding met after the program ends included |
+
+A start's label is the text its caller gives with `tenter run --label <text>`,
+so starts that share one events file, such as those of several callers on one policy, can be told apart.
+A start without `--label` writes no `label` field.
+A label holds at most 256 bytes of UTF-8 and no control character, a line break and a tab included;
+any other `--label`, an empty one included, is a usage error.
+A [nested start](nested-starts.md#network) writes no events, and no label passes to it from the outer start.
 
 `conn` numbers the connections of one start, tying a tunnel's `connect` to its `close`.
 `bytes_out` counts every byte the program sent: the `CONNECT` request's line and headers and every byte it wrote
@@ -361,7 +369,7 @@ tenter events [--kind <kind>]... [--host <host>]... [--from <time>] [--to <time>
 ```
 
 It prints one line per event, in file order: its `time`, `start` and `event`,
-then its own fields as `name=value` in the order of the table above.
+then its own fields as `name=value` in the order of the table above, and any others, `label` among them, by name.
 A string that is empty or holds a space, a quote, an `=` or a character that does not print is quoted.
 
 The filters combine, and each one given must pass an event:

@@ -44,10 +44,11 @@ type proxyPlan struct {
 }
 
 // newProxyPlan answers the plan of policy's proxy as start prepared it, writing its events to start's events file.
+// Each event carries start's label.
 // Under a daily budget its counter spends from start's state file.
 // The plan prints its failures at at.
 func newProxyPlan(policy tenter.ProxyPolicy, start preparedStart, at mountPoint) *proxyPlan {
-	events := tenter.NewEventWriter(start.events, time.Now)
+	events := tenter.NewEventWriter(start.events, time.Now, start.label)
 	untrusted := policy.Untrusted
 	enforce := untrusted.Mode == tenter.UntrustedModeEnforce
 	var daily *tenter.DailyCounter

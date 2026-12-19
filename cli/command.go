@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -228,13 +230,14 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		PersistentPostRunE: func(*cobra.Command, []string) error { return nil },
 	}
 	run := &cobra.Command{
-		Use:                   runVerb + " [--set <name>=<value>]... [--] [<program> [<args>]]",
+		Use:                   runVerb + " [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]",
 		Short:                 "Run a program confined to what its config directory's grants file lists",
 		DisableFlagsInUseLine: true,
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 	}
 	setValues := run.Flags().StringArray("set", nil, "a placeholder's value for this start, as <name>=<value>, once per name")
+	label := run.Flags().String("label", "", "a label for this start, written into each of its proxy events")
 	// Every argument from the program's name on is the program's own, a flag included.
 	run.Flags().SetInterspersed(false)
 	run.RunE = func(executed *cobra.Command, args []string) error {
@@ -243,6 +246,11 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		if err != nil {
 			return usageError(at, run, err)
 		}
+		if executed.Flags().Changed("label") {
+			if err := checkStartLabel(*label); err != nil {
+				return usageError(at, run, err)
+			}
+		}
 		command := args
 		if len(command) == 0 && set.defaultProgram != "" {
 			command = []string{set.defaultProgram}
@@ -250,7 +258,7 @@ func newCommand(settingPath string, steps confinement, with ...Option) *cobra.Co
 		if len(command) == 0 {
 			return usageError(at, run, errors.New("no program given"))
 		}
-		return statusError(runTenter(placeholderValues, command, settingPath, steps, at, run.UseLine()))
+		return statusError(runTenter(placeholderValues, *label, command, settingPath, steps, at, run.UseLine()))
 	}
 	approve := &cobra.Command{
 		Use:                   approveVerb + " [--standing | --revoke-standing]",
@@ -522,8 +530,28 @@ func parseSetValues(given []string) (map[string]string, error) {
 	return values, nil
 }
 
+// maxStartLabelBytes is the most bytes a start's label may hold.
+const maxStartLabelBytes = 256
+
+// checkStartLabel refuses label, the --label value, when it is empty or longer than maxStartLabelBytes.
+// It refuses one that is no UTF-8 or holds a control character, a line break or a tab included.
+// So a reader that prints an event's decoded label as it stands gets no newline or terminal control from it,
+// and no replacement character stands in the events file for a byte of the caller's label.
+func checkStartLabel(label string) error {
+	switch {
+	case label == "":
+		return errors.New("--label is empty; give a label or leave the flag out")
+	case len(label) > maxStartLabelBytes:
+		return fmt.Errorf("--label holds %d bytes; give at most %d", len(label), maxStartLabelBytes)
+	case !utf8.ValidString(label) || strings.ContainsFunc(label, unicode.IsControl):
+		return fmt.Errorf("--label %q holds a control character or a byte that is no UTF-8; give printable text", label)
+	}
+	return nil
+}
+
 // runTenter runs the program's command line command through the confinement steps.
 // The start's policy is the grants file of its config directory, with placeholderValues given to its placeholders.
+// Each proxy event of the start carries label, and an empty label writes none.
 // The directory's files, and what the machine enforces now, must pass the directory's approval before they are parsed.
 // Files that differ from a standing approval pass.
 // Once the grants file has loaded and the start is prepared, the change is logged beside the approval store.
@@ -540,8 +568,8 @@ func parseSetValues(given []string) (map[string]string, error) {
 // A value for a placeholder the grants file does not declare is a usage error, printed with useLine.
 // It answers the exit status tenter takes: the program's, or that of a failure of tenter's own, which it prints at at.
 func runTenter(
-	placeholderValues map[string]string, command []string, settingPath string, steps confinement, at mountPoint,
-	useLine string,
+	placeholderValues map[string]string, label string, command []string, settingPath string, steps confinement,
+	at mountPoint, useLine string,
 ) int {
 	workDir, err := os.Getwd()
 	if err != nil {
@@ -617,6 +645,7 @@ func runTenter(
 	if err != nil {
 		return refuse(exitRefused, err)
 	}
+	start.label = label
 	start.withoutLandlock = containsLayer(missing, approval.LayerLandlock)
 	start.withoutPrivateProc = nested || containsLayer(missing, approval.LayerProc)
 	// Without Landlock the child opens no rule's path.
@@ -749,6 +778,8 @@ type preparedStart struct {
 	registrations string
 	// events is the proxy's events file, or nil under network.access none.
 	events *os.File
+	// label is the label the caller set for the start, which each proxy event carries, or empty for none.
+	label string
 	// dailyState is the path of the daily budget's state file, or empty without a daily budget.
 	dailyState string
 	// unixListener is the proxy's listener at network.proxy.unix_socket, or nil without one.

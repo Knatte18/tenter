@@ -684,9 +684,10 @@ func SystemProxyNetwork() ProxyNetwork {
 }
 
 // NewEventWriter answers a writer of a start's proxy events to out, stamped with clock's time and a new random start id.
+// Each event carries label as its `label`, and an empty label leaves the field out.
 // Once a write fails, every later write fails without writing.
-func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
-	return proxy.NewEventWriter(out, clock)
+func NewEventWriter(out io.Writer, clock func() time.Time, label string) *EventWriter {
+	return proxy.NewEventWriter(out, clock, label)
 }
 
 // NewProxyHostList answers the host list entries write, refused under enforce and marked under log.

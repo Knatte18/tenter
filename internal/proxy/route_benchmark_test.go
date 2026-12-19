@@ -16,7 +16,7 @@ import (
 // The dials/op metric is the share of requests for which the proxy opened a new upstream connection.
 func BenchmarkTrustedRouteSequentialRequests(b *testing.B) {
 	upstream := startEchoUpstream(b, true)
-	address, _, _ := serveRoutes(b, proxy.NewEventWriter(io.Discard, fakeClock), nil, upstream)
+	address, _, _ := serveRoutes(b, proxy.NewEventWriter(io.Discard, fakeClock, ""), nil, upstream)
 	const request = "GET /api/repos/Knatte18 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 
 	for b.Loop() {

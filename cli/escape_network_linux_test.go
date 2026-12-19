@@ -3,18 +3,20 @@
 // escape_network_linux_test.go drives the known ways out of the program's network namespace, through tenter run.
 // It covers UDP, DNS, raw and packet sockets and a host unix socket the grants do not let the program connect to.
 // Through the proxy it covers refused addresses and ports and an upload past the session budget.
-// It also covers a trusted route's refused path and its unreadable credential file.
+// It also covers a trusted route's refused path and its unreadable credential file, and the start's label in its events.
 
 package cli
 
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,6 +166,8 @@ func TestProxyKeepsTheProgramToWhatItsPolicyAllows(t *testing.T) {
 		credential string
 		// fakeUpstream makes the proxy reach the fake upstream for every address instead of the machine's network.
 		fakeUpstream bool
+		// label, when set, is the start's --label, which every event carries; without it no event has a label.
+		label string
 		// command is the probe's command line, with fixtureToken standing for the fixture directory.
 		command    []string
 		want       string
@@ -181,9 +185,10 @@ func TestProxyKeepsTheProgramToWhatItsPolicyAllows(t *testing.T) {
 				"refused", "end"},
 		},
 		{
-			name:       "TrustedRouteRefusesAPathItsPatternsKeepOut",
+			name:       "TrustedRouteRefusesAPathItsPatternsKeepOutUnderTheStartsLabel",
 			proxy:      trustedRouteProxy,
 			credential: "caller-secret\n",
+			label:      "hub/run-7",
 			command:    []string{self, proxyStatusProbe, proxyAddress, "GET /api/refused HTTP/1.1"},
 			want:       refusedStatus + "\n",
 			wantEvents: []string{"start", "refused", "end"},
@@ -219,7 +224,11 @@ func TestProxyKeepsTheProgramToWhatItsPolicyAllows(t *testing.T) {
 				"network:\n  access: proxy\n  local_tcp: "+tenter.LocalTCPDeny+"\n"+
 				"  proxy:\n    port: "+strconv.Itoa(proxyPort)+"\n    events: "+events+"\n"+
 				strings.ReplaceAll(tt.proxy, fixtureToken, fixture))
-			args := []string{"run", "--"}
+			args := []string{"run"}
+			if tt.label != "" {
+				args = append(args, "--label", tt.label)
+			}
+			args = append(args, "--")
 			for _, arg := range tt.command {
 				args = append(args, strings.ReplaceAll(arg, fixtureToken, fixture))
 			}
@@ -233,8 +242,42 @@ func TestProxyKeepsTheProgramToWhatItsPolicyAllows(t *testing.T) {
 			if diff := cmp.Diff(tt.wantEvents, eventNames(t, events)); diff != "" {
 				t.Errorf("the events file's events mismatch (-want +got):\n%s", diff)
 			}
+			wantLabel := tt.label
+			if wantLabel == "" {
+				wantLabel = noLabel
+			}
+			if diff := cmp.Diff(slices.Repeat([]string{wantLabel}, len(tt.wantEvents)), eventLabels(t, events)); diff != "" {
+				t.Errorf("the events file's labels mismatch (-want +got):\n%s", diff)
+			}
 		})
 	}
+}
+
+// noLabel stands for an event that has no `label` field.
+const noLabel = "(no label)"
+
+// eventLabels answers the `label` of each event in the events file at path, in file order, or noLabel for one without.
+func eventLabels(t *testing.T, path string) []string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(content), "\n"), "\n") {
+		var event struct {
+			Label *string `json:"label"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("the events file holds the line %q, which is no event: %v", line, err)
+		}
+		label := noLabel
+		if event.Label != nil {
+			label = *event.Label
+		}
+		labels = append(labels, label)
+	}
+	return labels
 }
 
 // printProxyStatuses sends each request line of args[1:] to the proxy at args[0], each on a connection of its own.

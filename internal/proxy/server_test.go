@@ -225,7 +225,8 @@ func readEvents(t *testing.T, text string) []map[string]any {
 func TestProxyCarriesATunnelAndCountsItsBytesInItsCloseEvent(t *testing.T) {
 	t.Parallel()
 	var written bytes.Buffer
-	events := proxy.NewEventWriter(&written, fakeClock)
+	// The start's label rides in every event; the other tests' starts have none, and their events no label field.
+	events := proxy.NewEventWriter(&written, fakeClock, "hub/run-7")
 	upstream := &fakeUpstream{}
 	address, server := serveProxy(t, events, nil, upstream)
 	if err := events.Start("proxy", "log", []int{443}); err != nil {
@@ -248,12 +249,19 @@ func TestProxyCarriesATunnelAndCountsItsBytesInItsCloseEvent(t *testing.T) {
 	}
 	// bytes_out is the head's 61 bytes and ping's 4; bytes_in is pong!'s 5.
 	want := []map[string]any{
-		{"time": fakeNowInUTC, "start": "<start>", "event": "start", "access": "proxy", "mode": "log", "ports": []any{443.0}},
-		{"time": fakeNowInUTC, "start": "<start>", "event": "connect", "conn": 1.0,
-			"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted"},
-		{"time": fakeNowInUTC, "start": "<start>", "event": "close", "conn": 1.0,
-			"bytes_out": 65.0, "bytes_in": 5.0, "duration_ms": 0.0},
-		{"time": fakeNowInUTC, "start": "<start>", "event": "end", "status": 0.0},
+		{
+			"time": fakeNowInUTC, "start": "<start>", "label": "hub/run-7", "event": "start",
+			"access": "proxy", "mode": "log", "ports": []any{443.0},
+		},
+		{
+			"time": fakeNowInUTC, "start": "<start>", "label": "hub/run-7", "event": "connect", "conn": 1.0,
+			"host": "allowed.test", "port": 443.0, "address": "93.184.217.1", "route": "untrusted",
+		},
+		{
+			"time": fakeNowInUTC, "start": "<start>", "label": "hub/run-7", "event": "close", "conn": 1.0,
+			"bytes_out": 65.0, "bytes_in": 5.0, "duration_ms": 0.0,
+		},
+		{"time": fakeNowInUTC, "start": "<start>", "label": "hub/run-7", "event": "end", "status": 0.0},
 	}
 	if diff := cmp.Diff(want, readEvents(t, written.String())); diff != "" {
 		t.Errorf("the events mismatch (-want +got):\n%s", diff)
@@ -288,7 +296,7 @@ func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := &fakeUpstream{}
-			address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock), nil, upstream)
+			address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, upstream)
 			request := tt.request
 			if request == "" {
 				request = "CONNECT " + tt.target + " HTTP/1.1\r\nHost: " + tt.target + "\r\n\r\n"
@@ -315,7 +323,7 @@ func TestProxyRefusesARequestItMayNotServe(t *testing.T) {
 func TestProxyAnswersAnOversizedHeadWhileTheClientStillSends(t *testing.T) {
 	t.Parallel()
 	var written bytes.Buffer
-	address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock), nil, &fakeUpstream{})
+	address, server := serveProxy(t, proxy.NewEventWriter(&written, fakeClock, ""), nil, &fakeUpstream{})
 	// The head passes the proxy's 64 KiB bound many times over, so the proxy refuses it with most of it unread.
 	request := "GET / HTTP/1.1\r\nX-Padding: " + strings.Repeat("a", 4<<20) + "\r\n\r\n"
 
@@ -334,7 +342,7 @@ func TestProxyAnswersAnOversizedHeadWhileTheClientStillSends(t *testing.T) {
 
 func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 	t.Parallel()
-	events := proxy.NewEventWriter(failingWriter{}, fakeClock)
+	events := proxy.NewEventWriter(failingWriter{}, fakeClock, "")
 	upstream := &fakeUpstream{}
 	address, _ := serveProxy(t, events, nil, upstream)
 	const request = "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\n\r\n"
@@ -360,7 +368,7 @@ func TestProxyClosesTheConnectionOfALostEventAndRefusesTheNext(t *testing.T) {
 func TestProxyClosesAnOpenTunnelOnceAnEventIsLost(t *testing.T) {
 	t.Parallel()
 	writer := &failableWriter{}
-	address, _ := serveProxy(t, proxy.NewEventWriter(writer, fakeClock), nil, &fakeUpstream{})
+	address, _ := serveProxy(t, proxy.NewEventWriter(writer, fakeClock, ""), nil, &fakeUpstream{})
 	tunnel, err := net.Dial("tcp", address)
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +460,7 @@ func TestProxyHoldsUntrustedTunnelsToTheHostList(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
 			upstream := &fakeUpstream{}
-			address, server := serveProxyWithHosts(t, proxy.NewEventWriter(&written, fakeClock), nil,
+			address, server := serveProxyWithHosts(t, proxy.NewEventWriter(&written, fakeClock, ""), nil,
 				proxy.NewHostList(entries, tt.enforce), upstream)
 
 			reply := exchange(t, address, connectRequest(tt.host+":443")+"ping")
@@ -617,7 +625,7 @@ func TestProxyHoldsUntrustedHostsToTheirBudgets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var written bytes.Buffer
-			events := proxy.NewEventWriter(&written, fakeClock)
+			events := proxy.NewEventWriter(&written, fakeClock, "")
 			state := filepath.Join(t.TempDir(), "daily.json")
 			var daily *proxy.DailyCounter
 			if tt.daily != nil {

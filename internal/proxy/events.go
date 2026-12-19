@@ -18,12 +18,15 @@ var errEventsLost = errors.New("tenter: an earlier event could not be written, s
 // EventWriter writes one start's events.
 // Each event is one JSON object on one line, written in one write.
 // It holds `time` in RFC 3339 and UTC, `start`, the start's random id, `event`, the event's name, and its own fields.
+// It also holds `label`, the label the caller set for the start, where the start has one.
 // Once a write fails, every later write fails without writing, Failure answers the failed write's error,
 // and the channel Lost answers closes.
 // It is safe for concurrent use.
 type EventWriter struct {
 	out   io.Writer
 	start string
+	// label is the start's label, or empty for a start without one.
+	label string
 	clock func() time.Time
 	// lost closes once a write fails.
 	lost chan struct{}
@@ -33,8 +36,9 @@ type EventWriter struct {
 }
 
 // NewEventWriter answers a writer of events to out, stamped with clock's time and a new random id for the start.
-func NewEventWriter(out io.Writer, clock func() time.Time) *EventWriter {
-	return &EventWriter{out: out, start: rand.Text(), clock: clock, lost: make(chan struct{})}
+// Each event carries label as its `label`, and an empty label leaves the field out.
+func NewEventWriter(out io.Writer, clock func() time.Time, label string) *EventWriter {
+	return &EventWriter{out: out, start: rand.Text(), label: label, clock: clock, lost: make(chan struct{})}
 }
 
 // Failure answers the error of the write that failed, after which the writer writes nothing, or nil while none has.
@@ -116,6 +120,9 @@ func (writer *EventWriter) write(event string, fields map[string]any) error {
 	}
 	fields["time"] = writer.clock().UTC().Format(time.RFC3339Nano)
 	fields["start"] = writer.start
+	if writer.label != "" {
+		fields["label"] = writer.label
+	}
 	fields["event"] = event
 	line, err := json.Marshal(fields)
 	if err != nil {

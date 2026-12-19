@@ -7,10 +7,12 @@
 //
 // Usage:
 //
-//	tenter run [--set <name>=<value>]... [--] [<program> [<args>]]
+//	tenter run [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]
 //
 // A program name is required unless the host built the command with [WithDefaultProgram].
 // --set gives a placeholder's value, once per name.
+// --label gives the start a label, which each of its proxy events carries.
+// A label is at most 256 bytes of UTF-8 without a control character, and a nested start takes none from its outer start.
 // tenter finds the config directory: TENTER_CONFIG_DIR when set, else `_tenter` in the start root.
 // The start root is the first directory up from the working directory that holds a `.git` entry.
 // Without one up to `/`, it is the working directory.

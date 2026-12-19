@@ -672,7 +672,7 @@ func (failingEventsFile) Write([]byte) (int, error) { return 0, errors.New("disk
 // logOnlyProxyPlan answers the plan of a proxy that tunnels to port 443 and logs no budget.
 // It writes its events to out and prints its failures at at.
 func logOnlyProxyPlan(out io.Writer, at mountPoint) *proxyPlan {
-	events := tenter.NewEventWriter(out, time.Now)
+	events := tenter.NewEventWriter(out, time.Now, "")
 	return &proxyPlan{
 		policy: tenter.ProxyPolicy{Port: proxyPort, Untrusted: tenter.UntrustedPolicy{Ports: []int{443}, Mode: "log"}},
 		events: events, budget: tenter.NewBudgetCounter(tenter.ProxyBudgets{}, nil, events), at: at,

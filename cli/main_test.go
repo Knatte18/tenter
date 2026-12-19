@@ -115,10 +115,10 @@ var probes = map[string]func(args []string) int{connectClientArg: connectUnixSoc
 var runWrapper func(root *cobra.Command) int
 
 // usageLine is the line tenter prints after a usage error's text.
-const usageLine = "; usage: tenter run [--set <name>=<value>]... [--] [<program> [<args>]]\n"
+const usageLine = "; usage: tenter run [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]\n"
 
 // mountedUsageLine is the line tenter prints after a usage error's text under a command named `host`.
-const mountedUsageLine = "; usage: host tenter run [--set <name>=<value>]... [--] [<program> [<args>]]\n"
+const mountedUsageLine = "; usage: host tenter run [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]\n"
 
 // systemGrants is the body of a grants file that lets /bin/sh and the programs it starts load and run.
 // It also lets them write to /dev/null.
@@ -758,6 +758,19 @@ func TestUsageErrorExits125WithOneLine(t *testing.T) {
 			"SetTwiceForOneName", false, []string{"run", "--set", "repo=/a", "--set=repo=/b", "--", "/bin/true"},
 			"tenter: --set names the placeholder repo twice; give each once" + usageLine,
 		},
+		{
+			"EmptyLabel", false, []string{"run", "--label=", "--", "/bin/true"},
+			"tenter: --label is empty; give a label or leave the flag out" + usageLine,
+		},
+		{
+			"LabelWithALineBreak", false, []string{"run", "--label", "hub/run\n{\"event\":\"end\"}", "--", "/bin/true"},
+			`tenter: --label "hub/run\n{\"event\":\"end\"}" holds a control character or a byte that is no UTF-8; ` +
+				"give printable text" + usageLine,
+		},
+		{
+			"LabelPastTheCap", false, []string{"run", "--label", strings.Repeat("a", 257), "--", "/bin/true"},
+			"tenter: --label holds 257 bytes; give at most 256" + usageLine,
+		},
 		{"UnknownFlag", false, []string{"run", "--all", "--", "/bin/true"}, "tenter: unknown flag: --all" + usageLine},
 		{"UnknownFlagBeforeTheVerb", false, []string{"--all", "run"}, "tenter: unknown flag: --all" + usageLine},
 		{"MountedNoVerb", true, []string{"tenter"}, "host tenter: no verb given" + mountedUsageLine},
@@ -826,7 +839,7 @@ func TestCommandWritesHelpAndFailuresToItsOwnWriters(t *testing.T) {
 	}{
 		{
 			name: "MountedRunHelp", mounted: true, args: []string{"tenter", "run", "--help"},
-			wantLine: "  host tenter run [--set <name>=<value>]... [--] [<program> [<args>]]",
+			wantLine: "  host tenter run [--set <name>=<value>]... [--label <text>] [--] [<program> [<args>]]",
 		},
 		{
 			name: "MountedHelp", mounted: true, args: []string{"tenter", "--help"},
