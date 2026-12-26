@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"time"
 )
@@ -26,9 +25,17 @@ type Replacement struct {
 	Folder string
 	// Before is Started or Crashed, and empty for a new camp.
 	Before State
+	// Served holds the live tents that a program can serve.
+	Served []ServedTent
 	// Unserved holds the live tents whose records have another form, so that no program can serve them.
 	Unserved []Tent
 	mark     *Lock
+}
+
+// ServedTent is a live tent, with its finished list in the form it has in a file.
+type ServedTent struct {
+	Tent
+	List []byte
 }
 
 // Replace marks a camp as started and as being replaced, and leaves its old program as it is.
@@ -134,8 +141,7 @@ func (camps Camps) tryToReplace(tenterFolder, path string) (*Replacement, error)
 	started := Camp{TenterFolder: tenterFolder, Path: path, State: Started}
 	if isNew {
 		err = camps.write(started)
-	} else if begun.Unserved, err = liveTents(folder); err == nil {
-		begun.Unserved = slices.DeleteFunc(begun.Unserved, func(tent Tent) bool { return !tent.HasOtherForm })
+	} else if err = begun.addTents(); err == nil {
 		begun.Before, err = programState(folder)
 	}
 	if err != nil {
@@ -143,6 +149,31 @@ func (camps Camps) tryToReplace(tenterFolder, path string) (*Replacement, error)
 		return nil, err
 	}
 	return begun, nil
+}
+
+// addTents fills in the live tents of the camp, and removes what those that have ended left behind.
+// The caller must hold the lock on all camps.
+func (replacement *Replacement) addTents() error {
+	recorded, err := recordedTents(replacement.Folder)
+	if err != nil {
+		return err
+	}
+	for _, one := range recorded {
+		switch {
+		case !one.isLive:
+			err = os.RemoveAll(one.folder)
+		case one.tent.HasOtherForm:
+			replacement.Unserved = append(replacement.Unserved, one.tent)
+		default:
+			served := ServedTent{Tent: one.tent}
+			served.List, err = os.ReadFile(filepath.Join(one.folder, listFile))
+			replacement.Served = append(replacement.Served, served)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // judge returns the camp in folder with the state it has now, given the camp as its record says it is.

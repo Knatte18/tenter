@@ -152,11 +152,18 @@ func (p program) printList(list place.List) error {
 
 	line("addresses with rules:")
 	for _, entry := range loginsFirst(list.Entries) {
-		line("  %s:%d  through %s  (%s)", entry.Host, entry.Port, entry.Variable, deciderText(entry.Decider))
+		way := "through " + entry.Variable
+		if entry.Trust != "" {
+			way = "with the certificates in " + entry.Trust
+		}
+		line("  %s:%d  %s  (%s)", entry.Host, entry.Port, way, deciderText(entry.Decider))
 		if login := entry.Login; login != nil {
 			line("    login: %s of %s, in the header %s", strings.Join(login.Key, "."), login.File, login.Header)
 			for _, added := range login.Adds {
 				line("    adds: %s of the same file, in the header %s", strings.Join(added.Field, "."), added.Name)
+			}
+			if login.Expires != nil {
+				line("    expires: %s of the same file", strings.Join(login.Expires, "."))
 			}
 		}
 		for _, request := range entry.Allow {

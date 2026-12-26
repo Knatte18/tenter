@@ -58,7 +58,8 @@ func (p program) runProgram(arguments []string) (int, error) {
 		return 0, err
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
-		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder}, content)
+		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix()}, content,
+		func(settled []byte) error { return checkSettled(list.Logins, settled) })
 	if err != nil {
 		return 0, explainState(err)
 	}
@@ -86,6 +87,9 @@ func (p program) runProgram(arguments []string) (int, error) {
 	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
 	input.SocketFolder = own.SocketFolder()
 	input.Relays = relaysFor(list)
+	if input.Certificates, err = certificatesFor(list, own.CampFolder()); err != nil {
+		return 0, err
+	}
 	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
@@ -112,11 +116,14 @@ func (p program) runProgram(arguments []string) (int, error) {
 	return code, nil
 }
 
-// relaysFor returns the ports in the tent that lead to the proxy: one for ordinary requests, and one for each entry.
+// relaysFor returns the ports in the tent that lead to the proxy:
+// one for ordinary requests, and one for each entry that has a port of its own.
 func relaysFor(list place.List) []inside.Relay {
 	relays := []inside.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
 	for _, entry := range list.Entries {
-		relays = append(relays, inside.Relay{Port: entry.LocalPort, Socket: proxy.EntrySocketName(entry)})
+		if entry.Trust == "" {
+			relays = append(relays, inside.Relay{Port: entry.LocalPort, Socket: proxy.EntrySocketName(entry)})
+		}
 	}
 	return relays
 }

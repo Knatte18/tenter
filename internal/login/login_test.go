@@ -1,4 +1,4 @@
-// login_test.go tests which login files can be read, and which texts in them can be used.
+// login_test.go tests which login files can be read, and which texts and ends of keys in them can be used.
 
 package login_test
 
@@ -89,15 +89,14 @@ func TestOnlyWholeOrdinaryFilesAreRead(t *testing.T) {
 	}
 }
 
-func TestOnlyTextsThatAHeaderCanHoldAreUsed(t *testing.T) {
-	t.Parallel()
-	file, err := filepath.EvalSymlinks(t.TempDir())
+// readContent returns what a login file with the content given holds.
+func readContent(t *testing.T, content string) login.File {
+	t.Helper()
+	folder, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	file = filepath.Join(file, "login.json")
-	const content = `{"a": {"b": {"c": "deep~!"}}, "spaced": "two words", "line": "a\r\nX: b", "letter": "blåbær", ` +
-		`"delete": "a\u007f", "empty": "", "number": 7, "list": ["x"]}`
+	file := filepath.Join(folder, "login.json")
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +104,13 @@ func TestOnlyTextsThatAHeaderCanHoldAreUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return read
+}
+
+func TestOnlyUsableTextsAndEndsAreTakenFromAFile(t *testing.T) {
+	t.Parallel()
+	read := readContent(t, `{"a": {"b": {"c": "deep~!"}}, "spaced": "two words", "line": "a\r\nX: b", "letter": "blåbær", `+
+		`"delete": "a\u007f", "empty": "", "number": 7, "list": ["x"]}`)
 	for _, tt := range []struct {
 		field         string
 		isKey, isText bool
@@ -119,6 +125,26 @@ func TestOnlyTextsThatAHeaderCanHoldAreUsed(t *testing.T) {
 		}
 		if _, isText := read.Text(field); isText != tt.isText {
 			t.Errorf("Text(%s) is usable: %v; want %v", tt.field, isText, tt.isText)
+		}
+	}
+
+	// The payload of the first JWT is {"exp":1798189860}, and that of the second {"sub":"me"}.
+	read = readContent(t, `{"seconds": 1798189860, "milliseconds": 1798189860123, "date": "2026-12-25T09:11:00Z",
+		"zone": "2026-12-25T11:11:00.1234567891234+02:00", "jwt": "e30.eyJleHAiOjE3OTgxODk4NjB9.c2ln",
+		"endless": "e30.eyJzdWIiOiJtZSJ9.c2ln", "parts": "a.b", "broken": "a.%.c", "local": "2026-12-25T09:11:00",
+		"word": "soon", "digits": "1798189860", "none": null, "zero": 0, "negative": -1, "huge": 1e300, "yes": true}`)
+	whole := time.Date(2026, 12, 25, 9, 11, 0, 0, time.UTC)
+	for field, want := range map[string]time.Time{
+		"seconds": whole, "milliseconds": whole.Add(123 * time.Millisecond), "date": whole,
+		"zone": whole.Add(123456789), "jwt": whole,
+	} {
+		if end, isKnown := read.End([]string{field}); !isKnown || !end.Equal(want) {
+			t.Errorf("End(%s) = %v, %v; want %v", field, end, isKnown, want)
+		}
+	}
+	for _, field := range []string{"endless", "parts", "broken", "local", "word", "digits", "none", "zero", "negative", "huge", "yes", "gone"} {
+		if end, isKnown := read.End([]string{field}); isKnown {
+			t.Errorf("End(%s) = %v; want none", field, end)
 		}
 	}
 }

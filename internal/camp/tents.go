@@ -5,12 +5,14 @@ package camp
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -34,12 +36,14 @@ type Tent struct {
 	Program   string
 	// StartFolder is the looked-up path of the folder that the program starts in.
 	StartFolder string
+	// Started is when the tent was asked for, in seconds since 1970, and 0 when that is unknown.
+	Started int64
 	// FirstProcess is the number that the tent's first process has outside, and 0 until the tent is made.
 	FirstProcess int
 	// FirstProcessStart is when the first process started, in the kernel's clock ticks since the machine did.
 	FirstProcessStart uint64
 	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
-	// The tent can then be stopped but not served, and Program and StartFolder may be empty.
+	// The tent can then be stopped but not served, and Program, StartFolder and Started may be empty.
 	HasOtherForm bool
 }
 
@@ -57,7 +61,7 @@ func (e *LiveTentsError) Error() string {
 // tentRecord is the form of a tent in its file.
 type tentRecord struct {
 	keptRecord
-	namesRecord
+	shownRecord
 }
 
 // keptRecord holds what every form of a tent's record has, so that every version of tenter can stop the tent.
@@ -68,10 +72,11 @@ type keptRecord struct {
 	FirstProcessStart uint64 `json:"first_process_start"`
 }
 
-// namesRecord holds the names in a tent's record. They are bytes, since they need not be valid text.
-type namesRecord struct {
+// shownRecord holds what the user is told about a tent. The names are bytes, since they need not be valid text.
+type shownRecord struct {
 	Program     []byte `json:"program"`
 	StartFolder []byte `json:"start_folder"`
+	Started     int64  `json:"started"`
 }
 
 // OwnTent is the record of a tent that this process makes.
@@ -85,17 +90,34 @@ type OwnTent struct {
 // AddTent records a tent in the camp of tenterFolder, with its finished list in the form it has in a file.
 // The record lasts until it is removed or this process ends.
 // It waits while the camp is being replaced, and only a started camp takes a tent.
-func (camps Camps) AddTent(tenterFolder string, tent Tent, list []byte) (*OwnTent, error) {
+// checkSettled gets the settled logins of the camp as they were recorded, and an error from it stops the recording.
+// No others are settled until the tent is recorded.
+func (camps Camps) AddTent(tenterFolder string, tent Tent, list []byte, checkSettled func(settled []byte) error) (*OwnTent, error) {
 	var added *OwnTent
 	err := camps.whenNotReplaced(tenterFolder, func() (err error) {
-		added, err = camps.tryToAddTent(tenterFolder, tent, list)
+		added, err = camps.tryToAddTent(tenterFolder, tent, list, checkSettled)
 		return err
 	})
 	return added, err
 }
 
+// LiveTents returns the live tents of the camp of tenterFolder, those that were started first before the others.
+func (camps Camps) LiveTents(tenterFolder string) ([]Tent, error) {
+	lock, err := camps.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Release()
+	live, err := liveTents(camps.folderOf(tenterFolder))
+	slices.SortFunc(live, func(a, b Tent) int {
+		return cmp.Or(cmp.Compare(a.Started, b.Started), cmp.Compare(a.ProcessID, b.ProcessID))
+	})
+	return live, err
+}
+
 // tryToAddTent is AddTent, but gives errReplacing when the camp is being replaced.
-func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte) (*OwnTent, error) {
+func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte,
+	checkSettled func(settled []byte) error) (*OwnTent, error) {
 	lock, err := camps.lock()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoCamp
@@ -121,6 +143,13 @@ func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte) (*O
 		return nil, errReplacing
 	case Crashed:
 		return nil, &CrashedError{Camp: camp}
+	}
+	settled, err := readSettled(campFolder)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSettled(settled); err != nil {
+		return nil, err
 	}
 	if _, err := liveTents(campFolder); err != nil {
 		return nil, err
@@ -204,7 +233,9 @@ func (own *OwnTent) write() error {
 			FirstProcess:      own.tent.FirstProcess,
 			FirstProcessStart: own.tent.FirstProcessStart,
 		},
-		namesRecord: namesRecord{Program: []byte(own.tent.Program), StartFolder: []byte(own.tent.StartFolder)},
+		shownRecord: shownRecord{
+			Program: []byte(own.tent.Program), StartFolder: []byte(own.tent.StartFolder), Started: own.tent.Started,
+		},
 	})
 	if err != nil {
 		return err
@@ -274,14 +305,15 @@ func readTent(file string) (Tent, error) {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
 	hasOtherForm := kept.Version != tentVersion
-	var names namesRecord
-	if err := json.Unmarshal(content, &names); err != nil && !hasOtherForm {
+	var shown shownRecord
+	if err := json.Unmarshal(content, &shown); err != nil && !hasOtherForm {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
 	return Tent{
 		ProcessID:         kept.ProcessID,
-		Program:           string(names.Program),
-		StartFolder:       string(names.StartFolder),
+		Program:           string(shown.Program),
+		StartFolder:       string(shown.StartFolder),
+		Started:           shown.Started,
 		FirstProcess:      kept.FirstProcess,
 		FirstProcessStart: kept.FirstProcessStart,
 		HasOtherForm:      hasOtherForm,

@@ -7,13 +7,13 @@ Part of [the design](README.md).
 | Command | What it does |
 | --- | --- |
 | `tenter init <folder>` | Makes [a first policy](packs.md#the-first-policy) in the folder |
-| `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter) |
+| `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
-| `tenter log` | Shows [the network log](network.md#the-log) |
+| `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
 | `tenter ask` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
 | `tenter approve` | Shows [a change an agent asks for](packs.md#when-an-agent-needs-more), and makes it when you say yes |
 | `tenter approve <number>` | Says yes to that one change, without asking |
@@ -72,10 +72,13 @@ Each camp has one program in the background, which is tenter's own file.
 
 **When the camp's program crashes**, every tent is without network and commits until you run `tenter up`.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
+`tenter list` and `tenter log` work, and `tenter list` says that the program has crashed.
 Such a crash is a fault in tenter, to be fixed there, and nothing starts the program again by itself.
 
 **`tenter up` for a camp that has crashed or still runs** starts its program again, and the tents live on.
-It makes every check first, so a policy with a fault leaves the old program running.
+It makes every check and asks about logins first,
+so a policy with a fault, or a no, leaves the old program running and the settled logins as they were.
+The packs may have been updated by then.
 The old program is asked to end, and is killed after ten seconds.
 A `tenter run` started meanwhile waits for the new program.
 When the new program does not start, the camp has crashed, and `tenter up` says so.
@@ -186,12 +189,13 @@ No policy can turn these off:
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
 - **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
-  The proxy has one more for each [address with rules](network.md#logins-the-agent-never-sees).
+  The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees).
   A socket is a file two programs talk through.
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
   None of these files can be changed. There is no `/sys`.
+  A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that some files are closed on purpose, what git can do here,
   where the policy lies, and how to ask for a change.
@@ -224,7 +228,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp's program, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, and what each tent was started with | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, and what each tent was started with | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

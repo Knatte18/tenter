@@ -18,6 +18,8 @@ var attacks = map[string]func(arguments []string) error{
 	"connect":      tryToConnect,
 	"fetch":        fetch,
 	"post":         post,
+	"issuer":       showIssuer,
+	"hold":         holdConnections,
 	"look-around":  lookAround,
 	"signal":       trySignal,
 	"wait":         waitForInput,

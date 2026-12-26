@@ -33,6 +33,10 @@ type Given struct {
 	// Environment holds the variables that the camp was started with, each as NAME=value.
 	// They are data: the program itself has none of them.
 	Environment []string
+	// CampFolder is the full path of the camp's folder, which no tent can reach and which goes with the camp.
+	CampFolder string
+	// Records is the .tenter folder of the camp's project.
+	Records RecordsFolder
 	// Report writes a text in the camp's file of faults.
 	// The text must hold no key, no header and no output of a program.
 	Report func(text string)

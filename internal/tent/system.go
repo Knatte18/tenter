@@ -82,7 +82,8 @@ func CheckOwnPlaces(list place.List) error {
 			continue
 		}
 		covers := func(own string) bool { return place.Covers(one.Path, own) }
-		if slices.ContainsFunc([]string{"/proc", "/dev", explanationFile, ownFile, socketFolder}, covers) || place.Covers("/proc", one.Path) {
+		own := []string{"/proc", "/dev", explanationFile, ownFile, socketFolder, place.CertificatesFile}
+		if slices.ContainsFunc(own, covers) || place.Covers("/proc", one.Path) {
 			return fmt.Errorf("%s:%d: the line opens %s, where each tent has files of its own: open only what you need in it",
 				one.Decider.File, one.Decider.Line, one.Path)
 		}
@@ -135,6 +136,9 @@ func planSystemFiles(input Input) []argument {
 		{"/etc/group", fmt.Sprintf("%s:x:%d:\n", user.Name, user.Group)},
 		{"/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n"},
 		{explanationFile, input.Explanation},
+	}
+	if len(input.Certificates) > 0 {
+		contents = append(contents, struct{ path, content string }{place.CertificatesFile, string(input.Certificates)})
 	}
 	var planned []argument
 	for _, file := range contents {

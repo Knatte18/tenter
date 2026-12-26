@@ -119,7 +119,7 @@ func run(place Place, parts []Part) (code int) {
 	syscall.CloseOnExec(answerNumber)
 	syscall.CloseOnExec(environmentNumber)
 	answers := os.NewFile(answerNumber, "answers")
-	faults := faultFile{folder: place.Records}
+	faults := faultFile{records: RecordsFolder{Path: place.Records}}
 	defer func() {
 		if caught := recover(); caught != nil {
 			faults.write(endedByPanic + DescribePanic(caught))

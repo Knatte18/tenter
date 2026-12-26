@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"syscall"
 	"time"
@@ -72,33 +71,12 @@ func (relay Relay) carry(connection *net.TCPConn) {
 	out, err := net.Dial("unix", relay.Socket)
 	switch {
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
-		answerUnavailable(connection, notServedText)
+		carry.AnswerUnavailable(connection, notServedText)
 	case err != nil:
-		answerUnavailable(connection, tooManyText)
+		carry.AnswerUnavailable(connection, tooManyText)
 	default:
 		carry.Both(connection, out.(*net.UnixConn))
 	}
-}
-
-// answerUnavailable answers a request with 503 and text, and closes the connection.
-// A connection that sends nothing for a while is closed without an answer.
-func answerUnavailable(connection *net.TCPConn, text string) {
-	const longestDrain = 5 * time.Second
-	defer connection.Close()
-	if connection.SetReadDeadline(time.Now().Add(longestDrain)) != nil {
-		return
-	}
-	// Some programs drop an answer that comes before they have sent anything.
-	if _, err := io.ReadFull(connection, make([]byte, 1)); err != nil {
-		return
-	}
-	_, err := fmt.Fprintf(connection, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"+
-		"Content-Length: %d\r\nConnection: close\r\n\r\n%s", len(text), text)
-	if err != nil || connection.CloseWrite() != nil {
-		return
-	}
-	// The kernel would throw the answer away if the connection were closed with a part of the request unread.
-	_, _ = io.Copy(io.Discard, connection)
 }
 
 // raiseOpenFiles gives this process the open files that the relays need. Programs that run already keep their limit.

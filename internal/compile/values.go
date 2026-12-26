@@ -13,7 +13,7 @@ import (
 )
 
 // environment returns the variables of the tent but PATH.
-// Those that the lines let in come after tenter's own, and those that lead to the addresses with rules come last.
+// Those that the lines let in come after tenter's own, and those of the addresses with rules come last.
 func (c *compiler) environment() ([]place.Variable, error) {
 	variables := []place.Variable{
 		{Name: "HOME", Value: c.input.Home},
@@ -33,8 +33,8 @@ func (c *compiler) environment() ([]place.Variable, error) {
 	first := map[string]policy.Position{}
 	for _, line := range lines {
 		for _, entry := range c.list.Entries {
-			if entry.Variable == line.Name {
-				return nil, line.Refuse(fmt.Sprintf("%s gets the address of the proxy for %s: %s",
+			if entry.Variable == line.Name || entry.Trust == line.Name {
+				return nil, line.Refuse(fmt.Sprintf("%s gets the value that programs need for %s: %s",
 					line.Name, entry.Host, positionText(entry.Decider)))
 			}
 		}
@@ -52,7 +52,13 @@ func (c *compiler) environment() ([]place.Variable, error) {
 		}
 	}
 	for _, entry := range c.list.Entries {
-		variables = append(variables, place.Variable{Name: entry.Variable, Value: entry.LocalAddress()})
+		variable := place.Variable{Name: entry.Variable, Value: entry.LocalAddress()}
+		if entry.Trust != "" {
+			variable = place.Variable{Name: entry.Trust, Value: place.CertificatesFile}
+		}
+		if !slices.Contains(variables, variable) {
+			variables = append(variables, variable)
+		}
 	}
 	return variables, nil
 }

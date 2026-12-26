@@ -27,6 +27,7 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 		SearchPath:    []string{"/bin\xff"},
 		Programs:      []place.Program{{Name: "a\xff", Path: "/bin\xff/a\xff"}},
 		StartFolder:   "/s\xff",
+		ProjectFolder: "/\xff",
 
 		ProtectedNames: []string{"/a\xff/.git"},
 		PolicyFolders:  []string{"/a\xff"},
@@ -39,7 +40,11 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 					Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"c"}}}}},
 			{Host: "open.example.com", Port: 8443, Decider: at, Variable: "OPEN_URL", LocalPort: 28130,
 				Allow: []place.Request{{Method: "GET", Path: "/"}}},
+			{Host: "trust.example.com", Port: 443, Decider: at, Trust: "SSL_CERT_FILE", Allow: []place.Request{{Method: "GET", Path: "/"}},
+				Login: &place.Login{File: "/l", Key: []string{"a"}, Header: "Authorization", Expires: []string{"d", "e"}}},
 		},
+		Logins: place.WrittenLogins{{File: "/p\xff/policy.yaml", Address: "api.example.com:443", Rules: []string{"key: a.b"},
+			Environment: []string{"A=\xff"}}},
 		FalseKey: "FALSE",
 	}
 	content, err := list.Encode()

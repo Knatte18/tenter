@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/carry"
+	"github.com/Knatte18/tenter/internal/netlog"
 )
 
 // Outside is how the proxy reaches the world. Each function must be set, and is called by several goroutines at once.
@@ -29,10 +30,9 @@ type Outside struct {
 
 // Real returns the real network, which no setting and no variable changes.
 func Real() Outside {
-	const longestConnect = 10 * time.Second
 	// The C library's own lookup needs files that a program without shared libraries cannot load.
 	resolver := &net.Resolver{PreferGo: true}
-	dialer := &net.Dialer{Timeout: longestConnect}
+	dialer := &net.Dialer{}
 	return Outside{
 		LookUp: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			// Without the dot at the end, a name that does not exist is also tried below the machine's own domain.
@@ -68,6 +68,9 @@ func ownNetworks() ([]netip.Prefix, error) {
 
 // connect connects to an address that was judged open, and gives a refusal when it leads to no public number.
 func (outside Outside) connect(ctx context.Context, to address) (carry.Connection, error) {
+	deadline := time.Now().Add(longestConnect)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	numbers := []netip.Addr{to.number}
 	if to.host != "" {
 		var err error
@@ -81,12 +84,16 @@ func (outside Outside) connect(ctx context.Context, to address) (carry.Connectio
 	}
 	numbers = slices.DeleteFunc(numbers, func(number netip.Addr) bool { return !isPublic(number, networks) })
 	if len(numbers) == 0 {
-		return nil, refuse("%s leads to this machine or the local network, or to no public number, "+
+		return nil, refuse(netlog.RefusedLocal, "%s leads to this machine or the local network, or to no public number, "+
 			"which is always refused, so no line in the policy opens it", to)
 	}
 	var errs []error
-	for _, number := range numbers {
-		connection, err := outside.Connect(ctx, netip.AddrPortFrom(number, to.port))
+	for i, number := range numbers {
+		// A number that does not answer leaves time for those after it.
+		share := time.Until(deadline) / time.Duration(len(numbers)-i)
+		attempt, cancel := context.WithTimeout(ctx, share)
+		connection, err := outside.Connect(attempt, netip.AddrPortFrom(number, to.port))
+		cancel()
 		if err == nil {
 			return connection, nil
 		}

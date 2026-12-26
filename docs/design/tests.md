@@ -49,14 +49,16 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass, with four exceptions:
+- Nothing waits for time to pass, with five exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the camp's program, which looks once a second whether its camp's folder is still there,
+  the ten seconds after which the proxy closes a request whose headers are cut off,
   and the short pauses of programs in the terminal tests,
   such as the one in which a tent that dies of a hangup would take its program along.
-  All four are real, since they wait for real processes and folders.
-  The tests shorten the first two to a few seconds, and leave the third as it is, since the time is a constant.
+  All five are real, since they wait for real processes, folders and connections.
+  The tests shorten the first two to a few seconds,
+  and leave the third and the fourth as they are, since those times are constants.
   The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
 - Nothing needs the internet.
 
@@ -121,10 +123,14 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
 | Use up the proxy with connections, unread answers, or huge and cut-off messages | Another tent's requests go on meanwhile |
 | Start a tent when a line opens the login file or a folder above it | Start one when a line opens the folder beside it |
-| Start a tent when a `login` or `renew` line has changed | Start one after `tenter up --yes` |
+| Find the camp's private key in a file, or get the camp's certificate for an address without `trust` | Send a request over `https` to an address with `trust`, also after `tenter up` |
+| Start a tent when an entry with a `login`, or an `env` line beside it, has changed | Start one after `tenter up --yes`, and while a `tenter up` waits for its answer |
+| Settle a login without a yes, or one that was changed after it was shown | Settle the one that was shown |
+| Lead the log elsewhere with a link, or stop the proxy with a pipe in its place | Go on in a new `.tenter` when the old one is removed |
 
 `renew` is tested with a program that writes a new key at once, late, or never.
-The real key must not be in the log, and every request must have a line there.
+The real key must not be in the log.
+Every request that the proxy judges must be there, by a line or in a count.
 
 ### Git, step 4
 

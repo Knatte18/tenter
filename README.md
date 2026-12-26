@@ -12,9 +12,7 @@ Its tents work, with the folders, programs and network addresses you list.
 
 These do not work yet:
 
-- The proxy puts in a login that you keep up to date yourself, but renews none: `expires` and `renew` are refused.
-  `tenter up` does not ask about the logins that a pack uses, so read a pack with a `login` before you use it.
-- There is no log of the network, and no limit on how much of the proxy one tent can use.
+- The proxy puts in a login that you keep up to date yourself, but renews none: `renew` is refused.
 - `git add` and `git commit` do not work in a repository that was there when the tent started.
 
 There is no release. With Go and `bwrap` installed, build it from a clone:

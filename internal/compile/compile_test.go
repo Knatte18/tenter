@@ -452,8 +452,11 @@ network:
     via: LOGIN_URL
     allow: [GET /]
     login: {file: ~/.example/login.json, key: token, adds: {X-B: b, X-A: a.c}}
+  - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d}}
 files: {~/.example/login.json: "false", ~/settings: settings}
-`, `network:
+`, `env: [B=2, A]
+network:
+  - {address: trust2.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token}}
   - {address: OPEN.example.com:443, via: OPEN_URL, allow: [GET /a, POST /b]}
   - address: login.example.com
     via: LOGIN_URL
@@ -475,7 +478,11 @@ files: {~/.example/login.json: "false", ~/settings: settings}
 		{Host: "login.example.com", Port: 443, Decider: at("policy", 8), Variable: "LOGIN_URL", LocalPort: 28130, Allow: root,
 			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization",
 				Adds: []place.AddedHeader{{Name: "X-A", Field: []string{"a", "c"}}, {Name: "X-B", Field: []string{"b"}}}}},
-		{Host: "login.example.com", Port: 8443, Decider: at("pack", 7), Variable: "GONE_URL", LocalPort: 28131, Allow: root,
+		{Host: "trust.example.com", Port: 443, Decider: at("policy", 12), Trust: "CERTIFICATES", Allow: root,
+			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization", Expires: []string{"a", "d"}}},
+		{Host: "trust2.example.com", Port: 443, Decider: at("pack", 3), Trust: "CERTIFICATES", Allow: root,
+			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization"}},
+		{Host: "login.example.com", Port: 8443, Decider: at("pack", 9), Variable: "GONE_URL", LocalPort: 28131, Allow: root,
 			Login: &place.Login{File: m.base + "/home/gone/login.json", Key: []string{"token"}, Header: "Authorization"}},
 	}
 	if !reflect.DeepEqual(list.Entries, want) || list.FalseKey != "FALSE" {
@@ -485,9 +492,26 @@ files: {~/.example/login.json: "false", ~/settings: settings}
 		t.Errorf("Network = %v; want only example.com", list.Network)
 	}
 	wantVariables := []place.Variable{{Name: "OPEN_URL", Value: "http://127.0.0.1:28129"},
-		{Name: "LOGIN_URL", Value: "http://127.0.0.1:28130"}, {Name: "GONE_URL", Value: "http://127.0.0.1:28131"}}
-	if got := list.Environment[len(list.Environment)-len(want):]; !reflect.DeepEqual(got, wantVariables) {
+		{Name: "LOGIN_URL", Value: "http://127.0.0.1:28130"}, {Name: "CERTIFICATES", Value: "/run/tenter/certificates.pem"},
+		{Name: "GONE_URL", Value: "http://127.0.0.1:28131"}}
+	if got := list.Environment[len(list.Environment)-len(wantVariables):]; !reflect.DeepEqual(got, wantVariables) {
 		t.Errorf("the last variables are %q; want %q", got, wantVariables)
+	}
+	inPack := []string{"A", "B=2"}
+	wantLogins := place.WrittenLogins{
+		{File: "policy", Address: "login.example.com:443", Rules: []string{"via: LOGIN_URL", "allow: GET /",
+			"file: ~/.example/login.json", "key: token", "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"}},
+		{File: "policy", Address: "trust.example.com:443", Rules: []string{"trust: CERTIFICATES", "allow: GET /",
+			"file: ~/.example/login.json", "key: token", "header: Authorization", "expires: a.d"}},
+		{File: "pack", Address: "trust2.example.com:443", Environment: inPack, Rules: []string{"trust: CERTIFICATES", "allow: GET /",
+			"file: ~/.example/login.json", "key: token", "header: Authorization"}},
+		{File: "pack", Address: "login.example.com:443", Environment: inPack, Rules: []string{"via: LOGIN_URL", "allow: GET /",
+			"file: " + m.base + "/real/login.json", "key: token", "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"}},
+		{File: "pack", Address: "login.example.com:8443", Environment: inPack, Rules: []string{"via: GONE_URL", "allow: GET /",
+			"file: ~/gone/login.json", "key: token", "header: Authorization"}},
+	}
+	if !reflect.DeepEqual(list.Logins, wantLogins) {
+		t.Errorf("Logins =\n%q; want\n%q", list.Logins, wantLogins)
 	}
 	for path, content := range map[string]string{
 		"real/login.json": `{"token": "a.b.FALSE"}`,
@@ -760,8 +784,14 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 		{name: "line without rules beside an address with them", policy: withLogin("", "~/a"),
 			pack: "network: [api.example.com]", line: 2, reason: "has rules"},
 		{name: "two addresses for one variable", policy: withLogin("", "~/a"),
-			pack: "network: [{address: other.example.com, via: API_URL, allow: [GET /]}]", line: 2, reason: "leads to api.example.com already"},
+			pack: "network: [{address: other.example.com, via: API_URL, allow: [GET /]}]", line: 2, reason: "is set for api.example.com already"},
+		{name: "one variable under via and trust", policy: withLogin("", "~/a"),
+			pack: "network: [{address: other.example.com, trust: API_URL, allow: [GET /], login: {file: ~/a, key: b}}]",
+			line: 2, reason: "is set for api.example.com already"},
 		{name: "variable of an address under env", policy: withLogin("env: [API_URL]", "~/a"), line: 2, reason: "API_URL gets"},
+		{name: "variable under trust and env", policy: "env: [FILE=/a]",
+			pack: "network: [{address: other.example.com, trust: FILE, allow: [GET /], login: {file: ~/a, key: b}}]",
+			line: 2, reason: "FILE gets"},
 		{name: "false key without a login", policy: "files: {~/new: key}", line: 2, reason: "no address in this tent has a login"},
 		{name: "address of an unknown variable", policy: withLogin("files: {~/new: url}", "~/a"), line: 2, reason: "${via:GONE_URL}"},
 	}

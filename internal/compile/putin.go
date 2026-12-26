@@ -135,7 +135,7 @@ func (c *compiler) fillIn(content []byte) ([]byte, error) {
 	}
 	for _, found := range viaWord.FindAllSubmatch(content, -1) {
 		word, name := string(found[0]), string(found[1])
-		at := slices.IndexFunc(c.list.Entries, func(entry place.Entry) bool { return entry.Variable == name })
+		at := slices.IndexFunc(c.list.Entries, func(entry place.Entry) bool { return entry.Trust == "" && entry.Variable == name })
 		if at < 0 {
 			return nil, errors.New(word + ", and no address in this tent has that name under via")
 		}

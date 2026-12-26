@@ -5,9 +5,11 @@ package camp_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,19 +54,34 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		replace(before).Release()
 		mustFind(camp.Crashed)
 	}
-	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path}
-	if _, err := camps.AddTent(tenterFolder, tent, nil); !errors.As(err, new(*camp.CrashedError)) {
+	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path, Started: 1798189860}
+	takeAny := func([]byte) error { return nil }
+	if _, err := camps.AddTent(tenterFolder, tent, nil, takeAny); !errors.As(err, new(*camp.CrashedError)) {
 		t.Errorf("AddTent to a crashed camp: error = %v; want a CrashedError", err)
 	}
 
 	replacement := replace(camp.Crashed)
 	var own *camp.OwnTent
 	added := make(chan error)
+	errNotSettled := errors.New("not settled")
 	go func() {
 		var err error
-		own, err = camps.AddTent(tenterFolder, tent, []byte("list"))
+		own, err = camps.AddTent(tenterFolder, tent, []byte("list"), func(settled []byte) error {
+			if string(settled) != "new" {
+				return fmt.Errorf("the settled logins are %q", settled)
+			}
+			return nil
+		})
 		added <- err
 	}()
+	if settled, err := camps.Settled(tenterFolder); err != nil || settled != nil {
+		t.Errorf("Settled before any was = %q, %v; want none", settled, err)
+	}
+	for _, content := range []string{"old", "new"} {
+		if err := replacement.Settle([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	program, err := camp.LockProgram(replacement.Folder)
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +105,17 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Find(path + "-other"); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("Find beside the camp: error = %v; want ErrNoCamp", err)
 	}
-	if _, err := camps.AddTent("/other/_tenter", tent, nil); !errors.Is(err, camp.ErrNoCamp) {
+	if _, err := camps.AddTent("/other/_tenter", tent, nil, takeAny); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("AddTent without a camp: error = %v; want ErrNoCamp", err)
+	}
+	if _, err := camps.AddTent(tenterFolder, tent, nil, func([]byte) error { return errNotSettled }); !errors.Is(err, errNotSettled) {
+		t.Errorf("AddTent with a login that is not settled: error = %v; want the one of the check", err)
+	}
+	again := replace(camp.Started)
+	again.Release()
+	mustFind(camp.Started)
+	if len(again.Served) != 1 || again.Served[0].Tent != tent || string(again.Served[0].List) != "list" || again.Unserved != nil {
+		t.Errorf("Replace found the tents %+v and %+v; want the one with its list", again.Served, again.Unserved)
 	}
 	if err := own.SetFirstProcess(os.Getpid()); err != nil {
 		t.Fatal(err)
@@ -110,6 +136,9 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if live[0] != tent {
 		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
 	}
+	if all, err := camps.LiveTents(tenterFolder); err != nil || !slices.Equal(all, live) {
+		t.Errorf("LiveTents = %+v, %v; want %+v", all, err, live)
+	}
 	// The processes of the tent and the program are those of this test, which a camp that is not stopping must leave alone.
 	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0)); err != nil {
 		t.Errorf("stopping what a started camp has: %v", err)
@@ -124,7 +153,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if err := own.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := camps.AddTent(tenterFolder, tent, nil); !errors.As(err, new(*camp.StoppingError)) {
+	if _, err := camps.AddTent(tenterFolder, tent, nil, takeAny); !errors.As(err, new(*camp.StoppingError)) {
 		t.Errorf("AddTent while stopping: error = %v; want a StoppingError", err)
 	}
 	var stopping *camp.StoppingError

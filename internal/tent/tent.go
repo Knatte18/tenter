@@ -50,7 +50,9 @@ type Input struct {
 	User        User
 	// Explanation is the content of /etc/tenter, for the agent to read.
 	Explanation string
-	Program     Program
+	// Certificates is the content of place.CertificatesFile. When it is empty, the tent has no such file.
+	Certificates []byte
+	Program      Program
 	// SocketFolder is the looked-up path of the folder with the sockets that lead out of the tent.
 	// When it is empty, the tent has no way out.
 	SocketFolder string

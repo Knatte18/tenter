@@ -3,13 +3,16 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/login"
+	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 )
@@ -23,12 +26,15 @@ type entryHandler struct {
 	entry place.Entry
 	// falseKey is that of the tent.
 	falseKey string
+	log      *netlog.Tent
 }
 
 // notPassedOn is why a request to an address with rules is not passed on.
 type notPassedOn struct {
 	code   int
 	reason string
+	// outcome is what the log says.
+	outcome netlog.Outcome
 }
 
 // Error implements error.
@@ -36,67 +42,68 @@ func (e *notPassedOn) Error() string {
 	return e.reason
 }
 
-// notPassed returns a notPassedOn with the code and the reason given.
-func notPassed(code int, format string, arguments ...any) error {
-	return &notPassedOn{code: code, reason: fmt.Sprintf(format, arguments...)}
+// notPassed returns a notPassedOn with the code, the outcome and the reason given.
+func notPassed(code int, outcome netlog.Outcome, format string, arguments ...any) error {
+	return &notPassedOn{code: code, reason: fmt.Sprintf(format, arguments...), outcome: outcome}
 }
 
 // ServeHTTP implements http.Handler.
 func (handler *entryHandler) ServeHTTP(to http.ResponseWriter, request *http.Request) {
+	entry := handler.entry
+	asked := destination{address: addressOf(entry), scheme: "https", defaultPort: encryptedPort}
+	record := func(outcome netlog.Outcome) {
+		path := pathOf(request)
+		if !strings.HasPrefix(path, "/") {
+			// A full address can hold a password.
+			path = ""
+		}
+		handler.log.Add(netlog.Request{Address: asked.logged(), Method: request.Method, Path: path, Outcome: outcome})
+	}
 	change, err := handler.judge(request)
 	var refused *notPassedOn
 	if errors.As(err, &refused) {
+		record(refused.outcome)
 		http.Error(to, "tenter's proxy does not pass this request on: "+refused.reason, refused.code)
 		return
 	}
-	entry := handler.entry
-	asked := destination{address{host: entry.Host, port: uint16(entry.Port)}, "https", encryptedPort}
 	if entry.Login == nil {
-		handler.proxy.passOn(to, request, asked, change)
+		handler.proxy.passOn(to, request, asked, record, change)
 		return
 	}
-	handler.proxy.passOn(withoutCookies{to}, request, asked, change)
+	handler.proxy.passOn(withoutCookies{to}, request, asked, record, change)
 	// What is left in the header now goes out after the answer.
 	delete(to.Header(), setCookie)
 	delete(to.Header(), http.TrailerPrefix+setCookie)
 }
 
+// pathOf returns what a request asks for, without what follows a question mark.
+func pathOf(request *http.Request) string {
+	path, _, _ := strings.Cut(request.RequestURI, "?")
+	return path
+}
+
 // judge returns what must be changed in the request on the way out, and a notPassedOn when it must not go out.
 func (handler *entryHandler) judge(request *http.Request) (change func(*http.Request), err error) {
 	if len(request.Header["Upgrade"]) > 0 {
-		return nil, notPassed(http.StatusUpgradeRequired, "it asks for another protocol, and only ordinary requests are passed on")
+		return nil, notPassed(http.StatusUpgradeRequired, netlog.RefusedProtocol,
+			"it asks for another protocol, and only ordinary requests are passed on")
+	}
+	if err := handler.checkHost(request.Host); err != nil {
+		return nil, err
 	}
 	if err := handler.checkAllowed(request); err != nil {
 		return nil, err
 	}
-	asked := handler.entry.Login
-	if asked == nil {
+	if handler.entry.Login == nil {
 		return func(*http.Request) {}, nil
 	}
 	wordBefore, err := handler.checkFalseKey(request.Header)
 	if err != nil {
 		return nil, err
 	}
-	file, err := login.Read(request.Context(), asked.File)
-	if errors.Is(err, login.ErrMissing) {
-		return nil, notPassed(http.StatusUnauthorized, "the login file %s is missing, so someone must log in outside the tent", asked.File)
-	} else if err != nil {
-		return nil, notPassed(http.StatusServiceUnavailable, "the login file %s cannot be used now: %v", asked.File, err)
-	}
-	filled := http.Header{}
-	key, isUsable := file.Key(asked.Key)
-	if !isUsable {
-		return nil, notPassed(http.StatusServiceUnavailable, "the login file %s has no key that can be sent at %s",
-			asked.File, strings.Join(asked.Key, "."))
-	}
-	filled.Set(asked.Header, wordBefore+key)
-	for _, added := range asked.Adds {
-		text, isUsable := file.Text(added.Field)
-		if !isUsable {
-			return nil, notPassed(http.StatusServiceUnavailable, "the login file %s has no text for the header %s at %s",
-				asked.File, added.Name, strings.Join(added.Field, "."))
-		}
-		filled.Set(added.Name, text)
+	filled, err := readLogin(request.Context(), handler.entry.Login, wordBefore)
+	if err != nil {
+		return nil, err
 	}
 	return func(out *http.Request) {
 		for _, name := range loginHeaders {
@@ -110,18 +117,69 @@ func (handler *entryHandler) judge(request *http.Request) (change func(*http.Req
 	}, nil
 }
 
+// readLogin returns the headers that asked fills in from its login file as it is now.
+// wordBefore stands in front of the key.
+// It gives a notPassedOn when the file is missing or cannot be used, or when the key in it has expired.
+func readLogin(ctx context.Context, asked *place.Login, wordBefore string) (http.Header, error) {
+	file, err := login.Read(ctx, asked.File)
+	if errors.Is(err, login.ErrMissing) {
+		return nil, notPassed(http.StatusUnauthorized, netlog.RefusedLoginMissing,
+			"the login file %s is missing, so someone must log in outside the tent", asked.File)
+	} else if err != nil {
+		return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginUnusable,
+			"the login file %s cannot be used now: %v", asked.File, err)
+	}
+	if asked.Expires != nil {
+		end, isKnown := file.End(asked.Expires)
+		if !isKnown {
+			return nil, notPassed(http.StatusUnauthorized, netlog.RefusedLoginExpired,
+				"the login file %s has no end of the key that can be read at %s, so the key counts as expired, "+
+					"and someone must log in outside the tent", asked.File, strings.Join(asked.Expires, "."))
+		}
+		if !time.Now().Before(end) {
+			return nil, notPassed(http.StatusUnauthorized, netlog.RefusedLoginExpired,
+				"the key in the login file %s has expired, so someone must log in outside the tent", asked.File)
+		}
+	}
+	filled := http.Header{}
+	key, isUsable := file.Key(asked.Key)
+	if !isUsable {
+		return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginUnusable,
+			"the login file %s has no key that can be sent at %s", asked.File, strings.Join(asked.Key, "."))
+	}
+	filled.Set(asked.Header, wordBefore+key)
+	for _, added := range asked.Adds {
+		text, isUsable := file.Text(added.Field)
+		if !isUsable {
+			return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginUnusable,
+				"the login file %s has no text for the header %s at %s", asked.File, added.Name, strings.Join(added.Field, "."))
+		}
+		filled.Set(added.Name, text)
+	}
+	return filled, nil
+}
+
+// checkHost gives a notPassedOn when a request that came encrypted to the entry's address names another host.
+func (handler *entryHandler) checkHost(host string) error {
+	own := addressOf(handler.entry)
+	if !own.isTrusted || strings.EqualFold(host, own.String()) || strings.EqualFold(host, own.logged()) {
+		return nil
+	}
+	return notPassed(http.StatusForbidden, netlog.RefusedOtherName, "it came to %s, and asks for the host %q", own.host, host)
+}
+
 // checkAllowed gives a notPassedOn when no line under allow lets the request through.
 func (handler *entryHandler) checkAllowed(request *http.Request) error {
-	path, _, _ := strings.Cut(request.RequestURI, "?")
+	path := pathOf(request)
 	if !strings.HasPrefix(path, "/") {
-		return notPassed(http.StatusForbidden, "it must ask for a path, such as /v1/run, and not for a full address")
+		return notPassed(http.StatusForbidden, netlog.RefusedNotAllowed, "it must ask for a path, such as /v1/run, and not for a full address")
 	}
 	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !policy.HasDotPart(path) &&
 		// Any other path would be sent on in another form than the one that is judged here.
 		request.URL.EscapedPath() == path &&
 		slices.ContainsFunc(handler.entry.Allow, func(line place.Request) bool { return lets(line, request.Method, path) })
 	if !isOpen {
-		return notPassed(http.StatusForbidden, "the policy does not list %s %q under allow for %s",
+		return notPassed(http.StatusForbidden, netlog.RefusedNotAllowed, "the policy does not list %s %q under allow for %s",
 			request.Method, path, handler.entry.Host)
 	}
 	return nil
@@ -140,8 +198,8 @@ func (handler *entryHandler) checkFalseKey(headers http.Header) (wordBefore stri
 	holdsKey := func(text string) bool { return strings.Contains(text, handler.falseKey) }
 	for name, values := range headers {
 		if name != keyHeader && slices.ContainsFunc(values, holdsKey) {
-			return "", notPassed(http.StatusForbidden, "the tent's login stands in the header %s, and may stand only in %s",
-				name, keyHeader)
+			return "", notPassed(http.StatusForbidden, netlog.RefusedLoginElsewhere,
+				"the tent's login stands in the header %s, and may stand only in %s", name, keyHeader)
 		}
 	}
 	values := headers[keyHeader]
@@ -154,8 +212,8 @@ func (handler *entryHandler) checkFalseKey(headers http.Header) (wordBefore stri
 			return words[0] + " ", nil
 		}
 	}
-	return "", notPassed(http.StatusUnauthorized, "it needs the login that this tent was given, once in the header %s, "+
-		"with at most one word before it", keyHeader)
+	return "", notPassed(http.StatusUnauthorized, netlog.RefusedWithoutLogin,
+		"it needs the login that this tent was given, once in the header %s, with at most one word before it", keyHeader)
 }
 
 // setCookie is the header of an answer that asks the program to keep a text and send it back, which can be a login.

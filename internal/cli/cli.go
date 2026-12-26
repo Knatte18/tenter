@@ -80,7 +80,7 @@ func (p program) run(arguments []string) (int, error) {
 		return 0, err
 	}
 	if len(arguments) == 0 {
-		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show or tenter down")
+		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show, tenter list, tenter log or tenter down")
 	}
 	command, rest := arguments[0], arguments[1:]
 	switch command {
@@ -92,10 +92,14 @@ func (p program) run(arguments []string) (int, error) {
 		return p.runProgram(rest)
 	case "show":
 		return exitDone, p.show(rest)
+	case "list":
+		return exitDone, p.list(rest)
+	case "log":
+		return exitDone, p.showLog(rest)
 	case "down":
 		return exitDone, p.down(rest)
 	}
-	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show and down", command)
+	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show, list, log and down", command)
 }
 
 // checkMachine refuses a processor, a user and a place that tenter does not run for.

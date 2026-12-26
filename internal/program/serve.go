@@ -44,8 +44,9 @@ func beginServing(at Place, parts []Part, environment []string, faults faultFile
 		faults:     faults,
 		tents:      map[string]func(){},
 	}
+	given := Given{Environment: environment, CampFolder: at.CampFolder, Records: faults.records, Report: faults.write}
 	for started, part := range parts {
-		if err := part.Start(Given{Environment: environment, Report: faults.write}); err != nil {
+		if err := part.Start(given); err != nil {
 			stopParts(parts[:started])
 			return nil, err
 		}

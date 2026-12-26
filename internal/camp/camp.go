@@ -4,6 +4,7 @@
 // Each camp has a folder in the user's runtime folder.
 // A file in it says which _tenter the camp belongs to, which path it covers, and whether it is started or stopping.
 // Beside that file lie the lock and the process id of the camp's program, and a folder for each live tent.
+// The logins that the user has settled lie there too.
 // The folder of a tent holds the sockets that lead out of it, and the package holds on to the tents that are served.
 package camp
 

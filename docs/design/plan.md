@@ -79,9 +79,9 @@ Tenter is written in Go.
    Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    The program and the proxy are done, so a tent reaches the addresses its policy lists.
-   The proxy also puts in a real login for an entry with `via`, `allow` and `login`.
-   `expires` and `renew`, the question about logins in `tenter up`, the log, the limits for each tent, `list`
-   and the pack `claude` are not done.
+   The proxy also puts in a real login, by `via` or by `trust`, and `tenter up` asks about each login first.
+   The log, the limits for each tent, `list` and `log` are done too.
+   `renew` and the pack `claude` are not done.
 4. **The git door.**
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 

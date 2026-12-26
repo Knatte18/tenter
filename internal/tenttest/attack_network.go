@@ -3,11 +3,15 @@
 package tenttest
 
 import (
+	"bufio"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -146,6 +150,114 @@ func post(arguments []string) error {
 	}
 	request.Header.Set("Authorization", arguments[0])
 	return writeAnswer(http.DefaultClient.Do(request))
+}
+
+// showIssuer writes who has signed the certificate that the server at each of addresses shows, one line for each.
+func showIssuer(addresses []string) error {
+	client := http.Client{Transport: &http.Transport{
+		Proxy:           http.ProxyFromEnvironment,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}}
+	for _, address := range addresses {
+		answer, err := client.Get(address)
+		if err != nil {
+			return err
+		}
+		answer.Body.Close()
+		fmt.Println(answer.TLS.PeerCertificates[0].Issuer)
+	}
+	return nil
+}
+
+// The connections that holdConnections opens. Together they are as many as a tent can have.
+const (
+	// UnreadAnswers is how many of them ask for the page, and read almost nothing of the answer.
+	UnreadAnswers  = 200
+	cutOffRequests = 56
+)
+
+// holdConnections takes every connection that the proxy gives a tent, and asks for the page in arguments with them.
+// It writes "held" when it has them, with the code for one connection more.
+// It then writes what came of the requests that it never finished, and the codes for headers of 60 and 80 KiB.
+// It keeps the unread answers until its input ends.
+func holdConnections(arguments []string) error {
+	proxy, err := url.Parse(os.Getenv("HTTP_PROXY"))
+	if err != nil {
+		return err
+	}
+	request := "GET " + arguments[0] + " HTTP/1.1\r\nHost: a.test\r\n"
+	open := func(text string) (net.Conn, error) {
+		connection, err := net.Dial("tcp", proxy.Host)
+		if err == nil {
+			_, err = io.WriteString(connection, text)
+		}
+		return connection, err
+	}
+	var held, cutOff []net.Conn
+	// Each connection gets an answer before the next is opened, since the proxy need not take them in order.
+	for range UnreadAnswers {
+		connection, err := open(request + "\r\n")
+		if err == nil {
+			_, err = io.ReadFull(connection, make([]byte, 1))
+		}
+		if err != nil {
+			return err
+		}
+		held = append(held, connection)
+	}
+	for range cutOffRequests {
+		connection, err := open("GET http://closed.test/ HTTP/1.1\r\nHost: closed.test\r\n\r\n")
+		if err != nil {
+			return err
+		}
+		answer, err := http.ReadResponse(bufio.NewReader(connection), nil)
+		if err == nil {
+			_, err = io.Copy(io.Discard, answer.Body)
+		}
+		if err == nil {
+			_, err = io.WriteString(connection, request+"X-Cut: ")
+		}
+		if err != nil {
+			return err
+		}
+		cutOff = append(cutOff, connection)
+	}
+	codeOf := func(text string) (int, error) {
+		connection, err := open(text)
+		if err != nil {
+			return 0, err
+		}
+		defer connection.Close()
+		answer, err := http.ReadResponse(bufio.NewReader(connection), nil)
+		if err != nil {
+			return 0, err
+		}
+		return answer.StatusCode, nil
+	}
+	code, err := codeOf(request + "\r\n")
+	if err != nil {
+		return err
+	}
+	fmt.Println("held", code)
+	for _, connection := range cutOff {
+		if answer, err := io.ReadAll(connection); err != nil || len(answer) > 0 {
+			return fmt.Errorf("a request that was cut off got %q, %v", answer, err)
+		}
+		connection.Close()
+	}
+	fmt.Println("the cut-off requests are closed")
+	for _, size := range []int{60 << 10, 80 << 10} {
+		code, err := codeOf(request + "X-Long: " + strings.Repeat("a", size) + "\r\n\r\n")
+		if err != nil {
+			return err
+		}
+		fmt.Println(size, code)
+	}
+	_, err = io.Copy(io.Discard, os.Stdin)
+	for _, connection := range held {
+		connection.Close()
+	}
+	return err
 }
 
 // writeAnswer writes one line with the code and the text of an answer, or with the error of a request that got none.

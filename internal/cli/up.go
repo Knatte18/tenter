@@ -1,4 +1,5 @@
 // up.go holds tenter up, which checks the policy, updates its packs, tries a tent and gives the camp a new program.
+// It settles the logins before that.
 
 package cli
 
@@ -9,11 +10,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/packs"
+	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
 )
@@ -24,7 +28,10 @@ const maxFileSize = 1 << 20
 
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
 // A camp that is already started gets a new program, and an error in a check leaves the old one running.
+// It asks before it lets the tents use a login that is new or changed, unless it gets --yes.
 func (p program) up(arguments []string) error {
+	isSure := slices.Contains(arguments, sureOption)
+	arguments = slices.DeleteFunc(slices.Clone(arguments), func(argument string) bool { return argument == sureOption })
 	folder, err := pathArgument("up", arguments)
 	if err != nil {
 		return err
@@ -33,64 +40,129 @@ func (p program) up(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	// agreed holds the logins that the user was shown last and said yes to.
+	var agreed place.WrittenLogins
+	for {
+		ready, err := p.prepareCamp(tenterFolder)
+		if err != nil {
+			return err
+		}
+		if isSure {
+			p.noteLogins(ready.changed, ready.settled)
+		}
+		if isSure || len(ready.changed.NotIn(agreed)) == 0 {
+			defer ready.records.Release()
+			return p.startCamp(ready)
+		}
+		// Every tenter run would otherwise wait for the answer too, so the files are read again after it.
+		ready.records.Release()
+		p.noteLogins(ready.changed, ready.settled)
+		if err := p.askToSettle(); err != nil {
+			return err
+		}
+		agreed = ready.changed
+	}
+}
+
+// preparedCamp is a camp that has passed every check and can be started.
+type preparedCamp struct {
+	// records is locked for one writer, so that nobody changes the files that were read.
+	records      camp.Records
+	tenterFolder string
+	pathLine     policy.PathLine
+	// path is the looked-up path of the folder that the camp covers.
+	path string
+	// logins holds every login of the policy and the packs, and settled those that were settled before.
+	logins, settled place.WrittenLogins
+	// changed holds those among logins that are not settled as they are.
+	changed place.WrittenLogins
+}
+
+// prepareCamp reads and checks what the camp of tenterFolder is started with, and brings its packs up to date.
+func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error) {
 	records, err := camp.LockRecords(tenterFolder)
 	if err != nil {
-		return err
+		return preparedCamp{}, err
 	}
-	defer records.Release()
+	defer func() {
+		if err != nil {
+			records.Release()
+		}
+	}()
 	folders := packFolders(records, tenterFolder)
 	if err := packs.Shipped().FinishMove(folders); err != nil {
-		return err
+		return preparedCamp{}, err
 	}
 	used, err := readPolicy(tenterFolder)
 	if err != nil {
-		return err
+		return preparedCamp{}, err
 	}
 	path, err := settlePath(used.policy.Path, tenterFolder)
 	if err != nil {
-		return err
+		return preparedCamp{}, err
 	}
 	if err := p.updatePacks(used.policy.Packs, folders); err != nil {
-		return err
+		return preparedCamp{}, err
 	}
 	if err := used.readPacks(tenterFolder); err != nil {
-		return err
+		return preparedCamp{}, err
 	}
 	if err := p.tryTent(used, camp.Camp{TenterFolder: tenterFolder, Path: path}); err != nil {
-		return err
+		return preparedCamp{}, err
 	}
-
-	replacement, err := p.camps.Replace(tenterFolder, path)
+	settled, err := p.settledLogins(tenterFolder)
 	if err != nil {
-		return p.explain(err, used.policy.Path)
+		return preparedCamp{}, err
+	}
+	logins := compile.Logins(used.policy, used.packs)
+	return preparedCamp{records: records, tenterFolder: tenterFolder, pathLine: used.policy.Path, path: path,
+		logins: logins, settled: settled, changed: logins.NotIn(settled)}, nil
+}
+
+// startCamp settles the logins of the camp, gives it a new program and tells the user about it.
+func (p program) startCamp(ready preparedCamp) error {
+	replacement, err := p.camps.Replace(ready.tenterFolder, ready.path)
+	if err != nil {
+		return p.explain(err, ready.pathLine)
 	}
 	defer replacement.Release()
-	if err := p.replaceProgram(replacement, records.Folder); err != nil {
+	if err := p.replaceProgram(replacement, ready); err != nil {
 		return err
 	}
 	switch replacement.Before {
 	case camp.Started:
-		p.note("the camp was already started, has a new program, and covers %s", path)
+		p.note("the camp was already started, has a new program, and covers %s", ready.path)
 	case camp.Crashed:
-		p.note("the camp had crashed, is started again, and covers %s", path)
+		p.note("the camp had crashed, is started again, and covers %s", ready.path)
 	default:
-		p.note("the camp is started, and covers %s", path)
+		p.note("the camp is started, and covers %s", ready.path)
 	}
 	for _, tent := range replacement.Unserved {
 		p.note("%s, was made by another version of tenter, so it has no network until you start it again",
 			describeTent(tent))
 	}
+	p.noteOldLogins(replacement.Served, ready.logins)
 	p.noteLinger()
 	return p.noteOpenFiles()
 }
 
-// replaceProgram stops the old program of a camp when it has one, and starts a new one.
-// recordsFolder is the path of the project's .tenter folder.
-func (p program) replaceProgram(replacement *camp.Replacement, recordsFolder string) error {
+// replaceProgram stops the old program of a camp when it has one, settles the logins, and starts a new program.
+func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCamp) error {
 	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
 		return fmt.Errorf("the camp's old program cannot be stopped: %w", err)
 	}
-	if err := campprogram.Start(campprogram.Place{CampFolder: replacement.Folder, Records: recordsFolder}, os.Environ()); err != nil {
+	// A new camp has none settled, also when the camp that they were read from was stopped since then.
+	if replacement.Before == "" || len(ready.changed) > 0 || len(ready.settled.NotIn(ready.logins)) > 0 {
+		content, err := ready.logins.Encode()
+		if err == nil {
+			err = replacement.Settle(content)
+		}
+		if err != nil {
+			return fmt.Errorf("the camp has crashed, since its logins could not be settled: %w", err)
+		}
+	}
+	folders := campprogram.Place{CampFolder: replacement.Folder, Records: ready.records.Folder}
+	if err := campprogram.Start(folders, os.Environ()); err != nil {
 		return fmt.Errorf("the camp has crashed, since its new program did not start: %w", err)
 	}
 	return nil

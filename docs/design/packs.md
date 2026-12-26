@@ -54,7 +54,8 @@ Bundles, packs that hold what projects mostly take together, come later, once us
 ```
 
 The folder is in git, so it follows the project to other people and machines.
-Before you start an agent under someone else's policy, run `tenter up`, and read the policy with `tenter show`.
+Under someone else's policy, read the files in `_tenter` before you say yes to the logins that `tenter up` shows,
+and look at the whole with `tenter show` before you start an agent.
 
 ### The first policy
 

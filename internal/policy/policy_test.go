@@ -121,14 +121,21 @@ func TestWrongLinesAreRefusedWithFileAndLine(t *testing.T) {
 		{"default that is a .git", policyFile, "path: ..\nwrite: ['${env:MISSING:-/a/.git/}']", 2, ".git"},
 		{"path into a protected name", policyFile, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"},
 
-		{"login without via", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "both via and allow"},
-		{"login without allow", policyFile, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "both via and allow"},
-		{"allow without via in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 3, "needs via"},
+		{"login without via", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "one of via and trust"},
+		{"login without allow", policyFile, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "needs allow"},
+		{"login with trust and without allow", packFile, "network:\n  - address: a.example.com\n    trust: A\n    login: {file: ~/a, key: a}", 4, "needs allow"},
+		{"login alone", packFile, "network:\n  - address: a.example.com\n    login: {file: ~/a, key: a}", 3, "needs allow"},
+		{"allow alone in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 3, "needs via"},
 		{"via without allow", packFile, "network: [{address: a.example.com, via: A}]", 1, "needs allow"},
+		{"trust alone", packFile, "network:\n  - address: a.example.com\n    trust: A", 3, "needs login"},
+		{"trust and allow without login", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]\n    trust: A", 4, "needs login"},
+		{"trust and via with all else", packFile, "network:\n  - address: a.example.com\n    via: A\n    trust: B\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 4, "cannot stand together"},
+		{"trust and via without login", packFile, "network:\n  - address: a.example.com\n    via: A\n    trust: B\n    allow: [GET /]", 4, "cannot stand together"},
+		{"address alone in a map", packFile, "network: [{address: a.example.com}]", 1, "written alone"},
 		{"rules without an address", packFile, "network: [{via: A, allow: [GET /]}]", 1, "address line"},
-		{"rules that nothing obeys yet", packFile, "network:\n  - address: a.example.com\n    trust: A", 3, "unknown key trust"},
-		{"end of a key that nothing obeys yet", packFile, entryWith("GET /", "file: ~/a, key: a, expires: b"), 1, "unknown key expires"},
+		{"renewing that nothing obeys yet", packFile, entryWith("GET /", "file: ~/a, key: a, renew: b"), 1, "unknown key renew"},
 		{"variable tenter sets under via", packFile, "network: [{address: a.example.com, via: HTTP_PROXY, allow: [GET /]}]", 1, "sets HTTP_PROXY"},
+		{"variable tenter sets under trust", packFile, "network:\n  - address: a.example.com\n    trust: PATH", 3, "sets PATH"},
 		{"no request under allow", packFile, "network: [{address: a.example.com, via: A, allow: []}]", 1, "lists no request"},
 		{"CONNECT under allow", packFile, entryWith("CONNECT /", ""), 1, "never let through"},
 		{"TRACE under allow", packFile, entryWith("TRACE /", ""), 1, "never let through"},
@@ -210,7 +217,7 @@ network:
       key: tokens.access
       header: x-goog-api-key
       adds: {x-account: tokens.account}
-  - {address: plain.example.com, via: PLAIN_URL, allow: [GET /], login: {file: /a, key: b}}
+  - {address: plain.example.com, trust: SSL_CERT_FILE, allow: [GET /], login: {file: /a, key: b, expires: c.d}}
 `
 	at := func(line int) policy.Position { return policy.Position{File: "policy.yaml", Line: line} }
 	read, err := policy.ReadPolicy("policy.yaml", []byte(content))
@@ -295,9 +302,9 @@ network:
 			Allow: []policy.Request{{Method: "GET", Path: "/"}},
 			Login: &policy.Login{File: file(11, "~/.example/login.json"), Key: []string{"tokens", "access"}, Header: "X-Goog-Api-Key",
 				Adds: []policy.AddedHeader{{Name: "X-Account", Field: []string{"tokens", "account"}}}}},
-		{Address: policy.Address{Position: at(15), Host: "plain.example.com", Port: 443}, Variable: "PLAIN_URL",
+		{Address: policy.Address{Position: at(15), Host: "plain.example.com", Port: 443}, Trust: "SSL_CERT_FILE",
 			Allow: []policy.Request{{Method: "GET", Path: "/"}},
-			Login: &policy.Login{File: file(15, "/a"), Key: []string{"b"}, Header: "Authorization"}},
+			Login: &policy.Login{File: file(15, "/a"), Key: []string{"b"}, Header: "Authorization", Expires: []string{"c", "d"}}},
 	}
 	if !reflect.DeepEqual(withRules.Entries, wantEntries) {
 		t.Errorf("Entries = %+v; want %+v", withRules.Entries, wantEntries)

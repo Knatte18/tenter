@@ -14,8 +14,11 @@ import (
 // Entry is an address with rules, which hold for that address and port alone, and not for the names below it.
 type Entry struct {
 	Address
-	// Variable gets the address that programs in the tent send their requests to.
+	// Variable gets the address that programs in the tent send their requests to. It is empty for an entry with Trust.
 	Variable string
+	// Trust is the variable that gets the path of the certificates that programs in the tent trust.
+	// It is empty for an entry with Variable. An entry with Trust has a Login.
+	Trust string
 	// Allow holds the only requests that are let through. There is at least one.
 	Allow []Request
 	// Login is nil when no login is put in.
@@ -37,6 +40,8 @@ type Login struct {
 	// Header gets the key, and is written as in "X-Api-Key".
 	Header string
 	Adds   []AddedHeader
+	// Expires leads to the end of the key in the file, one name for each level. It is nil when the login names none.
+	Expires []string
 }
 
 // AddedHeader is a header that gets a text from the login file.
@@ -79,7 +84,9 @@ func (r reader) entry(node *yaml.Node) (Entry, error) {
 				read.Address, err = r.address(pair.value)
 			}
 		case "via":
-			read.Variable, err = r.via(pair.value)
+			read.Variable, err = r.entryVariable("via", pair.value)
+		case "trust":
+			read.Trust, err = r.entryVariable("trust", pair.value)
 		case "allow":
 			read.Allow, err = r.requests(pair.value)
 		case "login":
@@ -92,24 +99,36 @@ func (r reader) entry(node *yaml.Node) (Entry, error) {
 		}
 		given[pair.key.Value] = pair.key
 	}
-	switch {
-	case given["address"] == nil:
+	if given["address"] == nil {
 		return Entry{}, r.refuse(node, "an address with rules needs an address line, such as address: api.example.com")
-	case given["login"] != nil && (given["via"] == nil || given["allow"] == nil):
-		return Entry{}, r.refuse(given["login"], "login needs both via and allow beside it")
-	case given["allow"] != nil && given["via"] == nil:
-		return Entry{}, r.refuse(given["allow"], "allow needs via beside it")
-	case given["via"] == nil:
-		return Entry{}, r.refuse(node, "an address without rules is written alone, as in network: [%s]", read.Host)
-	case given["allow"] == nil:
-		return Entry{}, r.refuse(given["via"], "via needs allow beside it, with the requests to let through")
 	}
-	return read, nil
+	return read, r.checkTogether(node, read.Host, given)
 }
 
-// via returns the variable that node names.
-func (r reader) via(node *yaml.Node) (string, error) {
-	if err := r.checkText("via", node); err != nil {
+// checkTogether refuses an entry for host in node that lacks a line, or has two that cannot stand together.
+// given holds the key of each line that the entry has.
+func (r reader) checkTogether(node *yaml.Node, host string, given map[string]*yaml.Node) error {
+	via, trust, allow, login := given["via"], given["trust"], given["allow"], given["login"]
+	switch {
+	case via != nil && trust != nil:
+		return r.refuse(trust, "trust and via cannot stand together: choose the one that the program can use")
+	case trust != nil && login == nil:
+		return r.refuse(trust, "trust needs login beside it")
+	case login != nil && (allow == nil || via == nil && trust == nil):
+		return r.refuse(login, "login needs allow beside it, and one of via and trust")
+	case allow != nil && via == nil && trust == nil:
+		return r.refuse(allow, "allow needs via beside it, or trust and login")
+	case allow == nil && via != nil:
+		return r.refuse(via, "via needs allow beside it, with the requests to let through")
+	case allow == nil:
+		return r.refuse(node, "an address without rules is written alone, as in network: [%s]", host)
+	}
+	return nil
+}
+
+// entryVariable returns the variable that node names under key.
+func (r reader) entryVariable(key string, node *yaml.Node) (string, error) {
+	if err := r.checkText(key, node); err != nil {
 		return "", err
 	}
 	switch {
@@ -176,6 +195,8 @@ func (r reader) login(value *yaml.Node) (*Login, error) {
 		case "adds":
 			adds = pair.value
 			read.Adds, err = r.addedHeaders(pair.value)
+		case "expires":
+			read.Expires, err = r.field("expires", pair.value)
 		default:
 			err = r.refuse(pair.key, "unknown key %s under login", pair.key.Value)
 		}

@@ -176,7 +176,8 @@ func Compile(input Input) (place.List, error) {
 		programs:    map[string]foundProgram{},
 		found:       map[string][]rule{},
 		outside:     map[string]bool{},
-		list:        place.List{StartFolder: input.StartFolder},
+		list: place.List{StartFolder: input.StartFolder, ProjectFolder: input.ProjectFolder,
+			Logins: Logins(input.Policy, input.Packs)},
 	}
 	if err := c.gatherRules(); err != nil {
 		return place.List{}, err

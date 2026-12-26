@@ -1,4 +1,5 @@
 // Package carry carries bytes between two connections, in both directions at once.
+// It also answers a connection that cannot be carried anywhere.
 package carry
 
 import (

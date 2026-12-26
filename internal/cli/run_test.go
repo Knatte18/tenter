@@ -70,7 +70,7 @@ func startReady(t *testing.T, command *exec.Cmd) (line string, endInput func() e
 }
 
 // newCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.
-// The policy must not have a read list of its own.
+// The logins in it are settled. The policy must not have a read list of its own.
 func newCamp(t *testing.T, policy string, read ...string) *tenttest.Project {
 	t.Helper()
 	project := tenttest.NewProject(t)
@@ -79,7 +79,7 @@ func newCamp(t *testing.T, policy string, read ...string) *tenttest.Project {
 		quoted = append(quoted, strconv.Quote(line))
 	}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\n"+policy+"\nread: ["+strings.Join(quoted, ", ")+"]\n")
-	mustRun(t, project, "up")
+	mustRun(t, project, "up", "--yes")
 	return project
 }
 

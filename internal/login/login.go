@@ -1,9 +1,10 @@
 // Package login reads the files that programs keep their real logins in.
-// It gives the texts that a login needs, and no error of its own holds any part of a file.
+// It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
 package login
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -91,13 +92,67 @@ func (file File) Key(field []string) (string, bool) {
 // Text returns the text that field leads to, with one name for each level.
 // It reports false when there is none, or when it is empty or holds anything but visible ASCII signs and spaces.
 func (file File) Text(field []string) (string, bool) {
+	text, _ := file.at(field).(string)
+	isUnusable := func(sign rune) bool { return sign < ' ' || sign > '~' }
+	return text, text != "" && !strings.ContainsFunc(text, isUnusable)
+}
+
+// End returns the end of a key that field leads to, with one name for each level.
+// It is given as seconds or milliseconds since 1970, as a date with a time zone, or as a JWT that holds its own end.
+// End reports false for anything else.
+func (file File) End(field []string) (time.Time, bool) {
+	switch found := file.at(field).(type) {
+	case float64:
+		return endFromNumber(found)
+	case string:
+		if end, err := time.Parse(time.RFC3339, found); err == nil {
+			return end, true
+		}
+		return endOfJWT(found)
+	}
+	return time.Time{}, false
+}
+
+// at returns what field leads to in the file, and nil when it leads nowhere.
+func (file File) at(field []string) any {
 	var found any = file.fields
 	for _, name := range field {
 		// A level that is no map has no names, and gives nil.
 		level, _ := found.(map[string]any)
 		found = level[name]
 	}
-	text, _ := found.(string)
-	isUnusable := func(sign rune) bool { return sign < ' ' || sign > '~' }
-	return text, text != "" && !strings.ContainsFunc(text, isUnusable)
+	return found
+}
+
+// endFromNumber returns the time that lies count seconds or milliseconds after the start of 1970.
+// It reports false for a number that is neither.
+func endFromNumber(count float64) (time.Time, bool) {
+	// As seconds, the first bound is the year 5138, and as milliseconds it is 1973.
+	const leastMilliseconds, tooLarge = 1e11, 1e15
+	switch {
+	case !(count > 0 && count < tooLarge):
+		return time.Time{}, false
+	case count >= leastMilliseconds:
+		return time.UnixMilli(int64(count)), true
+	}
+	return time.Unix(int64(count), 0), true
+}
+
+// endOfJWT returns the end that a JWT names in its own exp, and false for a text that is no JWT or names none.
+func endOfJWT(text string) (time.Time, bool) {
+	const partsOfJWT = 3
+	parts := strings.Split(text, ".")
+	if len(parts) != partsOfJWT {
+		return time.Time{}, false
+	}
+	content, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var claims map[string]any
+	if json.Unmarshal(content, &claims) != nil {
+		return time.Time{}, false
+	}
+	end, _ := claims["exp"].(float64)
+	return endFromNumber(end)
 }

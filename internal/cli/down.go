@@ -3,21 +3,17 @@
 package cli
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/terminal"
 )
 
 // down stops the camp that covers the current folder, with its live tents and its program.
 // It asks before it stops a tent, unless it gets --yes.
 func (p program) down(arguments []string) error {
-	const sureOption = "--yes"
 	isSure := slices.Equal(arguments, []string{sureOption})
 	if len(arguments) > 0 && !isSure {
 		return fmt.Errorf("tenter down takes nothing but %s, and got %s", sureOption, strings.Join(arguments, " "))
@@ -78,17 +74,13 @@ func (p program) askToStop(live []camp.Tent) error {
 		named[i] = describeTent(tent)
 	}
 	text := "the camp has live tents: " + strings.Join(named, "; ")
-	if !terminal.IsTerminal(p.input) || !terminal.IsTerminal(p.errors) {
-		return fmt.Errorf("%s. There is no terminal to ask in, so run tenter down --yes to stop them", text)
+	if !p.canAsk() {
+		return fmt.Errorf("%s. There is no terminal to ask in, so run tenter down %s to stop them", text, sureOption)
 	}
 	p.note("%s", text)
-	fmt.Fprint(p.errors, "tenter: note: stop them? [y/N] ")
-	answer, err := bufio.NewReader(p.input).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+	isYes, err := p.ask("stop them?")
+	if err == nil && !isYes {
+		err = errors.New("nothing was stopped, since the answer was not y")
 	}
-	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
-		return errors.New("nothing was stopped, since the answer was not y")
-	}
-	return nil
+	return err
 }

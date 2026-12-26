@@ -14,8 +14,9 @@ import (
 const (
 	// fileVersion is the one that is written.
 	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
-	fileVersion = 2
-	// oldestVersion is the oldest one that can still be read. Form 1 had no Entries.
+	fileVersion = 3
+	// oldestVersion is the oldest one that can still be read.
+	// Form 1 had no Entries, and form 2 had no Trust, no Expires and no Logins.
 	oldestVersion = 1
 )
 
@@ -111,6 +112,10 @@ type Program struct {
 // It lies below the range that the kernel takes ports from by itself.
 const ProxyPort = 28128
 
+// CertificatesFile is where the certificates that a variable under trust leads to lie in the tent.
+// They are those of the machine and that of the camp.
+const CertificatesFile = "/run/tenter/certificates.pem"
+
 // Address is an open network address, which covers the names below it too.
 type Address struct {
 	// Host is in small letters.
@@ -126,10 +131,14 @@ type Entry struct {
 	Host    string
 	Port    int
 	Decider Position
-	// Variable is the variable of the tent that holds the LocalAddress.
+	// Variable is the variable of the tent that holds the LocalAddress. It is empty for an entry with Trust.
 	Variable string
 	// LocalPort is the port of the tent's own address 127.0.0.1 that leads to the proxy for this entry alone.
+	// It is 0 for an entry with Trust.
 	LocalPort int
+	// Trust is the variable of the tent that holds the path of the CertificatesFile.
+	// When it is set, programs connect to the address itself through the proxy, which ends the encryption.
+	Trust string
 	// Allow holds the only requests that are let through.
 	Allow []Request
 	// Login is nil when no login is put in.
@@ -157,6 +166,8 @@ type Login struct {
 	// Header gets the key, and is written as in "X-Api-Key".
 	Header string
 	Adds   []AddedHeader
+	// Expires leads to the end of the key in the file, one name for each level. When it is nil, the key has no known end.
+	Expires []string
 }
 
 // AddedHeader is a header that gets a text from the login file.
@@ -183,6 +194,8 @@ type List struct {
 	Programs   []Program
 	// StartFolder is the looked-up path of the folder the program starts in. The tent need not open it.
 	StartFolder string
+	// ProjectFolder is the looked-up path of the folder that the camp covers. It is empty in a list of form 1 or 2.
+	ProjectFolder string
 	// ProtectedNames holds the path of each protected name that was found in what the list opens, locked or not.
 	ProtectedNames []string
 	// PolicyFolders holds the path of everything that the policy itself opens, and not only a pack.
@@ -192,8 +205,11 @@ type List struct {
 	Network []Address
 	// EveryAddress is true when every address on the internet is open, whatever Network holds.
 	EveryAddress bool
-	// Entries holds the addresses with rules. No two have the same host and port, the same Variable or the same LocalPort.
+	// Entries holds the addresses with rules. No two have the same host and port.
+	// No two without Trust have the same Variable or the same LocalPort.
 	Entries []Entry
+	// Logins holds each entry with a login as it is written, once for every file that has it.
+	Logins WrittenLogins
 	// FalseKey is what the tent has in place of every real key. It is empty when no entry has a Login.
 	FalseKey string
 }

@@ -23,12 +23,18 @@ network: [learn.microsoft.com, nrk.no]
 - Some addresses can be opened by no line, and the answer then says why and holds no line:
   a number, a name that leads to this machine or the local network, and a name in a form that `network` does not take,
   such as one with a dot at the end.
-  The same goes for an address with [rules](#logins-the-agent-never-sees), and the answer names its variable.
+  The same goes for an address with [`via`](#logins-the-agent-never-sees), and the answer names its variable.
+  A request over plain `http` to the port of an address with `trust` is refused,
+  with a text that says to use `https`.
 - Each request is judged by itself, by the address it asks for, and never by its `Host`.
 - When the proxy cannot finish a check, or does not reach the server, it lets nothing through.
-- Each tent can have 256 connections open at once, and gets the code `503` for the next one.
-  The proxy also keeps only a small part of an answer the tent does not read.
-  One tent can therefore not use up the proxy for the others.
+- **One tent cannot use up the proxy for the others:**
+  - Each tent can have 256 connections open at once, over all its ways out, and gets the code `503` for the next one.
+    When many more come at once, some are closed without an answer.
+  - The headers of a request can take 64 KiB and ten seconds to send, and those of an answer 64 KiB.
+  - The proxy tries for ten seconds to connect to a server.
+  - It keeps only a small part of a body or an answer that is not read.
+    There is no limit on how long either is, or on how long a connection lives.
 
 ### Opening every address
 
@@ -78,17 +84,36 @@ Most programs follow these variables. One that does not has no network.
 
 ## The log
 
-The proxy logs each address, both those let through and those refused:
+The proxy logs what the tents ask for, both what it lets through and what it refuses. `tenter log` prints it, oldest first:
 
 ```text
-2026-12-25 09:41  cart  api.nuget.org   let through
-2026-12-25 09:42  cart  example.com     refused, not listed
+2026-12-25 09:41:07  cart  api.nuget.org  let through
+2026-12-25 09:42:10  cart  example.com  refused, not listed
+2026-12-25 09:42:31  cart  api.example.com  POST /v1/other  refused, not listed under allow
+2026-12-25 09:43:00  cart  example.com  refused, not listed  12 more in that minute
 ```
 
-- The third column is the folder the program was started in, seen from the policy's `path`.
-- `tenter log --refused` shows each refused address once.
-- Traffic is encrypted, so the log shows the site, but not the page or what was sent.
-- The log lies in `.tenter`. Lines older than 30 days are deleted.
+- After the time stands the folder the program was started in, seen from the policy's `path`.
+  Then comes the address, with its port when that is not 443.
+- For an address with [rules](#logins-the-agent-never-sees) the method and the path stand there too, without what follows `?`.
+  Other traffic is encrypted, so the log shows the site, but not the page or what was sent.
+- No header, body or key is ever in it.
+  What the agent chose is written with ordinary characters only, and cut at 200.
+- `tenter log --refused` shows each refused address once, with the reasons.
+- The log lies in `.tenter`, in one file for each day. A file older than 30 days is deleted.
+- When something else than an ordinary file has the name of the day's file, the requests are only counted until it is gone.
+  `tenter log` and the file `faults` in `.tenter` then say what to remove.
+
+An agent could otherwise fill the disk, so not every request has a line of its own:
+
+- Equal requests in the same minute get one line, and one more with their number when the minute is over.
+- After 100 different refusals in a minute, or 1000 other requests, the rest from that tent are only counted, by outcome.
+- When the file of a day holds 50 MB, the rest of the day is only counted.
+- A request whose headers are too large, are cut off or have the wrong form names no address that the proxy can judge,
+  and is not logged.
+  Nothing of it is sent on.
+
+[limits.md](limits.md#other) says what the log can then lack.
 
 ## Logins the agent never sees
 
@@ -114,9 +139,9 @@ network:
   A plain line for the same address and port, or an entry for it that differs, stops the start. Equal entries count as one.
 - **`via`** names a variable. Tenter sets it so that the program talks to the proxy, and the proxy to the address.
   The proxy always encrypts what it sends there, and checks the server's certificate against those of your machine.
-  Traffic to other addresses is encrypted all the way, so only here can the proxy see each request.
-  Each entry has a port of its own in the tent, and two addresses cannot name one variable.
+  Each entry with `via` has a port of its own in the tent, and two addresses cannot name one variable.
   The variable cannot be one that tenter sets itself, or that stands under `env`.
+- **`trust`** stands in place of `via`, for [a program that takes only an `https` address](#a-program-that-takes-only-https).
 - **`allow`** lists requests, each as a method and a path.
   - `*` stands for exactly one whole part of the path, of at least one character, as in `GET /v1/items/*/content`.
   - The path is compared as it was sent. One with `%`, `//`, `\`, or a part that is `.` or `..`, matches no line.
@@ -149,9 +174,12 @@ network:
   which makes a program such as Claude try again by itself.
   When five minutes of tries have not helped, or there is no such line, the code is `401`,
   with a text that says that the login must be renewed outside. A login renewed there works at once.
-- **`expires`** points to seconds or milliseconds since 1970, or to a date such as `2026-12-25T09:41:00Z`.
+- **`expires`** points to seconds or milliseconds since 1970, to a date with a time zone such as `2026-12-25T09:41:00Z`,
+  or to a key that is a JWT, a form of key that holds its own end.
+  An end that cannot be read counts as passed.
 - `expires` and `renew` may be left out.
-  `via` and `allow` need each other, and `login` needs both. Otherwise no tent is made.
+- An entry has `via` with `allow`, `via` with `allow` and `login`, or `trust` with `allow` and `login`.
+  With any other combination no tent is made.
 
 The false key is a random text of its own for each tent, of capital letters and digits.
 The pack puts it where the program looks for the real one, with [`files`](packs.md#files-a-pack-puts-in-the-tent).
@@ -176,7 +204,8 @@ These rules protect the login:
   but for the header that got the real key, and `Set-Cookie` from the answer, since a cookie can be a login.
 - A real key that holds a space, a control character or anything outside ASCII is not sent, and the code is `503`.
 - The real login goes only to the address in the same entry, and only with a request that `allow` lists.
-- The proxy refuses an ordinary encrypted connection to that address, since it would go past `allow`.
+- An encrypted connection to that address would go past `allow`.
+  The proxy refuses it for an entry with `via`, and ends the encryption itself for one with `trust`.
 
 **Never list a request under `allow` whose answer holds a login**, such as one that fetches a new key: the agent reads the answer.
 An address that sends back what stands in the key's own header gives the login to the agent too.
@@ -184,8 +213,42 @@ An address that sends back what stands in the key's own header gives the login t
 
 An entry with only `via` and `allow` puts nothing in, and passes the agent's headers on as they are.
 
+### A program that takes only https
+
+Some programs refuse the plain address on localhost that `via` gives them. Their entry has `trust` in place of `via`:
+
+```yaml
+network:
+  - address: api.example.com
+    trust:   SSL_CERT_FILE               # the variable that tells the program which certificates to trust
+    allow:   [POST /v1/run]
+    login:   {file: ~/.example/login.json, key: token}
+```
+
+The program then connects to the ordinary `https` address, and the proxy ends the encryption and judges each request inside.
+The program accepts that, since the variable leads to a file in the tent
+that holds the certificates your machine trusts and one of the camp's own.
+
+- **The proxy ends the encryption only for the exact address and port of such an entry**, in the list of that tent.
+  Traffic to every other address, also to names below it, is encrypted all the way, and the proxy cannot read it.
+- The camp's private key lies in the camp's folder, never comes into a tent, and is gone with the camp.
+  Tenter installs the certificate nowhere outside the tents.
+- The proxy checks the real server's certificate as for `via`.
+- It speaks only HTTP/1.1, and refuses a connection or a `Host` that names another address than the entry.
+- Several entries may name the same variable, since they all lead to the same file.
+- `trust` needs a `login`: without one there is no reason to read the traffic.
+
+### Settling a login
+
 A pack with a `login` line decides where your login goes, and `renew` runs a program outside the tents.
-An entry with a `login` is therefore settled by `tenter up`.
-When one is new or changed since then, `tenter run` stops and says to run `tenter up`, which shows it and asks.
-`tenter up --yes` shows it and goes on.
-Read such a pack before you use it when it comes from someone else. `tenter show` prints these lines right after the packs.
+An entry with a `login` is therefore settled by `tenter up`, together with the `env` lines of the file it stands in.
+`tenter up` shows each one that is new or changed, and asks. `tenter up --yes` shows it and goes on.
+
+- A new camp has settled nothing, so it asks once, also after a reboot.
+- `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
+  An entry that is gone stops nothing.
+- When the files change while `tenter up` waits for the answer, it shows what is new and asks again.
+- A live tent keeps the entry it was started with. `tenter up` names each one whose entry has been changed or removed.
+
+Read such a pack before you use it when it comes from someone else. `tenter up` shows the login lines before it asks,
+and `tenter show` prints them right after the packs once the camp is started.

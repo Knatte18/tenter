@@ -161,7 +161,8 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 				entry.Host = tt.host
 			}
 			list := place.List{Entries: []place.Entry{entry}, FalseKey: falseKey}
-			connection, _ := connectTo(t, w, list, proxy.EntrySocketName(entry))
+			tent := serveList(t, w, list)
+			connection := tent.connect(t, proxy.EntrySocketName(entry))
 
 			lines := append([]string{tt.asked + " HTTP/1.1", "Host: other.no"}, tt.headers...)
 			if _, err := io.WriteString(connection, strings.Join(lines, "\r\n")+"\r\n\r\n"); err != nil {
@@ -181,6 +182,15 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			defer got.mutex.Unlock()
 			if keys := strings.Join(got.keys, " and "); keys != tt.key {
 				t.Errorf("the server got the keys %q; want %q", keys, tt.key)
+			}
+			text, logged := tent.logged(t)
+			if len(logged) != 1 || logged[0].Outcome.IsRefused() != (tt.code != 302) || logged[0].Address != entry.Host {
+				t.Errorf("the log holds %+v; want one line with the address and the outcome", logged)
+			}
+			for _, never := range []string{realKey, falseKey, "mine", "?"} {
+				if strings.Contains(text, never) {
+					t.Errorf("the log holds %q:\n%s", never, text)
+				}
 			}
 		})
 	}

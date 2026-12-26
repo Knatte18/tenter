@@ -13,12 +13,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/carry"
+	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
@@ -46,6 +50,9 @@ var numbers = map[string][]string{
 	"below.api.nrk.no":   {"23.1.2.9"},
 	"api.example.com":    {"23.1.2.10"},
 	"here.example.com":   {"127.0.0.1"},
+	"one.example.com":    {"23.1.2.11"},
+	"two.example.com":    {"23.1.2.12"},
+	"three.example.com":  {"23.1.2.13"},
 }
 
 // world is a network where every connection goes to one server, and that remembers what the proxy did.
@@ -106,40 +113,97 @@ func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, en
 // It also returns what ends the tent.
 func connectTo(t *testing.T, w *world, list place.List, name string) (connection net.Conn, end func()) {
 	t.Helper()
+	tent := serveList(t, w, list)
+	return tent.connect(t, name), tent.end
+}
+
+// servedTent is a tent that a proxy of its own serves.
+type servedTent struct {
+	// addresses holds where each socket of the tent listens, by its name.
+	addresses  map[string]string
+	campFolder string
+	// records is the folder that holds the log.
+	records string
+	end     func()
+	// stopped is closed when the proxy no longer serves the tent.
+	stopped <-chan struct{}
+}
+
+// connect returns a connection from the tent to the socket called name.
+func (tent servedTent) connect(t *testing.T, name string) net.Conn {
+	t.Helper()
+	connection, err := net.Dial("tcp", tent.addresses[name])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	return connection
+}
+
+// logged returns what the log holds, first as it is written and then line by line.
+func (tent servedTent) logged(t *testing.T) (string, []netlog.Line) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(tent.records, "network-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(content)
+	}
+	var lines []netlog.Line
+	for line, err := range netlog.Lines(tent.records) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	return text, lines
+}
+
+// serveList serves a tent with the list given until the test ends.
+func serveList(t *testing.T, w *world, list place.List) servedTent {
+	t.Helper()
+	tent := servedTent{addresses: map[string]string{}, campFolder: t.TempDir(), records: filepath.Join(t.TempDir(), ".tenter")}
 	served := proxy.New(w.outside())
-	if err := served.Start(program.Given{Report: func(text string) { t.Error(text) }}); err != nil {
+	err := served.Start(program.Given{CampFolder: tent.campFolder, Records: program.RecordsFolder{Path: tent.records},
+		Report: func(text string) { t.Error(text) }})
+	if err != nil {
 		t.Fatal(err)
 	}
 	names := served.SocketNames(list)
 	listeners := make([]net.Listener, len(names))
-	for i := range names {
+	for i, name := range names {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { listener.Close() })
-		listeners[i] = listener
+		listeners[i], tent.addresses[name] = listener, listener.Addr().String()
 	}
 	ended, cancel := context.WithCancel(t.Context())
-	end = func() {
+	tent.end = func() {
 		cancel()
 		for _, listener := range listeners {
 			listener.Close()
 		}
 	}
-	var serving sync.WaitGroup
-	serving.Go(func() { served.Serve(ended, list, listeners) })
+	stopped := make(chan struct{})
+	tent.stopped = stopped
+	go func() {
+		defer close(stopped)
+		served.Serve(ended, list, listeners)
+	}()
 	t.Cleanup(func() {
-		end()
-		serving.Wait()
+		tent.end()
+		<-stopped
 		served.Stop()
 	})
-	connection, err := net.Dial("tcp", listeners[slices.Index(names, name)].Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { connection.Close() })
-	return connection, end
+	return tent
 }
 
 // ask sends a request, and returns the code of the answer, and its text unless a tunnel was opened.
@@ -306,5 +370,44 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 	end()
 	if left, err := io.ReadAll(answers); len(left) > 0 {
 		t.Errorf("the tunnel gave %q, %v after the tent ended; want nothing", left, err)
+	}
+}
+
+func TestServingEndsWithAConnectionThatChangedItsProtocol(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, _ *http.Request) {
+		taken, _, err := http.NewResponseController(to).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer taken.Close()
+		// The server says all it has to say, and goes on listening.
+		_, err = io.WriteString(taken, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+		if err := errors.Join(err, taken.(*net.TCPConn).CloseWrite()); err != nil {
+			t.Error(err)
+		}
+		// This ends with an error or without one, as the proxy closes its side.
+		_, _ = io.Copy(io.Discard, taken)
+	}))
+	t.Cleanup(server.Close)
+	tent := serveList(t, &world{server: server.Listener.Addr().String()},
+		place.List{Network: []place.Address{{Host: "nrk.no", Port: 80}}})
+	connection := tent.connect(t, proxy.SocketName)
+	answers := bufio.NewReader(connection)
+	const upgrade = "GET http://nrk.no/ HTTP/1.1\r\nHost: nrk.no\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n"
+	if code, _ := ask(t, connection, answers, upgrade); code != http.StatusSwitchingProtocols {
+		t.Fatalf("the request for another protocol gave %d; want 101", code)
+	}
+	// The end of the server's side has come through when the connection gives nothing more.
+	if _, err := io.ReadAll(answers); err != nil {
+		t.Fatal(err)
+	}
+
+	tent.end()
+	select {
+	case <-tent.stopped:
+	case <-time.After(10 * time.Second):
+		t.Error("the proxy still serves the tent after it ended")
 	}
 }

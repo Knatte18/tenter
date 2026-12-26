@@ -59,13 +59,19 @@ func (c *compiler) addEntries(lines []policy.Entry, inPolicy bool) error {
 			}
 			continue
 		}
+		earlierVia := 0
 		for _, earlier := range c.list.Entries {
-			if earlier.Variable == added.Variable {
-				return line.Refuse(fmt.Sprintf("the variable %s leads to %s already: %s",
-					added.Variable, earlier.Host, positionText(earlier.Decider)))
+			if name, clashes := clashingVariable(earlier, added); clashes {
+				return line.Refuse(fmt.Sprintf("the variable %s is set for %s already: %s",
+					name, earlier.Host, positionText(earlier.Decider)))
+			}
+			if earlier.Trust == "" {
+				earlierVia++
 			}
 		}
-		added.LocalPort = place.ProxyPort + 1 + len(c.list.Entries)
+		if added.Trust == "" {
+			added.LocalPort = place.ProxyPort + 1 + earlierVia
+		}
 		c.list.Entries = append(c.list.Entries, added)
 		if added.Login != nil {
 			c.list.FalseKey = c.input.FalseKey
@@ -74,9 +80,22 @@ func (c *compiler) addEntries(lines []policy.Entry, inPolicy bool) error {
 	return nil
 }
 
+// clashingVariable returns the variable that two entries for different addresses would give different values.
+// It reports false when there is none. Under trust, the value is the same for every address.
+func clashingVariable(a, b place.Entry) (string, bool) {
+	switch {
+	case a.Variable != "" && (a.Variable == b.Variable || a.Variable == b.Trust):
+		return a.Variable, true
+	case a.Trust != "" && a.Trust == b.Variable:
+		return a.Trust, true
+	}
+	return "", false
+}
+
 // entryOf returns the entry that a line gives, but for its port in the tent.
 func (c *compiler) entryOf(line policy.Entry, inPolicy bool) (place.Entry, error) {
-	entry := place.Entry{Host: line.Host, Port: line.Port, Decider: place.Position(line.Position), Variable: line.Variable}
+	entry := place.Entry{Host: line.Host, Port: line.Port, Decider: place.Position(line.Position),
+		Variable: line.Variable, Trust: line.Trust}
 	for _, request := range line.Allow {
 		entry.Allow = append(entry.Allow, place.Request(request))
 	}
@@ -92,7 +111,7 @@ func (c *compiler) entryOf(line policy.Entry, inPolicy bool) (place.Entry, error
 	if err != nil {
 		return place.Entry{}, err
 	}
-	entry.Login = &place.Login{File: file, Key: line.Login.Key, Header: line.Login.Header}
+	entry.Login = &place.Login{File: file, Key: line.Login.Key, Header: line.Login.Header, Expires: line.Login.Expires}
 	for _, added := range line.Login.Adds {
 		entry.Login.Adds = append(entry.Login.Adds, place.AddedHeader(added))
 	}

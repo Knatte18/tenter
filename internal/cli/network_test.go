@@ -150,6 +150,144 @@ done`
 	}
 }
 
+func TestTrustEndsOnlyTheEncryptionOfItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, `write: [.]
+network:
+  - address: api.example.com
+    trust: SSL_CERT_FILE
+    allow: [POST /v1/run]
+    login: {file: ~/login.json, key: token}
+  - open.example.com
+files: {~/.false: login}`)
+	project.Write(t, "_tenter/files/login", "${false-key}")
+	secret := rand.Text()
+	if err := os.WriteFile(filepath.Join(project.Home, "login.json"), []byte(`{"token": "`+secret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		// The key itself must not come into the tent, so the answer says only whether it is right.
+		fmt.Fprint(to, request.Host, " ", request.Header.Get("Authorization") == "Bearer "+secret)
+	}))
+	t.Cleanup(server.Close)
+	project.Route(t, "api.example.com", "23.1.2.3", server.Listener.Addr().String())
+	project.Route(t, "open.example.com", "23.1.2.4", server.Listener.Addr().String())
+
+	_, ask := startAsker(t, project, `while read -r asked; do "$@" "Bearer $(cat ~/.false)" "$asked" sent; done`, "post")
+	for range 2 {
+		if got := ask("https://api.example.com/v1/run"); got != "200 \"api.example.com true\"\n" {
+			t.Errorf("a listed request gave %s; want it to reach the server with the real key", got)
+		}
+		// The live tent goes on trusting the camp when the camp gets another program.
+		mustRun(t, project, "up")
+	}
+	if got := ask("https://api.example.com/v1/other"); !strings.HasPrefix(got, "403 ") {
+		t.Errorf("a request that is not listed gave %s; want 403", got)
+	}
+	issuers := tenttest.Attack(t, "issuer", "https://api.example.com/v1/run", "https://open.example.com/")
+	got := run(t, project.Command(append([]string{"run"}, issuers...)...))
+	lines := strings.Split(got.output, "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "tenter") || lines[1] != server.Certificate().Issuer.String() {
+		t.Errorf("the certificates are signed by %q; want tenter for the address with trust, and the server's own for the other\n%s",
+			lines, got.errors)
+	}
+
+	authority, err := os.ReadFile(filepath.Join(project.CampFolder(t), "authority.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, private, _ := strings.Cut(string(authority), "-----BEGIN PRIVATE KEY-----\n")
+	_, certificate, _ := strings.Cut(string(authority), "-----BEGIN CERTIFICATE-----\n")
+	keyLine, _, _ := strings.Cut(private, "\n")
+	certificateLine, _, _ := strings.Cut(certificate, "\n")
+	look := run(t, project.Command("run", "sh", "-c", `
+		grep -rlFs -e "$1" /run /etc /tmp /home /usr/share/ca-certificates . "$HOME"
+		echo then
+		grep -rlFs -e "$2" /run /etc`, "sh", keyLine, certificateLine))
+	if keyLine == "" || look.output != "then\n/run/tenter/certificates.pem\n" {
+		t.Errorf("the tent finds the private key and the certificate in %q; want only the certificate, in its own file\n%s",
+			look.output, look.errors)
+	}
+}
+
+func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
+	t.Parallel()
+	// mostMemory is in KiB, and far below what the server sends if the program would keep it all.
+	const mostMemory = 128 << 10
+	project := newCamp(t, "write: [.]\nnetwork: ['endless.test:80', 'open.test:80']")
+	routeToServer(t, project, "open.test", "23.1.2.3")
+	endless := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, _ *http.Request) {
+		for part := make([]byte, 64<<10); ; {
+			if _, err := to.Write(part); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(endless.Close)
+	project.Route(t, "endless.test", "23.1.2.4", endless.Listener.Addr().String())
+	_, fetch := startFetcher(t, project)
+	mustServe := func(when string) {
+		t.Helper()
+		if got := fetch("http://open.test/"); got != "200 \"served\"\n" {
+			t.Errorf("%s, another tent got %s; want the answer of the server", when, got)
+		}
+	}
+	mustServe("before")
+
+	full := project.Command(append([]string{"run"}, tenttest.Attack(t, "hold", "http://endless.test/")...)...)
+	input, err := full.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := full.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	full.Stderr = &said
+	if err := full.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if full.ProcessState == nil {
+			_ = full.Process.Kill()
+			_ = full.Wait()
+		}
+	})
+	lines := bufio.NewReader(output)
+	for _, want := range []string{"held 503\n", "the cut-off requests are closed\n", "61440 200\n", "81920 431\n"} {
+		if line, err := lines.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("the full tent wrote %q, %v; want %q", line, err, want)
+		}
+		mustServe("while one tent wrote " + strings.TrimSpace(want))
+	}
+	memory := peakMemory(t, project)
+	t.Logf("with %d unread answers, the camp's program took at most %d KiB of memory", tenttest.UnreadAnswers, memory)
+	if memory > mostMemory {
+		t.Errorf("with %d unread answers, the camp's program took %d KiB of memory; want at most %d",
+			tenttest.UnreadAnswers, memory, mostMemory)
+	}
+	input.Close()
+	if err := full.Wait(); err != nil {
+		t.Errorf("the full tent ended with %v: %s", err, said.String())
+	}
+}
+
+// peakMemory returns the most memory that the program of the project's camp has had at once, in KiB.
+func peakMemory(t *testing.T, project *tenttest.Project) int {
+	t.Helper()
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", project.ProgramID(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(status), "VmHWM:")
+	var memory int
+	if _, err := fmt.Sscan(after, &memory); err != nil {
+		t.Fatal(err)
+	}
+	return memory
+}
+
 // recordOf returns the path of the record of a live tent, and what the record holds.
 func recordOf(t *testing.T, project *tenttest.Project, tent *exec.Cmd) (string, map[string]any) {
 	t.Helper()
@@ -265,7 +403,7 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 }
 
 func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
-	t.Parallel()
+	// Not parallel, since its tents together take most of the memory that a test run may have.
 	const count = 120
 	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
@@ -279,7 +417,8 @@ func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 	var tents []liveTent
 	for range count {
 		fetch := tenttest.Attack(t, "fetch", "http://open.test/")
-		command := project.Command(append([]string{"run", "sh", "-c", `"$@" && cat`, "sh"}, fetch...)...)
+		// The shell waits for the end of its input itself, so that no tent has one process more.
+		command := project.Command(append([]string{"run", "sh", "-c", `"$@" && { read -r _ || :; }`, "sh"}, fetch...)...)
 		input, err := command.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -314,14 +453,7 @@ func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 			t.Errorf("a tent ended with %v: %s", err, tent.errors)
 		}
 	}
-	took := time.Since(begun)
-	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", project.ProgramID(t)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, after, _ := strings.Cut(string(status), "VmHWM:")
-	memory, _, _ := strings.Cut(after, "\n")
-	t.Logf("%d tents took %v, and the camp's program at most %s of memory", count, took, strings.TrimSpace(memory))
+	t.Logf("%d tents took %v, and the camp's program at most %d KiB of memory", count, time.Since(begun), peakMemory(t, project))
 	if left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*")); err != nil || len(left) > 0 {
 		t.Errorf("the tents left %v, %v; want nothing", left, err)
 	}

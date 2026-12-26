@@ -113,6 +113,13 @@ These hold with the limits listed under [Not promised](#not-promised).
   Write it in `.claude/settings.local.json` outside the tent.
 - **Text from the tent can put something on your clipboard** in some terminals. Look before you paste into another one.
   What tenter itself prints and logs holds only ordinary characters.
+- **The network log can lack names, and some requests are not even counted.**
+  This happens for a tent that floods [the log](network.md#the-log),
+  and for every tent of the camp for the rest of the day once the file of that day is full.
+  When the camp's program is killed, the counts of its last minute are lost,
+  and so are those since the file was full or could not be written.
+  A request whose headers are too large, cut off or of the wrong form is refused without a line or a count.
+  An agent outside the tents can change or remove the log.
 - **`git diff` fails where a closed file is in git.** The agent cannot read it.
 - **Chrome works only with its own sandbox turned off.**
 - **A fault in the kernel can open a tent.** Only a virtual machine protects against that.

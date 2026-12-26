@@ -35,7 +35,7 @@ type Records struct {
 // LockRecords waits until no one else holds the .tenter folder beside tenterFolder, and locks it for one writer.
 // It makes the folder when it is missing, with a .gitignore that keeps all of it out of git.
 func LockRecords(tenterFolder string) (Records, error) {
-	folder := recordsFolder(tenterFolder)
+	folder := RecordsFolder(tenterFolder)
 	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return Records{}, err
 	}
@@ -54,15 +54,15 @@ func LockRecords(tenterFolder string) (Records, error) {
 // Several can do so at once.
 // It changes nothing on the disk, and a missing folder is ErrNoRecords.
 func ShareRecords(tenterFolder string) (Records, error) {
-	records, err := openRecords(recordsFolder(tenterFolder), syscall.LOCK_SH)
+	records, err := openRecords(RecordsFolder(tenterFolder), syscall.LOCK_SH)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Records{}, ErrNoRecords
 	}
 	return records, err
 }
 
-// recordsFolder returns the path of the .tenter folder beside tenterFolder.
-func recordsFolder(tenterFolder string) string {
+// RecordsFolder returns the path of the .tenter folder beside tenterFolder, which need not exist.
+func RecordsFolder(tenterFolder string) string {
 	return filepath.Join(filepath.Dir(tenterFolder), ".tenter")
 }
 

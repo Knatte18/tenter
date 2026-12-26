@@ -1,12 +1,15 @@
 // logins.go looks up the login files, and refuses every line that would let the tent reach one.
+// It also gathers the entries with a login as they are written.
 
 package compile
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -14,6 +17,61 @@ import (
 	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/safepath"
 )
+
+// Logins returns each entry with a login in the policy and the packs, as it is written, with the variables of its file.
+// The order of what a list or a map holds makes no two entries differ.
+func Logins(project policy.Policy, packs []Pack) place.WrittenLogins {
+	logins := writtenLogins(project.Lines)
+	for _, pack := range packs {
+		logins = append(logins, writtenLogins(pack.Lines)...)
+	}
+	return logins
+}
+
+// writtenLogins returns the entries with a login that one file holds.
+func writtenLogins(lines policy.Lines) place.WrittenLogins {
+	var environment []string
+	for _, variable := range lines.Env {
+		text := variable.Name
+		if variable.HasValue {
+			text += "=" + variable.Value
+		}
+		environment = append(environment, text)
+	}
+	slices.Sort(environment)
+	var logins place.WrittenLogins
+	for _, entry := range lines.Entries {
+		if entry.Login != nil {
+			logins = append(logins, place.WrittenLogin{File: entry.File, Address: fmt.Sprintf("%s:%d", entry.Host, entry.Port),
+				Rules: writtenRules(entry), Environment: environment})
+		}
+	}
+	return logins
+}
+
+// writtenRules returns what an entry with a login says beside its address, one text for each part.
+func writtenRules(entry policy.Entry) []string {
+	rules := []string{"via: " + entry.Variable}
+	if entry.Trust != "" {
+		rules = []string{"trust: " + entry.Trust}
+	}
+	var allowed, added []string
+	for _, request := range entry.Allow {
+		allowed = append(allowed, "allow: "+request.Method+" "+request.Path)
+	}
+	for _, header := range entry.Login.Adds {
+		added = append(added, "adds: "+header.Name+" from "+strings.Join(header.Field, "."))
+	}
+	slices.Sort(allowed)
+	slices.Sort(added)
+	rules = append(rules, slices.Compact(allowed)...)
+	rules = append(rules, "file: "+entry.Login.File.Text, "key: "+strings.Join(entry.Login.Key, "."), "header: "+entry.Login.Header)
+	rules = append(rules, added...)
+	if entry.Login.Expires != nil {
+		rules = append(rules, "expires: "+strings.Join(entry.Login.Expires, "."))
+	}
+	return rules
+}
 
 // loginFile is the file of a login that a line names.
 type loginFile struct {
