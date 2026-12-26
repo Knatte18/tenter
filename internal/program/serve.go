@@ -104,8 +104,9 @@ func (all *served) serve(held *camp.HeldTent) error {
 		release()
 		closeAll(slices.Concat(listeners...))
 	}
+	tent := Tent{List: list, Bwrap: held.Bwrap, Git: held.Git}
 	for i, part := range all.parts {
-		all.serving.Go(func() { all.guard(func() { part.Serve(ended, list, listeners[i]) }) })
+		all.serving.Go(func() { all.guard(func() { part.Serve(ended, tent, listeners[i]) }) })
 	}
 	go all.guard(func() {
 		if err := held.WaitForEnd(); err != nil {

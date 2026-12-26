@@ -14,6 +14,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/escape"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
@@ -84,7 +85,7 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(p.output, escape(answer))
+	_, err = fmt.Fprintln(p.output, escape.Text(answer))
 	return err
 }
 
@@ -139,7 +140,7 @@ func (p program) printPacks(used *sources, tenterFolder string) error {
 		} else if !isUnchanged {
 			about = "not one that this tenter has shipped"
 		}
-		text += "  " + escape(pack.Name+"  ("+about+")") + "\n"
+		text += "  " + escape.Text(pack.Name+"  ("+about+")") + "\n"
 	}
 	_, err := io.WriteString(p.output, text)
 	return err
@@ -149,7 +150,7 @@ func (p program) printPacks(used *sources, tenterFolder string) error {
 func (p program) printList(list place.List) error {
 	output := bufio.NewWriter(p.output)
 	line := func(format string, arguments ...any) {
-		fmt.Fprintln(output, escape(fmt.Sprintf(format, arguments...)))
+		fmt.Fprintln(output, escape.Text(fmt.Sprintf(format, arguments...)))
 	}
 
 	line("addresses with rules:")

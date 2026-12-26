@@ -58,7 +58,8 @@ func (p program) runProgram(arguments []string) (int, error) {
 		return 0, err
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
-		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix()}, content,
+		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix(),
+			Bwrap: ready.started.bwrap, Git: ready.started.git}, content,
 		func(settled []byte) error { return checkSettled(list.Logins, settled) })
 	if err != nil {
 		return 0, explainState(err)

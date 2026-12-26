@@ -21,7 +21,7 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 		},
 		Skipped:       []place.Skipped{{Position: at, InPolicy: true, Key: "read", Text: "/x\xff", Reason: "gone\xff"}},
 		FoldersToMake: []place.Folder{{Path: "/m\xff", Decider: at}},
-		Repositories:  []place.Repository{{Folder: "/r\xff", GitFolder: "/g/worktrees/r\xff", CommonFolder: "/g"}},
+		Repositories:  []place.Repository{{Folder: "/r\xff", GitFolder: "/g/worktrees/r\xff", CommonFolder: "/g", NarrowedByWrite: true}},
 		Warnings:      []string{"a link \xff"},
 		Notes:         []string{"a worktree \xff"},
 		Environment:   []place.Variable{{Name: "A", Value: "\xff"}, {Name: "EMPTY"}},

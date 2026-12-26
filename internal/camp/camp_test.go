@@ -59,7 +59,8 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		replace(before).Release()
 		mustFind(camp.Crashed)
 	}
-	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path, Started: 1798189860}
+	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path, Started: 1798189860,
+		Bwrap: "/bin\xff/bwrap", Git: "/bin\xff/git"}
 	takeAny := func([]byte) error { return nil }
 	if _, err := camps.AddTent(tenterFolder, tent, nil, takeAny); !errors.As(err, new(*camp.CrashedError)) {
 		t.Errorf("AddTent to a crashed camp: error = %v; want a CrashedError", err)

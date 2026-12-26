@@ -14,10 +14,10 @@ import (
 const (
 	// fileVersion is the one that is written.
 	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
-	fileVersion = 4
+	fileVersion = 5
 	// oldestVersion is the oldest one that can still be read.
 	// Form 1 had no Entries, and form 2 had no Trust, no Expires and no Logins.
-	// Form 3 had no Renew, no Home, no OutsidePath and no Widest.
+	// Form 3 had no Renew, no Home, no OutsidePath and no Widest, and form 4 had no NarrowedByWrite.
 	oldestVersion = 1
 )
 
@@ -94,6 +94,8 @@ type Repository struct {
 	GitFolder string
 	// CommonFolder is the git folder that holds the history, and equals GitFolder but for a worktree.
 	CommonFolder string
+	// NarrowedByWrite is true when the lines open Folder for writing, and --write is why the list does not.
+	NarrowedByWrite bool
 }
 
 // Variable is an environment variable of the tent.

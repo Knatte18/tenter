@@ -56,14 +56,16 @@ func judge(t *testing.T, program []byte, processor, call uint32, arguments [2]ui
 func TestFilterRefusesWhatCanHarmTheTent(t *testing.T) {
 	t.Parallel()
 	const amd64, i386 = 0xc000003e, 0x40000003
-	program := filter.Bytes()
+	program, withoutProcesses := filter.Bytes(), filter.BytesWithoutProcesses()
 	always := []uint32{
 		103, 153, 155, 163, 164, 165, 166, 167, 168, 169, 172, 173, 175, 176, 179, 212, 227, 246, 248, 249, 250,
 		298, 304, 308, 313, 320, 321, 323, 425, 426, 427, 428, 429, 430, 431, 432, 433, 442, 443,
 	}
 	for _, call := range always {
-		if answer := judge(t, program, amd64, call, [2]uint64{}); answer != refused {
-			t.Errorf("call %d gets %#x; want %#x", call, answer, refused)
+		for _, one := range [][]byte{program, withoutProcesses} {
+			if answer := judge(t, one, amd64, call, [2]uint64{}); answer != refused {
+				t.Errorf("call %d gets %#x; want %#x", call, answer, refused)
+			}
 		}
 	}
 
@@ -102,6 +104,29 @@ func TestFilterRefusesWhatCanHarmTheTent(t *testing.T) {
 	for _, tt := range tests {
 		if answer := judge(t, program, tt.processor, tt.call, tt.arguments); answer != tt.want {
 			t.Errorf("%s gets %#x; want %#x", tt.name, answer, tt.want)
+		}
+		if answer := judge(t, withoutProcesses, tt.processor, tt.call, tt.arguments); answer != tt.want {
+			t.Errorf("without processes, %s gets %#x; want %#x", tt.name, answer, tt.want)
+		}
+	}
+
+	const newProcess = 0x01200011
+	making := []struct {
+		name  string
+		call  uint32
+		flags uint64
+	}{
+		{"fork", 57, 0},
+		{"vfork", 58, 0},
+		{"clone for a process", 56, newProcess},
+	}
+	for _, tt := range making {
+		arguments := [2]uint64{tt.flags}
+		if answer := judge(t, program, amd64, tt.call, arguments); answer != allowed {
+			t.Errorf("%s gets %#x; want %#x", tt.name, answer, allowed)
+		}
+		if answer := judge(t, withoutProcesses, amd64, tt.call, arguments); answer != refused {
+			t.Errorf("without processes, %s gets %#x; want %#x", tt.name, answer, refused)
 		}
 	}
 }

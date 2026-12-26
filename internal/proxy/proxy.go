@@ -85,7 +85,8 @@ func (proxy *Proxy) Stop() {
 }
 
 // Serve implements program.Part.
-func (proxy *Proxy) Serve(ended context.Context, list place.List, listeners []net.Listener) {
+func (proxy *Proxy) Serve(ended context.Context, served program.Tent, listeners []net.Listener) {
+	list := served.List
 	log := proxy.log.Tent(seenFrom(list.ProjectFolder, list.StartFolder))
 	limit := newConnectionLimit(func() { log.Add(netlog.Request{Outcome: netlog.RefusedTooMany}) })
 	tent := &tentHandler{proxy: proxy, ended: ended, list: list, log: log, trusted: map[string]*handedListener{}}

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // commandPrefix is what a name of git begins with when the rest of it is the command.
@@ -27,9 +29,7 @@ var folderVariables = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}
 
 // What the agent reads when a command failed and the git folder is locked.
 const (
-	lockedText = "tenter: .git is locked in the tent, so what changes it fails there. "
-	commitText = "A commit is made outside the tent: ask for it there."
-	// insteadText is for every command but those that make a commit.
+	lockedText  = "tenter: .git is locked in the tent, so what changes it fails there. "
 	insteadText = "Undo a change with git show HEAD:<file> > <file>, use rm or mv in place of git rm or git mv, " +
 		"and ask for anything else to be run outside the tent."
 	aliasText = " Git has no command of this name: if it is an alias, write add or commit out."
@@ -41,6 +41,8 @@ type command struct {
 	options []string
 	// word is the name of the command, and empty when there is none.
 	word string
+	// words are those that stand after the word.
+	words []string
 	// namesFolders is true when an option or a variable leads git to other folders than those it finds itself.
 	namesFolders bool
 }
@@ -50,14 +52,14 @@ func readCommand(arguments []string) command {
 	isSet := func(variable string) bool { _, isSet := os.LookupEnv(variable); return isSet }
 	asked := command{namesFolders: slices.ContainsFunc(folderVariables, isSet)}
 	if word, isCommand := strings.CutPrefix(filepath.Base(arguments[0]), commandPrefix); isCommand {
-		asked.word = word
+		asked.word, asked.words = word, arguments[1:]
 		return asked
 	}
 	rest := arguments[1:]
 	for i := 0; i < len(rest); i++ {
 		option := rest[i]
 		if !strings.HasPrefix(option, "-") {
-			asked.options, asked.word = rest[:i], option
+			asked.options, asked.word, asked.words = rest[:i], option, rest[i+1:]
 			return asked
 		}
 		switch name, _, _ := strings.Cut(option, "="); name {
@@ -96,11 +98,8 @@ func (asked command) isLocked() bool {
 	return err == nil && syscall.Access(strings.TrimSuffix(folder, "\n"), writable) != nil
 }
 
-// advice returns the line about why the command failed and what to do instead.
+// advice returns the line about why the command failed and what to do instead. The command makes no commit.
 func (asked command) advice() string {
-	if asked.isForCommit() {
-		return lockedText + commitText
-	}
 	text := lockedText + insteadText
 	known, err := ask("--list-cmds=main,others")
 	if err == nil && !slices.Contains(strings.Fields(known), asked.word) {
@@ -111,6 +110,6 @@ func (asked command) advice() string {
 
 // ask returns what the real git writes when it is started with arguments.
 func ask(arguments ...string) (string, error) {
-	output, err := exec.Command(RealGit, arguments...).Output()
+	output, err := exec.Command(tent.RealGit, arguments...).Output()
 	return string(output), err
 }

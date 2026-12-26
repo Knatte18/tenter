@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // runGit runs the real git with arguments, which begin with its name, and returns how it ended.
@@ -23,7 +25,7 @@ func runGit(arguments []string) (syscall.WaitStatus, error) {
 		}
 	}
 	// Git stays in the process group of this process, so Ctrl-Z stops both and fg continues both.
-	git := &exec.Cmd{Path: RealGit, Args: arguments, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	git := &exec.Cmd{Path: tent.RealGit, Args: arguments, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := git.Start(); err != nil {
 		return 0, err
 	}

@@ -26,6 +26,9 @@ type Program struct {
 	Path string
 	// Arguments do not hold the name.
 	Arguments []string
+	// ReplacesFirst makes the tent's first program become this one, so that no process is made for it.
+	// Path must then be a full path, and the program gets no relays and no signals.
+	ReplacesFirst bool
 }
 
 // User is the user who owns the tent.
@@ -73,6 +76,8 @@ type Input struct {
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
 	Made func(firstProcess int) error
+	// Ended kills the tent when it is closed. It may be nil.
+	Ended <-chan struct{}
 
 	// Outer says which of Input, Output and Errors are a terminal.
 	Outer terminal.Outer
@@ -148,6 +153,7 @@ func Run(input Input) (code int, err error) {
 		return 0, err
 	}
 	defer made.end()
+	defer made.killWhen(input.Ended)()
 	stopEarlyEnd := made.endOnSignal(input)
 	defer func() {
 		// The error is only what the signal led to.
@@ -262,6 +268,19 @@ func begin(input Input) (*tent, error) {
 		return nil, made.refusal()
 	}
 	return made, nil
+}
+
+// killWhen kills the tent when ended is closed, until the function it returns is called.
+func (made *tent) killWhen(ended <-chan struct{}) (stop func()) {
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ended:
+			_ = made.bwrap.Process.Kill()
+		case <-stopped:
+		}
+	}()
+	return func() { close(stopped) }
 }
 
 // finish carries input, output and signals until the tent is gone, and returns the exit code of the program.

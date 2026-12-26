@@ -131,7 +131,8 @@ func isInWorktree(common, path string) bool {
 }
 
 // listRepositories fills in the repositories of the list, sorted by folder.
-func (c *compiler) listRepositories(decided decisions) {
+// decided holds what the list opens, and widest what it would open when --write narrowed nothing.
+func (c *compiler) listRepositories(decided, widest decisions) {
 	for _, common := range c.commonFolders {
 		isKnown := slices.ContainsFunc(c.checkouts, func(checkout repo.Checkout) bool { return checkout.GitFolder == common })
 		around, isCovered := decided.nearest(common)
@@ -139,8 +140,14 @@ func (c *compiler) listRepositories(decided decisions) {
 			c.checkouts = append(c.checkouts, repo.Checkout{GitFolder: common, CommonFolder: common})
 		}
 	}
+	isWritable := func(in decisions, folder string) bool {
+		around, _ := in.nearest(folder)
+		return around.Kind == place.Write
+	}
 	for _, checkout := range c.checkouts {
-		c.list.Repositories = append(c.list.Repositories, place.Repository(checkout))
+		listed := place.Repository{Folder: checkout.Folder, GitFolder: checkout.GitFolder, CommonFolder: checkout.CommonFolder}
+		listed.NarrowedByWrite = listed.Folder != "" && isWritable(widest, listed.Folder) && !isWritable(decided, listed.Folder)
+		c.list.Repositories = append(c.list.Repositories, listed)
 	}
 	slices.SortFunc(c.list.Repositories, func(a, b place.Repository) int {
 		return strings.Compare(a.Folder+"\x00"+a.GitFolder, b.Folder+"\x00"+b.GitFolder)

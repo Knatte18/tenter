@@ -55,8 +55,8 @@ func TestYourSettingsCountAsGitWouldReadThem(t *testing.T) {
 	write(t, reader.Home+"/.config/git/config", "[user]\n\tname = second\n\temail = second@example.com\n[author]\n\tname = Writer\n")
 	write(t, reader.Home+"/.gitconfig", "[user]\n\tname = first\n[committer]\n\tname =\n[core]\n\tpager = less\n"+
 		"[includeIf \"gitdir:"+base+"/work/\"]\n\tpath = work\n")
-	write(t, reader.Home+"/work", "[user]\n\temail = work@example.com\n")
-	write(t, base+"/plain/other", "[user]\n\tname = \"a \\\"b\\\" \\\\ c\"\n")
+	write(t, reader.Home+"/work", "[user]\n\temail = work@example.com\n[core]\n\texcludesFile = ~/at-work\n")
+	write(t, base+"/plain/other", "[user]\n\tname = \"a \\\"b\\\" \\\\ c\"\n[core]\n\texcludesFile = ignored\n")
 	if err := os.Mkdir(filepath.Join(base, "work"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +72,16 @@ func TestYourSettingsCountAsGitWouldReadThem(t *testing.T) {
 		// global is the value of GIT_CONFIG_GLOBAL, which is not set when it is empty.
 		global string
 		want   gitsettings.Settings
+		// ignore is the ignore file, seen from base.
+		ignore string
 	}{
-		{name: "no repository", folder: "plain",
+		{name: "no repository", folder: "plain", ignore: "home/.config/git/ignore",
 			want: gitsettings.Settings{"user.name": "first", "user.email": "second@example.com", "author.name": "Writer"}},
-		{name: "below the top of a repository", folder: "work/shop/deep", want: atWork},
-		{name: "worktree", folder: "work/tree", want: atWork},
-		{name: "another file", folder: "plain", global: "other", want: gitsettings.Settings{"user.name": `a "b" \ c`}},
-		{name: "missing file", folder: "plain", global: "missing", want: gitsettings.Settings{}},
+		{name: "below the top of a repository", folder: "work/shop/deep", want: atWork, ignore: "home/at-work"},
+		{name: "worktree", folder: "work/tree", want: atWork, ignore: "home/at-work"},
+		{name: "another file", folder: "plain", global: "other", ignore: "plain/ignored",
+			want: gitsettings.Settings{"user.name": `a "b" \ c`}},
+		{name: "missing file", folder: "plain", global: "missing", want: gitsettings.Settings{}, ignore: "home/.config/git/ignore"},
 	}
 	for _, tt := range tests {
 		delete(variables, "GIT_CONFIG_GLOBAL")
@@ -87,6 +90,10 @@ func TestYourSettingsCountAsGitWouldReadThem(t *testing.T) {
 		}
 		if got, err := reader.Read(filepath.Join(base, tt.folder)); err != nil || !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: Read gave %q, %v; want %q", tt.name, got, err, tt.want)
+		}
+		ignore, err := reader.IgnoreFile(filepath.Join(base, tt.folder))
+		if want := filepath.Join(base, tt.ignore); err != nil || ignore != want {
+			t.Errorf("%s: IgnoreFile gave %q, %v; want %q", tt.name, ignore, err, want)
 		}
 	}
 

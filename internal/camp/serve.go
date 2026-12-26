@@ -34,7 +34,9 @@ type HeldTent struct {
 	List []byte
 	// SocketFolder is the path of the folder for the sockets that lead out of the tent.
 	SocketFolder string
-	maker        *process
+	// Bwrap and Git are the full paths of those programs, as they were recorded with the tent. Git may be empty.
+	Bwrap, Git string
+	maker      *process
 }
 
 // WaitForEnd waits until the process that made the tent has ended, and lets go of it.
@@ -118,5 +120,6 @@ func holdTent(folder string) (*HeldTent, error) {
 		maker.release()
 		return nil, err
 	}
-	return &HeldTent{Name: filepath.Base(folder), List: list, SocketFolder: filepath.Join(folder, socketsFolder), maker: maker}, nil
+	return &HeldTent{Name: filepath.Base(folder), List: list, SocketFolder: filepath.Join(folder, socketsFolder),
+		Bwrap: tent.Bwrap, Git: tent.Git, maker: maker}, nil
 }

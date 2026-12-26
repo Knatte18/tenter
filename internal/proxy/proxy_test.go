@@ -199,7 +199,7 @@ func serveList(t *testing.T, w *world, list place.List) servedTent {
 	tent.stopped = stopped
 	go func() {
 		defer close(stopped)
-		served.Serve(ended, list, listeners)
+		served.Serve(ended, program.Tent{List: list}, listeners)
 	}()
 	t.Cleanup(func() {
 		tent.end()

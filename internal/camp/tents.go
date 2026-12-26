@@ -22,8 +22,9 @@ const (
 	listFile    = "list"
 	// socketsFolder is short, since the path of a socket can hold only about 100 characters.
 	socketsFolder = "sockets"
-	// tentVersion is the form of a tent's record. In form 1, tents had no folder for sockets.
-	tentVersion = 2
+	// tentVersion is the form of a tent's record.
+	// In form 1, tents had no folder for sockets, and form 2 had no paths of bwrap and git.
+	tentVersion = 3
 )
 
 // Where the parent and the start time of a process stand in /proc/<pid>/stat, counted from 1.
@@ -41,12 +42,16 @@ type Tent struct {
 	StartFolder string
 	// Started is when the tent was asked for, in seconds since 1970, and 0 when that is unknown.
 	Started int64
+	// Bwrap is the full path of the bwrap that makes the tent, which no line of the policy lets an agent change.
+	Bwrap string
+	// Git is that of the real git outside, and is empty when the machine has none.
+	Git string
 	// FirstProcess is the number that the tent's first process has outside, and 0 until the tent is made.
 	FirstProcess int
 	// FirstProcessStart is when the first process started, in the kernel's clock ticks since the machine did.
 	FirstProcessStart uint64
 	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
-	// The tent can then be stopped but not served, and Program, StartFolder and Started may be empty.
+	// The tent can then be stopped but not served, and Program, StartFolder, Started, Bwrap and Git may be empty.
 	HasOtherForm bool
 }
 
@@ -75,11 +80,14 @@ type keptRecord struct {
 	FirstProcessStart uint64 `json:"first_process_start"`
 }
 
-// shownRecord holds what the user is told about a tent. The names are bytes, since they need not be valid text.
+// shownRecord holds the rest of what is known about a tent from its start.
+// The names are bytes, since they need not be valid text.
 type shownRecord struct {
 	Program     []byte `json:"program"`
 	StartFolder []byte `json:"start_folder"`
 	Started     int64  `json:"started"`
+	Bwrap       []byte `json:"bwrap"`
+	Git         []byte `json:"git"`
 }
 
 // OwnTent is the record of a tent that this process makes.
@@ -238,6 +246,7 @@ func (own *OwnTent) write() error {
 		},
 		shownRecord: shownRecord{
 			Program: []byte(own.tent.Program), StartFolder: []byte(own.tent.StartFolder), Started: own.tent.Started,
+			Bwrap: []byte(own.tent.Bwrap), Git: []byte(own.tent.Git),
 		},
 	})
 	if err != nil {
@@ -334,6 +343,8 @@ func readTent(file string) (Tent, error) {
 		Program:           string(shown.Program),
 		StartFolder:       string(shown.StartFolder),
 		Started:           shown.Started,
+		Bwrap:             string(shown.Bwrap),
+		Git:               string(shown.Git),
 		FirstProcess:      kept.FirstProcess,
 		FirstProcessStart: kept.FirstProcessStart,
 		HasOtherForm:      hasOtherForm,

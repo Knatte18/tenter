@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/escape"
 	"github.com/Knatte18/tenter/internal/inside"
 )
 
@@ -136,7 +137,7 @@ func (p program) warn(format string, arguments ...any) {
 
 // say writes one line, in which kind stands before message.
 func (p program) say(kind, message string) {
-	fmt.Fprintf(p.errors, "tenter: %s%s\n", kind, escape(message))
+	fmt.Fprintf(p.errors, "tenter: %s%s\n", kind, escape.Text(message))
 }
 
 // pathArgument returns the full path that the one argument names, or that of the current folder when there is none.

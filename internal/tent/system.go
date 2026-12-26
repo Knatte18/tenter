@@ -11,14 +11,17 @@ import (
 
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
-	"github.com/Knatte18/tenter/internal/standin"
 )
+
+// RealGit is where the real git lies in a tent that holds git.
+const RealGit = "/run/tenter/git"
+
+// SocketFolder is where the sockets that lead out of the tent lie in it.
+const SocketFolder = "/run/tenter/sockets"
 
 const (
 	// ownFile is where tenter's own file lies in the tent.
 	ownFile = "/run/tenter/tenter"
-	// socketFolder is where the sockets that lead out of the tent lie in it.
-	socketFolder = "/run/tenter/sockets"
 	// explanationFile tells the agent about the tent, and shows tenter itself that it runs in one.
 	explanationFile = "/etc/tenter"
 	// runningFile is the link the kernel makes to the file that a process runs from.
@@ -60,13 +63,13 @@ func planArguments(input Input) ([]argument, *checks, error) {
 	checked.addMount(own, ownFile, true)
 	if input.SocketFolder != "" {
 		sockets := lookedUp(input.SocketFolder)
-		planned = append(planned, mount("--ro-bind-fd", sockets, socketFolder)...)
-		checked.addMount(sockets, socketFolder, true)
+		planned = append(planned, mount("--ro-bind-fd", sockets, SocketFolder)...)
+		checked.addMount(sockets, SocketFolder, true)
 	}
 	if input.Git != "" {
 		git := lookedUp(input.Git)
-		planned = append(planned, mount("--ro-bind-fd", git, standin.RealGit)...)
-		checked.addMount(git, standin.RealGit, true)
+		planned = append(planned, mount("--ro-bind-fd", git, RealGit)...)
+		checked.addMount(git, RealGit, true)
 	}
 	places, err := planPlaces(input, own, checked)
 	if err != nil {
@@ -88,7 +91,7 @@ func CheckOwnPlaces(list place.List) error {
 			continue
 		}
 		covers := func(own string) bool { return place.Covers(one.Path, own) }
-		own := []string{"/proc", "/dev", explanationFile, ownFile, socketFolder, place.CertificatesFile}
+		own := []string{"/proc", "/dev", explanationFile, ownFile, SocketFolder, place.CertificatesFile}
 		if slices.ContainsFunc(own, covers) || place.Covers("/proc", one.Path) {
 			return fmt.Errorf("%s:%d: the line opens %s, where each tent has files of its own: open only what you need in it",
 				one.Decider.File, one.Decider.Line, one.Path)
@@ -158,6 +161,17 @@ func planSystemFiles(input Input) []argument {
 	return planned
 }
 
+// ReplacedError means that the file a process runs from is no longer the one at its name.
+type ReplacedError struct {
+	// Path is the name of the file.
+	Path string
+}
+
+// Error implements error.
+func (e *ReplacedError) Error() string {
+	return e.Path + " was replaced since this command started: run the command again"
+}
+
 // openOwnFile opens the file that this process runs from.
 // It refuses when the file was replaced, since bwrap finds the file by its name.
 func openOwnFile() (*os.File, error) {
@@ -177,8 +191,7 @@ func openOwnFile() (*os.File, error) {
 	}
 	if named, err := os.Stat(name); err != nil || !os.SameFile(opened, named) {
 		file.Close()
-		return nil, fmt.Errorf("%s was replaced since this command started: run the command again",
-			strings.TrimSuffix(name, " (deleted)"))
+		return nil, &ReplacedError{Path: strings.TrimSuffix(name, " (deleted)")}
 	}
 	return file, nil
 }

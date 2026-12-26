@@ -16,16 +16,25 @@ type Part interface {
 	SocketNames(list place.List) []string
 	// Start is called once, before any tent is served. After an error, the program does not serve.
 	Start(given Given) error
-	// Serve serves the tent that list is the finished list of, and has a goroutine of its own.
+	// Serve serves a tent, and has a goroutine of its own.
 	// There is a listener for each of the part's sockets, in the order of their names.
 	// Every connection to one comes from that tent.
 	// When the tent ends, or the program is asked to end, ended is done and the listeners are closed.
 	// The same tent is served again, with other listeners, by the camp's next program.
 	// It must return soon after ended is done.
-	Serve(ended context.Context, list place.List, listeners []net.Listener)
+	Serve(ended context.Context, tent Tent, listeners []net.Listener)
 	// Stop is called once after a Start without error, when no tent is served any longer.
 	// It is called also when the program does not come to serve. The program waits for it before it ends.
 	Stop()
+}
+
+// Tent is a live tent that a part serves.
+type Tent struct {
+	// List is the tent's finished list.
+	List place.List
+	// Bwrap and Git are the full paths of those programs outside, which no line of the policy lets an agent change.
+	// Git is empty when the machine has none.
+	Bwrap, Git string
 }
 
 // Given is what a part gets from the program.

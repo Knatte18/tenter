@@ -1,8 +1,9 @@
 // Package standin is what an agent gets when it starts git in a tent.
-// It becomes the real git for a command that only asks, and for one in a repository that the agent can change.
+// It becomes the real git for a command that only asks.
+// An add or a commit it sends to the git door when the git folder is locked, and otherwise becomes the real git too.
 // Any other command it starts and waits for.
 // When such a one fails and the git folder is locked, it says so and what to do instead.
-// It protects nothing: the lock does.
+// It protects nothing: the lock and the door do.
 package standin
 
 import (
@@ -13,10 +14,8 @@ import (
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/inside"
+	"github.com/Knatte18/tenter/internal/tent"
 )
-
-// RealGit is where the real git lies in a tent that holds git.
-const RealGit = "/run/tenter/git"
 
 // exitNotStarted is the exit code when the real git cannot be started. Git itself ends with it when it gives up.
 const exitNotStarted = 128
@@ -27,7 +26,7 @@ func RunWhenAsked(arguments []string) {
 	if len(arguments) == 0 || !isStartedAsGit(arguments[0]) {
 		return
 	}
-	if _, err := os.Lstat(RealGit); err != nil {
+	if _, err := os.Lstat(tent.RealGit); err != nil {
 		return
 	}
 	os.Exit(run(arguments))
@@ -48,8 +47,12 @@ func isStartedAsGit(name string) bool {
 // run does what git was asked for, and returns the exit code when this process has not become the real git.
 func run(arguments []string) int {
 	asked := readCommand(arguments)
-	if asked.namesFolders || asked.onlyAsks() || asked.isForCommit() && !asked.isLocked() {
-		return notStarted(syscall.Exec(RealGit, arguments, os.Environ()))
+	isPlain := asked.isForCommit() && (asked.asksForHelp() || !asked.isLocked())
+	if asked.namesFolders || asked.onlyAsks() || isPlain {
+		return notStarted(syscall.Exec(tent.RealGit, arguments, os.Environ()))
+	}
+	if asked.isForCommit() {
+		return asked.sendToDoor()
 	}
 	status, err := runGit(arguments)
 	if err != nil {

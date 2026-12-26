@@ -71,6 +71,9 @@ type Start struct {
 	OpenFiles uint64
 	// Relays lead out of the tent, and listen before the program starts. No two have the same port.
 	Relays []Relay
+	// Becomes makes the first program become the program at Path, which must be set, and not start it beside itself.
+	// Relays is then ignored, and the only message that can follow is NotStarted.
+	Becomes bool
 }
 
 // Send writes the start message to the first program.

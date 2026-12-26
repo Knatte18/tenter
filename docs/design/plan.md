@@ -80,8 +80,14 @@ Tenter is written in Go.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
 4. **The git door.**
-   The stand-in for git in the tent and `/etc/gitconfig` are done.
-   Until the door is there, `git add` and `git commit` fail where `.git` is locked, and the stand-in says so.
+   The stand-in for git in the tent, `/etc/gitconfig` and the door are done, but for this:
+   - `git add` leaves nothing out. When it would take a closed file, a file that needs a filter or another repository,
+     it adds nothing and names them.
+   - `git commit` takes only what is staged, and refuses `-a`, `-i`, `-o` and paths.
+     Submodules are not covered, so a commit with nothing staged can fail where one is checked out.
+   - Commands in one worktree do not wait for each other, and git's own lock stops the second.
+   - A command that is stopped after 60 seconds can leave its `index.lock`, and the next one then names it.
+   - The answer does not say that hooks were skipped.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
@@ -132,7 +138,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 - The proxy after the machine has slept.
 - The git door with a file that is closed: that it is left out, and does not count as deleted.
-- Whether `core.hooksPath=/dev/null` also turns off the hooks that git 2.54 lets the settings name.
+- The git door with git 2.54, which lets the settings name hooks: that a commit works when the door turns each off by its name.
 
 **Other:**
 
@@ -141,5 +147,4 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 ## Not settled
 
-- Which options of `git add` and `git commit` does the door accept?
 - How does `dotnet restore` reach a private package source that needs a password?

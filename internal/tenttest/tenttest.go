@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
+	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
@@ -32,7 +33,8 @@ const tenterWord = "run-as-tenter"
 func Main(m *testing.M) {
 	standin.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)))
+	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)),
+		door.New(door.Limits{Command: 10 * time.Minute, Settings: time.Minute}))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}

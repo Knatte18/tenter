@@ -1,4 +1,5 @@
 // Package gitsettings reads the names and addresses that your own git settings give to commits in a repository.
+// It finds your ignore file too.
 // It runs the real git for that, outside the tents, and in a git folder that an agent may have made.
 // That git starts no program and writes nothing, and it is stopped when it takes too long.
 package gitsettings
@@ -40,6 +41,42 @@ type Reader struct {
 // What the repository there sets itself is not among them.
 // A file that may not be read is left out, and the error then comes beside the settings of the others.
 func (reader Reader) Read(folder string) (Settings, error) {
+	settings, err := reader.readMatching(folder, `^(user|author|committer)\.(name|email)$`)
+	for name, value := range settings {
+		if value == "" {
+			delete(settings, name)
+		}
+	}
+	return settings, err
+}
+
+// IgnoreFile returns the full path of the user's own ignore file as it counts in folder, which must be looked up.
+// The file need not exist, and the path is empty when the user has turned it off.
+// What the repository there sets itself does not count.
+func (reader Reader) IgnoreFile(folder string) (string, error) {
+	const name = "core.excludesfile"
+	settings, err := reader.readMatching(folder, `^core\.excludesfile$`)
+	if err != nil {
+		return "", err
+	}
+	path, isSet := settings[name]
+	switch inHome, isInHome := strings.CutPrefix(path, "~/"); {
+	case !isSet:
+		return filepath.Join(reader.configFolder(), "git", "ignore"), nil
+	case isInHome:
+		return filepath.Join(reader.Home, inHome), nil
+	case path == "" || filepath.IsAbs(path):
+		return path, nil
+	}
+	if checkout, isFound := repo.Around(folder); isFound && checkout.Folder != "" {
+		folder = checkout.Folder
+	}
+	return filepath.Join(folder, path), nil
+}
+
+// readMatching returns the user's own settings whose names match pattern, as they count in folder.
+// It is otherwise as Read, but keeps the settings that are empty.
+func (reader Reader) readMatching(folder, pattern string) (Settings, error) {
 	environment := []string{"HOME=" + reader.Home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
 	place := folder
 	if checkout, isFound := repo.Around(folder); isFound {
@@ -64,7 +101,7 @@ func (reader Reader) Read(folder string) (Settings, error) {
 			continue
 		}
 		git := exec.CommandContext(limited, reader.Git, "config", "--file", file, "--includes", "--null",
-			"--get-regexp", `^(user|author|committer)\.(name|email)$`)
+			"--get-regexp", pattern)
 		// Outside a repository, git would look for one from the folder it starts in.
 		git.Dir, git.Env = "/", environment
 		output, err := git.Output()
@@ -78,11 +115,6 @@ func (reader Reader) Read(folder string) (Settings, error) {
 			return nil, fmt.Errorf("git could not read %s: %w: look at that file and at %s", file, err, place)
 		}
 		settings.add(string(output))
-	}
-	for name, value := range settings {
-		if value == "" {
-			delete(settings, name)
-		}
 	}
 	return settings, unread
 }
@@ -99,11 +131,15 @@ func (reader Reader) files(folder string) []string {
 		}
 		return []string{file}
 	}
-	configFolder, _ := reader.Variable("XDG_CONFIG_HOME")
-	if configFolder == "" {
-		configFolder = filepath.Join(reader.Home, ".config")
+	return []string{filepath.Join(reader.configFolder(), "git", "config"), filepath.Join(reader.Home, ".gitconfig")}
+}
+
+// configFolder returns the path of the folder that holds the settings of the user's programs.
+func (reader Reader) configFolder() string {
+	if folder, _ := reader.Variable("XDG_CONFIG_HOME"); folder != "" {
+		return folder
 	}
-	return []string{filepath.Join(configFolder, "git", "config"), filepath.Join(reader.Home, ".gitconfig")}
+	return filepath.Join(reader.Home, ".config")
 }
 
 // add takes in what git printed: each setting ends with a zero byte, and has a line break between name and value.

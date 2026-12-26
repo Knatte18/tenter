@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
+	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/program"
@@ -20,7 +21,8 @@ import (
 func main() {
 	standin.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args, login.Limits{AskedAfter: 5 * time.Minute, KilledAfter: 10 * time.Second}, proxy.New(proxy.Real()))
+	program.RunWhenAsked(os.Args, login.Limits{AskedAfter: 5 * time.Minute, KilledAfter: 10 * time.Second}, proxy.New(proxy.Real()),
+		door.New(door.Limits{Command: time.Minute, Settings: 5 * time.Second}))
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,

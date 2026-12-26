@@ -1,6 +1,5 @@
-// escape.go keeps text from files and paths from controlling the terminal it is printed in.
-
-package cli
+// Package escape keeps text from files and paths from controlling the terminal it is printed in.
+package escape
 
 import (
 	"fmt"
@@ -9,9 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// escape returns text with every byte that is not part of an ordinary character written as \x and two digits.
+// Text returns text with every byte that is not part of an ordinary character written as \x and two digits.
 // A backslash is doubled, so that no text can look like an escape.
-func escape(text string) string {
+func Text(text string) string {
 	var escaped strings.Builder
 	for len(text) > 0 {
 		character, size := utf8.DecodeRuneInString(text)

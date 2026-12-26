@@ -215,7 +215,7 @@ func Compile(input Input) (place.List, error) {
 	}
 	c.list.Places = c.places(final)
 	c.list.FoldersToMake = c.foldersToMake
-	c.listRepositories(final)
+	c.listRepositories(final, widest)
 	c.addLinkWarnings(final)
 	c.settlePrograms()
 	c.list.Environment, err = c.environment()

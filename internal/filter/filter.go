@@ -5,6 +5,7 @@ package filter
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"syscall"
 )
 
@@ -41,6 +42,8 @@ const (
 	newNamespaces = 0x7e020000
 	// newTimeNamespace is a flag of unshare only.
 	newTimeNamespace = 0x80
+	// newThread is the flag of clone that makes a thread of the calling process, and no process.
+	newThread = 0x10000
 )
 
 // Numbers of calls whose arguments decide.
@@ -48,6 +51,8 @@ const (
 	callIoctl       = 16
 	callSocket      = 41
 	callClone       = 56
+	callFork        = 57
+	callVfork       = 58
 	callPersonality = 135
 	callUnshare     = 272
 	callClone3      = 435
@@ -113,6 +118,25 @@ type instruction struct {
 
 // Bytes returns the filter in the kernel's own format.
 func Bytes() []byte {
+	return assemble(refusedCalls, refuseFlags(callClone, newNamespaces))
+}
+
+// BytesWithoutProcesses returns, in the same format, the filter that also refuses to make a process.
+// A process can still make threads, and become another program.
+func BytesWithoutProcesses() []byte {
+	return assemble(append(slices.Clone(refusedCalls), callFork, callVfork), []instruction{
+		{jumpIfEqual, 0, 5, callClone},
+		loadArgument(0),
+		{jumpIfAnyBitIn, 1, 0, newNamespaces},
+		{jumpIfAnyBitIn, 1, 0, newThread},
+		{giveAnswer, 0, 0, refuse | uint32(syscall.EPERM)},
+		{giveAnswer, 0, 0, allow},
+	})
+}
+
+// assemble returns a filter that refuses the calls in always, and judges clone by the instructions in judgeClone.
+// judgeClone must leave every other call to what comes after it.
+func assemble(always []uint32, judgeClone []instruction) []byte {
 	refused := refuse | uint32(syscall.EPERM)
 	program := []instruction{
 		{load, 0, 0, processorOffset},
@@ -122,7 +146,7 @@ func Bytes() []byte {
 		{jumpIfAtLeast, 0, 1, x32Calls},
 		{giveAnswer, 0, 0, refused},
 	}
-	for _, call := range refusedCalls {
+	for _, call := range always {
 		program = append(program,
 			instruction{jumpIfEqual, 0, 1, call},
 			instruction{giveAnswer, 0, 0, refused},
@@ -133,7 +157,7 @@ func Bytes() []byte {
 		instruction{jumpIfEqual, 0, 1, callClone3},
 		instruction{giveAnswer, 0, 0, refuse | uint32(syscall.ENOSYS)},
 	)
-	program = append(program, refuseFlags(callClone, newNamespaces)...)
+	program = append(program, judgeClone...)
 	program = append(program, refuseFlags(callUnshare, newNamespaces|newTimeNamespace)...)
 	program = append(program,
 		instruction{jumpIfEqual, 0, 5, callIoctl},

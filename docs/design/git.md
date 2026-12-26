@@ -30,6 +30,10 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
 - An alias for `add` or `commit` does not reach the door. The line then says to write the command out.
 - With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the stand-in always becomes the real git.
+- The door gets none of the agent's variables.
+  With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the stand-in refuses the command.
+  It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit is not used.
+- When nothing answers at the door, the stand-in says that someone outside must run `tenter up`.
 
 The [text for the agent](camp.md#what-every-tent-has) names what it can do itself:
 
@@ -66,6 +70,10 @@ The door also takes away what would make git try, so that an ordinary commit doe
 - Git hooks are skipped, and the answer says so.
 - A file that needs a filter, as with Git LFS, is refused. The door asks git which files do before it adds any.
 
+To turn the filters off, the door lays a copy of the repository's `info/attributes` over the file in the small tent.
+The copy needs a file to lie on,
+so the door makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
+
 The rest of its rules:
 
 - **It knows [which tent asks](camp.md#what-every-tent-has).**
@@ -74,10 +82,13 @@ The rest of its rules:
 - **It works only where `.git` is locked** for the tent that asks.
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
 - **It never adds a closed file or a new repository.** It leaves it out, adds the rest, and names it.
-- **It refuses an option it does not know.**
+  A file that `files` puts in the checkout counts as closed there.
+- **It refuses an option it does not know**, and [a list](#options-the-door-takes) holds those it knows.
+- **It refuses a commit when a merge has set changes aside**, since git would start a program to bring them back.
 - **It starts no editor and asks no questions.** A commit without a message is refused, and the answer says to use `-m`.
   With `-F <file>`, the stand-in reads the file in the tent and sends the text.
 - **A commit gets your own name and address**, and your own ignore file counts. The door reads both outside the tent.
+  A name, an address or an ignore file that the repository itself sets goes before yours.
 - **It never signs a commit** with your key.
 - **It takes one command at a time in each worktree**, and the next one waits. Different worktrees do not wait for each other.
 - **It stops a command after 60 seconds**, and removes the `index.lock` that command left,
@@ -85,6 +96,20 @@ The rest of its rules:
 - **Its answer says which line of the policy refused**, when one did.
 
 You push from an ordinary terminal, after looking at what was committed.
+
+### Options the door takes
+
+| Command | Options |
+| --- | --- |
+| `git add` | `-A` `--all`, `-u` `--update`, `-f` `--force`, `-n` `--dry-run`, `-v` `--verbose`, `-N` `--intent-to-add`, `--chmod=+x`, `--chmod=-x` |
+| `git commit` | `-m` `--message`, `-F` `--file`, `-a` `--all`, `-i` `--include`, `-o` `--only`, `-q` `--quiet`, `-s` `--signoff`, `-n` `--no-verify`, `--no-gpg-sign`, `--allow-empty`, `--dry-run` |
+| Both | Paths, `--`, `--pathspec-from-file`, `--pathspec-file-nul` |
+| Before the command | `-C <folder>`, `--no-pager`, `-P`, `-c commit.gpgsign=false` |
+
+- A long option must be written out. Git itself also takes a shortened one.
+- `--amend` is refused, since it takes away a commit that may be yours or already pushed.
+- `--author` is refused, since it puts another name on the commit.
+- The door writes git's command line itself, and passes on no word of the agent's as an option.
 
 ## New repositories
 

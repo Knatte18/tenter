@@ -1,6 +1,7 @@
 // Package inside is tenter's own first program in a tent.
 // It starts the user's program when it is told to, and tells the one who made the tent how that went.
 // Later it tells when the program stops, goes on and ends.
+// When the start message asks for it, the first program becomes the program instead, and then tells nothing more.
 // When its input is a terminal, the program has that terminal, and starts in the foreground there.
 // It also passes on the signals it is sent, and carries connections from ports in the tent to the sockets that lead out.
 // The two talk through a socket, which the user's program does not get.
@@ -77,6 +78,10 @@ func run(ownFile string) int {
 	if err != nil {
 		return exitFailed
 	}
+	if start.Becomes {
+		_ = notStarted(becomeStarted(start)).send(socket)
+		return exitFailed
+	}
 	process, refusal := startProgram(ownFile, start)
 	if refusal != (Message{}) {
 		// When this fails, the maker of the tent is gone, and the tent ends too.
@@ -94,6 +99,17 @@ func run(ownFile string) int {
 	code := waitFor(process, socket)
 	_ = Message{Kind: Ended, Number: uint32(code)}.send(socket)
 	return code
+}
+
+// becomeStarted makes this process the program that start describes, and returns only when that fails.
+func becomeStarted(start Start) error {
+	if err := syscall.Chdir(start.Folder); err != nil {
+		return err
+	}
+	if err := limitOpenFiles(start.OpenFiles); err != nil {
+		return err
+	}
+	return syscall.Exec(start.Path, start.Arguments, start.Environment)
 }
 
 // passSignals sends each signal that comes from the one who made the tent to a process group.

@@ -20,7 +20,7 @@ func TestGitInATentSaysWhatTheLockStops(t *testing.T) {
 	tenttest.Git(t, project.Folder, "add", "file")
 	tenttest.Git(t, project.Folder, "commit", "--quiet", "--message", "first")
 	project.Write(t, "file", "after")
-	const outside, instead, alias = "A commit is made outside the tent", "git show HEAD:<file>", "write add or commit out"
+	const instead, alias = "git show HEAD:<file>", "write add or commit out"
 	tests := []struct {
 		command string
 		// said is a part of the line that tenter adds, and is empty when it adds none.
@@ -28,9 +28,9 @@ func TestGitInATentSaysWhatTheLockStops(t *testing.T) {
 	}{
 		{"git status", ""},
 		{"git -C . -c a.b=c log", ""},
-		{"git add .", outside},
-		{"git -C . -c a.b=c commit -qam x", outside},
+		{"git commit -h", ""},
 		{"git branch new", instead},
+		{"git switch -c new", instead},
 		{"git rm -qf file", instead},
 		{"git config a.b c", instead},
 		{"git config --get a.b", ""},

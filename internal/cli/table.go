@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Knatte18/tenter/internal/escape"
 )
 
 // noValue stands in a cell that has nothing to show.
@@ -32,7 +34,7 @@ func newTable(output io.Writer, headings ...string) *table {
 // fit makes the columns wide enough for a row. Rows that are printed after it line up.
 func (t *table) fit(cells []string) {
 	for i, cell := range cells {
-		t.widths[i] = max(t.widths[i], utf8.RuneCountInString(escape(cell)))
+		t.widths[i] = max(t.widths[i], utf8.RuneCountInString(escape.Text(cell)))
 	}
 }
 
@@ -51,7 +53,7 @@ func (t *table) print(cells []string) error {
 func (t *table) printLine(cells []string) error {
 	var line strings.Builder
 	for i, cell := range cells {
-		text := escape(cell)
+		text := escape.Text(cell)
 		line.WriteString(text)
 		if i < len(cells)-1 {
 			line.WriteString(strings.Repeat(" ", t.widths[i]-min(t.widths[i], utf8.RuneCountInString(text))+2))

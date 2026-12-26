@@ -4,7 +4,9 @@ package tent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -31,7 +33,7 @@ func (made *tent) waitUntilReady() (int, error) {
 	return info.ChildPid, made.checks.run(info.ChildPid)
 }
 
-// startProgram has the first program start the program, and returns when it has.
+// startProgram has the first program start the program, or become it, and returns when it has.
 func (made *tent) startProgram(input Input) error {
 	program := input.Program
 	environment := []string{"PATH=" + strings.Join(input.List.SearchPath, ":")}
@@ -40,7 +42,7 @@ func (made *tent) startProgram(input Input) error {
 	}
 	relays := make([]inside.Relay, len(input.Relays))
 	for i, relay := range input.Relays {
-		relays[i] = inside.Relay{Port: relay.Port, Socket: filepath.Join(socketFolder, relay.Socket)}
+		relays[i] = inside.Relay{Port: relay.Port, Socket: filepath.Join(SocketFolder, relay.Socket)}
 	}
 	start := inside.Start{
 		Path:        program.Path,
@@ -50,11 +52,16 @@ func (made *tent) startProgram(input Input) error {
 		Folder:      input.List.StartFolder,
 		OpenFiles:   made.openFiles,
 		Relays:      relays,
+		Becomes:     program.ReplacesFirst,
 	}
 	if err := start.Send(made.socket); err != nil {
 		return fmt.Errorf("the first program in the tent takes no start message: %w", err)
 	}
 	message, err := inside.ReadMessage(made.socket)
+	// The socket is closed when the first program becomes another, which alone can say how it went.
+	if program.ReplacesFirst && errors.Is(err, io.EOF) {
+		return nil
+	}
 	if err != nil {
 		said, err := made.lastWords()
 		if err != nil {

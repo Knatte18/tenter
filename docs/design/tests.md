@@ -61,7 +61,8 @@ The tests start tents, so they run outside the tents.
   All seven are real, since they wait for real processes, folders and connections.
   The tests shorten the first four,
   and leave the fifth and the sixth as they are, since those times are constants.
-  The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
+  The limits, such as three minutes before `renew`, are read from a clock the test sets.
+  The limits of the git door are parameters, which the tests make so long that no test reaches them.
 - Nothing needs the internet.
 
 ### The proxy in a test
