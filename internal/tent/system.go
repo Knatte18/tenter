@@ -18,6 +18,8 @@ const (
 	ownFile = "/run/tenter/tenter"
 	// explanationFile tells the agent about the tent, and shows tenter itself that it runs in one.
 	explanationFile = "/etc/tenter"
+	// runningFile is the link the kernel makes to the file that a process runs from.
+	runningFile = "/proc/self/exe"
 )
 
 // mostArguments is the number of arguments that is too many for bwrap.
@@ -27,10 +29,10 @@ const mostArguments = 9000
 // where to write about the first process, where to read the arguments, and what to start.
 const argumentsBeside = 7
 
-// planArguments returns the arguments that make the tent, in the order bwrap follows them.
-func planArguments(input Input) ([]argument, error) {
+// planArguments returns the arguments that make the tent, in the order bwrap follows them, and the checks of its mounts.
+func planArguments(input Input) ([]argument, *checks, error) {
 	if err := CheckOwnPlaces(input.List); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	planned := texts(
 		"--unshare-user", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
@@ -40,27 +42,30 @@ func planArguments(input Input) ([]argument, error) {
 	planned = append(planned, texts("--proc", "/proc", "--dev", "/dev", "--perms", "1777", "--tmpfs", "/tmp")...)
 	home, err := planHome(input)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	planned = append(planned, home...)
 	links, err := planSystemLinks(input.SystemLinks)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	planned = append(planned, links...)
 	planned = append(planned, planSystemFiles(input)...)
-	planned = append(planned, mount("--ro-bind-fd", openOwnFile, ownFile)...)
-	places, err := planPlaces(input.List, input.SystemLinks)
+	checked := &checks{}
+	own := newSource(runningFile, openOwnFile)
+	planned = append(planned, mount("--ro-bind-fd", own, ownFile)...)
+	checked.addMount(own, ownFile, true)
+	places, err := planPlaces(input.List, input.SystemLinks, checked)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	planned = append(planned, places...)
 	planned = append(planned, texts("--remount-ro", "/")...)
 	if count := len(planned) + argumentsBeside; count >= mostArguments {
-		return nil, fmt.Errorf("the tent has %d places, which takes %d arguments, and bwrap takes fewer than %d: "+
+		return nil, nil, fmt.Errorf("the tent has %d places, which takes %d arguments, and bwrap takes fewer than %d: "+
 			"open fewer places, such as with --write", len(input.List.Places), count, mostArguments)
 	}
-	return planned, nil
+	return planned, checked, nil
 }
 
 // CheckOwnPlaces refuses a list that opens what every tent must have its own of.
@@ -136,14 +141,12 @@ func planSystemFiles(input Input) []argument {
 // openOwnFile opens the file that this process runs from.
 // It refuses when the file was replaced, since bwrap finds the file by its name.
 func openOwnFile() (*os.File, error) {
-	// The kernel makes this link itself, so the call that refuses links cannot open it.
-	const running = "/proc/self/exe"
-	const onlyPath = 0x200000 // O_PATH
-	name, err := os.Readlink(running)
+	name, err := os.Readlink(runningFile)
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(running, onlyPath, 0)
+	// The call that refuses links cannot open this one.
+	file, err := os.OpenFile(runningFile, onlyPath, 0)
 	if err != nil {
 		return nil, err
 	}

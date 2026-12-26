@@ -5,6 +5,7 @@ package tent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"syscall"
@@ -19,6 +20,10 @@ const (
 	// leftFree is how many numbers, right after the socket, bwrap is given no file at,
 	// so that it can open files before its limit on open files is raised.
 	leftFree = 64
+	// memoryFileCall is the number of the call memfd_create, which package syscall lacks.
+	memoryFileCall = 319
+	// closeWhenStarting is MFD_CLOEXEC.
+	closeWhenStarting = 1
 )
 
 // argument is one argument of bwrap: a text, or the number of an open file when open is set.
@@ -48,9 +53,7 @@ func (given *files) open(arguments []argument) ([]string, error) {
 			continue
 		}
 		file, err := one.open()
-		if errors.Is(err, syscall.ELOOP) {
-			return nil, fmt.Errorf("something changed a folder while tenter made the tent, so run the command again: %w", err)
-		} else if err != nil {
+		if err != nil {
 			return nil, err
 		}
 		text = append(text, given.add(file))
@@ -113,19 +116,23 @@ func (opened *ends) closeOurs() {
 	opened.arguments.Close()
 }
 
-// withContent returns an option with an open file that holds content, which must be shorter than a pipe is.
+// withContent returns an option with an open file that holds content.
 func withContent(option string, content []byte) []argument {
 	return []argument{{text: option}, {open: func() (*os.File, error) {
-		from, to, err := os.Pipe()
-		if err != nil {
+		name := []byte("content\x00")
+		// A pipe would hold only a part of a large file.
+		number, _, errno := syscall.Syscall(memoryFileCall, uintptr(unsafe.Pointer(&name[0])), closeWhenStarting, 0)
+		if errno != 0 {
+			return nil, os.NewSyscallError("memfd_create", errno)
+		}
+		file := os.NewFile(number, "content")
+		_, writeErr := file.Write(content)
+		_, seekErr := file.Seek(0, io.SeekStart)
+		if err := errors.Join(writeErr, seekErr); err != nil {
+			file.Close()
 			return nil, err
 		}
-		_, err = to.Write(content)
-		if err := errors.Join(err, to.Close()); err != nil {
-			from.Close()
-			return nil, err
-		}
-		return from, nil
+		return file, nil
 	}}}
 }
 

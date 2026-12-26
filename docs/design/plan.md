@@ -17,6 +17,8 @@ Tenter itself adds:
    Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
    A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
    but in a folder that a line opens it is mounted with `--bind-data`, since `--file` would write in the real file.
+   In a closed folder it is mounted with `--ro-bind-data`,
+   since `--file` would write in a real file if the folder became a link while the tent is made.
 2. **A clean start of `bwrap`**, with an empty environment and no open files passed on.
 3. **The filter for system calls.** It begins with the list in the study.
    A call is taken off only when the risk of it is written down.
@@ -31,7 +33,7 @@ Tenter itself adds:
   The folders above a lock then stay in place, and files still move freely.
 - **A closed folder** is covered with an empty one of mode `000`, which gives "Permission denied".
 - **Before the program starts**, tenter compares the mounts in the tent with the finished list.
-  `bwrap` waits for that with `--block-fd`.
+  Tenter's own first program reports when every mount is made, and waits until tenter has compared them.
 - **As few places as possible**, since the start time grows with the square of their number.
   A protected name in a folder that is only open for reading needs no lock of its own.
 - **The socket folders are kept** when the camp's program starts again. Tents lose the way out when they are made anew.
@@ -99,7 +101,6 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 **Files:**
 
-- The comparison of the mounts before the program starts, with a link put in while the tent is made.
 - How many places a tent gets in a real folder with many worktrees.
 - `dotnet` with `~/.dotnet/tools` open only for reading, and which other files it writes in `~/.dotnet`.
 - `dotnet restore` without your own `NuGet.Config`, which can hold passwords.

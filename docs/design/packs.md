@@ -161,7 +161,9 @@ files:
   ~/.example/login.json: false-login.json    # place in the tent: file in packs/example/
 ```
 
-- Each tent gets a copy of its own, which the agent can change. It is gone with the tent, and nothing outside changes.
+- Each tent gets a copy of its own. It is gone with the tent, and nothing outside changes.
+- The agent can change its copy in the home folder, in `/tmp` and in an open folder.
+  A copy elsewhere, such as in `/etc` or a closed folder, is read-only.
 - The copy wins over every other line for that place, but cannot lie in a `_tenter` or `.tenter`.
 - A place in a folder that a line opens must already hold a file outside, which the copy then covers.
   Otherwise no tent is made, and the line is named, since the copy would leave an empty file in your real folder.

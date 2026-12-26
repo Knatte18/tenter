@@ -62,6 +62,7 @@ func (p program) tentInput(list place.List, bwrap string, found camp.Camp) (tent
 		SystemLinks: compile.SystemLinks,
 		User:        tent.User{Name: name, Number: p.settings.UserNumber, Group: os.Getgid(), Home: home},
 		Explanation: fmt.Sprintf(explanation, filepath.Join(found.TenterFolder, policyName)),
+		Opened:      p.settings.Opened,
 	}, nil
 }
 

@@ -31,14 +31,25 @@ type openHow struct {
 // Open opens the file or folder at a looked-up path, for use as a path and not for reading.
 // A link anywhere in the path is syscall.ELOOP, since the path was looked up before the link came there.
 func Open(path string) (*os.File, error) {
-	name, err := syscall.BytePtrFromString(path)
+	folder := currentFolder
+	return openFrom(uintptr(folder), path, path)
+}
+
+// OpenIn opens the file or folder at a full path as seen by a process whose top folder is root.
+// It is otherwise as Open.
+func OpenIn(root *os.File, path string) (*os.File, error) {
+	return openFrom(root.Fd(), "."+path, path)
+}
+
+// openFrom opens written, which starts in folder when it is no full path, and names it path.
+func openFrom(folder uintptr, written, path string) (*os.File, error) {
+	name, err := syscall.BytePtrFromString(written)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	how := openHow{flags: onlyPath | syscall.O_CLOEXEC, resolve: resolveNoSymlinks}
-	folder := currentFolder
 	for {
-		opened, _, errno := syscall.Syscall6(openat2Call, uintptr(folder), uintptr(unsafe.Pointer(name)),
+		opened, _, errno := syscall.Syscall6(openat2Call, folder, uintptr(unsafe.Pointer(name)),
 			uintptr(unsafe.Pointer(&how)), unsafe.Sizeof(how), 0, 0)
 		switch errno {
 		case 0:

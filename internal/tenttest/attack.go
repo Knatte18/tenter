@@ -20,6 +20,7 @@ var attacks = map[string]func(arguments []string) error{
 	"signal":       trySignal,
 	"wait":         waitForInput,
 	"leave-behind": leaveBehind,
+	"files":        tryFiles,
 }
 
 // Attacker returns the path of the attacking program, which a policy must open for reading.

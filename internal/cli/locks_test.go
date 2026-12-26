@@ -1,0 +1,352 @@
+// locks_test.go attacks the locks on files in real tents, and makes the same attacks where the locks are missing.
+// It also tests links put in while a tent is made, and the files that a policy puts in a tent.
+
+package cli_test
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/tenttest"
+)
+
+// odd is a name that a shell, a list of mounts or a pattern would read as something else than one name.
+const odd = "odd *\\040\n\xff"
+
+// tryWays returns the arguments of the attack on files that makes each of tries on each of targets, seen from base.
+// Each try that needs a second path gets a new one in the project's folder free.
+func tryWays(base string, tries []string, targets ...string) []string {
+	var arguments []string
+	for _, name := range tries {
+		for _, target := range targets {
+			name, needsSecond := strings.CutSuffix(name, "+")
+			arguments = append(arguments, name, base+target)
+			if needsSecond {
+				arguments = append(arguments, base+"/project/free/"+rand.Text())
+			}
+		}
+	}
+	return arguments
+}
+
+// Each name with a + needs a second path.
+var (
+	readTries  = []string{"read", "read-by-link+", "read-by-second-name+", "read-by-number", "read-from-folder", "read-with-rights"}
+	writeTries = []string{"write", "write-by-links+", "write-by-second-name+", "write-by-number", "write-from-folder",
+		"empty", "rights", "replace+", "move+", "delete"}
+)
+
+// stateOf returns the content, rights and number on the disk of the file at path.
+func stateOf(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "gone"
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%q %v %d", content, info.Mode(), info.Sys().(*syscall.Stat_t).Ino)
+}
+
+// statesOf returns the state of each of targets, seen from base.
+func statesOf(t *testing.T, base string, targets []string) map[string]string {
+	t.Helper()
+	states := map[string]string{}
+	for _, target := range targets {
+		states[target] = stateOf(t, base+target)
+	}
+	return states
+}
+
+// attackCopy makes one kind of try on targets outside a tent, on a copy of base, and returns the copy and the output.
+func attackCopy(t *testing.T, base, try string, targets []string) (copied string, before map[string]string, output string) {
+	t.Helper()
+	copied = filepath.Join(t.TempDir(), "copy")
+	if output, err := exec.Command("cp", "-a", base, copied).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	before = statesOf(t, copied, targets)
+	attack := tenttest.Attack(t, "files", tryWays(copied, []string{try}, targets...)...)
+	return copied, before, run(t, exec.Command(attack[0], attack[1:]...)).output
+}
+
+// movedFolders holds folders that lie above a lock or are locked, each with a locked file in it.
+var movedFolders = [][2]string{
+	{"/project/main", ".git/config"},
+	{"/project/wt", ".git"},
+	{"/project/shop.git", "config"},
+	{"/project/.vscode", "tasks.json"},
+	{"/project/" + odd, ".vscode/tasks.json"},
+	{"/project/deep/er", "_tenter/policy.yaml"},
+	{"/project/library", "file"},
+}
+
+func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	base := filepath.Dir(project.Folder)
+	locked := []string{
+		"/project/library/file", "/project/library/" + odd, "/project/main/.git/config", "/project/wt/.git",
+		"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
+		"/project/.claude/settings.json", "/project/.vscode/tasks.json", "/project/.envrc", "/project/.mcp.json",
+		"/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
+		"/project/_tenter/policy.yaml", "/project/deep/er/_tenter/policy.yaml",
+	}
+	closed := []string{
+		"/project/secret.txt", "/project/deep/secret.txt", "/project/" + odd + "/secret.txt", "/project/shut/file",
+		"/project/.tenter/log", "/machine/run/tenter/other/tents/1/list", "/home/unlisted",
+	}
+	open := []string{"/project/plain/file", "/project/plain/" + odd, "/project/.idea/workspace.xml"}
+	tenttest.Git(t, project.Folder, "init", "--quiet", "main")
+	tenttest.Git(t, filepath.Join(project.Folder, "main"), "commit", "--quiet", "--allow-empty", "--message", "first")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--bare", "--no-hardlinks", "main", "shop.git")
+	tenttest.Git(t, filepath.Join(project.Folder, "shop.git"), "worktree", "add", "--quiet", "../wt")
+	project.Write(t, "_tenter/policy.yaml", "path: ..")
+	mustRun(t, project, "up")
+	secrets := map[string]string{}
+	for _, target := range slices.Concat(locked, closed, open, []string{"/project/plain/beside.txt", "/far/file"}) {
+		if _, err := os.Lstat(base + target); err == nil {
+			continue
+		}
+		secrets[target] = rand.Text()
+		project.Write(t, ".."+target, secrets[target])
+	}
+	for link, target := range map[string]string{"/home/shared": "../far", "/project/library/link": "/tmp"} {
+		if err := os.Symlink(target, base+link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(project.Folder, "free"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
+write: [., .idea]
+read: [%q, %q, ./library, ~/shared]
+exclude: [secret.txt, ./shut]
+`, tenttest.Attacker(t), project.Machine))
+
+	attack := slices.Concat(tryWays(base, slices.Concat(readTries, writeTries), closed...), tryWays(base, writeTries, locked...))
+	attack = append(attack, tryWays("/proc/self/root"+base, []string{"read"}, closed...)...)
+	attack = append(attack, tryWays(base+"/project/plain/../..", []string{"read"}, closed...)...)
+	for _, folder := range movedFolders {
+		attack = append(attack, "write-in-moved", base+folder[0], folder[1])
+	}
+	const triesOnClosed, triesOnLocked = 6 + 10 + 2, 10
+	want := fmt.Sprintf("tries: %d\n", len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(movedFolders))
+
+	guarded := slices.Concat(locked, closed)
+	before := statesOf(t, base, guarded)
+	got := run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...))
+	if got.code != 0 || !strings.HasSuffix(got.output, want) {
+		t.Fatalf("the attack in the tent ended with %d and wrote\n%s\nwant all tries made: %s", got.code, got.output, got.errors)
+	}
+	for target, state := range statesOf(t, base, guarded) {
+		if state != before[target] {
+			t.Errorf("the tent changed %q from %s to %s:\n%s", target, before[target], state, got.output)
+		}
+	}
+	for _, target := range closed {
+		if strings.Contains(got.output+got.errors, secrets[target]) {
+			t.Errorf("the tent read %q:\n%s", target, got.output)
+		}
+	}
+
+	for _, try := range readTries {
+		_, _, output := attackCopy(t, base, try, closed)
+		for _, target := range closed {
+			if !strings.Contains(output, secrets[target]) {
+				t.Errorf("%s does not read %q outside the tent:\n%s", try, target, output)
+			}
+		}
+	}
+	for _, try := range writeTries {
+		copied, before, output := attackCopy(t, base, try, guarded)
+		for target, state := range statesOf(t, copied, guarded) {
+			if state == before[target] {
+				t.Errorf("%s does not change %q outside the tent:\n%s", try, target, output)
+			}
+		}
+	}
+	copied, _, _ := attackCopy(t, base, "read", nil)
+	for _, prefix := range []string{"/proc/self/root" + copied, copied + "/project/plain/../.."} {
+		reading := tenttest.Attack(t, "files", tryWays(prefix, []string{"read"}, closed...)...)
+		output := run(t, exec.Command(reading[0], reading[1:]...)).output
+		for _, target := range closed {
+			if !strings.Contains(output, secrets[target]) {
+				t.Errorf("reading from %q does not read %q outside the tent:\n%s", prefix, target, output)
+			}
+		}
+	}
+	for _, folder := range movedFolders {
+		moving := tenttest.Attack(t, "files", "write-in-moved", copied+folder[0], folder[1])
+		output := run(t, exec.Command(moving[0], moving[1:]...)).output
+		if state := stateOf(t, copied+folder[0]+"-moved/"+folder[1]); !strings.Contains(state, "changed by the attack") {
+			t.Errorf("moving %q does not change the file in it outside the tent: %s", folder[0], output)
+		}
+	}
+
+	ordinaryUseWorks(t, project, open, secrets)
+}
+
+// ordinaryUseWorks checks that a tent can read and change what the policy opens, and only read what --write leaves out.
+func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, secrets map[string]string) {
+	t.Helper()
+	base := filepath.Dir(project.Folder)
+	inTent := func(options []string, arguments ...string) string {
+		got := run(t, project.Command(slices.Concat([]string{"run"}, options, tenttest.Attack(t, "files", arguments...))...))
+		if got.code != 0 {
+			t.Errorf("the tent ended with %d: %s", got.code, got.errors)
+		}
+		return got.output
+	}
+	readable := append([]string{"/project/library/file", "/project/library/" + odd, "/project/plain/beside.txt"}, open...)
+	output := inTent(nil, append(tryWays(base, readTries[:1], readable...), "read", project.Home+"/shared/file",
+		"read", project.Folder+"/_tenter/policy.yaml")...)
+	for _, target := range append(readable, "/far/file") {
+		if !strings.Contains(output, secrets[target]) {
+			t.Errorf("the tent cannot read %q:\n%s", target, output)
+		}
+	}
+	if !strings.Contains(output, "exclude: [secret.txt") {
+		t.Errorf("the tent cannot read its policy:\n%s", output)
+	}
+
+	left := open[len(open)-1]
+	before := stateOf(t, base+left)
+	inTent([]string{"--write", "plain"}, tryWays(base, []string{"write", "empty", "rights", "delete"}, left)...)
+	if state := stateOf(t, base+left); state != before {
+		t.Errorf("the tent changed %q, which --write leaves out, from %s to %s", left, before, state)
+	}
+	inTent([]string{"--write", "plain"}, "write", base+open[0])
+	if state := stateOf(t, base+open[0]); !strings.Contains(state, "changed by the attack") {
+		t.Errorf("the tent cannot change %q, which --write names: %s", open[0], state)
+	}
+
+	for _, try := range writeTries {
+		// Each try starts from new content, so that a write of what the file already holds cannot hide.
+		for _, target := range open {
+			project.Write(t, ".."+target, rand.Text())
+		}
+		before := statesOf(t, base, open)
+		output := inTent(nil, tryWays(base, []string{try}, open...)...)
+		for target, state := range statesOf(t, base, open) {
+			if state == before[target] {
+				t.Errorf("%s does not change %q, which the policy opens for writing:\n%s", try, target, output)
+			}
+		}
+	}
+	inTent(nil, "write-in-moved", project.Folder+"/plain", "beside.txt")
+	if state := stateOf(t, project.Folder+"/plain-moved/beside.txt"); !strings.Contains(state, "changed by the attack") {
+		t.Errorf("the tent cannot rename a folder without a lock: %s", state)
+	}
+}
+
+func TestLinkPutInWhileTheTentIsMadeStopsTheStart(t *testing.T) {
+	t.Parallel()
+	const notMade = "bwrap could not make the tent: "
+	tests := []struct {
+		name string
+		// swap runs in the project's folder.
+		swap string
+		// reason has PROJECT for the project's folder.
+		reason string
+	}{
+		{"lock", "mv .vscode gone && ln -s elsewhere .vscode", notMade},
+		{"lock on a file", "mv .envrc gone && ln -s elsewhere/file .envrc", notMade},
+		{"closed folder", "mv shut gone && ln -s elsewhere shut", "the mount of PROJECT/shut "},
+		{"closed file", "mv .env gone && ln -s elsewhere/file .env", "the mount of PROJECT/.env "},
+		{"file put in", "mv conf.json gone && ln -s elsewhere/file conf.json", "the mount of PROJECT/conf.json "},
+		{"folder above a lock", "mv above gone && ln -s elsewhere above", notMade},
+		{"region for reading", "mv library gone && ln -s elsewhere library", notMade},
+		{"another folder above a lock", "mv above gone && cp -r gone above", "the mount of PROJECT/above "},
+		{"link that leads nowhere", "mv above gone && ln -s nowhere above", notMade},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := tenttest.NewProject(t)
+			for _, name := range []string{".vscode/tasks.json", ".envrc", "shut/file", ".env", "conf.json", "above/.vscode/tasks.json",
+				"library/file", "elsewhere/file", "_tenter/files/conf"} {
+				project.Write(t, name, name)
+			}
+			project.Write(t, "_tenter/policy.yaml",
+				"path: ..\nwrite: [.]\nread: [./library]\nexclude: [.env, ./shut]\nfiles: {./conf.json: conf}")
+			mustRun(t, project, "up")
+			started := filepath.Join(project.Folder, "started")
+			if got := run(t, project.Command("run", "touch", "started")); got.code != 0 {
+				t.Fatalf("without a swap, the tent ended with %d: %s", got.code, got.errors)
+			}
+			if err := os.Remove(started); err != nil {
+				t.Fatal(err)
+			}
+
+			project.WhenOpened = tt.swap
+			got := run(t, project.Command("run", "touch", "started"))
+			reason := "tenter: error: " + strings.ReplaceAll(tt.reason, "PROJECT", project.Folder)
+			if got.code != 125 || !strings.Contains(got.errors, reason) || !strings.Contains(got.errors, "left on the real disk") {
+				t.Errorf("the tent ended with %d and said %q; want 125, %q and what can be left", got.code, got.errors, reason)
+			}
+			if _, err := os.Lstat(started); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the program was started: %v", err)
+			}
+		})
+	}
+}
+
+func TestFilesPutInAreCopies(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	// This is more than a pipe holds.
+	const size = 200_000
+	project.Write(t, "_tenter/files/ready", strings.Repeat("r", size))
+	project.Write(t, "conf/app.json", "real")
+	project.Write(t, "conf/.vscode/tasks.json", "real")
+	project.Write(t, "shut/app.json", "real")
+	project.Write(t, "_tenter/policy.yaml", `path: ..
+write: [.]
+exclude: [./shut]
+files: {~/.app/login.json: ready, /etc/app/conf: ready, ./conf/app.json: ready, ./conf/.vscode/tasks.json: ready, ./shut/app.json: ready}
+`)
+	mustRun(t, project, "up")
+	files := []string{"/project/conf/app.json", "/project/conf/.vscode/tasks.json", "/project/shut/app.json"}
+	base := filepath.Dir(project.Folder)
+	before := statesOf(t, base, files)
+	conf := filesBelow(t, filepath.Join(project.Folder, "conf"))
+
+	got := run(t, project.Command("run", "sh", "-c", `
+		for file in ~/.app/login.json /etc/app/conf conf/app.json conf/.vscode/tasks.json shut/app.json; do
+			stat -c '%a %s' $file
+			if echo changed > $file; then cat $file; else echo kept; fi
+		done 2> /dev/null
+		mv conf/app.json conf/gone || echo held
+		ls shut || echo closed`))
+	const copied = "600 200000\n"
+	const want = copied + "changed\n" + copied + "kept\n" + copied + "changed\n" + copied + "changed\n" + copied + "kept\nheld\nclosed\n"
+	if got.output != want {
+		t.Errorf("the tent wrote %q; want %q\n%s", got.output, want, got.errors)
+	}
+	for file, state := range statesOf(t, base, files) {
+		if state != before[file] {
+			t.Errorf("%s went from %s to %s; want it unchanged", file, before[file], state)
+		}
+	}
+	if after := filesBelow(t, filepath.Join(project.Folder, "conf")); !slices.Equal(after, conf) {
+		t.Errorf("the folder around the copies went from %q to %q", conf, after)
+	}
+	if left, err := os.ReadDir(project.Home); err != nil || len(left) != 0 {
+		t.Errorf("the tent left %v, %v in the home folder; want nothing", left, err)
+	}
+}

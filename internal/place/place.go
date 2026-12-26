@@ -27,7 +27,7 @@ const (
 	Locked
 	// Link is a symbolic link that is made in the tent as it is outside.
 	Link
-	// PutIn is a ready-made file, of which each tent has a copy it can change.
+	// PutIn is a ready-made file, of which each tent has a copy of its own.
 	PutIn
 )
 

@@ -209,5 +209,12 @@ func explainStart(err error, list place.List) error {
 	if errors.As(err, new(*tent.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
 		return fmt.Errorf("%w: the tent does not open it, or lacks the program that its first line names", err)
 	}
-	return explainBwrap(err)
+	if explained := explainBwrap(err); explained != err {
+		return explained
+	}
+	if errors.As(err, new(*tent.MisplacedError)) || errors.As(err, new(*tent.BwrapError)) {
+		return fmt.Errorf("%w: something may have changed a folder while the tent was made, so run the command again. "+
+			"An empty file or folder, or a link, can then have been left on the real disk, in any place you can write", err)
+	}
+	return err
 }

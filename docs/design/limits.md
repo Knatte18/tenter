@@ -68,6 +68,10 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An agent in a tent can talk an agent outside into a change**, by the reason in its `tenter ask`
   or by text in a file, such as a `_tenter` it made in a new folder.
   Tell an agent outside what it may say yes to. What it changes stands in git, and `tenter run` prints it.
+- **An agent in another tent can make tenter leave something on the real disk**
+  by swapping a folder for a link while a tent is made.
+  It can be an empty file or folder, or a link the tent was to hold, in any place you can write.
+  Nothing already there is changed.
 - **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
   since the tent's network leads nowhere.
 - **The agent cannot reach a server on your machine**, such as a database for tests.

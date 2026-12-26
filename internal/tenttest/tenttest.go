@@ -6,6 +6,7 @@ package tenttest
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,23 +30,29 @@ func Main(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
-	if len(os.Args) > 3 && os.Args[1] == standIn {
+	if len(os.Args) > 4 && os.Args[1] == standIn {
 		userNumber, err := strconv.Atoi(os.Args[2])
 		if err != nil {
 			panic(err)
 		}
-		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(cli.Run(settings(userNumber, os.Args[3], os.Args[4]), os.Args[5:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
 
 // settings returns the settings of a tenter whose machine lies in the folder machine.
-func settings(userNumber int, machine string) cli.Settings {
+// It runs the shell script whenOpened between opening what a tent mounts and mounting it.
+func settings(userNumber int, machine, whenOpened string) cli.Settings {
 	return cli.Settings{
 		UserNumber:    userNumber,
 		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
 		TentMark:      filepath.Join(machine, "tent-mark"),
 		LingerFolder:  filepath.Join(machine, "linger"),
+		Opened: func() {
+			if output, err := exec.Command("sh", "-ec", whenOpened).CombinedOutput(); err != nil {
+				panic(fmt.Sprintf("%s: %v: %s", whenOpened, err, output))
+			}
+		},
 	}
 }
 
@@ -61,6 +68,9 @@ type Project struct {
 	UserNumber int
 	// Variables are added to the environment of tenter, each as NAME=value.
 	Variables []string
+	// WhenOpened is a shell script that runs between opening what a tent mounts and mounting it.
+	// It starts in the folder that the command of tenter does.
+	WhenOpened string
 }
 
 // NewProject returns an empty project that is gone when the test ends.
@@ -98,7 +108,8 @@ func (project *Project) Write(t *testing.T, name, content string) {
 
 // Command returns a command of tenter that starts in the project's folder.
 func (project *Project) Command(arguments ...string) *exec.Cmd {
-	command := exec.Command(os.Args[0], append([]string{standIn, strconv.Itoa(project.UserNumber), project.Machine}, arguments...)...)
+	command := exec.Command(os.Args[0], append([]string{standIn, strconv.Itoa(project.UserNumber), project.Machine, project.WhenOpened},
+		arguments...)...)
 	command.Dir = project.Folder
 	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + os.Getenv("PATH")}, project.Variables...)
 	return command

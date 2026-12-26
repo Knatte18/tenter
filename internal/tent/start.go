@@ -12,6 +12,7 @@ import (
 )
 
 // waitUntilReady waits until the tent is made, and returns the number that its first process has outside.
+// It gives an error when a mount of the tent did not land where it should.
 func (made *tent) waitUntilReady() (int, error) {
 	message, err := inside.ReadMessage(made.socket)
 	if err != nil {
@@ -24,9 +25,9 @@ func (made *tent) waitUntilReady() (int, error) {
 		ChildPid int `json:"child-pid"`
 	}
 	if err := json.NewDecoder(made.info).Decode(&info); err != nil {
-		return 0, fmt.Errorf("bwrap did not say which process is the first: %w", err)
+		return 0, &MisplacedError{Err: fmt.Errorf("bwrap did not say which process is the first: %w", err)}
 	}
-	return info.ChildPid, nil
+	return info.ChildPid, made.checks.run(info.ChildPid)
 }
 
 // startProgram has the first program start the program, and returns when it has.
@@ -49,7 +50,11 @@ func (made *tent) startProgram(input Input) error {
 	}
 	message, err := inside.ReadMessage(made.socket)
 	if err != nil {
-		return made.refusal()
+		said, err := made.lastWords()
+		if err != nil {
+			return err
+		}
+		return &EndedEarlyError{Said: said}
 	}
 	switch message.Kind {
 	case inside.Started:

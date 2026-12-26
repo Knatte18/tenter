@@ -1,4 +1,5 @@
 // Package tent makes a tent from a finished list, and runs one program in it.
+// It checks from outside that each mount landed where it should before the program is started.
 // The tent is gone when the program ends, with every process in it.
 package tent
 
@@ -54,6 +55,8 @@ type Input struct {
 	Input  io.Reader
 	Output io.Writer
 	Errors io.Writer
+	// Opened is called when what the tent mounts is opened, and before any of it is mounted. It must be set.
+	Opened func()
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
 	Made func(firstProcess int) error
@@ -68,6 +71,17 @@ type BwrapError struct {
 // Error implements error.
 func (e *BwrapError) Error() string {
 	return "bwrap could not make the tent: " + e.Said
+}
+
+// EndedEarlyError means that the tent was made, and ended before the program was started.
+type EndedEarlyError struct {
+	// Said is what bwrap wrote, or how it ended when it wrote nothing.
+	Said string
+}
+
+// Error implements error.
+func (e *EndedEarlyError) Error() string {
+	return "the tent ended before the program was started: " + e.Said
 }
 
 // NotFoundError means that no folder of PATH in the tent has the program.
@@ -150,7 +164,8 @@ type tent struct {
 	// socket leads to the first program in the tent.
 	socket *os.File
 	// info is where bwrap writes the number of the first process.
-	info *os.File
+	info   *os.File
+	checks *checks
 	// openFiles is the soft limit on open files that tenter itself was started with.
 	openFiles uint64
 }
@@ -160,7 +175,7 @@ func begin(input Input) (*tent, error) {
 	if len(input.Filter) == 0 {
 		return nil, errors.New("tenter makes no tent without a system call filter")
 	}
-	planned, err := planArguments(input)
+	planned, checked, err := planArguments(input)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +198,7 @@ func begin(input Input) (*tent, error) {
 		return nil, err
 	}
 
-	made := &tent{streams: ends.streams, socket: ends.socket, info: ends.info}
+	made := &tent{streams: ends.streams, socket: ends.socket, info: ends.info, checks: checked}
 	made.bwrap = exec.Command(input.Bwrap, "--args", given.add(ends.theirArguments), "--", ownFile, inside.Argument)
 	made.bwrap.Dir = "/"
 	made.bwrap.Env = []string{}
@@ -203,6 +218,8 @@ func begin(input Input) (*tent, error) {
 		made.end()
 		return nil, err
 	}
+	input.Opened()
+	// bwrap mounts nothing until it has read its arguments.
 	_, err = io.WriteString(ends.arguments, strings.Join(text, "\x00")+"\x00")
 	ends.arguments.Close()
 	if err != nil {
@@ -227,19 +244,28 @@ func (made *tent) finish(input Input, waitForTent func()) int {
 	return code
 }
 
-// refusal waits until bwrap has ended by itself, and returns what it said.
+// refusal waits until bwrap has ended by itself, and returns a BwrapError with what it said.
 func (made *tent) refusal() error {
+	said, err := made.lastWords()
+	if err != nil {
+		return err
+	}
+	return &BwrapError{Said: said}
+}
+
+// lastWords waits until bwrap has ended by itself, and returns what it said, or how it ended when it said nothing.
+func (made *tent) lastWords() (string, error) {
 	made.socket.Close()
 	_ = made.bwrap.Wait()
 	said, err := io.ReadAll(made.streams.errors)
 	if err != nil {
-		return err
+		return "", err
 	}
 	text := strings.TrimSpace(string(said))
 	if text == "" {
 		text = "it ended with " + made.bwrap.ProcessState.String() + ", and gave no reason"
 	}
-	return &BwrapError{Said: text}
+	return text, nil
 }
 
 // end stops what is left of the tent, and closes the open files.

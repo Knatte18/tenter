@@ -155,9 +155,17 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 	project := newCamp(t, "write: [.]\nexclude: [./private]\ncommands: [no-such-tool]")
 	project.Write(t, "private/file", "")
 	project.Write(t, "docs/file", "")
+	const swap = "mv docs gone && ln -s .vscode docs"
 	tests := []struct {
-		name      string
-		arguments []string
+		name string
+		// policy gives the row a camp of its own, whose policy is replaced by this one before the run.
+		// The project then has the files .env, .vscode/tasks.json and docs/file.
+		policy string
+		// prepare is a shell script that runs in the project of such a row.
+		prepare string
+		// whenOpened runs in the project of such a row while the tent is made.
+		whenOpened string
+		arguments  []string
 		// folder is where the command starts, seen from the project.
 		folder string
 		code   int
@@ -183,10 +191,42 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 			folder:    "docs",
 			code:      9,
 		},
+		{name: "wrong policy", policy: "write: [.]\nexlude: [.env]", arguments: []string{"true"},
+			code: 125, reason: "policy.yaml:3: unknown key exlude"},
+		// The mount that closes docs follows the link and covers the lock on .vscode, so that lock is the one named.
+		{name: "failed check of the mounts", policy: "write: [.]\nexclude: [./docs]", whenOpened: swap,
+			arguments: []string{"true"}, code: 125, reason: "/.vscode did not land where it should"},
+		{name: "link in a folder for writing", policy: "write: [.]\nread: [./way]", prepare: "ln -s docs way", arguments: []string{"true"},
+			code: 125, reason: "policy.yaml:3: the path leads through the link"},
+		{name: "link in a folder for reading", policy: "read: [., ./way]", prepare: "ln -s docs way",
+			arguments: []string{"cat", "way/file"}},
+		{name: "second name of a closed file", policy: "write: [.]\nexclude: [.env]", prepare: "ln .env copy", arguments: []string{"true"},
+			code: 125, reason: "policy.yaml:3: "},
+		{name: "second name of a locked file", policy: "write: [.]", prepare: "ln .vscode/tasks.json copy", arguments: []string{"true"},
+			code: 125, reason: "policy.yaml:2: "},
+		{name: "second name that is closed too", policy: "write: [.]\nexclude: [.env, copy]", prepare: "ln .env copy",
+			arguments: []string{"true"}},
+		{name: "file put in without a real one", policy: "write: [.]\nfiles: {./new.json: ready}",
+			prepare: "mkdir _tenter/files && touch _tenter/files/ready", arguments: []string{"true"},
+			code: 125, reason: "policy.yaml:3: there is no file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			project := project
+			if tt.policy != "" {
+				project = newCamp(t, "")
+				for _, name := range []string{".env", ".vscode/tasks.json", "docs/file"} {
+					project.Write(t, name, "")
+				}
+				project.Write(t, "_tenter/policy.yaml", "path: ..\n"+tt.policy)
+				project.WhenOpened = tt.whenOpened
+				prepare := exec.Command("sh", "-ec", tt.prepare)
+				prepare.Dir = project.Folder
+				if got := run(t, prepare); got.code != 0 {
+					t.Fatal(got.errors)
+				}
+			}
 			command := project.Command(append([]string{"run"}, tt.arguments...)...)
 			command.Dir = filepath.Join(project.Folder, tt.folder)
 			got := run(t, command)

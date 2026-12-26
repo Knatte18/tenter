@@ -33,6 +33,8 @@ type Settings struct {
 	TentMark string
 	// LingerFolder holds a file for each user whose programs may outlive the last login.
 	LingerFolder string
+	// Opened is called between opening what a tent mounts and mounting it. It must be set.
+	Opened func()
 }
 
 // program is one run of tenter.
