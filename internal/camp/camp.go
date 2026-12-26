@@ -1,9 +1,9 @@
-// Package camp keeps track of the camps of one user, and stops their tents.
+// Package camp keeps track of the camps of one user, and stops their tents and their programs.
 // It holds the locks that guard what is written about them.
 // It also keeps a copy of the policy and packs of a project's last tent.
 // Each camp has a folder in the user's runtime folder.
 // A file in it says which _tenter the camp belongs to, which path it covers, and whether it is started or stopping.
-// Beside that file lies a folder for each live tent.
+// Beside that file lie the lock and the process id of the camp's program, and a folder for each live tent.
 package camp
 
 import (
@@ -35,13 +35,17 @@ var (
 // State says whether a camp takes new tents.
 type State string
 
-// The states of a camp.
+// The states of a camp. Only a started camp takes new tents.
 const (
 	Started  State = "started"
 	Stopping State = "stopping"
+	// Crashed means that the camp was started, and has no program. It is never written in a record.
+	Crashed State = "crashed"
+	// Replacing means that the camp is getting a new program. It is never written in a record.
+	Replacing State = "replacing"
 )
 
-// Camp is a camp that is started or stopping.
+// Camp is a camp that was started and is not stopped yet.
 type Camp struct {
 	// TenterFolder is the looked-up path of the camp's _tenter folder.
 	TenterFolder string
@@ -98,44 +102,7 @@ type record struct {
 	State        State  `json:"state"`
 }
 
-// Start marks a camp as started, and reports whether it is new.
-// Both paths must be looked up.
-// A camp that is already started with the same path stays as it is, but for what tents that have ended left behind.
-func (camps Camps) Start(tenterFolder, path string) (isNew bool, err error) {
-	if err := os.Mkdir(camps.Folder, 0o700); errors.Is(err, fs.ErrNotExist) {
-		return false, ErrNoSession
-	} else if err != nil && !errors.Is(err, fs.ErrExist) {
-		return false, err
-	}
-	lock, err := camps.lock()
-	if err != nil {
-		return false, err
-	}
-	defer lock.Release()
-
-	all, err := camps.all()
-	if err != nil {
-		return false, err
-	}
-	for _, other := range all {
-		switch {
-		case other.TenterFolder != tenterFolder:
-			if covers(other.Path, path) || covers(path, other.Path) {
-				return false, &OverlapError{Path: path, Other: other}
-			}
-		case other.State == Stopping:
-			return false, &StoppingError{Camp: other}
-		case other.Path != path:
-			return false, &MovedError{Camp: other, Path: path}
-		default:
-			_, err := liveTents(camps.folderOf(tenterFolder))
-			return false, err
-		}
-	}
-	return true, camps.write(Camp{TenterFolder: tenterFolder, Path: path, State: Started})
-}
-
-// Find returns the camp whose path covers folder, started or stopping.
+// Find returns the camp whose path covers folder, in whatever state it is.
 // The path of folder must be looked up.
 func (camps Camps) Find(folder string) (Camp, error) {
 	lock, err := camps.lock()
@@ -152,16 +119,22 @@ func (camps Camps) Find(folder string) (Camp, error) {
 	}
 	for _, camp := range all {
 		if covers(camp.Path, folder) {
-			return camp, nil
+			return judge(camps.folderOf(camp.TenterFolder), camp)
 		}
 	}
 	return Camp{}, ErrNoCamp
 }
 
 // MarkStopping marks the camp of tenterFolder as stopping, after which it takes no new tent.
+// It waits while the camp is being replaced.
 // isAgreed is asked about each live tent, and says whether that tent may be stopped.
 // When it says no to any, the camp stays as it is, and the error is a LiveTentsError that names those.
 func (camps Camps) MarkStopping(tenterFolder string, isAgreed func(Tent) bool) error {
+	return camps.whenNotReplaced(tenterFolder, func() error { return camps.tryToMarkStopping(tenterFolder, isAgreed) })
+}
+
+// tryToMarkStopping is MarkStopping, but gives errReplacing when the camp is being replaced.
+func (camps Camps) tryToMarkStopping(tenterFolder string, isAgreed func(Tent) bool) error {
 	lock, err := camps.lock()
 	if err != nil {
 		return err
@@ -174,6 +147,11 @@ func (camps Camps) MarkStopping(tenterFolder string, isAgreed func(Tent) bool) e
 		return ErrNoCamp
 	} else if err != nil {
 		return err
+	}
+	if judged, err := judge(folder, camp); err != nil {
+		return err
+	} else if judged.State == Replacing {
+		return errReplacing
 	}
 	live, err := liveTents(folder)
 	if err != nil {
@@ -256,7 +234,7 @@ func (camps Camps) all() ([]Camp, error) {
 	return all, nil
 }
 
-// readRecord returns the camp that the file in folder describes.
+// readRecord returns the camp that the file in folder describes, in the state that was written.
 func readRecord(folder string) (Camp, error) {
 	file := filepath.Join(folder, recordFile)
 	content, err := os.ReadFile(file)

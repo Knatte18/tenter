@@ -33,8 +33,7 @@ func (camps Camps) StopTents(tenterFolder string, askedWait, killedWait time.Dur
 		return err
 	}
 	for _, tent := range ending {
-		// The signal to go on comes last, since a process that is stopped acts on no other.
-		if err := errors.Join(tent.maker.signal(syscall.SIGTERM), tent.maker.signal(syscall.SIGCONT)); err != nil {
+		if err := tent.maker.askToEnd(); err != nil {
 			return err
 		}
 	}
@@ -146,23 +145,8 @@ func (tent *endingTent) holdFirst() error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if tent.tent.FirstProcess == 0 {
-		return nil
-	}
-	held, err := holdProcess(tent.tent.FirstProcess)
-	if err != nil || held == nil {
-		return err
-	}
-	// Another process can have got the number, and it then has another start time.
-	started, err := startTime(tent.tent.FirstProcess)
-	if err == nil && started == tent.tent.FirstProcessStart {
-		tent.first = held
-		return nil
-	}
-	held.release()
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
-		return nil
-	}
+	held, err := holdStarted(tent.tent.FirstProcess, tent.tent.FirstProcessStart)
+	tent.first = held
 	return err
 }
 
@@ -187,12 +171,41 @@ type process struct {
 // holdProcess holds the process with the number given, and returns nil when there is none.
 func holdProcess(number int) (*process, error) {
 	file, err := unix.PidfdOpen(number, 0)
-	if errors.Is(err, unix.ESRCH) {
+	// The kernel refuses the number of a thread that does not lead its process, with ENOENT or, on some kernels, EINVAL.
+	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EINVAL) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("hold process %d: %w", number, err)
 	}
 	return &process{file: file}, nil
+}
+
+// holdStarted holds the process with the number given that started at the time given, in the kernel's clock ticks.
+// It returns nil when there is none, also for the number 0.
+func holdStarted(number int, start uint64) (*process, error) {
+	if number == 0 {
+		return nil, nil
+	}
+	held, err := holdProcess(number)
+	if err != nil || held == nil {
+		return nil, err
+	}
+	// Another process can have got the number, and it then has another start time.
+	started, err := startTime(number)
+	if err == nil && started == start {
+		return held, nil
+	}
+	held.release()
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// askToEnd asks the process to end, also when it is stopped.
+func (held *process) askToEnd() error {
+	// The signal to go on comes last, since a process that is stopped acts on no other.
+	return errors.Join(held.signal(syscall.SIGTERM), held.signal(syscall.SIGCONT))
 }
 
 // signal sends a signal to the process, unless it has ended.

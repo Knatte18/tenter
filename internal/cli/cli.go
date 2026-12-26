@@ -36,9 +36,9 @@ type Settings struct {
 	LingerFolder string
 	// Opened is called between opening what a tent mounts and mounting it. It must be set.
 	Opened func()
-	// AskedWait is how long tenter down waits for the programs that it has asked to end, before it kills them.
+	// AskedWait is how long tenter waits for a program that it has asked to end, before it kills it.
 	AskedWait time.Duration
-	// KilledWait is how long it then waits for each tenter run to end by itself, before it kills that too.
+	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.
 	KilledWait time.Duration
 }
 

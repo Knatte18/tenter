@@ -74,8 +74,10 @@ Tenter is written in Go.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).
 2. **Tents**: paths, packs, programs, scripts, `tenter init`, `tenter run` and `tenter show`,
    a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
-   Done. There is no network yet, and no camp's program.
+   Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
+   The program itself is done: `tenter up` starts it, `tenter run` needs it, and `tenter down` stops it.
+   It serves nothing yet, so there is no network.
 4. **The git door.**
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 

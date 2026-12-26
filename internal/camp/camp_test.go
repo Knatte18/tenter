@@ -28,33 +28,68 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Find(path); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("Find before the start: error = %v; want ErrNoCamp", err)
 	}
-	for _, wantNew := range []bool{true, false} {
-		if isNew, err := camps.Start(tenterFolder, path); err != nil || isNew != wantNew {
-			t.Errorf("Start = %v, %v; want %v", isNew, err, wantNew)
+	want := camp.Camp{TenterFolder: tenterFolder, Path: path}
+	mustFind := func(state camp.State) {
+		t.Helper()
+		want.State = state
+		if found, err := camps.Find(path + "/deep/folder"); err != nil || found != want {
+			t.Errorf("Find = %+v, %v; want %+v", found, err, want)
 		}
 	}
+	replace := func(before camp.State) *camp.Replacement {
+		t.Helper()
+		replacement, err := camps.Replace(tenterFolder, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replacement.Before != before {
+			t.Errorf("Replace found the camp %q; want %q", replacement.Before, before)
+		}
+		mustFind(camp.Replacing)
+		return replacement
+	}
+	for _, before := range []camp.State{"", camp.Crashed} {
+		replace(before).Release()
+		mustFind(camp.Crashed)
+	}
+	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path}
+	if _, err := camps.AddTent(tenterFolder, tent, nil); !errors.As(err, new(*camp.CrashedError)) {
+		t.Errorf("AddTent to a crashed camp: error = %v; want a CrashedError", err)
+	}
+
+	replacement := replace(camp.Crashed)
+	var own *camp.OwnTent
+	added := make(chan error)
+	go func() {
+		var err error
+		own, err = camps.AddTent(tenterFolder, tent, []byte("list"))
+		added <- err
+	}()
+	program, err := camp.LockProgram(replacement.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := camp.LockProgram(replacement.Folder); err == nil {
+		t.Error("the camp took a second program")
+	}
+	replacement.Release()
+	if err := <-added; err != nil {
+		t.Fatalf("AddTent while the camp was replaced: %v", err)
+	}
+	mustFind(camp.Started)
+
 	var moved *camp.MovedError
-	if _, err := camps.Start(tenterFolder, "/code"); !errors.As(err, &moved) {
-		t.Errorf("Start with another path: error = %v; want a MovedError", err)
+	if _, err := camps.Replace(tenterFolder, "/code"); !errors.As(err, &moved) {
+		t.Errorf("Replace with another path: error = %v; want a MovedError", err)
 	}
 	if err := camps.RemoveStopped(tenterFolder); err != nil {
 		t.Errorf("RemoveStopped of a started camp: %v", err)
 	}
-	want := camp.Camp{TenterFolder: tenterFolder, Path: path, State: camp.Started}
-	if found, err := camps.Find(path + "/deep/folder"); err != nil || found != want {
-		t.Errorf("Find = %+v, %v; want %+v", found, err, want)
-	}
 	if _, err := camps.Find(path + "-other"); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("Find beside the camp: error = %v; want ErrNoCamp", err)
 	}
-
-	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path}
 	if _, err := camps.AddTent("/other/_tenter", tent, nil); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("AddTent without a camp: error = %v; want ErrNoCamp", err)
-	}
-	own, err := camps.AddTent(tenterFolder, tent, []byte("list"))
-	if err != nil {
-		t.Fatal(err)
 	}
 	if err := own.SetFirstProcess(os.Getpid()); err != nil {
 		t.Fatal(err)
@@ -75,10 +110,11 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if live[0] != tent {
 		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
 	}
-	// The tent's processes are those of this test, which a camp that is not stopping must leave alone.
-	if err := camps.StopTents(tenterFolder, 0, 0); err != nil {
-		t.Errorf("StopTents of a started camp: %v", err)
+	// The processes of the tent and the program are those of this test, which a camp that is not stopping must leave alone.
+	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0)); err != nil {
+		t.Errorf("stopping what a started camp has: %v", err)
 	}
+	program.Release()
 	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +128,12 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("AddTent while stopping: error = %v; want a StoppingError", err)
 	}
 	var stopping *camp.StoppingError
-	if _, err := camps.Start(tenterFolder, path); !errors.As(err, &stopping) {
-		t.Errorf("Start while stopping: error = %v; want a StoppingError", err)
+	if _, err := camps.Replace(tenterFolder, path); !errors.As(err, &stopping) {
+		t.Errorf("Replace while stopping: error = %v; want a StoppingError", err)
 	}
 	var overlap *camp.OverlapError
-	if _, err := camps.Start("/code/_tenter", "/code"); !errors.As(err, &overlap) {
-		t.Errorf("Start around a stopping camp: error = %v; want an OverlapError", err)
+	if _, err := camps.Replace("/code/_tenter", "/code"); !errors.As(err, &overlap) {
+		t.Errorf("Replace around a stopping camp: error = %v; want an OverlapError", err)
 	}
 	if err := camps.RemoveStopped(tenterFolder); err != nil {
 		t.Fatal(err)
@@ -119,7 +155,10 @@ func TestOnlyOneOfOverlappingCampsStarts(t *testing.T) {
 	var starts sync.WaitGroup
 	for i, path := range paths {
 		starts.Go(func() {
-			_, errs[i] = camps.Start(filepath.Join(path, "_tenter"), path)
+			replacement, err := camps.Replace(filepath.Join(path, "_tenter"), path)
+			if errs[i] = err; err == nil {
+				replacement.Release()
+			}
 		})
 	}
 	starts.Wait()
@@ -130,7 +169,7 @@ func TestOnlyOneOfOverlappingCampsStarts(t *testing.T) {
 		if err == nil {
 			started++
 		} else if !errors.As(err, &overlap) {
-			t.Errorf("Start for %s: error = %v; want an OverlapError", paths[i], err)
+			t.Errorf("Replace for %s: error = %v; want an OverlapError", paths[i], err)
 		}
 	}
 	if started != 1 {

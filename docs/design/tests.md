@@ -49,8 +49,14 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass, but for the two waits of `tenter down`.
-  Those are real, since it waits for real processes, and the tests shorten them to a few seconds.
+- Nothing waits for time to pass, with four exceptions:
+  the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
+  the wait of `tenter down` for each `tenter run` after that,
+  the camp's program, which looks once a second whether its camp's folder is still there,
+  and the short pauses of programs in the terminal tests,
+  such as the one in which a tent that dies of a hangup would take its program along.
+  All four are real, since they wait for real processes and folders.
+  The tests shorten the first two to a few seconds, and leave the third as it is, since the time is a constant.
   The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
 - Nothing needs the internet.
 
@@ -157,6 +163,11 @@ From step 2:
 
 From step 3:
 
+- A camp whose program was killed takes no tent until `tenter up`, and `tenter down` still removes all of it.
+- `tenter up` leaves the old program running when a check fails, and otherwise replaces it while the tents live on.
+  A `tenter run` started meanwhile waits.
+- The camp's program ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
+  but never through a link or in a pipe.
 - 120 tents at once start, reach the proxy, and end.
 - When the camp's program is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.

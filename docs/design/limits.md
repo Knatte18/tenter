@@ -81,7 +81,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   Piped to a program that also reads the terminal, such as `less`, it shares the keys with it.
   `</dev/null` on `tenter run` avoids both.
 - **Without `enable-linger`, a tent that outlives your last login is known to no command.**
-  Linux then removes the folder where the camp is marked. Such a tent ends only with its own `tenter run`.
+  Linux then removes the folder where the camp is marked, and the camp's program ends.
+  Such a tent ends only with its own `tenter run`.
 - **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
   since the tent's network leads nowhere.
 - **The agent cannot reach a server on your machine**, such as a database for tests.

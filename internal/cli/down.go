@@ -14,7 +14,7 @@ import (
 	"github.com/Knatte18/tenter/internal/terminal"
 )
 
-// down stops the camp that covers the current folder, with its live tents.
+// down stops the camp that covers the current folder, with its live tents and its program.
 // It asks before it stops a tent, unless it gets --yes.
 func (p program) down(arguments []string) error {
 	const sureOption = "--yes"
@@ -30,6 +30,9 @@ func (p program) down(arguments []string) error {
 		return err
 	}
 	if err := p.camps.StopTents(found.TenterFolder, p.settings.AskedWait, p.settings.KilledWait); err != nil {
+		return fmt.Errorf("%w: run tenter down again to finish", err)
+	}
+	if err := p.camps.StopProgram(found.TenterFolder, p.settings.AskedWait); err != nil {
 		return fmt.Errorf("%w: run tenter down again to finish", err)
 	}
 	if err := p.camps.RemoveStopped(found.TenterFolder); err != nil {

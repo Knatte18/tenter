@@ -48,10 +48,31 @@ The camp runs the proxy and the git door, one of each, however many tents there 
 - The camp runs in the background, and lives on when the terminal is closed.
 - After a reboot there is no camp until `tenter up` is run.
 
+### The camp's program
+
+Each camp has one program in the background, which is tenter's own file.
+`tenter up` starts it, and ends only when the program says that it serves, or says why it does not.
+
+- **It takes nothing with it from where `tenter up` was run.**
+  It has a session of its own, starts in `/`, and gets no open files and an empty environment.
+  Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
+- **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
+  A camp that is started and whose lock is free has crashed.
+- **It gives no core dumps**, since its memory can hold logins.
+- **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
+- **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
+  That file never holds a key, a header or what a program wrote.
+  When a link, a pipe or anything else than an ordinary file has the name, the program goes on, and writes nothing there.
+
 **When the camp's program crashes**, every tent is without network and commits until you run `tenter up`.
+`tenter run` makes no tent meanwhile, and says to run `tenter up`.
 Such a crash is a fault in tenter, to be fixed there, and nothing starts the program again by itself.
 
 **`tenter up` for a camp that has crashed or still runs** starts its program again, and the tents live on.
+It makes every check first, so a policy with a fault leaves the old program running.
+The old program is asked to end, and is killed after ten seconds.
+A `tenter run` started meanwhile waits for the new program.
+When the new program does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
 Run it after an update of tenter too.
@@ -60,6 +81,7 @@ When a tent and the camp come from versions that do not fit together, the error 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
 A `tenter run` that has not ended ten seconds after that is killed too, and `reset` then sets its terminal right.
+The camp's program is stopped after the tents, in the same way as by `tenter up`.
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows.
@@ -190,8 +212,8 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, their sockets, and what each tent was started with | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp's program, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, and what each tent was started with | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

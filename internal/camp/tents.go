@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 )
 
 const (
@@ -69,8 +68,18 @@ type OwnTent struct {
 
 // AddTent records a tent in the camp of tenterFolder, with its finished list in the form it has in a file.
 // The record lasts until it is removed or this process ends.
-// Only a camp that exists and is not stopping takes a tent.
+// It waits while the camp is being replaced, and only a started camp takes a tent.
 func (camps Camps) AddTent(tenterFolder string, tent Tent, list []byte) (*OwnTent, error) {
+	var added *OwnTent
+	err := camps.whenNotReplaced(tenterFolder, func() (err error) {
+		added, err = camps.tryToAddTent(tenterFolder, tent, list)
+		return err
+	})
+	return added, err
+}
+
+// tryToAddTent is AddTent, but gives errReplacing when the camp is being replaced.
+func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte) (*OwnTent, error) {
 	lock, err := camps.lock()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoCamp
@@ -86,8 +95,16 @@ func (camps Camps) AddTent(tenterFolder string, tent Tent, list []byte) (*OwnTen
 	} else if err != nil {
 		return nil, err
 	}
-	if camp.State == Stopping {
+	if camp, err = judge(campFolder, camp); err != nil {
+		return nil, err
+	}
+	switch camp.State {
+	case Stopping:
 		return nil, &StoppingError{Camp: camp}
+	case Replacing:
+		return nil, errReplacing
+	case Crashed:
+		return nil, &CrashedError{Camp: camp}
 	}
 	if _, err := liveTents(campFolder); err != nil {
 		return nil, err
@@ -233,28 +250,6 @@ func readTent(file string) (Tent, error) {
 		FirstProcess:      read.FirstProcess,
 		FirstProcessStart: read.FirstProcessStart,
 	}, nil
-}
-
-// isLocked reports whether another open file holds the lock on the file at path. A missing file has none.
-func isLocked(path string) (bool, error) {
-	file, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-	defer file.Close()
-	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		switch {
-		case err == nil:
-			return false, nil
-		case errors.Is(err, syscall.EWOULDBLOCK):
-			return true, nil
-		case !errors.Is(err, syscall.EINTR):
-			return false, fmt.Errorf("try the lock on %s: %w", path, err)
-		}
-	}
 }
 
 // startTime returns when the process started, in clock ticks since the machine did.

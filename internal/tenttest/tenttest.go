@@ -17,16 +17,18 @@ import (
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/inside"
+	"github.com/Knatte18/tenter/internal/program"
 )
 
 // standIn is the first argument that makes a test binary run a command of tenter.
 const standIn = "run-as-tenter"
 
 // Main runs the tests, unless the first argument makes the test binary something else:
-// tenter itself, what tenter starts itself as in a tent, or the attacking program.
+// tenter itself, what tenter starts itself as in a tent or for a camp, or the attacking program.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
 	inside.RunWhenAsked(os.Args)
+	program.RunWhenAsked(os.Args)
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
@@ -75,7 +77,7 @@ type Project struct {
 	WhenOpened string
 }
 
-// NewProject returns an empty project that is gone when the test ends.
+// NewProject returns an empty project that is gone when the test ends, with the programs of its camps.
 func NewProject(t *testing.T) *Project {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -93,6 +95,8 @@ func NewProject(t *testing.T) *Project {
 			t.Fatal(err)
 		}
 	}
+	// A program that finds its camp gone writes in the project, which could then not be removed.
+	t.Cleanup(func() { project.endPrograms(t) })
 	return project
 }
 

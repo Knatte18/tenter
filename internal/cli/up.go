@@ -1,4 +1,4 @@
-// up.go holds tenter up, which checks the policy, updates its packs, tries a tent and marks the camp as started.
+// up.go holds tenter up, which checks the policy, updates its packs, tries a tent and gives the camp a new program.
 
 package cli
 
@@ -14,6 +14,7 @@ import (
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/policy"
+	campprogram "github.com/Knatte18/tenter/internal/program"
 )
 
 // maxFileSize is the most bytes a policy or a pack can hold,
@@ -21,6 +22,7 @@ import (
 const maxFileSize = 1 << 20
 
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
+// A camp that is already started gets a new program, and an error in a check leaves the old one running.
 func (p program) up(arguments []string) error {
 	folder, err := pathArgument("up", arguments)
 	if err != nil {
@@ -57,16 +59,35 @@ func (p program) up(arguments []string) error {
 		return err
 	}
 
-	isNew, err := p.camps.Start(tenterFolder, path)
+	replacement, err := p.camps.Replace(tenterFolder, path)
 	if err != nil {
 		return p.explain(err, used.policy.Path)
 	}
-	if isNew {
+	defer replacement.Release()
+	if err := p.replaceProgram(replacement, records.Folder); err != nil {
+		return err
+	}
+	switch replacement.Before {
+	case camp.Started:
+		p.note("the camp was already started, has a new program, and covers %s", path)
+	case camp.Crashed:
+		p.note("the camp had crashed, is started again, and covers %s", path)
+	default:
 		p.note("the camp is started, and covers %s", path)
-	} else {
-		p.note("the camp was already started, and covers %s", path)
 	}
 	p.noteLinger()
+	return nil
+}
+
+// replaceProgram stops the old program of a camp when it has one, and starts a new one.
+// recordsFolder is the path of the project's .tenter folder.
+func (p program) replaceProgram(replacement *camp.Replacement, recordsFolder string) error {
+	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
+		return fmt.Errorf("the camp's old program cannot be stopped: %w", err)
+	}
+	if err := campprogram.Start(campprogram.Place{CampFolder: replacement.Folder, Records: recordsFolder}); err != nil {
+		return fmt.Errorf("the camp has crashed, since its new program did not start: %w", err)
+	}
 	return nil
 }
 
@@ -142,20 +163,17 @@ func settlePath(line policy.PathLine, tenterFolder string) (string, error) {
 // explain adds what the user can do to an error from the camps, and names pathLine when that line is the reason.
 func (p program) explain(err error, pathLine policy.PathLine) error {
 	var overlap *camp.OverlapError
-	var stopping *camp.StoppingError
 	var moved *camp.MovedError
 	switch {
 	case errors.As(err, &overlap):
 		return pathLine.Refuse(fmt.Sprintf("%v: a folder has at most one camp, so stop that one with tenter down first", err))
-	case errors.As(err, &stopping):
-		return fmt.Errorf("%w: run tenter down to finish that, and then tenter up", err)
 	case errors.As(err, &moved):
 		return pathLine.Refuse(fmt.Sprintf("%v: run tenter down in %s first", err, moved.Camp.Path))
 	case errors.Is(err, camp.ErrNoSession):
 		return fmt.Errorf("there is no folder %s, which the system makes when you log in: log in as this user, and not with su or sudo",
 			filepath.Dir(p.settings.RuntimeFolder))
 	}
-	return err
+	return explainState(err)
 }
 
 // noteLinger says so when the camp ends with the user's last login.

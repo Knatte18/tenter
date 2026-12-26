@@ -39,7 +39,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 		return 0, err
 	}
 	handOverSignals := p.catchSignals()
-	folder, found, err := p.currentCamp(": run tenter up first")
+	folder, found, err := p.settledCamp()
 	if err != nil {
 		return 0, err
 	}
@@ -55,10 +55,8 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
 		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder}, content)
-	if errors.As(err, new(*camp.StoppingError)) {
-		return 0, fmt.Errorf("%w: run tenter down to finish that, and then tenter up", err)
-	} else if err != nil {
-		return 0, err
+	if err != nil {
+		return 0, explainState(err)
 	}
 	defer func() {
 		if err := own.Remove(); err != nil {
@@ -103,6 +101,38 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	p.noteMade(list, signals)
 	return code, nil
+}
+
+// settledCamp returns the looked-up path of the current folder, and the camp that covers it.
+// It waits while that camp is being replaced, and refuses one that has crashed.
+func (p program) settledCamp() (string, camp.Camp, error) {
+	for {
+		folder, found, err := p.currentCamp(": run tenter up first")
+		if err != nil {
+			return "", camp.Camp{}, err
+		}
+		switch found.State {
+		case camp.Crashed:
+			return "", camp.Camp{}, explainState(&camp.CrashedError{Camp: found})
+		case camp.Replacing:
+			if err := p.camps.WaitWhileReplaced(found.TenterFolder); err != nil {
+				return "", camp.Camp{}, err
+			}
+		default:
+			return folder, found, nil
+		}
+	}
+}
+
+// explainState adds what the user can do to an error that the state of a camp gives, and returns any other as it is.
+func explainState(err error) error {
+	switch {
+	case errors.As(err, new(*camp.StoppingError)):
+		return fmt.Errorf("%w: run tenter down to finish that, and then tenter up", err)
+	case errors.As(err, new(*camp.CrashedError)):
+		return fmt.Errorf("%w: run tenter up to start it again", err)
+	}
+	return err
 }
 
 // outsideWriter writes to a stream of whoever started tenter, and waits while that stream is full.
