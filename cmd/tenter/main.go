@@ -7,15 +7,19 @@ import (
 	"strconv"
 
 	"github.com/Knatte18/tenter/internal/cli"
+	"github.com/Knatte18/tenter/internal/inside"
 )
 
-// main runs the command line with the folders of the real machine.
+// main runs the command line with the folders of the real machine, or the first program when it is started in a tent.
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == inside.Argument {
+		os.Exit(inside.Run())
+	}
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,
 		RuntimeFolder: filepath.Join("/run/user", strconv.Itoa(userNumber), "tenter"),
 		TentMark:      "/etc/tenter",
 		LingerFolder:  "/var/lib/systemd/linger",
-	}, os.Args[1:], os.Stdout, os.Stderr))
+	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

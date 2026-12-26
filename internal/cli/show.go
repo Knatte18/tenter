@@ -8,11 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -21,6 +18,7 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/safepath"
+	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // kindTexts says what a tent does with a place of each kind.
@@ -40,27 +38,26 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	// A .. after a link leads elsewhere than the same .. taken from the text, so such a path is looked up as given.
 	if len(arguments) == 1 && slices.Contains(strings.Split(arguments[0], "/"), "..") {
-		path = arguments[0]
-		if !filepath.IsAbs(path) {
-			current, err := os.Getwd()
-			if err != nil {
-				return err
-			}
-			path = current + "/" + path
+		if path, err = fullPath(arguments[0]); err != nil {
+			return err
 		}
 	}
 	folder, found, err := p.currentCamp(": tenter up starts one")
 	if err != nil {
 		return err
 	}
-	input, err := p.compileInput(folder, found)
+	// Without bwrap the list is the same, and tenter up says that it is missing.
+	bwrap, _ := findBwrap()
+	input, err := p.compileInput(folder, found, bwrap)
 	if err != nil {
 		return err
 	}
 	list, err := compile.Compile(input)
 	if err != nil {
+		return err
+	}
+	if err := tent.CheckOwnPlaces(list); err != nil {
 		return err
 	}
 	if len(arguments) == 0 {
@@ -75,8 +72,9 @@ func (p program) show(arguments []string) error {
 }
 
 // compileInput gathers what the finished list of a tent started in startFolder is made from.
+// bwrap is the path that tents are made with, and may be empty when none is made.
 // It changes nothing on the disk: a shipped pack that is not copied yet is read from tenter itself.
-func (p program) compileInput(startFolder string, found camp.Camp) (compile.Input, error) {
+func (p program) compileInput(startFolder string, found camp.Camp, bwrap string) (compile.Input, error) {
 	project, err := readPolicy(found.TenterFolder)
 	if err != nil {
 		return compile.Input{}, err
@@ -89,7 +87,7 @@ func (p program) compileInput(startFolder string, found camp.Camp) (compile.Inpu
 	if err != nil {
 		return compile.Input{}, err
 	}
-	owner, err := user.LookupId(strconv.Itoa(p.settings.UserNumber))
+	owner, err := userName(p.settings.UserNumber)
 	if err != nil {
 		return compile.Input{}, err
 	}
@@ -98,7 +96,7 @@ func (p program) compileInput(startFolder string, found camp.Camp) (compile.Inpu
 		return compile.Input{}, err
 	}
 	ownPrograms := []string{own}
-	if bwrap, err := exec.LookPath("bwrap"); err == nil {
+	if bwrap != "" {
 		ownPrograms = append(ownPrograms, bwrap)
 	}
 	return compile.Input{
@@ -109,7 +107,7 @@ func (p program) compileInput(startFolder string, found camp.Camp) (compile.Inpu
 		RuntimeFolder: p.settings.RuntimeFolder,
 		StartFolder:   startFolder,
 		Home:          home,
-		User:          owner.Username,
+		User:          owner,
 		Variable:      os.LookupEnv,
 		OwnPrograms:   ownPrograms,
 	}, nil

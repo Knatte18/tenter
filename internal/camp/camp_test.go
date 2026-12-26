@@ -46,8 +46,37 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("Find beside the camp: error = %v; want ErrNoCamp", err)
 	}
 
+	tent := camp.Tent{ProcessID: os.Getpid(), Program: "claude\xff", StartFolder: path}
+	if _, err := camps.AddTent("/other/_tenter", tent, nil); !errors.Is(err, camp.ErrNoCamp) {
+		t.Errorf("AddTent without a camp: error = %v; want ErrNoCamp", err)
+	}
+	own, err := camps.AddTent(tenterFolder, tent, []byte("list"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := own.SetFirstProcess(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	var live *camp.LiveTentsError
+	if err := camps.MarkStopping(tenterFolder); !errors.As(err, &live) || len(live.Tents) != 1 {
+		t.Fatalf("MarkStopping with a live tent: error = %v; want a LiveTentsError with one tent", err)
+	}
+	if live.Tents[0].FirstProcessStart == 0 {
+		t.Error("the live tent has no start time")
+	}
+	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), live.Tents[0].FirstProcessStart
+	if live.Tents[0] != tent {
+		t.Errorf("the live tent is %+v; want %+v", live.Tents[0], tent)
+	}
+	if err := own.Remove(); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := camps.MarkStopping(tenterFolder); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := camps.AddTent(tenterFolder, tent, nil); !errors.As(err, new(*camp.StoppingError)) {
+		t.Errorf("AddTent while stopping: error = %v; want a StoppingError", err)
 	}
 	var stopping *camp.StoppingError
 	if _, err := camps.Start(tenterFolder, path); !errors.As(err, &stopping) {

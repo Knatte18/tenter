@@ -1,0 +1,161 @@
+// system.go holds what every tent has, whatever the finished list opens.
+
+package tent
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/safepath"
+)
+
+const (
+	// ownFile is where tenter's own file lies in the tent.
+	ownFile = "/run/tenter/tenter"
+	// explanationFile tells the agent about the tent, and shows tenter itself that it runs in one.
+	explanationFile = "/etc/tenter"
+)
+
+// mostArguments is the number of arguments that is too many for bwrap.
+const mostArguments = 9000
+
+// argumentsBeside is how many arguments bwrap gets beside those that are planned:
+// where to write about the first process, where to read the arguments, and what to start.
+const argumentsBeside = 7
+
+// planArguments returns the arguments that make the tent, in the order bwrap follows them.
+func planArguments(input Input) ([]argument, error) {
+	if err := CheckOwnPlaces(input.List); err != nil {
+		return nil, err
+	}
+	planned := texts(
+		"--unshare-user", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+		"--hostname", "localhost", "--die-with-parent", "--chdir", "/",
+	)
+	planned = append(planned, withContent("--seccomp", input.Filter)...)
+	planned = append(planned, texts("--proc", "/proc", "--dev", "/dev", "--perms", "1777", "--tmpfs", "/tmp")...)
+	home, err := planHome(input)
+	if err != nil {
+		return nil, err
+	}
+	planned = append(planned, home...)
+	links, err := planSystemLinks(input.SystemLinks)
+	if err != nil {
+		return nil, err
+	}
+	planned = append(planned, links...)
+	planned = append(planned, planSystemFiles(input)...)
+	planned = append(planned, mount("--ro-bind-fd", openOwnFile, ownFile)...)
+	places, err := planPlaces(input.List, input.SystemLinks)
+	if err != nil {
+		return nil, err
+	}
+	planned = append(planned, places...)
+	planned = append(planned, texts("--remount-ro", "/")...)
+	if count := len(planned) + argumentsBeside; count >= mostArguments {
+		return nil, fmt.Errorf("the tent has %d places, which takes %d arguments, and bwrap takes fewer than %d: "+
+			"open fewer places, such as with --write", len(input.List.Places), count, mostArguments)
+	}
+	return planned, nil
+}
+
+// CheckOwnPlaces refuses a list that opens what every tent must have its own of.
+func CheckOwnPlaces(list place.List) error {
+	for _, one := range list.Places {
+		if !one.Kind.IsReadable() {
+			continue
+		}
+		covers := func(own string) bool { return place.Covers(one.Path, own) }
+		if slices.ContainsFunc([]string{"/proc", "/dev", explanationFile, ownFile}, covers) || place.Covers("/proc", one.Path) {
+			return fmt.Errorf("%s:%d: the line opens %s, where each tent has files of its own: open only what you need in it",
+				one.Decider.File, one.Decider.Line, one.Path)
+		}
+	}
+	return nil
+}
+
+// planHome returns the arguments for a home folder in the tent's own memory, and for the links that lead to it.
+func planHome(input Input) ([]argument, error) {
+	home, err := safepath.LookUp(input.User.Home)
+	if err != nil {
+		return nil, fmt.Errorf("the home folder cannot be used: %w", err)
+	}
+	var planned []argument
+	for _, link := range home.Links {
+		if !input.List.HasLink(link.Path) {
+			planned = append(planned, texts("--symlink", link.Target, link.Path)...)
+		}
+	}
+	if home.Path == "/" {
+		return planned, nil
+	}
+	return append(planned, texts("--perms", "0700", "--tmpfs", home.Path)...), nil
+}
+
+// planSystemLinks returns the arguments for those of links that are links outside.
+func planSystemLinks(links []string) ([]argument, error) {
+	var planned []argument
+	for _, link := range links {
+		info, err := os.Lstat(link)
+		if errors.Is(err, os.ErrNotExist) || err == nil && info.Mode()&os.ModeSymlink == 0 {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		target, err := os.Readlink(link)
+		if err != nil {
+			return nil, err
+		}
+		planned = append(planned, texts("--symlink", target, link)...)
+	}
+	return planned, nil
+}
+
+// planSystemFiles returns the arguments for the files that tenter writes in the tent.
+func planSystemFiles(input Input) []argument {
+	user := input.User
+	contents := []struct{ path, content string }{
+		{"/etc/passwd", fmt.Sprintf("%s:x:%d:%d::%s:/bin/sh\n", user.Name, user.Number, user.Group, user.Home)},
+		{"/etc/group", fmt.Sprintf("%s:x:%d:\n", user.Name, user.Group)},
+		{"/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n"},
+		{explanationFile, input.Explanation},
+	}
+	var planned []argument
+	for _, file := range contents {
+		planned = append(planned, texts("--perms", "0444")...)
+		planned = append(planned, withContent("--file", []byte(file.content))...)
+		planned = append(planned, argument{text: file.path})
+	}
+	return planned
+}
+
+// openOwnFile opens the file that this process runs from.
+// It refuses when the file was replaced, since bwrap finds the file by its name.
+func openOwnFile() (*os.File, error) {
+	// The kernel makes this link itself, so the call that refuses links cannot open it.
+	const running = "/proc/self/exe"
+	const onlyPath = 0x200000 // O_PATH
+	name, err := os.Readlink(running)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(running, onlyPath, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	if named, err := os.Stat(name); err != nil || !os.SameFile(opened, named) {
+		file.Close()
+		return nil, fmt.Errorf("%s was replaced since this command started: run the command again",
+			strings.TrimSuffix(name, " (deleted)"))
+	}
+	return file, nil
+}

@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/inside"
 )
 
 // The exit codes of a command.
@@ -37,24 +39,63 @@ type Settings struct {
 type program struct {
 	settings Settings
 	camps    camp.Camps
+	input    io.Reader
 	output   io.Writer
 	errors   io.Writer
 }
 
 // Run runs the command that arguments name, and returns the exit code.
 // It writes what the command is asked to print to output, and what tenter says to errors.
+// A program in a tent reads input, and writes to both.
 // arguments does not hold the name of the program itself.
-func Run(settings Settings, arguments []string, output, errors io.Writer) int {
-	p := program{settings: settings, camps: camp.Camps{Folder: settings.RuntimeFolder}, output: output, errors: errors}
-	if err := p.run(arguments); err != nil {
+func Run(settings Settings, arguments []string, input io.Reader, output, errors io.Writer) int {
+	p := program{
+		settings: settings,
+		camps:    camp.Camps{Folder: settings.RuntimeFolder},
+		input:    input,
+		output:   output,
+		errors:   errors,
+	}
+	code, err := p.run(arguments)
+	if err != nil {
 		p.say("error", err.Error())
 		return exitRefused
 	}
-	return exitDone
+	return code
 }
 
-// run checks that tenter may run here, and runs the command.
-func (p program) run(arguments []string) error {
+// run checks that tenter may run here, runs the command, and returns the exit code.
+func (p program) run(arguments []string) (int, error) {
+	if err := p.checkMachine(); err != nil {
+		return 0, err
+	}
+	if err := inside.KeepFilesFromPrograms(); err != nil {
+		return 0, err
+	}
+	if len(arguments) == 0 {
+		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show or tenter down")
+	}
+	command, rest := arguments[0], arguments[1:]
+	switch command {
+	case "init":
+		return exitDone, p.init(rest)
+	case "up":
+		return exitDone, p.up(rest)
+	case "run":
+		return p.runProgram(rest)
+	case "show":
+		return exitDone, p.show(rest)
+	case "down":
+		return exitDone, p.down(rest)
+	}
+	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show and down", command)
+}
+
+// checkMachine refuses a processor, a user and a place that tenter does not run for.
+func (p program) checkMachine() error {
+	if runtime.GOARCH != "amd64" {
+		return fmt.Errorf("tenter runs only on the processor amd64, and this is %s", runtime.GOARCH)
+	}
 	if p.settings.UserNumber == 0 {
 		return errors.New("tenter does not run as root: run it as your own user")
 	}
@@ -63,22 +104,7 @@ func (p program) run(arguments []string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("tenter cannot tell whether this is a tent: %w", err)
 	}
-
-	if len(arguments) == 0 {
-		return errors.New("name a command: tenter init, tenter up, tenter show or tenter down")
-	}
-	command, rest := arguments[0], arguments[1:]
-	switch command {
-	case "init":
-		return p.init(rest)
-	case "up":
-		return p.up(rest)
-	case "show":
-		return p.show(rest)
-	case "down":
-		return p.down(rest)
-	}
-	return fmt.Errorf("unknown command %s: the commands are init, up, show and down", command)
+	return nil
 }
 
 // note tells the user something that is no refusal.
@@ -107,6 +133,16 @@ func pathArgument(command string, arguments []string) (string, error) {
 		}
 	}
 	return filepath.Abs(path)
+}
+
+// fullPath returns path as seen from the current folder, with every .. left in it.
+// A .. after a link leads elsewhere than the same .. taken from the text.
+func fullPath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	current, err := os.Getwd()
+	return current + "/" + path, err
 }
 
 // currentCamp returns the looked-up path of the current folder, and the camp that covers it.

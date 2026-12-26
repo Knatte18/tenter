@@ -1,0 +1,213 @@
+// run.go holds tenter run, which makes a tent in the camp of the current folder and runs one program in it.
+
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/policy"
+	"github.com/Knatte18/tenter/internal/safepath"
+	"github.com/Knatte18/tenter/internal/tent"
+)
+
+// runArguments is what tenter run was asked for.
+type runArguments struct {
+	// onlyWrite holds the folders given with --write, as full paths.
+	onlyWrite []string
+	program   string
+	// rest belongs to the program.
+	rest []string
+}
+
+// runProgram runs a program in a tent of its own, and returns the program's exit code.
+// An error means that the program was never started.
+func (p program) runProgram(arguments []string) (int, error) {
+	asked, err := readRunArguments(arguments)
+	if err != nil {
+		return 0, err
+	}
+	folder, found, err := p.currentCamp(": run tenter up first")
+	if err != nil {
+		return 0, err
+	}
+	list, bwrap, err := p.prepareList(asked.onlyWrite, folder, found)
+	if err != nil {
+		return 0, err
+	}
+
+	content, err := list.Encode()
+	if err != nil {
+		return 0, err
+	}
+	own, err := p.camps.AddTent(found.TenterFolder,
+		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder}, content)
+	if errors.As(err, new(*camp.StoppingError)) {
+		return 0, fmt.Errorf("%w: run tenter down to finish that, and then tenter up", err)
+	} else if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if err := own.Remove(); err != nil {
+			p.note("the record of the tent cannot be removed: %v", err)
+		}
+	}()
+
+	for _, missing := range list.FoldersToMake {
+		if err := safepath.MakeFolder(missing.Path); err != nil {
+			return 0, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
+		}
+	}
+	input, err := p.tentInput(list, bwrap, found)
+	if err != nil {
+		return 0, err
+	}
+	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
+	output, errorOutput := &firstErrorWriter{to: p.output}, &firstErrorWriter{to: p.errors}
+	input.Input, input.Output, input.Errors = p.input, output, errorOutput
+	input.Made = own.SetFirstProcess
+	// Unless SIGPIPE is asked for, a write to standard output or errors that has no reader ends this process.
+	// The tent would end with it.
+	// The signal is not ignored, since the program would inherit that.
+	brokenPipes := make(chan os.Signal, 1)
+	signal.Notify(brokenPipes, syscall.SIGPIPE)
+	defer signal.Stop(brokenPipes)
+	code, err := tent.Run(input)
+	if err != nil {
+		return code, explainStart(err, list)
+	}
+	for _, written := range []*firstErrorWriter{output, errorOutput} {
+		// A reader that is gone is an ordinary end.
+		if written.err != nil && !errors.Is(written.err, syscall.EPIPE) {
+			p.note("the program's output could not all be written: %v", written.err)
+		}
+	}
+	return code, nil
+}
+
+// firstErrorWriter passes each write on, and keeps the first error that one of them gives.
+type firstErrorWriter struct {
+	to  io.Writer
+	err error
+}
+
+// Write implements io.Writer.
+func (w *firstErrorWriter) Write(data []byte) (int, error) {
+	count, err := w.to.Write(data)
+	if w.err == nil {
+		w.err = err
+	}
+	return count, err
+}
+
+// readRunArguments takes the options of tenter run apart from the program and what belongs to it.
+func readRunArguments(arguments []string) (runArguments, error) {
+	const writeOption = "--write"
+	var asked runArguments
+	for len(arguments) > 0 && strings.HasPrefix(arguments[0], "-") {
+		folder, isGiven := strings.CutPrefix(arguments[0], writeOption+"=")
+		if arguments[0] == writeOption && len(arguments) > 1 {
+			folder, isGiven = arguments[1], true
+			arguments = arguments[1:]
+		} else if !isGiven && arguments[0] != writeOption {
+			return runArguments{}, fmt.Errorf("tenter run has no option %s", arguments[0])
+		}
+		if !isGiven || folder == "" {
+			return runArguments{}, errors.New("--write needs a folder, as in tenter run --write ./docs claude")
+		}
+		path, err := fullPath(folder)
+		if err != nil {
+			return runArguments{}, err
+		}
+		asked.onlyWrite = append(asked.onlyWrite, path)
+		arguments = arguments[1:]
+	}
+	if len(arguments) == 0 || arguments[0] == "" {
+		return runArguments{}, errors.New("name a program, as in tenter run bash")
+	}
+	asked.program, asked.rest = arguments[0], arguments[1:]
+	return asked, nil
+}
+
+// prepareList copies the packs that are missing, and returns the finished list and the bwrap it was checked with.
+// It tells the user what the list leaves out, and refuses a list that does not open the start folder.
+func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp) (list place.List, bwrap string, err error) {
+	project, err := readPolicy(found.TenterFolder)
+	if err != nil {
+		return place.List{}, "", err
+	}
+	if err := p.preparePacks(project.Packs, found.TenterFolder); err != nil {
+		return place.List{}, "", err
+	}
+	if bwrap, err = findBwrap(); err != nil {
+		return place.List{}, "", err
+	}
+	input, err := p.compileInput(folder, found, bwrap)
+	if err != nil {
+		return place.List{}, "", err
+	}
+	input.OnlyWrite = onlyWrite
+	if list, err = compile.Compile(input); err != nil {
+		return place.List{}, "", err
+	}
+	if around, isDecided := list.Decide(folder); !isDecided || !around.Kind.IsReadable() {
+		return place.List{}, "", fmt.Errorf("the tent does not open %s, where the program would start: "+
+			"go to a folder that the policy opens", folder)
+	}
+	p.noteList(list, input.Policy)
+	return list, bwrap, nil
+}
+
+// noteList tells the user what the list says about itself, and which lines of the policy open nothing.
+func (p program) noteList(list place.List, project policy.Policy) {
+	for _, note := range list.Notes {
+		p.note("%s", note)
+	}
+	for _, skipped := range list.Skipped {
+		if skipped.InPolicy {
+			p.note("skipped %s under %s (%s): %s", skipped.Text, skipped.Key, deciderText(skipped.Position), skipped.Reason)
+		}
+	}
+	if len(project.Network) > 0 || project.EveryAddress != nil {
+		p.note("this version of tenter opens no address, so the tent has no network, whatever the policy lists")
+	}
+}
+
+// pathOf returns where the program called name lies in the tent, and nothing when it must be looked up there.
+func pathOf(name string, list place.List) string {
+	if strings.Contains(name, "/") {
+		return name
+	}
+	i := slices.IndexFunc(list.Programs, func(listed place.Program) bool { return listed.Name == name })
+	if i < 0 {
+		return ""
+	}
+	return list.Programs[i].Path
+}
+
+// explainStart adds the reason and what the user can do to an error from a tent that did not start its program.
+func explainStart(err error, list place.List) error {
+	var notFound *tent.NotFoundError
+	if errors.As(err, &notFound) {
+		switch compile.WhyAbsent(list, notFound.Name, os.Getenv("PATH")) {
+		case compile.NotListed:
+			return fmt.Errorf("%w: it is on this machine, but no line under commands lists it", err)
+		case compile.ListedButMissing:
+			return fmt.Errorf("%w: a line under commands lists it, but it was skipped, and tenter show says why", err)
+		}
+		return fmt.Errorf("%w: it is neither listed under commands nor found in PATH on this machine", err)
+	}
+	if errors.As(err, new(*tent.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
+		return fmt.Errorf("%w: the tent does not open it, or lacks the program that its first line names", err)
+	}
+	return explainBwrap(err)
+}

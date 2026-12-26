@@ -1,4 +1,4 @@
-// up.go holds tenter up, which checks the policy, copies the packs it lacks and marks the camp as started.
+// up.go holds tenter up, which checks the policy, copies the packs it lacks, tries a tent and marks the camp as started.
 
 package cli
 
@@ -8,10 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -44,6 +42,9 @@ func (p program) up(arguments []string) error {
 		return err
 	}
 	if err := p.preparePacks(project.Packs, tenterFolder); err != nil {
+		return err
+	}
+	if err := p.tryTent(camp.Camp{TenterFolder: tenterFolder, Path: path}); err != nil {
 		return err
 	}
 
@@ -212,9 +213,9 @@ func (p program) explain(err error, pathLine policy.PathLine) error {
 
 // noteLinger says so when the camp ends with the user's last login.
 func (p program) noteLinger() {
-	owner, err := user.LookupId(strconv.Itoa(p.settings.UserNumber))
+	owner, err := userName(p.settings.UserNumber)
 	if err == nil {
-		_, err = os.Stat(filepath.Join(p.settings.LingerFolder, owner.Username))
+		_, err = os.Stat(filepath.Join(p.settings.LingerFolder, owner))
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		p.note("the camp is gone when you log out everywhere: run loginctl enable-linger once to keep it")

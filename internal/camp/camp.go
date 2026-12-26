@@ -1,6 +1,7 @@
 // Package camp keeps track of the camps of one user, and holds the locks that guard what is written about them.
 // Each camp has a folder in the user's runtime folder.
 // A file in it says which _tenter the camp belongs to, which path it covers, and whether it is started or stopping.
+// Beside that file lies a folder for each live tent.
 package camp
 
 import (
@@ -96,7 +97,7 @@ type record struct {
 
 // Start marks a camp as started, and reports whether it is new.
 // Both paths must be looked up.
-// A camp that is already started with the same path stays as it is.
+// A camp that is already started with the same path stays as it is, but for what tents that have ended left behind.
 func (camps Camps) Start(tenterFolder, path string) (isNew bool, err error) {
 	if err := os.Mkdir(camps.Folder, 0o700); errors.Is(err, fs.ErrNotExist) {
 		return false, ErrNoSession
@@ -124,7 +125,8 @@ func (camps Camps) Start(tenterFolder, path string) (isNew bool, err error) {
 		case other.Path != path:
 			return false, &MovedError{Camp: other, Path: path}
 		default:
-			return false, nil
+			_, err := liveTents(camps.folderOf(tenterFolder))
+			return false, err
 		}
 	}
 	return true, camps.write(Camp{TenterFolder: tenterFolder, Path: path, State: Started})
@@ -154,6 +156,7 @@ func (camps Camps) Find(folder string) (Camp, error) {
 }
 
 // MarkStopping marks the camp of tenterFolder as stopping.
+// A camp with live tents stays as it is, and gives an error that names them.
 func (camps Camps) MarkStopping(tenterFolder string) error {
 	lock, err := camps.lock()
 	if err != nil {
@@ -161,11 +164,19 @@ func (camps Camps) MarkStopping(tenterFolder string) error {
 	}
 	defer lock.Release()
 
-	camp, err := readRecord(camps.folderOf(tenterFolder))
+	folder := camps.folderOf(tenterFolder)
+	camp, err := readRecord(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNoCamp
 	} else if err != nil {
 		return err
+	}
+	live, err := liveTents(folder)
+	if err != nil {
+		return err
+	}
+	if len(live) > 0 {
+		return &LiveTentsError{Camp: camp, Tents: live}
 	}
 	camp.State = Stopping
 	return camps.write(camp)
@@ -249,7 +260,7 @@ func readRecord(folder string) (Camp, error) {
 	return Camp{TenterFolder: string(r.TenterFolder), Path: string(r.Path), State: r.State}, nil
 }
 
-// write puts camp in its file, so that a reader finds the old content or the new, and nothing between.
+// write puts camp in its file.
 func (camps Camps) write(camp Camp) error {
 	folder := camps.folderOf(camp.TenterFolder)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -264,7 +275,11 @@ func (camps Camps) write(camp Camp) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(folder, recordFile)
+	return replaceFile(filepath.Join(folder, recordFile), content)
+}
+
+// replaceFile puts content in file, so that a reader finds the old content or the new, and nothing between.
+func replaceFile(file string, content []byte) error {
 	if err := os.WriteFile(file+".new", content, 0o600); err != nil {
 		return err
 	}

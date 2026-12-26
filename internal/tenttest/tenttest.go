@@ -1,6 +1,7 @@
 // Package tenttest holds what tests share: a throwaway project with a home and a runtime folder of its own.
 // It runs tenter's commands on the project, each as a process.
 // It also runs the real git, without the settings of the user or the machine.
+// It also holds the attacking program, which tries one thing that a tent must stop.
 package tenttest
 
 import (
@@ -12,20 +13,28 @@ import (
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/cli"
+	"github.com/Knatte18/tenter/internal/inside"
 )
 
 // standIn is the first argument that makes a test binary run a command of tenter.
 const standIn = "run-as-tenter"
 
-// Main runs the tests, or a command of tenter when the test binary was started as its stand-in.
+// Main runs the tests, unless the first argument makes the test binary something else:
+// tenter itself, the first program in a tent, or the attacking program.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == inside.Argument {
+		os.Exit(inside.Run())
+	}
+	if len(os.Args) > 2 && os.Args[1] == attackWord {
+		os.Exit(attack(os.Args[2], os.Args[3:]))
+	}
 	if len(os.Args) > 3 && os.Args[1] == standIn {
 		userNumber, err := strconv.Atoi(os.Args[2])
 		if err != nil {
 			panic(err)
 		}
-		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdout, os.Stderr))
+		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
@@ -87,12 +96,18 @@ func (project *Project) Write(t *testing.T, name, content string) {
 	}
 }
 
-// Tenter runs a command of tenter in the project's folder, and returns what it wrote and its exit code.
-func (project *Project) Tenter(t *testing.T, arguments ...string) (output string, exitCode int) {
-	t.Helper()
+// Command returns a command of tenter that starts in the project's folder.
+func (project *Project) Command(arguments ...string) *exec.Cmd {
 	command := exec.Command(os.Args[0], append([]string{standIn, strconv.Itoa(project.UserNumber), project.Machine}, arguments...)...)
 	command.Dir = project.Folder
 	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + os.Getenv("PATH")}, project.Variables...)
+	return command
+}
+
+// Tenter runs a command of tenter in the project's folder, and returns what it wrote and its exit code.
+func (project *Project) Tenter(t *testing.T, arguments ...string) (output string, exitCode int) {
+	t.Helper()
+	command := project.Command(arguments...)
 	written, err := command.CombinedOutput()
 	var ended *exec.ExitError
 	if err != nil && !errors.As(err, &ended) {

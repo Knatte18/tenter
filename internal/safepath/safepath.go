@@ -1,4 +1,5 @@
 // Package safepath looks up paths one name at a time, and tells which links lie on the way.
+// It also opens a path that is looked up, and makes a missing folder, without following a link that came there since.
 package safepath
 
 import (
@@ -80,4 +81,9 @@ func LookUp(path string) (Found, error) {
 	}
 	found.Exists = true
 	return found, nil
+}
+
+// namesOf returns the names that a path consists of.
+func namesOf(path string) []string {
+	return strings.FieldsFunc(path, func(character rune) bool { return character == '/' })
 }
