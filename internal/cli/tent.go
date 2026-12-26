@@ -24,7 +24,11 @@ const explanation = `This is a tent: a closed area that holds only the files and
 - Some files are closed on purpose, and give "Permission denied".
 - Some files can be read and not changed, and give "Read-only file system".
 - A .git that was here when the tent started cannot be changed, so git add and git commit do not work in it.
-- There is no network.
+- The only way to the network is tenter's proxy, which HTTPS_PROXY and HTTP_PROXY name. It lets through what the policy opens.
+- A 403 from the proxy means that the address is not open.
+  The answer holds the line that would open it, or says why no line can.
+- A 503 from the proxy means that tenter's program outside has ended. Someone outside the tent must run tenter up.
+  When the answer says instead that the tent has too many connections open, close some and try again.
 - What you write in /tmp, or in the home folder outside the opened folders, is gone when the tent ends.
 
 The policy is %s.

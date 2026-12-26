@@ -16,8 +16,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// noProxy is why a line that needs the proxy is refused.
-const noProxy = "this version of tenter has no proxy, so it takes no logins"
+// noLogins is why a line that is about a login is refused.
+const noLogins = "this version of tenter takes no logins"
 
 // parserLine finds the line number in an error text of the YAML parser.
 var parserLine = regexp.MustCompile(`^yaml: line (\d+): `)
@@ -136,7 +136,7 @@ func (r reader) checkForm(node *yaml.Node) error {
 	case strings.Contains(node.Value, "\x00"):
 		return r.refuse(node, "a zero byte is not allowed")
 	case strings.Contains(node.Value, "${false-key}"):
-		return r.refuse(node, "${false-key} cannot be used: %s", noProxy)
+		return r.refuse(node, "${false-key} cannot be used: %s", noLogins)
 	}
 	if node.Kind == yaml.MappingNode {
 		firstLine := map[string]int{}

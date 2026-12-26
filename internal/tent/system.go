@@ -16,6 +16,8 @@ import (
 const (
 	// ownFile is where tenter's own file lies in the tent.
 	ownFile = "/run/tenter/tenter"
+	// socketFolder is where the sockets that lead out of the tent lie in it.
+	socketFolder = "/run/tenter/sockets"
 	// explanationFile tells the agent about the tent, and shows tenter itself that it runs in one.
 	explanationFile = "/etc/tenter"
 	// runningFile is the link the kernel makes to the file that a process runs from.
@@ -55,6 +57,11 @@ func planArguments(input Input) ([]argument, *checks, error) {
 	own := newSource(runningFile, openOwnFile)
 	planned = append(planned, mount("--ro-bind-fd", own, ownFile)...)
 	checked.addMount(own, ownFile, true)
+	if input.SocketFolder != "" {
+		sockets := lookedUp(input.SocketFolder)
+		planned = append(planned, mount("--ro-bind-fd", sockets, socketFolder)...)
+		checked.addMount(sockets, socketFolder, true)
+	}
 	places, err := planPlaces(input.List, input.SystemLinks, checked)
 	if err != nil {
 		return nil, nil, err
@@ -75,7 +82,7 @@ func CheckOwnPlaces(list place.List) error {
 			continue
 		}
 		covers := func(own string) bool { return place.Covers(one.Path, own) }
-		if slices.ContainsFunc([]string{"/proc", "/dev", explanationFile, ownFile}, covers) || place.Covers("/proc", one.Path) {
+		if slices.ContainsFunc([]string{"/proc", "/dev", explanationFile, ownFile, socketFolder}, covers) || place.Covers("/proc", one.Path) {
 			return fmt.Errorf("%s:%d: the line opens %s, where each tent has files of its own: open only what you need in it",
 				one.Decider.File, one.Decider.Line, one.Path)
 		}

@@ -1,0 +1,163 @@
+// serve.go serves the live tents of the camp: it gives each part a socket in each tent's folder, until the tent ends.
+
+package program
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/place"
+)
+
+// errEnding means that the program serves no new tent, since it is about to end.
+var errEnding = errors.New("the program is ending")
+
+// served holds the tents that the program serves. It is safe for use by several goroutines at once.
+type served struct {
+	camps      camp.Camps
+	campFolder string
+	parts      []Part
+	faults     faultFile
+	// requests is the camp's own socket.
+	requests net.Listener
+
+	mutex sync.Mutex
+	// tents holds what ends the serving of each tent, by the tent's name, and is nil when the program is ending.
+	tents map[string]func()
+	// serving counts the calls of Serve that have not returned. It grows only while mutex is held and tents is not nil.
+	serving sync.WaitGroup
+}
+
+// beginServing starts the parts, serves the live tents of the camp at place, and answers requests to serve more.
+// environment holds the variables that the parts are given.
+func beginServing(at Place, parts []Part, environment []string, faults faultFile) (*served, error) {
+	all := &served{
+		camps:      camp.Camps{Folder: filepath.Dir(at.CampFolder)},
+		campFolder: at.CampFolder,
+		parts:      parts,
+		faults:     faults,
+		tents:      map[string]func(){},
+	}
+	for started, part := range parts {
+		if err := part.Start(Given{Environment: environment, Report: faults.write}); err != nil {
+			stopParts(parts[:started])
+			return nil, err
+		}
+	}
+	var err error
+	if all.requests, err = listenAt(filepath.Join(at.CampFolder, campSocket)); err != nil {
+		stopParts(parts)
+		return nil, err
+	}
+	if err := all.camps.HoldTents(at.CampFolder, all.serve); err != nil {
+		faults.write("some live tents have no network, and must be started again: " + err.Error())
+	}
+	go all.guard(func() { all.answerRequests(all.requests) })
+	return all, nil
+}
+
+// serve serves a held tent until it ends, and lets go of it then. A tent that is served already stays so.
+func (all *served) serve(held *camp.HeldTent) error {
+	all.mutex.Lock()
+	defer all.mutex.Unlock()
+	if all.tents == nil {
+		held.Release()
+		return errEnding
+	}
+	if _, isServed := all.tents[held.Name]; isServed {
+		held.Release()
+		return nil
+	}
+	list, err := place.Decode(held.List)
+	if err != nil {
+		held.Release()
+		return err
+	}
+	listeners, err := all.listenFor(held.SocketFolder)
+	if err != nil {
+		held.Release()
+		return err
+	}
+	ended, end := context.WithCancel(context.Background())
+	all.tents[held.Name] = func() {
+		end()
+		closeAll(listeners)
+	}
+	for i, part := range all.parts {
+		all.serving.Go(func() { all.guard(func() { part.Serve(ended, list, listeners[i]) }) })
+	}
+	go all.guard(func() {
+		if err := held.WaitForEnd(); err != nil {
+			all.faults.write("a tent lost its network: " + err.Error())
+		}
+		all.forget(held.Name)
+	})
+	return nil
+}
+
+// listenFor listens on a socket in folder for each part, in the order of the parts.
+func (all *served) listenFor(folder string) ([]net.Listener, error) {
+	var listeners []net.Listener
+	for _, part := range all.parts {
+		listener, err := listenAt(filepath.Join(folder, part.SocketName()))
+		if err != nil {
+			closeAll(listeners)
+			return nil, err
+		}
+		listeners = append(listeners, listener)
+	}
+	return listeners, nil
+}
+
+// closeAll closes the listeners.
+func closeAll(listeners []net.Listener) {
+	for _, listener := range listeners {
+		listener.Close()
+	}
+}
+
+// forget stops serving the tent called name.
+func (all *served) forget(name string) {
+	all.mutex.Lock()
+	defer all.mutex.Unlock()
+	if end, isServed := all.tents[name]; isServed {
+		end()
+		delete(all.tents, name)
+	}
+}
+
+// end stops serving every tent, and returns when each part has stopped.
+func (all *served) end() {
+	all.requests.Close()
+	all.mutex.Lock()
+	for _, end := range all.tents {
+		end()
+	}
+	all.tents = nil
+	all.mutex.Unlock()
+	all.serving.Wait()
+	stopParts(all.parts)
+}
+
+// stopParts stops the parts, one after the other.
+func stopParts(parts []Part) {
+	for _, part := range parts {
+		part.Stop()
+	}
+}
+
+// guard calls work, and ends the program with a line in the file of faults when work panics.
+func (all *served) guard(work func()) {
+	defer func() {
+		if caught := recover(); caught != nil {
+			all.faults.write(endedByPanic + DescribePanic(caught))
+			os.Exit(exitFailed)
+		}
+	}()
+	work()
+}

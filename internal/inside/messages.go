@@ -69,6 +69,8 @@ type Start struct {
 	Folder string
 	// OpenFiles is the soft limit on open files that the program gets.
 	OpenFiles uint64
+	// Relays lead out of the tent, and listen before the program starts. No two have the same port.
+	Relays []Relay
 }
 
 // Send writes the start message to the first program.

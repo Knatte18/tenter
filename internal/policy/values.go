@@ -11,8 +11,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// defaultPort is the port of encrypted web pages.
-const defaultPort = 443
+// DefaultPort is the port of a line under network that names none, which is that of encrypted web pages.
+const DefaultPort = 443
 
 var (
 	hostForm         = regexp.MustCompile(`^([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?\.)+[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?$`)
@@ -44,7 +44,7 @@ func (r reader) network(value *yaml.Node) ([]Address, *Position, error) {
 		return nil, &position, nil
 	}
 	if value.Kind == yaml.MappingNode {
-		return nil, nil, r.refuse(value, "an address with rules cannot be used: %s", noProxy)
+		return nil, nil, r.refuse(value, "an address with rules cannot be used: %s", noLogins)
 	}
 	if value.Kind != yaml.SequenceNode {
 		return nil, nil, r.refuse(value, "network takes a list of addresses, or the word all")
@@ -52,7 +52,7 @@ func (r reader) network(value *yaml.Node) ([]Address, *Position, error) {
 	addresses := make([]Address, 0, len(value.Content))
 	for _, entry := range value.Content {
 		if entry.Kind == yaml.MappingNode {
-			return nil, nil, r.refuse(entry, "an address with rules cannot be used: %s", noProxy)
+			return nil, nil, r.refuse(entry, "an address with rules cannot be used: %s", noLogins)
 		}
 		if err := r.checkText("network", entry); err != nil {
 			return nil, nil, err
@@ -73,7 +73,10 @@ func (r reader) address(node *yaml.Node) (Address, error) {
 	if !hostForm.MatchString(host) {
 		return Address{}, r.refuse(node, "%s is not an address with a dot in it, such as nrk.no or example.com:8443", node.Value)
 	}
-	port := defaultPort
+	if !IsHost(host) {
+		return Address{}, r.refuse(node, "%s ends in a number, and network takes only names, such as nrk.no", node.Value)
+	}
+	port := DefaultPort
 	if hasPort {
 		number, err := strconv.ParseUint(portText, 10, 16)
 		if err != nil || number == 0 {
@@ -82,6 +85,12 @@ func (r reader) address(node *yaml.Node) (Address, error) {
 		port = int(number)
 	}
 	return Address{Position: r.at(node), Host: host, Port: port}, nil
+}
+
+// IsHost reports whether a line under network can hold host, which must be in small letters and without a port.
+func IsHost(host string) bool {
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	return hostForm.MatchString(host) && strings.Trim(last, "0123456789") != ""
 }
 
 // variables returns the variables listed under env.

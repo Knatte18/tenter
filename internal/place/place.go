@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/gob"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -100,6 +101,18 @@ type Program struct {
 	Path string
 }
 
+// ProxyPort is the port of the tent's own address 127.0.0.1 that leads to the proxy.
+// It lies below the range that the kernel takes ports from by itself.
+const ProxyPort = 28128
+
+// Address is an open network address, which covers the names below it too.
+type Address struct {
+	// Host is in small letters.
+	Host    string
+	Port    int
+	Decider Position
+}
+
 // List is the finished list of one tent.
 type List struct {
 	// Places are sorted by path, and no two have the same.
@@ -121,6 +134,17 @@ type List struct {
 	// PolicyFolders holds the path of everything that the policy itself opens, and not only a pack.
 	// What lies in such a folder is not named by itself.
 	PolicyFolders []string
+	// Network holds the open addresses, and no two have the same host and port.
+	Network []Address
+	// EveryAddress is true when every address on the internet is open, whatever Network holds.
+	EveryAddress bool
+}
+
+// OpensAddress reports whether the list opens a port of host, which must be in small letters.
+func (list List) OpensAddress(host string, port int) bool {
+	return list.EveryAddress || slices.ContainsFunc(list.Network, func(open Address) bool {
+		return port == open.Port && (host == open.Host || strings.HasSuffix(host, "."+open.Host))
+	})
 }
 
 // Decide returns the place that decides for path, and false when nothing opens or closes it.

@@ -51,6 +51,11 @@ type Input struct {
 	// Explanation is the content of /etc/tenter, for the agent to read.
 	Explanation string
 	Program     Program
+	// SocketFolder is the looked-up path of the folder with the sockets that lead out of the tent.
+	// When it is empty, the tent has no way out.
+	SocketFolder string
+	// Relays lead from ports in the tent to sockets, each of which is named as it is in SocketFolder.
+	Relays []inside.Relay
 
 	// Input, Output and Errors are those of the program, which gets a terminal or pipes of its own for them.
 	Input  io.Reader

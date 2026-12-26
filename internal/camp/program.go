@@ -17,6 +17,8 @@ import (
 const (
 	programLockFile = "program.lock"
 	programFile     = "program.json"
+	// programVersion is the form of the record of a camp's program.
+	programVersion = 1
 )
 
 // CrashedError means that the camp is started and has no program.
@@ -60,7 +62,7 @@ func writeProgram(folder string) error {
 	if err != nil {
 		return err
 	}
-	content, err := json.Marshal(programRecord{Version: recordVersion, ProcessID: os.Getpid(), ProcessStart: started})
+	content, err := json.Marshal(programRecord{Version: programVersion, ProcessID: os.Getpid(), ProcessStart: started})
 	if err != nil {
 		return err
 	}
@@ -135,7 +137,7 @@ func readProgram(folder string) (programRecord, error) {
 	if err := json.Unmarshal(content, &read); err != nil {
 		return programRecord{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
-	if read.Version != recordVersion {
+	if read.Version != programVersion {
 		return programRecord{}, fmt.Errorf("%s was written by another version of tenter: stop that camp with that version", file)
 	}
 	return read, nil

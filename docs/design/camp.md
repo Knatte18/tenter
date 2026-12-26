@@ -56,6 +56,12 @@ Each camp has one program in the background, which is tenter's own file.
 - **It takes nothing with it from where `tenter up` was run.**
   It has a session of its own, starts in `/`, and gets no open files and an empty environment.
   Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
+  `tenter up` hands it the variables as data, for the parts that need them, and nothing in them changes what the proxy does.
+- **It serves the tents through sockets.**
+  `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
+  It then listens in a folder of that tent's own, and stops when the `tenter run` ends, also when that was killed.
+- **It has as many open files as the machine allows it.**
+  `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
 - **It gives no core dumps**, since its memory can hold logins.
@@ -76,7 +82,8 @@ When the new program does not start, the camp has crashed, and `tenter up` says 
 A request under way is cut off, and the agent must send it again.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
 Run it after an update of tenter too.
-When a tent and the camp come from versions that do not fit together, the error says which of them to start again.
+When a live tent was made by a version that does not fit together with the new one, it goes on without network.
+`tenter up` names it, and says to start it again.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
@@ -186,7 +193,9 @@ No policy can turn these off:
   None of these files can be changed. There is no `/sys`.
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that some files are closed on purpose, what git can do here,
-  that a `403` from the proxy means an address that is not listed, where the policy lies, and how to ask for a change.
+  where the policy lies, and how to ask for a change.
+  It also says that a `403` from the proxy means an address that is not open,
+  and a `503` that someone outside must run `tenter up`, unless the answer says that the tent has too many connections open.
   A pack can point its agent to the text, as [the pack `claude`](claude.md#the-files-the-pack-puts-in) does.
 
 ## The check before the start

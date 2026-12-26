@@ -42,6 +42,9 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **`tenter learn` opens every address and all of `/usr`** while it runs.
   A test an agent wrote can then send what the policy opens to any address.
 - **A company network several steps away can be reached** when it uses public numbers and its address is open.
+  Your machine has no address of its own in such a network, so the proxy takes it for the internet.
+  The same holds for your router by its public number,
+  and for a local IPv4 number written inside an IPv6 prefix that your network has chosen itself.
 
 ### What runs outside later
 

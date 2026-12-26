@@ -15,8 +15,11 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
+	campprogram "github.com/Knatte18/tenter/internal/program"
+	"github.com/Knatte18/tenter/internal/proxy"
 	"github.com/Knatte18/tenter/internal/safepath"
 	"github.com/Knatte18/tenter/internal/tent"
 	"github.com/Knatte18/tenter/internal/terminal"
@@ -64,6 +67,9 @@ func (p program) runProgram(arguments []string) (int, error) {
 		}
 	}()
 
+	if err := p.askToBeServed(own, found.TenterFolder); err != nil {
+		return 0, err
+	}
 	if err := p.noteChanges(found.TenterFolder, ready.files); err != nil {
 		return 0, err
 	}
@@ -77,6 +83,8 @@ func (p program) runProgram(arguments []string) (int, error) {
 		return 0, err
 	}
 	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
+	input.SocketFolder = own.SocketFolder()
+	input.Relays = []inside.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
 	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
@@ -101,6 +109,35 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	p.noteMade(list, signals)
 	return code, nil
+}
+
+// askToBeServed has the program of the camp of tenterFolder serve the tent, and returns when it does.
+// It asks again when the camp may have got another program meanwhile.
+func (p program) askToBeServed(own *camp.OwnTent, tenterFolder string) error {
+	// asked is the program that the camp had before the last ask, and none before the first.
+	var asked camp.Program
+	for {
+		failed := campprogram.AskToServe(own.CampFolder(), own.Name())
+		if failed == nil || errors.As(failed, new(*campprogram.NotServedError)) {
+			return failed
+		}
+		_, found, err := p.settledCamp()
+		if err != nil {
+			return err
+		}
+		if found.State == camp.Stopping {
+			return explainState(&camp.StoppingError{Camp: found})
+		}
+		now, err := p.camps.ProgramOf(tenterFolder)
+		if err != nil {
+			return err
+		}
+		// A program that is replaced closes the connection, so one that let the time run out is not asked again.
+		if now == asked || errors.Is(failed, os.ErrDeadlineExceeded) {
+			return fmt.Errorf("the camp's program does not answer, so run tenter up to replace it: %w", failed)
+		}
+		asked = now
+	}
 }
 
 // settledCamp returns the looked-up path of the current folder, and the camp that covers it.
@@ -224,12 +261,13 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 		return preparedList{}, fmt.Errorf("the tent does not open %s, where the program would start: "+
 			"go to a folder that the policy opens", folder)
 	}
-	p.noteList(list, input.Policy)
+	p.noteList(list)
 	return preparedList{list: list, bwrap: bwrap, files: used.files}, nil
 }
 
 // noteList tells the user what the list says about itself, and which lines of the policy open nothing.
-func (p program) noteList(list place.List, project policy.Policy) {
+// It also says so when every address is open.
+func (p program) noteList(list place.List) {
 	for _, note := range list.Notes {
 		p.note("%s", note)
 	}
@@ -238,8 +276,8 @@ func (p program) noteList(list place.List, project policy.Policy) {
 			p.note("skipped %s under %s (%s): %s", skipped.Text, skipped.Key, deciderText(skipped.Position), skipped.Reason)
 		}
 	}
-	if len(project.Network) > 0 || project.EveryAddress != nil {
-		p.note("this version of tenter opens no address, so the tent has no network, whatever the policy lists")
+	if list.EveryAddress {
+		p.note("every address on the internet is open to this tent, since the policy says network: all")
 	}
 }
 

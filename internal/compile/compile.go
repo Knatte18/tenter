@@ -204,6 +204,7 @@ func Compile(input Input) (place.List, error) {
 	c.listRepositories(final)
 	c.addLinkNotes(final)
 	c.settlePrograms()
+	c.addNetwork()
 	c.list.Environment, err = c.environment()
 	return c.list, err
 }

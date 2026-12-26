@@ -2,7 +2,7 @@
 // It starts the user's program when it is told to, and tells the one who made the tent how that went.
 // Later it tells when the program stops, goes on and ends.
 // When its input is a terminal, the program has that terminal, and starts in the foreground there.
-// It also passes on the signals it is sent.
+// It also passes on the signals it is sent, and carries connections from ports in the tent to the sockets that lead out.
 // The two talk through a socket, which the user's program does not get.
 package inside
 
@@ -83,6 +83,10 @@ func run(ownFile string) int {
 		_ = refusal.send(socket)
 		return exitFailed
 	}
+	// The program got the limit it was meant to have when it was started, so this one is only for the relays.
+	if err := raiseOpenFiles(); err != nil {
+		return exitFailed
+	}
 	if err := (Message{Kind: Started}).send(socket); err != nil {
 		return exitFailed
 	}
@@ -107,7 +111,7 @@ func passSignals(from io.Reader, group int) {
 }
 
 // startProgram starts the program in a session of the tent's own, and returns its process id.
-// The program gets a process group of its own.
+// The program gets a process group of its own, and finds the relays listening.
 // The message is empty unless the program could not be started.
 func startProgram(ownFile string, start Start) (process int, refusal Message) {
 	path := start.Path
@@ -118,6 +122,9 @@ func startProgram(ownFile string, start Start) (process int, refusal Message) {
 		}
 	}
 	if _, err := syscall.Setsid(); err != nil {
+		return 0, notStarted(err)
+	}
+	if err := startRelays(start.Relays); err != nil {
 		return 0, notStarted(err)
 	}
 	if err := limitOpenFiles(start.OpenFiles); err != nil {

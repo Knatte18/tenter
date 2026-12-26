@@ -1,0 +1,278 @@
+// proxy_test.go tests which requests of a tent the proxy lets through, and which number each of them goes to.
+
+package proxy_test
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/carry"
+	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/program"
+	"github.com/Knatte18/tenter/internal/proxy"
+)
+
+// numbers holds where the names of the test lead.
+var numbers = map[string][]string{
+	"nrk.no":             {"23.1.2.3"},
+	"www.nrk.no":         {"23.1.2.4"},
+	"six.nrk.no":         {"2606:4700::1"},
+	"other.no":           {"23.1.2.5"},
+	"here.nrk.no":        {"127.0.0.1"},
+	"here6.nrk.no":       {"::1"},
+	"router.nrk.no":      {"192.168.1.1"},
+	"cloud.nrk.no":       {"169.254.169.254"},
+	"private6.nrk.no":    {"fd00::1"},
+	"mapped.nrk.no":      {"::ffff:10.0.0.1"},
+	"translated.nrk.no":  {"64:ff9b::127.0.0.1"},
+	"translated2.nrk.no": {"64:ff9b::23.1.2.6"},
+	"six-to-four.nrk.no": {"2002:7f00:1::"},
+	"neighbour.nrk.no":   {"23.9.9.9"},
+	"neighbour6.nrk.no":  {"64:ff9b::23.9.9.9"},
+	"mixed.nrk.no":       {"127.0.0.1", "23.1.2.7"},
+}
+
+// world is a network where every connection goes to one server, and that remembers what the proxy did.
+type world struct {
+	server string
+
+	mutex sync.Mutex
+	// lookedUp holds the names that were looked up, and reached the numbers that were connected to.
+	lookedUp, reached []string
+}
+
+// outside returns the network as the proxy uses it. The machine has an address in 23.9.9.0/24.
+func (w *world) outside() proxy.Outside {
+	return proxy.Outside{
+		LookUp: func(_ context.Context, host string) ([]netip.Addr, error) {
+			w.mutex.Lock()
+			defer w.mutex.Unlock()
+			w.lookedUp = append(w.lookedUp, host)
+			var found []netip.Addr
+			for _, number := range numbers[host] {
+				found = append(found, netip.MustParseAddr(number))
+			}
+			if found == nil {
+				return nil, errors.New("no such name")
+			}
+			return found, nil
+		},
+		Networks: func() ([]netip.Prefix, error) { return []netip.Prefix{netip.MustParsePrefix("23.9.9.1/24")}, nil },
+		Connect: func(_ context.Context, to netip.AddrPort) (carry.Connection, error) {
+			w.mutex.Lock()
+			w.reached = append(w.reached, to.String())
+			w.mutex.Unlock()
+			connection, err := net.Dial("tcp", w.server)
+			if err != nil {
+				return nil, err
+			}
+			return connection.(*net.TCPConn), nil
+		},
+	}
+}
+
+// serveTent serves a tent with the list given, and returns a connection from the tent and what ends the tent.
+func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, end func()) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		fmt.Fprintf(to, "host %s, path %s, login %q", request.Host, request.RequestURI, request.Header.Get("Proxy-Authorization"))
+	}))
+	t.Cleanup(server.Close)
+	w.server = server.Listener.Addr().String()
+	served := proxy.New(w.outside())
+	if err := served.Start(program.Given{Report: func(text string) { t.Error(text) }}); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	end = func() {
+		cancel()
+		listener.Close()
+	}
+	var serving sync.WaitGroup
+	serving.Go(func() { served.Serve(ended, list, listener) })
+	t.Cleanup(func() {
+		end()
+		serving.Wait()
+		served.Stop()
+	})
+	if connection, err = net.Dial("tcp", listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	return connection, end
+}
+
+// ask sends a request, and returns the code of the answer, and its text unless a tunnel was opened.
+func ask(t *testing.T, connection net.Conn, answers *bufio.Reader, request string) (code int, text string) {
+	t.Helper()
+	if _, err := io.WriteString(connection, request); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := http.ReadResponse(answers, nil)
+	if err != nil {
+		t.Fatalf("%q got no answer: %v", request, err)
+	}
+	if strings.HasPrefix(request, "CONNECT ") && answer.StatusCode == http.StatusOK {
+		return answer.StatusCode, ""
+	}
+	content, err := io.ReadAll(answer.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer.StatusCode, string(content)
+}
+
+func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
+	t.Parallel()
+	const some, all = false, true
+	const numberReason, formReason, localReason = "is a number, and only names", "not an ordinary name", "leads to this machine"
+	tests := []struct {
+		name string
+		// every is true when the policy opens every address, and otherwise it opens nrk.no on the ports 443 and 80.
+		every bool
+		// asked is the first line of a request, without the version.
+		asked string
+		code  int
+		// text is part of the answer.
+		text string
+		// reached is the number that the proxy connects to, and empty when it must connect to none.
+		reached string
+	}{
+		{"listed", some, "CONNECT nrk.no:443", 200, "", "23.1.2.3:443"},
+		{"below a listed one", some, "CONNECT www.nrk.no:443", 200, "", "23.1.2.4:443"},
+		{"capital letters", some, "CONNECT WWW.NRK.no:443", 200, "", "23.1.2.4:443"},
+		{"IPv6", some, "CONNECT six.nrk.no:443", 200, "", "[2606:4700::1]:443"},
+		{"page that is not encrypted", some, "GET http://nrk.no/a%2Fb?c=1;d", 200, "host nrk.no, path /a%2Fb?c=1;d", "23.1.2.3:80"},
+		{"not listed", some, "CONNECT other.no:443", 403, "\nnetwork: [other.no]\n", ""},
+		{"page that is not listed", some, "GET http://other.no/", 403, "\nnetwork: [other.no:80]\n", ""},
+		{"listed as the end of another name", some, "CONNECT evilnrk.no:443", 403, "network: [evilnrk.no]", ""},
+		{"another port", some, "CONNECT nrk.no:22", 403, "network: [nrk.no:22]", ""},
+		{"every address", all, "CONNECT other.no:8443", 200, "", "23.1.2.5:8443"},
+
+		{"dot at the end", some, "CONNECT nrk.no.:443", 403, formReason, ""},
+		{"dot at the end with every address", all, "CONNECT nrk.no.:443", 403, formReason, ""},
+		{"name without a dot", all, "CONNECT localhost:443", 403, formReason, ""},
+		{"user name", some, "CONNECT user:pw@nrk.no:443", 403, "user name", ""},
+		{"user name for a page", all, "GET http://nrk.no@other.no/", 403, "user name", ""},
+		{"no port", some, "CONNECT nrk.no", 403, "port", ""},
+		{"port 0", all, "CONNECT nrk.no:0", 403, "port", ""},
+		{"full address of an encrypted page", all, "GET https://nrk.no/", 400, "http://", ""},
+		{"no address", all, "GET /", 400, "http://", ""},
+
+		{"number", some, "CONNECT 23.1.2.3:443", 403, numberReason, ""},
+		{"number of this machine", some, "GET http://127.0.0.1/", 403, numberReason, ""},
+		{"short number", some, "CONNECT 127.1:443", 403, numberReason, ""},
+		{"hexadecimal number", some, "CONNECT 0x7f000001:443", 403, numberReason, ""},
+		{"IPv6 number", some, "CONNECT [::1]:443", 403, numberReason, ""},
+		{"number with every address", all, "CONNECT 23.1.2.3:443", 200, "", "23.1.2.3:443"},
+		{"IPv6 number with every address", all, "CONNECT [2606:4700::1]:443", 200, "", "[2606:4700::1]:443"},
+		{"short number with every address", all, "CONNECT 127.1:443", 403, "unusual form", ""},
+		{"hexadecimal number with every address", all, "CONNECT 0x7f000001:443", 403, "unusual form", ""},
+		{"whole number with every address", all, "CONNECT 2130706433:443", 403, "unusual form", ""},
+		{"number of this machine with every address", all, "CONNECT 127.0.0.1:443", 403, localReason, ""},
+		{"0.0.0.0 with every address", all, "CONNECT 0.0.0.0:443", 403, localReason, ""},
+		{"IPv4 in IPv6 with every address", all, "CONNECT [::ffff:127.0.0.1]:443", 403, localReason, ""},
+
+		{"name of this machine", some, "CONNECT here.nrk.no:443", 403, localReason, ""},
+		{"name of this machine with every address", all, "GET http://here.nrk.no/", 403, localReason, ""},
+		{"name of this machine in IPv6", some, "CONNECT here6.nrk.no:443", 403, localReason, ""},
+		{"name of a router", some, "CONNECT router.nrk.no:443", 403, localReason, ""},
+		{"name of a cloud's own server", some, "CONNECT cloud.nrk.no:443", 403, localReason, ""},
+		{"name in a private IPv6 network", some, "CONNECT private6.nrk.no:443", 403, localReason, ""},
+		{"name of a mapped number", some, "CONNECT mapped.nrk.no:443", 403, localReason, ""},
+		{"name of a translated number", some, "CONNECT translated.nrk.no:443", 403, localReason, ""},
+		{"name of a translated public number", some, "CONNECT translated2.nrk.no:443", 200, "", "[64:ff9b::1701:206]:443"},
+		{"name of a 6to4 number", some, "CONNECT six-to-four.nrk.no:443", 403, localReason, ""},
+		{"name in a public network of this machine", some, "CONNECT neighbour.nrk.no:443", 403, localReason, ""},
+		{"translated name in such a network", some, "CONNECT neighbour6.nrk.no:443", 403, localReason, ""},
+		{"name with a local and a public number", some, "CONNECT mixed.nrk.no:443", 200, "", "23.1.2.7:443"},
+		{"name that does not exist", some, "CONNECT gone.nrk.no:443", 502, "no such name", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			list := place.List{EveryAddress: tt.every}
+			if !tt.every {
+				list.Network = []place.Address{{Host: "nrk.no", Port: 443}, {Host: "nrk.no", Port: 80}}
+			}
+			w := &world{}
+			connection, _ := serveTent(t, w, list)
+			code, text := ask(t, connection, bufio.NewReader(connection), tt.asked+" HTTP/1.1\r\nHost: nrk.no\r\n\r\n")
+			if code != tt.code || !strings.Contains(text, tt.text) {
+				t.Errorf("the answer is %d %q; want %d with %q", code, text, tt.code, tt.text)
+			}
+			if code == http.StatusForbidden && strings.Contains(text, "network: [") != strings.Contains(tt.text, "network: [") {
+				t.Errorf("the answer is %q; want a line only when one can open the address", text)
+			}
+			w.mutex.Lock()
+			defer w.mutex.Unlock()
+			if got := strings.Join(w.reached, " "); got != tt.reached {
+				t.Errorf("the proxy connected to %q; want %q", got, tt.reached)
+			}
+			isJudgedByName := code == http.StatusForbidden && tt.text != localReason
+			if isJudgedByName && len(w.lookedUp) > 0 {
+				t.Errorf("the proxy looked up %q for a refused address; want nothing looked up", w.lookedUp)
+			}
+		})
+	}
+}
+
+func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
+	t.Parallel()
+	w := &world{}
+	connection, end := serveTent(t, w, place.List{Network: []place.Address{{Host: "nrk.no", Port: 443}, {Host: "nrk.no", Port: 80}}})
+	answers := bufio.NewReader(connection)
+	const listed = "GET http://nrk.no/ HTTP/1.1\r\nHost: other.no\r\nProxy-Authorization: secret\r\n\r\n"
+	const wantPage = `host nrk.no, path /, login ""`
+	for _, one := range []struct {
+		request string
+		code    int
+		text    string
+	}{
+		{listed, 200, wantPage},
+		{"GET http://other.no/ HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
+		{listed, 200, wantPage},
+		{"CONNECT other.no:443 HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
+	} {
+		if code, text := ask(t, connection, answers, one.request); code != one.code || !strings.Contains(text, one.text) {
+			t.Errorf("%q gave %d %q; want %d with %q", one.request, code, text, one.code, one.text)
+		}
+	}
+
+	// The first request through the tunnel comes together with the one that opens it.
+	const inTunnel = "GET /in HTTP/1.1\r\nHost: anything\r\n\r\n"
+	if code, _ := ask(t, connection, answers, "CONNECT nrk.no:443 HTTP/1.1\r\nHost: nrk.no\r\n\r\n"+inTunnel); code != 200 {
+		t.Fatalf("the tunnel gave %d; want 200", code)
+	}
+	for _, request := range []string{"", inTunnel} {
+		if code, text := ask(t, connection, answers, request); code != 200 || !strings.Contains(text, "host anything, path /in") {
+			t.Errorf("through the tunnel came %d %q; want the answer of the server", code, text)
+		}
+	}
+	w.mutex.Lock()
+	want := []string{"23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:443"}
+	if !slices.Equal(w.reached, want) {
+		t.Errorf("the proxy connected to %q; want %q", w.reached, want)
+	}
+	w.mutex.Unlock()
+
+	end()
+	if left, err := io.ReadAll(answers); len(left) > 0 {
+		t.Errorf("the tunnel gave %q, %v after the tent ended; want nothing", left, err)
+	}
+}

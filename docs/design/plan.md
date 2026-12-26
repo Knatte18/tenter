@@ -43,10 +43,12 @@ Tenter itself adds:
 - **The socket folders are kept** when the camp's program starts again. Tents lose the way out when they are made anew.
 
 [The trial of Claude in a tent](../research/trial-claude-in-tent.md) adds this for the relays,
-the small programs in the tent that carry traffic to the sockets:
+which carry traffic in the tent to the sockets:
 
-- Each has a session of its own, since `Ctrl-C` in the terminal would otherwise end it.
-- They are not children of the program, since a program may wait for its children and never end.
+- `Ctrl-C` in the terminal must not end them.
+- They must not be children of the program, since a program may wait for its children and never end.
+
+Tenter's own first program in the tent meets both, so the relays run in it, and take no process of their own.
 
 For the git door, [the trial](../research/trial-git-door.md) holds what the code must do, with the reasons:
 
@@ -76,8 +78,8 @@ Tenter is written in Go.
    a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
    Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
-   The program itself is done: `tenter up` starts it, `tenter run` needs it, and `tenter down` stops it.
-   It serves nothing yet, so there is no network.
+   The program and the proxy are done, so a tent reaches the addresses its policy lists.
+   Logins, the log, the limits for each tent, `list` and the pack `claude` are not.
 4. **The git door.**
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 

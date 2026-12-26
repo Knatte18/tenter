@@ -11,8 +11,8 @@ import (
 
 // userName returns the name of the user with the number given.
 func userName(number int) (string, error) {
-	// The standard library's lookup would make tenter need the C library.
-	// A tent does not have to hold that library, so the file is read here.
+	// With the C compiler, the standard library looks users up through the C library.
+	// That library loads files that a program without shared libraries cannot count on.
 	const usersFile = "/etc/passwd"
 	users, err := os.ReadFile(usersFile)
 	if err != nil {

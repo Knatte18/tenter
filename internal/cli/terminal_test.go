@@ -19,7 +19,8 @@ const plainBash = "bash --norc --noprofile --noediting -i"
 
 func TestRunFromATerminal(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']")
+	routeToServer(t, project, "open.test", "23.1.2.3")
 	project.Write(t, "in-tent.sh", `
 		trap 'stty size' WINCH
 		trap 'echo interrupted $((1+1))' INT
@@ -30,6 +31,7 @@ func TestRunFromATerminal(t *testing.T) {
 			read -r -t 0.1 line || continue
 			test "$line" != end || break
 			echo "<$line>"
+			test "$line" != fetch || `+strings.Join(tenttest.Attack(t, "fetch", "http://open.test/"), " ")+`
 		done
 		echo problem >&2
 		exit 3`)
@@ -55,6 +57,8 @@ func TestRunFromATerminal(t *testing.T) {
 	terminal.WaitFor(t, "50 120")
 	terminal.Type(t, "\x03")
 	terminal.WaitFor(t, "interrupted 2")
+	terminal.Type(t, "fetch\r")
+	terminal.WaitFor(t, `200 "served"`)
 	terminal.Type(t, "\x1a")
 	terminal.WaitFor(t, "Stopped")
 	// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.

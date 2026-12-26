@@ -8,12 +8,18 @@ It is for running code you do not fully trust, such as a coding agent or the tes
 ## Status
 
 This is a new tenter, written from scratch.
-Its tents work, with the folders and programs you list, but they have no network yet,
-and `git add` and `git commit` do not work in a repository that was there when the tent started.
+Its tents work, with the folders, programs and network addresses you list.
+
+These do not work yet:
+
+- The proxy puts in no logins, so a policy or pack that has an address with `via`, `allow` or `login` is refused.
+- There is no log of the network, and no limit on how much of the proxy one tent can use.
+- `git add` and `git commit` do not work in a repository that was there when the tent started.
+
 There is no release. With Go and `bwrap` installed, build it from a clone:
 
 ```sh
-go build -o ~/.local/bin/tenter ./cmd/tenter
+CGO_ENABLED=0 go build -o ~/.local/bin/tenter ./cmd/tenter
 ```
 
 [docs/design](docs/design/README.md) holds the design,

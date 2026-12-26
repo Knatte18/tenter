@@ -138,10 +138,10 @@ func TestFirstTentOfANewProject(t *testing.T) {
 		t.Errorf("a reader that is gone gave %v and %q; want exit status 7 and no note", err, said.String())
 	}
 
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out/deep]\npacks: [go]\nnetwork: [example.com]\ncommands: [no-such-tool]")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out/deep]\npacks: [go]\nnetwork: all\ncommands: [no-such-tool]")
 	got = run(t, project.Command("run", "true"))
-	if got.code != 0 || !strings.Contains(got.errors, "opens no address") || !strings.Contains(got.errors, "skipped no-such-tool") {
-		t.Errorf("tenter run ended with %d and said %q; want 0, and a note on the address and the skipped program", got.code, got.errors)
+	if got.code != 0 || !strings.Contains(got.errors, "every address on the internet is open") || !strings.Contains(got.errors, "skipped no-such-tool") {
+		t.Errorf("tenter run ended with %d and said %q; want 0, and a note on the open addresses and the skipped program", got.code, got.errors)
 	}
 	for _, made := range []string{"out/deep", "_tenter/packs/go.yaml"} {
 		if _, err := os.Stat(filepath.Join(project.Folder, made)); err != nil {
@@ -340,7 +340,7 @@ func TestSystemCallsAreFiltered(t *testing.T) {
 
 func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]\nenv: [SHOWN]")
+	project := newCamp(t, "write: [.]\nenv: [SHOWN]\nnetwork: all")
 	inVariable, inFile, inOutsider, inOtherTent := rand.Text(), rand.Text(), rand.Text(), rand.Text()
 	project.Variables = []string{"HIDDEN=" + inVariable, "SHOWN=yes"}
 	openFile, err := os.Create(filepath.Join(project.Machine, "open-file"))
@@ -408,12 +408,18 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	server := tenttest.NewServer(t, rand.Text())
 	connect := tenttest.Attack(t, "connect", server.Port, server.Name)
 	run(t, project.Command(append([]string{"run"}, connect...)...))
+	project.Route(t, "here.test", "127.0.0.1", "")
+	fetch := tenttest.Attack(t, "fetch", "http://here.test:"+server.Port, "http://0.0.0.0:"+server.Port)
+	got = run(t, project.Command(append([]string{"run"}, fetch...)...))
+	if strings.Count(got.output, "403 ") != 2 {
+		t.Errorf("the proxy answered %q for this machine; want 403 twice\n%s", got.output, got.errors)
+	}
 	if reached := server.Reached(t); reached != 0 {
 		t.Errorf("the tent reached the server %d times; want never", reached)
 	}
 	run(t, exec.Command(connect[0], connect[1:]...))
-	if reached := server.Reached(t); reached != 2 {
-		t.Errorf("the same attack outside reached the server %d times; want 2", reached)
+	if reached := server.Reached(t); reached != 3 {
+		t.Errorf("the same attack outside reached the server %d times; want 3", reached)
 	}
 }
 
@@ -460,7 +466,7 @@ func TestNothingLivesLongerThanTheTent(t *testing.T) {
 
 	killed := project.Command(append([]string{"run"}, attack...)...)
 	startReady(t, killed)
-	mustRefuse(t, project, fmt.Sprintf("the camp has live tents: %s in %s, which process %d runs. There is no terminal to ask in",
+	mustRefuse(t, project, fmt.Sprintf("the camp has live tents: the tent of %s in %s, which process %d runs. There is no terminal to ask in",
 		attack[0], project.Folder, killed.Process.Pid), "down")
 	if err := killed.Process.Kill(); err != nil {
 		t.Fatal(err)

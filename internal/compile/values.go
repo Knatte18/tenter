@@ -19,6 +19,7 @@ func (c *compiler) environment() ([]place.Variable, error) {
 		{Name: "USER", Value: c.input.User},
 		{Name: "LANG", Value: "C.UTF-8"},
 	}
+	variables = append(variables, proxyVariables()...)
 	if terminal, isSet := c.input.Variable("TERM"); isSet {
 		variables = append(variables, place.Variable{Name: "TERM", Value: terminal})
 	}

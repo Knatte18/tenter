@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -25,7 +26,9 @@ type Replacement struct {
 	Folder string
 	// Before is Started or Crashed, and empty for a new camp.
 	Before State
-	mark   *Lock
+	// Unserved holds the live tents whose records have another form, so that no program can serve them.
+	Unserved []Tent
+	mark     *Lock
 }
 
 // Replace marks a camp as started and as being replaced, and leaves its old program as it is.
@@ -131,7 +134,8 @@ func (camps Camps) tryToReplace(tenterFolder, path string) (*Replacement, error)
 	started := Camp{TenterFolder: tenterFolder, Path: path, State: Started}
 	if isNew {
 		err = camps.write(started)
-	} else if _, err = liveTents(folder); err == nil {
+	} else if begun.Unserved, err = liveTents(folder); err == nil {
+		begun.Unserved = slices.DeleteFunc(begun.Unserved, func(tent Tent) bool { return !tent.HasOtherForm })
 		begun.Before, err = programState(folder)
 	}
 	if err != nil {

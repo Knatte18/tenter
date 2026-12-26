@@ -1,0 +1,38 @@
+// part.go says what a part of the program is, and what it gets.
+
+package program
+
+import (
+	"context"
+	"net"
+
+	"github.com/Knatte18/tenter/internal/place"
+)
+
+// Part serves the tents of a camp in one way, such as by carrying their traffic.
+type Part interface {
+	// SocketName returns the name of the part's socket in the socket folder of each tent.
+	// No two parts have the same.
+	SocketName() string
+	// Start is called once, before any tent is served. After an error, the program does not serve.
+	Start(given Given) error
+	// Serve serves the tent that list is the finished list of, and has a goroutine of its own.
+	// Every connection to listener comes from that tent.
+	// When the tent ends, or the program is asked to end, ended is done and listener is closed.
+	// The same tent is served again, with another listener, by the camp's next program.
+	// It must return soon after ended is done.
+	Serve(ended context.Context, list place.List, listener net.Listener)
+	// Stop is called once after a Start without error, when no tent is served any longer.
+	// It is called also when the program does not come to serve. The program waits for it before it ends.
+	Stop()
+}
+
+// Given is what a part gets from the program.
+type Given struct {
+	// Environment holds the variables that the camp was started with, each as NAME=value.
+	// They are data: the program itself has none of them.
+	Environment []string
+	// Report writes a text in the camp's file of faults.
+	// The text must hold no key, no header and no output of a program.
+	Report func(text string)
+}

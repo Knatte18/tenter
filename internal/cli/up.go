@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
@@ -75,8 +76,12 @@ func (p program) up(arguments []string) error {
 	default:
 		p.note("the camp is started, and covers %s", path)
 	}
+	for _, tent := range replacement.Unserved {
+		p.note("%s, was made by another version of tenter, so it has no network until you start it again",
+			describeTent(tent))
+	}
 	p.noteLinger()
-	return nil
+	return p.noteOpenFiles()
 }
 
 // replaceProgram stops the old program of a camp when it has one, and starts a new one.
@@ -85,7 +90,7 @@ func (p program) replaceProgram(replacement *camp.Replacement, recordsFolder str
 	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
 		return fmt.Errorf("the camp's old program cannot be stopped: %w", err)
 	}
-	if err := campprogram.Start(campprogram.Place{CampFolder: replacement.Folder, Records: recordsFolder}); err != nil {
+	if err := campprogram.Start(campprogram.Place{CampFolder: replacement.Folder, Records: recordsFolder}, os.Environ()); err != nil {
 		return fmt.Errorf("the camp has crashed, since its new program did not start: %w", err)
 	}
 	return nil
@@ -174,6 +179,23 @@ func (p program) explain(err error, pathLine policy.PathLine) error {
 			filepath.Dir(p.settings.RuntimeFolder))
 	}
 	return explainState(err)
+}
+
+// noteOpenFiles says so when the camp's program cannot have the open files that several busy tents take.
+func (p program) noteOpenFiles() error {
+	// Each connection of a tent takes one open file towards the tent and one towards the server.
+	const tents, filesOfProgram = 8, 64
+	const needed = tents*2*inside.MostConnections + filesOfProgram
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		return err
+	}
+	if limit.Max < needed {
+		p.note("the hard limit on open files, which ulimit -Hn shows, is %d, "+
+			"and %d tents that use the network as much as they can need %d: raise it, and run tenter up again",
+			limit.Max, tents, needed)
+	}
+	return nil
 }
 
 // noteLinger says so when the camp ends with the user's last login.

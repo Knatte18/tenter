@@ -114,7 +114,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | --- | --- |
 | Reach an address that is not listed: through the proxy, around it, and by looking up a name | Reach a listed one, and one below it |
 | Reach a listed name that leads to this machine or the local network, also with `network: all` | Reach one that leads elsewhere |
-| Write an address another way: `0.0.0.0`, `::ffff:127.0.0.1`, a dot at the end, `allowed@other`, or another name in `Host` | The ordinary form |
+| Write an address another way: `0.0.0.0`, `::ffff:127.0.0.1`, a dot at the end, `allowed@other`, `127.1`, `0x7f000001`, or another name in `Host` | The ordinary form |
 | Find the real key in files, variables, answers from the proxy or the log | Send a request with the false key, which arrives with the real one |
 | Use another tent's false key, a key of one's own, or none | Use one's own false key |
 | Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
@@ -171,6 +171,8 @@ From step 3:
 - 120 tents at once start, reach the proxy, and end.
 - When the camp's program is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.
+- A live tent of another version of tenter gets no network and is named by `tenter up`.
+  `tenter up`, `tenter run` and `tenter down` work as before beside it.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 
 ### Limits

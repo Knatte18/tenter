@@ -18,6 +18,10 @@ const (
 	tentsFolder = "tents"
 	tentFile    = "tent.json"
 	listFile    = "list"
+	// socketsFolder is short, since the path of a socket can hold only about 100 characters.
+	socketsFolder = "sockets"
+	// tentVersion is the form of a tent's record. In form 1, tents had no folder for sockets.
+	tentVersion = 2
 )
 
 // startTimeField is where the start time of a process stands in /proc/<pid>/stat, counted from 1.
@@ -34,6 +38,9 @@ type Tent struct {
 	FirstProcess int
 	// FirstProcessStart is when the first process started, in the kernel's clock ticks since the machine did.
 	FirstProcessStart uint64
+	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
+	// The tent can then be stopped but not served, and Program and StartFolder may be empty.
+	HasOtherForm bool
 }
 
 // LiveTentsError means that the camp has live tents.
@@ -48,14 +55,23 @@ func (e *LiveTentsError) Error() string {
 }
 
 // tentRecord is the form of a tent in its file.
-// Names are bytes there, since they need not be valid text.
 type tentRecord struct {
+	keptRecord
+	namesRecord
+}
+
+// keptRecord holds what every form of a tent's record has, so that every version of tenter can stop the tent.
+type keptRecord struct {
 	Version           int    `json:"version"`
 	ProcessID         int    `json:"process_id"`
-	Program           []byte `json:"program"`
-	StartFolder       []byte `json:"start_folder"`
 	FirstProcess      int    `json:"first_process"`
 	FirstProcessStart uint64 `json:"first_process_start"`
+}
+
+// namesRecord holds the names in a tent's record. They are bytes, since they need not be valid text.
+type namesRecord struct {
+	Program     []byte `json:"program"`
+	StartFolder []byte `json:"start_folder"`
 }
 
 // OwnTent is the record of a tent that this process makes.
@@ -131,7 +147,7 @@ func (camps Camps) makeTent(folder string, tent Tent, list []byte) (*OwnTent, er
 		return nil, errors.Join(err, os.RemoveAll(own))
 	}
 	made := &OwnTent{camps: camps, folder: own, lock: lock, tent: tent}
-	err = replaceFile(filepath.Join(own, listFile), list)
+	err = errors.Join(os.Mkdir(made.SocketFolder(), 0o700), replaceFile(filepath.Join(own, listFile), list))
 	if err == nil {
 		err = made.write()
 	}
@@ -140,6 +156,22 @@ func (camps Camps) makeTent(folder string, tent Tent, list []byte) (*OwnTent, er
 		return nil, errors.Join(err, os.RemoveAll(own))
 	}
 	return made, nil
+}
+
+// Name returns the name that the tent has in its camp.
+func (own *OwnTent) Name() string {
+	return filepath.Base(own.folder)
+}
+
+// SocketFolder returns the path of the folder for the sockets that lead out of the tent.
+// It stays the same folder for as long as the tent lives.
+func (own *OwnTent) SocketFolder() string {
+	return filepath.Join(own.folder, socketsFolder)
+}
+
+// CampFolder returns the path of the folder of the tent's camp.
+func (own *OwnTent) CampFolder() string {
+	return filepath.Dir(filepath.Dir(own.folder))
 }
 
 // SetFirstProcess records which process is the tent's first. It must be running.
@@ -166,12 +198,13 @@ func (own *OwnTent) Remove() error {
 // write puts what is known about the tent in its file.
 func (own *OwnTent) write() error {
 	content, err := json.Marshal(tentRecord{
-		Version:           recordVersion,
-		ProcessID:         own.tent.ProcessID,
-		Program:           []byte(own.tent.Program),
-		StartFolder:       []byte(own.tent.StartFolder),
-		FirstProcess:      own.tent.FirstProcess,
-		FirstProcessStart: own.tent.FirstProcessStart,
+		keptRecord: keptRecord{
+			Version:           tentVersion,
+			ProcessID:         own.tent.ProcessID,
+			FirstProcess:      own.tent.FirstProcess,
+			FirstProcessStart: own.tent.FirstProcessStart,
+		},
+		namesRecord: namesRecord{Program: []byte(own.tent.Program), StartFolder: []byte(own.tent.StartFolder)},
 	})
 	if err != nil {
 		return err
@@ -230,25 +263,28 @@ func recordedTents(campFolder string) ([]recordedTent, error) {
 	return recorded, nil
 }
 
-// readTent returns the tent that file describes.
+// readTent returns the tent that file describes, in whatever form.
 func readTent(file string) (Tent, error) {
 	content, err := os.ReadFile(file)
 	if err != nil {
 		return Tent{}, err
 	}
-	var read tentRecord
-	if err := json.Unmarshal(content, &read); err != nil {
+	var kept keptRecord
+	if err := json.Unmarshal(content, &kept); err != nil {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
-	if read.Version != recordVersion {
-		return Tent{}, fmt.Errorf("%s was written by another version of tenter: end that tent first", file)
+	hasOtherForm := kept.Version != tentVersion
+	var names namesRecord
+	if err := json.Unmarshal(content, &names); err != nil && !hasOtherForm {
+		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
 	return Tent{
-		ProcessID:         read.ProcessID,
-		Program:           string(read.Program),
-		StartFolder:       string(read.StartFolder),
-		FirstProcess:      read.FirstProcess,
-		FirstProcessStart: read.FirstProcessStart,
+		ProcessID:         kept.ProcessID,
+		Program:           string(names.Program),
+		StartFolder:       string(names.StartFolder),
+		FirstProcess:      kept.FirstProcess,
+		FirstProcessStart: kept.FirstProcessStart,
+		HasOtherForm:      hasOtherForm,
 	}, nil
 }
 

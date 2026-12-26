@@ -178,6 +178,13 @@ func (p program) printList(list place.List) error {
 	for _, listed := range list.Programs {
 		line("  %s  %s", listed.Name, listed.Path)
 	}
+	line("open addresses:")
+	if list.EveryAddress {
+		line("  every address on the internet")
+	}
+	for _, open := range list.Network {
+		line("  %s:%d  (%s)", open.Host, open.Port, deciderText(open.Decider))
+	}
 	line("notes:")
 	for _, note := range list.Notes {
 		line("  %s", note)

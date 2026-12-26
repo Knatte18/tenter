@@ -1,8 +1,8 @@
 // Package tenttest holds what tests share: a throwaway project with a home and a runtime folder of its own.
 // It runs tenter's commands on the project, each as a process.
 // It also runs the real git, without the settings of the user or the machine.
-// It also holds the attacking program, which tries one thing that a tent must stop,
-// and a terminal that a test types in and reads.
+// It also holds the attacking program, which tries one thing that a tent must stop.
+// A test gets a network whose names lead to its own servers, and a terminal that it types in and reads.
 package tenttest
 
 import (
@@ -18,6 +18,8 @@ import (
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/program"
+	"github.com/Knatte18/tenter/internal/proxy"
+	_ "github.com/Knatte18/tenter/internal/static"
 )
 
 // standIn is the first argument that makes a test binary run a command of tenter.
@@ -28,7 +30,7 @@ const standIn = "run-as-tenter"
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args)
+	program.RunWhenAsked(os.Args, proxy.New(outside(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
@@ -80,7 +82,17 @@ type Project struct {
 // NewProject returns an empty project that is gone when the test ends, with the programs of its camps.
 func NewProject(t *testing.T) *Project {
 	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir())
+	// The folder that the test framework makes has the test's name in its path, and the path of a socket must be short.
+	made, err := os.MkdirTemp("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(made); err != nil {
+			t.Error(err)
+		}
+	})
+	base, err := filepath.EvalSymlinks(made)
 	if err != nil {
 		t.Fatal(err)
 	}

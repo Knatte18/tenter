@@ -15,12 +15,16 @@ network: [learn.microsoft.com, nrk.no]
 ```
 
 - `nrk.no` covers the addresses below it too, such as `www.nrk.no`.
-  An address must have a dot in it, so `com` is refused.
+  An address must have a dot in it, so `com` is refused, and so is a number, such as `127.0.0.1`.
 - An address is open on port 443, the one for encrypted web pages,
   unless the line names another, as in `example.com:8443`.
 - An address that is not listed is refused with the code `403`, and the answer holds the line that would open it.
   Many programs show only the code, so [the text for the agent](camp.md#what-every-tent-has) says what it means.
-- When the proxy cannot finish a check, it refuses.
+- Some addresses can be opened by no line, and the answer then says why and holds no line:
+  a number, a name that leads to this machine or the local network, and a name in a form that `network` does not take,
+  such as one with a dot at the end.
+- Each request is judged by itself, by the address it asks for, and never by its `Host`.
+- When the proxy cannot finish a check, or does not reach the server, it lets nothing through.
 - Each tent can have 256 connections open at once, and gets the code `503` for the next one.
   The proxy also keeps only a small part of an answer the tent does not read.
   One tent can therefore not use up the proxy for the others.
@@ -33,6 +37,7 @@ network: all
 
 - Only the policy can say this, never a pack.
 - Tenter says at the start of each tent that every address is open.
+- Numbers are open too, in their ordinary form: `93.184.216.34`, but not `0x5db8d822`.
 - The rules for [this machine](#this-machine-and-the-local-network)
   and for [logins](#logins-the-agent-never-sees) still hold.
 
@@ -53,12 +58,18 @@ and every address of this machine or of a network it is directly connected to, s
 This holds also for `network: all` and `tenter learn`.
 
 It checks a name against the list first, since looking up a name can itself send data.
-Then it looks the name up, checks the number it gets, and connects to that same number.
+Then it looks the name up, checks each number it gets, and connects only to one that passed.
+An IPv6 number that holds an IPv4 number is judged by that one.
+[limits.md](limits.md#secrets) names the local networks that it cannot know.
 
 ## How a program finds the proxy
 
-A small program of tenter's in the tent listens on localhost, the tent's address for itself,
+Tenter's own first program in the tent listens on localhost, the tent's address for itself,
 and carries the traffic to the proxy through [the tent's own socket](camp.md#what-every-tent-has).
+Its port is fixed, and lies below those that Linux gives out by itself.
+When the camp's program does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
+When it cannot reach the program for another reason, such as a lack of open files,
+the code is `503` too, and the text says that the tent has too many connections open.
 
 Tenter sets `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms to that local address,
 and `NO_PROXY` and `no_proxy` to `localhost,127.0.0.1,::1`.

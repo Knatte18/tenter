@@ -378,7 +378,8 @@ read: [BASE/bin2]
 scripts: [BASE/scripts]
 commands: [tool, gone]
 env: [EDITOR, NOT_SET, "A=~/x", "NAME=${folder-as-name}"]
-`, "commands: [shared]\nenv: ['A=~/x']")
+network: [NRK.no]
+`, "commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']")
 	second, err := policy.ReadPack("second", []byte("commands: [shared]"))
 	if err != nil {
 		t.Fatal(err)
@@ -401,8 +402,18 @@ env: [EDITOR, NOT_SET, "A=~/x", "NAME=${folder-as-name}"]
 	if !reflect.DeepEqual(list.SearchPath, wantPath) {
 		t.Errorf("SearchPath = %q; want %q", list.SearchPath, wantPath)
 	}
+	wantNetwork := []place.Address{
+		{Host: "nrk.no", Port: 443, Decider: place.Position{File: "policy", Line: 6}},
+		{Host: "nrk.no", Port: 80, Decider: place.Position{File: "pack", Line: 3}},
+	}
+	if !reflect.DeepEqual(list.Network, wantNetwork) || list.EveryAddress {
+		t.Errorf("Network = %v, every address = %v; want only %v", list.Network, list.EveryAddress, wantNetwork)
+	}
+	const proxy, direct = "http://127.0.0.1:28128", "localhost,127.0.0.1,::1"
 	wantVariables := []place.Variable{
 		{Name: "HOME", Value: m.base + "/home"}, {Name: "USER", Value: "me"}, {Name: "LANG", Value: "C.UTF-8"},
+		{Name: "HTTPS_PROXY", Value: proxy}, {Name: "HTTP_PROXY", Value: proxy}, {Name: "NO_PROXY", Value: direct},
+		{Name: "https_proxy", Value: proxy}, {Name: "http_proxy", Value: proxy}, {Name: "no_proxy", Value: direct},
 		{Name: "EDITOR", Value: "vi"}, {Name: "A", Value: m.base + "/home/x"}, {Name: "NAME", Value: "-home-me-S-k-1"},
 	}
 	if !reflect.DeepEqual(list.Environment, wantVariables) {

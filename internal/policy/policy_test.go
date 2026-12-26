@@ -112,10 +112,11 @@ func TestWrongLinesAreRefusedWithFileAndLine(t *testing.T) {
 		{"default that is a .git", policyFile, "path: ..\nwrite: ['${env:MISSING:-/a/.git/}']", 2, ".git"},
 		{"path into a protected name", policyFile, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"},
 
-		{"address with a login", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    login: {file: ~/a}", 4, "no proxy"},
-		{"address with rules in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 2, "no proxy"},
-		{"false key", policyFile, "path: ..\nenv: ['KEY=${false-key}']", 2, "no proxy"},
+		{"address with a login", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    login: {file: ~/a}", 4, "no logins"},
+		{"address with rules in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 2, "no logins"},
+		{"false key", policyFile, "path: ..\nenv: ['KEY=${false-key}']", 2, "no logins"},
 		{"address without a dot", policyFile, "path: ..\nnetwork: [com]", 2, "dot"},
+		{"address that is a number", policyFile, "path: ..\nnetwork: [nrk.no, 127.1]", 2, "ends in a number"},
 		{"address as a link", policyFile, "path: ..\nnetwork: ['https://nrk.no']", 2, "https"},
 		{"port out of range", policyFile, "path: ..\nnetwork: ['nrk.no:65536']", 2, "port"},
 

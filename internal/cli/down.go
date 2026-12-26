@@ -62,11 +62,20 @@ func (p program) markStopping(tenterFolder string, isSure bool) error {
 	}
 }
 
+// describeTent returns the words that tell the user which live tent is meant.
+// They leave out the program and the start folder when either is unknown.
+func describeTent(tent camp.Tent) string {
+	if tent.Program == "" || tent.StartFolder == "" {
+		return fmt.Sprintf("a tent, which process %d runs", tent.ProcessID)
+	}
+	return fmt.Sprintf("the tent of %s in %s, which process %d runs", tent.Program, tent.StartFolder, tent.ProcessID)
+}
+
 // askToStop asks whether the live tents are to be stopped. Every answer but a yes is an error.
 func (p program) askToStop(live []camp.Tent) error {
 	named := make([]string, len(live))
 	for i, tent := range live {
-		named[i] = fmt.Sprintf("%s in %s, which process %d runs", tent.Program, tent.StartFolder, tent.ProcessID)
+		named[i] = describeTent(tent)
 	}
 	text := "the camp has live tents: " + strings.Join(named, "; ")
 	if !terminal.IsTerminal(p.input) || !terminal.IsTerminal(p.errors) {

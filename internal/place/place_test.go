@@ -30,6 +30,8 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 
 		ProtectedNames: []string{"/a\xff/.git"},
 		PolicyFolders:  []string{"/a\xff"},
+		Network:        []place.Address{{Host: "nrk.no", Port: 443, Decider: at}},
+		EveryAddress:   true,
 	}
 	content, err := list.Encode()
 	if err != nil {
