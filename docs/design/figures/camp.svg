@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 520" width="1100" height="520" role="img" aria-labelledby="title desc">
+  <title id="title">A camp with three tents</title>
+  <desc id="desc">Three tents, each with one agent, its own processes, network and temporary folder. They share the policy, the proxy, the git door and the real folders.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Ubuntu, "DejaVu Sans", Arial, sans-serif; fill: #1e293b; }
+      .area { font-size: 18px; font-weight: 700; }
+      .note { font-size: 13px; fill: #2f3a4a; }
+      .code { font-family: "Ubuntu Mono", "DejaVu Sans Mono", Consolas, monospace; font-size: 14px; }
+      .mid { text-anchor: middle; }
+      .light { fill: #e5e9ee; }
+      .tent { fill: #a9c4b2; stroke: #166534; stroke-width: 5; }
+      .agent { fill: #166534; stroke: #14532d; stroke-width: 2.5; }
+      .box { fill: #c9ced6; stroke: #4b5869; stroke-width: 1.5; }
+      .proxy { fill: #93b1dc; stroke: #1d4ed8; stroke-width: 2.5; }
+      .door { fill: #dcc488; stroke: #8a5a00; stroke-width: 2.5; }
+      .line { stroke: #334155; stroke-width: 2; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1100" height="520" fill="#a9b0ba"/>
+  <rect x="20" y="20" width="1060" height="480" rx="16" fill="#b9bfc8" stroke="#4b5869" stroke-width="2" stroke-dasharray="8 6"/>
+  <text class="area" x="44" y="52">The camp</text>
+  <text class="note" x="140" y="52">from tenter up to tenter down</text>
+
+  <!-- Tent 1 -->
+  <rect class="tent" x="44" y="76" width="320" height="220" rx="14"/>
+  <text class="area mid" x="204" y="108">Tent 1</text>
+  <rect class="agent" x="68" y="124" width="272" height="64" rx="8"/>
+  <text class="area light mid" x="204" y="152">The agent</text>
+  <text class="code light mid" x="204" y="174">claude, account 1</text>
+  <text class="note mid" x="204" y="216">its own processes, /tmp and network</text>
+  <text class="note mid" x="204" y="248">can change every worktree</text>
+  <text class="code mid" x="204" y="274">tenter run claude</text>
+
+  <!-- Tent 2 -->
+  <rect class="tent" x="390" y="76" width="320" height="220" rx="14"/>
+  <text class="area mid" x="550" y="108">Tent 2</text>
+  <rect class="agent" x="414" y="124" width="272" height="64" rx="8"/>
+  <text class="area light mid" x="550" y="152">The agent</text>
+  <text class="code light mid" x="550" y="174">claude, account 2</text>
+  <text class="note mid" x="550" y="216">its own processes, /tmp and network</text>
+  <text class="note mid" x="550" y="248">can change only fix-cart</text>
+  <text class="code mid" x="550" y="274">tenter run --write ./fix-cart claude</text>
+
+  <!-- Tent 3 -->
+  <rect class="tent" x="736" y="76" width="320" height="220" rx="14"/>
+  <text class="area mid" x="896" y="108">Tent 3</text>
+  <rect class="agent" x="760" y="124" width="272" height="64" rx="8"/>
+  <text class="area light mid" x="896" y="152">A test run</text>
+  <text class="code light mid" x="896" y="174">dotnet test</text>
+  <text class="note mid" x="896" y="216">its own processes, /tmp and network</text>
+  <text class="note mid" x="896" y="248">can change every worktree</text>
+  <text class="code mid" x="896" y="274">tenter run dotnet test</text>
+
+  <!-- Shared -->
+  <path class="line" d="M204 298 V340 M550 298 V340 M896 298 V340 M169 340 H931 M169 340 V384 M423 340 V384 M677 340 V384 M931 340 V384"/>
+  <text class="note" x="44" y="330">shared by all</text>
+  <rect class="box" x="54" y="384" width="230" height="86" rx="8"/>
+  <text class="area mid" x="169" y="418">The policy</text>
+  <text class="note mid" x="169" y="444">read when a tent starts</text>
+  <rect class="proxy" x="308" y="384" width="230" height="86" rx="8"/>
+  <text class="area mid" x="423" y="418">The proxy</text>
+  <text class="note mid" x="423" y="444">the only way to the network</text>
+  <rect class="door" x="562" y="384" width="230" height="86" rx="8"/>
+  <text class="area mid" x="677" y="418">The git door</text>
+  <text class="note mid" x="677" y="444">commits to the project</text>
+  <rect class="box" x="816" y="384" width="230" height="86" rx="8"/>
+  <text class="area mid" x="931" y="418">Your real folders</text>
+  <text class="note mid" x="931" y="444">those the policy opens</text>
+</svg>

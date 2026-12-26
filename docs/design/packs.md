@@ -1,159 +1,244 @@
 # Policy and packs
 
-Part of [the v3 design](OVERVIEW.md).
+Part of [the design](README.md).
 
-A policy is about one project or hub, and has two parts:
+A **pack** is a file that opens what one tool, or one purpose, needs.
+The **policy** is written with the same lines, for what only this project needs, and has two more: `path` and `packs`.
 
-1. The files and folders the tent can reach, under [`write`, `read` and `exclude`](paths.md).
-2. The packs, which say what the agent can do there.
+| Line | What it opens | In a policy | In a pack |
+| --- | --- | --- | --- |
+| `path` | Nothing. Says where relative paths start | Yes | |
+| `packs` | What the packs named there open | Yes | |
+| `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
+| `commands` | [Programs](#programs) | Yes | Yes |
+| `scripts` | [Folders with scripts of your own](#scripts) | Yes | Yes |
+| `network` | [Addresses](network.md), and [logins](network.md#logins-the-agent-never-sees) for them | Yes | Yes, but not `all` |
+| `env` | [Environment variables](#environment-variables) | Yes | Yes |
+| `files` | Nothing. [Puts ready-made files in the tent](#files-a-pack-puts-in-the-tent) | Yes | Yes |
 
-![A policy holds files and folders, and a list of packs; a door is one type of pack](figures/packs-and-doors.svg)
-
-Everything the agent can do comes from a pack: a program, an address on the network, or git.
-A [door](doors.md) is one type of pack, and a policy lists it like any other.
+- A line with nothing to list may be left out.
+- The policy names its packs, and nothing more. To add something, write the line in the policy.
+  To close a file or folder a pack opens, list it under `exclude` in the policy.
+  To change or remove anything else, edit the pack.
+- A pack cannot name another pack.
+- Addresses and programs from all the files are added together.
+  Two different values for one variable, or two different sets of rules for one address, stop the start.
+  So does a line that sets a variable tenter sets itself.
 
 ## Where the files lie
 
 ```text
-~/Code/webshop-hub/_bolt/_tenter/
-  webshopT.yaml         policy
-  packs/                packs made for this project
+~/Code/webshop/_tenter/
+  policy.yaml
+  packs/
+    default.yaml     shipped with tenter
+    claude.yaml      shipped with tenter
+    claude/          the files claude.yaml puts in the tent
+    dotnet.yaml      shipped with tenter
+    git.yaml         shipped with tenter
+    news.yaml        your own
 ```
 
-The folder is always named `_tenter` and is checked in where it lies.
-It may lie anywhere, also inside the tent, where it is [hidden](paths.md).
-In a lym hub it is `<hub>/_bolt/_tenter`; elsewhere, for example, at the top of the project.
+The folder is in git, so it follows the project to other people and machines.
+Before you start an agent under someone else's policy, run `tenter up`, and read the policy with `tenter show`.
 
-Packs that many projects need come with tenter: `default`, `dotnet`, `claude`, `git`, and collections such as `news`.
-One that is missing is added in tenter's own repository, so it reaches every project and machine.
-A pack in the project's `packs` replaces the one from tenter with the same name.
+### Packs shipped with tenter
 
-## General packs
+`tenter up` copies `default` and those the policy names to `packs/`, where you can read them and change them.
+`tenter run` copies one that is missing, such as `go` when you have just added it to the policy.
+Tenter knows the checksum of every pack it has shipped, a number that shows whether the content was changed.
+`tenter show` marks each pack that is not one of them.
+A pack and the folder beside it, such as `claude.yaml` and `claude/`, count as one:
+a change in either is a change of the pack.
+When a new version of tenter has a newer pack, `tenter up` sorts it out:
 
-You fill these in right in the policy, for what only this project needs:
+- A copy you have not changed is replaced, but never by an older one.
+- A copy you have changed is kept.
+  `tenter up` puts the newer one in `.tenter/packs/` and names both files, so that you can compare them with `diff`.
+
+## Examples
 
 ```yaml
-packs:
-  - commands: [jq]                    # single programs
-  - scripts:  [./_bolt/scripts]       # folders with your own scripts
-  - network:  [learn.microsoft.com]   # single addresses
-  - env:      [EDITOR]                # single environment variables
+# go.yaml
+commands: [go, gofmt]
+read:     [/usr/lib/go-*, /usr/share/go-*]
+write:    [~/go/pkg/mod, ~/.cache/go-build]
+network:  [proxy.golang.org, sum.golang.org]
 ```
 
-When such a list grows long, or several projects need the same one, it becomes a ready-made pack.
-
-### Environment variables
-
-A run starts with only `HOME`, `USER`, `PATH`, `TERM` and `LANG`, which tenter sets,
-and those a pack names under [`via`](proxy.md#claude).
-Others come in through `env`, by name or with a value:
-
-```yaml
-- env: [EDITOR, DOTNET_CLI_TELEMETRY_OPTOUT=1]
-```
-
-- `EDITOR` gets the value it has where `tenter run` is started, so it can differ between runs in the same tent.
-  When it is not set there, it is not set in the tent either.
-- `DOTNET_CLI_TELEMETRY_OPTOUT` gets the value written here.
-- The agent can read every variable that comes in, so never list one that holds a login.
-
-## Ready-made packs
-
-A ready-made pack is about one tool or one collection, is written once, and can serve many policies.
-It is a file with as many of these lines as it needs:
-`commands`, `write`, `read`, `exclude`, `network` and `env`.
+Some large modules, and newer versions of Go itself, come from `storage.googleapis.com`.
+The pack leaves it out, since anyone can store files there.
+Run `go mod download` once outside the tent for these, and the tents find them in the shared folder.
 
 ```yaml
 # dotnet.yaml
 commands: [dotnet]
-read:
-  - /usr/lib/dotnet         # the SDK
-write:
-  - ~/.nuget/packages       # fetched packages
-  - ~/.local/share/NuGet    # NuGet's cache
-  - ~/.dotnet               # small files from the first use
-network: [api.nuget.org]
+read:     [/usr/lib/dotnet, ~/.dotnet/tools]
+write:    [~/.nuget/packages, ~/.local/share/NuGet]
+network:  [api.nuget.org]
+env:      [NUGET_SCRATCH=~/.local/share/NuGet/scratch]   # where NuGet keeps its locks
 ```
 
-These are the folders `dotnet` uses on one machine, but for `~/.nuget/NuGet`.
-That one is left out because its `NuGet.Config` can hold passwords to private package sources.
-The list is not yet tried in a tent.
-
-A pack can also be only a collection of sites:
+NuGet otherwise keeps its locks in `/tmp`, which each tent has for itself.
+Two tents that fetch the same package at once could then break it.
 
 ```yaml
 # news.yaml
 network: [nrk.no, bbc.com, reuters.com]
 ```
 
-A site added there reaches every project that lists `news`.
+The package folders are your real ones, so nothing is fetched twice, and a build outside finds what the agent fetched.
+[limits.md](limits.md) names the cost.
+A shipped pack never opens a folder your shell finds programs in, such as `~/.dotnet/tools`, for writing.
+The agent could otherwise replace a program you run yourself.
 
-- A pack cannot use another pack.
-- It has no `path`, so its files and folders are full paths or bare names.
-- One with a `type` is a [door](doors.md).
-- The one for Claude is in [proxy.md](proxy.md#claude).
+## Programs
 
-### Making one with `tenter learn`
+A program is in the tent when a `commands` line names it, or when it lies in a folder that another line opens.
 
-`tenter learn` runs a tool once, sees what it uses, and proposes a pack:
+- The name is looked up as your shell does it, in the folders of the `PATH` that `tenter run` is started with.
+  The tent holds the program at the same path, and at every link on the way to it.
+  Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
+- Files beside the program, such as Go's standard library, are listed under `read` in its pack.
+- A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
+- A program tenter itself starts outside the tents, such as `bwrap` or the one in
+  [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
+  since an agent could have put it there.
 
-```sh
-tenter learn dotnet -- dotnet test
-```
+The list guides ordinary work, and is not the wall.
+The agent can write a program that does what `curl` does, but that program too reaches only what the tent opens.
 
-- The tool runs without the tent's limits, so use it only on a tool you trust, and never on an agent.
-- `strace` shows the files it opens and the programs it starts.
-  It is an ordinary Linux program that writes down what another program asks the kernel for, and it must be installed.
-- It also lists files the tool looked for, such as `global.json`, and whether they were there.
-  In a tent, a file that is not listed is missing, and the tool may then act in another way.
-- The proxy lets every address through and writes it down.
-- The result is only a proposal. You read it, remove what does not belong, and put it in `packs/` yourself.
-  One run shows only what that run needed.
-- It never proposes the whole of `/`, `~` or `~/.ssh`, and it warns about a file that looks like a login.
-
-## Settings
-
-Any pack in the list can have settings under it.
-On a ready-made pack, each replaces the same line in its file, for this policy only:
-
-```yaml
-packs:
-  - dotnet
-  - claude
-  - git:
-      allow: [status, diff, log, show]    # may look, but not commit
-```
-
-`allow` says what may pass at one door or one address, and all else is refused there.
-An address without it is open for everything.
-Only [some addresses](proxy.md#where-allow-works) can have one.
-
-## The `default` pack
+### The `default` pack
 
 `default` is always in, without being listed.
-It holds what nearly every program needs, so that no other pack repeats it:
+It holds the ordinary programs, so that no project lists them:
+those of coreutils, such as `ls`, `cat`, `cp` and `mkdir`, and those of findutils, grep and diffutils,
+and `bash`, `sh`, `env`, `sed`, `awk`, `tar`, `gzip`, `ps` and `rg`.
+Under `read` it has what nearly every program needs: shared libraries, certificates and time zones.
+Network tools such as `curl` are left out.
 
-```yaml
-# default.yaml
-commands: [bash, ls, cat, rg, sed]
-read:
-  - /usr/lib/x86_64-linux-gnu    # shared libraries, such as libc and openssl
-  - /etc/ssl/certs               # certificates
-  - /usr/share/zoneinfo          # time zones
+## Scripts
+
+`scripts` names folders with executable files of your own:
+
+```bash
+#!/bin/bash
+# ~/Code/webshop/scripts/cart
+cd ~/Code/webshop/cart
+exec claude
 ```
 
-It stays narrow. All of `/usr/lib`, for example, would bring in the real git, from `/usr/lib/git-core`.
+With `scripts: [./scripts]`, `tenter run cart` runs it in a tent.
 
-## Seeing it all together
+- The line also opens the folder for reading. A new script needs no change in the policy.
+- The agent can change the scripts when `write` covers the folder. `tenter run` starts them only in a tent.
+- The agent can run the scripts too.
+- A program under `commands` wins over a script of the same name, both in the tent and for `tenter run`.
 
-`tenter show webshopT` prints the policy with every pack filled in, `default` included, and which file each line comes from.
+## Environment variables
 
-## Commands
+Tenter sets `HOME`, `USER`, `PATH`, `TERM` and `LANG`,
+and those that [lead to the proxy](network.md#how-a-program-finds-the-proxy).
+`env` lets in others, by name or with a value:
 
-A command runs in the tent as in an ordinary terminal.
-One that is not listed, such as `curl`, does not exist there.
-A tool that needs nothing but itself is a name in the `commands` pack.
+```yaml
+env: [EDITOR, DOTNET_CLI_TELEMETRY_OPTOUT=1]
+```
 
-The agent runs as much code as it likes, all in the same tent.
-A program it writes can do what `curl` does, but reaches only what the tent holds.
-The list guides normal use; the tent is the wall.
+- `EDITOR` gets the value it has where `tenter run` is started. When it is not set there, it is not set in the tent.
+- A `~` at the start of a value stands for your home folder.
+- The agent can read every variable that comes in, so never list one that holds a login.
+
+## Files a pack puts in the tent
+
+Some programs look for a file that the tent should not have, or should have in another form.
+`files` puts one in, made beforehand:
+
+```yaml
+# example.yaml
+files:
+  ~/.example/login.json: false-login.json    # place in the tent: file in packs/example/
+```
+
+- Each tent gets a copy of its own, which the agent can change. It is gone with the tent, and nothing outside changes.
+- The copy wins over every other line for that place, but cannot lie in a `_tenter` or `.tenter`.
+- A place in a folder that a line opens must already hold a file outside, which the copy then covers.
+  Otherwise no tent is made, and the line is named, since the copy would leave an empty file in your real folder.
+- Two words are filled in when the tent is made:
+  - `${false-key}` is the tent's own [false key](network.md#logins-the-agent-never-sees).
+  - `${repository}` is the top folder of the repository `tenter run` is started in.
+    In a worktree it is that of the repository's main checkout, or the bare repository's own folder.
+    Outside a repository it is the folder itself.
+- For a policy, the files lie in `_tenter/files/`.
+
+## A program outside the tent
+
+Some programs that run on your machine take requests through a [socket](glossary.md).
+A pack lets the agent reach one by opening the folder the socket lies in:
+
+```yaml
+# my-service.yaml
+read: ["${env:MY_SERVICE_DIR}"]
+```
+
+- `read` is enough to use a socket.
+  Never put the folder under `write`: the agent could then replace the socket with its own.
+- Open the folder and not the file, since a program that starts again makes a new file.
+- The program behind the socket must itself check what it agrees to. Tenter does not see what is said.
+
+Such a pack comes from the program or from you, and lies in `packs/`.
+
+## When an agent needs more
+
+An agent in a tent can read the policy, so it can tell which line is missing.
+Only someone outside the tents can add it: you, or [an agent you run there](camp.md#who-may-change-the-policy).
+
+1. The agent runs `tenter ask` in the tent, with the line and why it is needed.
+   The proposal goes to the camp, which keeps it in `.tenter`.
+2. You run `tenter approve` in a terminal outside the tent:
+
+   ```text
+   $ tenter approve
+   Proposal 7. The agent in ~/Code/webshop/cart says: dotnet restore fetches packages from there
+   It asks for:
+     + network: [nuget.org]
+   Approve? [y/N]
+   ```
+
+   The line stands last, right above the question.
+   The camp refuses a line or a reason that goes over several lines or has more than 200 characters,
+   since a long one could push the real line off the screen.
+
+3. On `y`, tenter writes the line into the policy. Every other answer is a no.
+
+Without a terminal, `tenter approve` prints the proposals and changes nothing, and `tenter approve 7` says yes to number 7.
+A proposal never changes: when the agent asks again, that is a new one with a new number.
+
+The change holds from the next tent, so the agent must be started again.
+
+A proposal adds one address, one program, or one full path under `read` or `write`.
+The camp refuses your home folder and those above it, a protected name, what lies in a closed folder,
+a folder that holds a login a pack names, all of `/run`, and a path with a `*` or a variable in it.
+It also refuses writing in a folder your shell finds programs in, or in one that holds such a folder.
+Such a line, and every other kind, is written straight into the policy from outside.
+
+## Making a pack with `tenter learn`
+
+`tenter learn` runs a tool once, watches what it uses, and proposes a pack:
+
+```sh
+tenter learn dotnet test
+```
+
+- It needs a camp, as `tenter run` does.
+- The tool runs in a tent that is looser than usual: it can read all of `/usr`, and reach every address on the internet.
+- Your home folder is closed, but for what the policy opens.
+  When the tool looks for `~/.nuget/packages`, it does not find it, and tenter notes the path and proposes it.
+  A tool may stop at the first thing that is missing, so `learn` may have to be run more than once.
+- The proposal lists each program, folder and address by itself, never all of `/usr`.
+  A path that often holds logins, such as `~/.ssh`, is never proposed, but named in a line of its own.
+- Tenter prints the proposal when the tool ends, and keeps it in `.tenter`.
+- You read it, remove what does not belong, and put it in `packs/` yourself.
+
+`learn` uses `strace`, an ordinary Linux program that shows what another program asks the kernel for.
+The tests that run may be written by an agent, and can send what the tent opens to any address.

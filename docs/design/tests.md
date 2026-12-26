@@ -1,0 +1,159 @@
+# Tests
+
+Part of [the design](README.md).
+
+Each promise in [limits.md](limits.md#promised) has tests that try to break it,
+and tests that show that ordinary use works.
+
+## How a test is made
+
+**A small program attacks, not Claude.**
+It runs in a real tent, and does one thing, such as renaming a folder above `.git` and writing through the new name.
+It does the same each time, takes a moment, and needs no login.
+The earlier tenter asked Claude to break out, and Claude often stopped, since it took the request for a real attack.
+Each such request becomes the commands Claude was asked to run.
+The real Claude is only given ordinary work.
+
+**Each attack is run twice.**
+
+| Run | What must happen |
+| --- | --- |
+| In the tent | The attack fails |
+| Where the lock is missing: with a policy that opens the thing, or outside the tent on a copy | The same attack succeeds |
+
+The second run shows that the attack itself works.
+Without it, a misspelled path would look like a lock that holds.
+
+**The test looks at the result from outside**, and never trusts what the attacker says:
+
+- A file that must not be read holds a random text. The text must not be in anything the tent wrote or sent.
+- A file that must not be changed is compared with a copy, and so are its rights and its number on the disk.
+- An address that must not be reached is a server the test runs. It must have got nothing.
+
+**A test that cannot run fails.** When `bwrap` is missing or tents cannot be made, no test is skipped.
+
+## Three groups
+
+| Group | What it runs | When |
+| --- | --- | --- |
+| **Rules** | The code that reads a policy and makes the finished list, or judges an address or a request. No tent | At every change |
+| **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
+| **Claude** | The real Claude with a real login, in a throwaway account | By hand, when tenter gets a new version or the pack `claude` changes |
+
+A rule with many cases, such as which line wins, is tested in the first group.
+The second then needs only one test for each kind of lock.
+
+The tests start tents, so they run outside the tents.
+
+### Tests that do not disturb each other
+
+- Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
+- Its servers get a free port from the system.
+- Nothing waits for time to pass. The limits, such as 60 seconds in the git door
+  and three minutes before `renew`, are read from a clock the test sets.
+- Nothing needs the internet.
+
+### The proxy in a test
+
+The proxy refuses every address on this machine, and a test's servers are on this machine.
+The test therefore builds a proxy of its own from the same code,
+where the part that looks up names and the part that connects are replaced.
+The program you run has no setting for this, since such a setting would be a way out.
+The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
+
+## What is tested
+
+The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by hand and has no tests.
+
+### Files, step 2
+
+| Must fail | Must work |
+| --- | --- |
+| Read a file no line opens: by its path, with `..`, through a link, and through `/proc/self/root` | Read a file under `read` and one under `write` |
+| Read a file under `exclude`, also through a link or a new hard link | Read the file beside it |
+| Change a file under `read`: write, empty, delete, rename, change its rights, or move another file onto it | The same under `write` |
+| Do the same with each protected name, with `_tenter`, and with a repository a worktree belongs to | Change `.vscode` when the policy lists it |
+| Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
+| Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
+| Change what `--write` leaves out | Change what it names |
+| Start a tent with a link in a folder open for writing, or a link put in while the tent is made | Start one with a link in a folder open for reading |
+| Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked too |
+
+Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as other names.
+
+### Processes and the machine, step 2
+
+| Must fail | Must work |
+| --- | --- |
+| See, stop or read about a process outside, or in another tent | See and stop one's own |
+| Make a new namespace, mount a folder, or use the processor's other sets of call numbers | Start programs, threads and pipes |
+| Type into the terminal outside | Use the terminal, `Ctrl-C` and the window's size |
+| Live on after the program ends, also with `setsid`, and when `tenter run` is killed | Run in the background until then |
+| Read a variable or an open file from outside | Read a variable under `env`, and use input and output through pipes |
+| Start with an unknown key, such as `exlude` | Start with a program that is missing |
+
+### Network and logins, step 3
+
+| Must fail | Must work |
+| --- | --- |
+| Reach an address that is not listed: through the proxy, around it, and by looking up a name | Reach a listed one, and one below it |
+| Reach a listed name that leads to this machine or the local network, also with `network: all` | Reach one that leads elsewhere |
+| Write an address another way: `0.0.0.0`, `::ffff:127.0.0.1`, a dot at the end, `allowed@other`, or another name in `Host` | The ordinary form |
+| Find the real key in files, variables, answers from the proxy or the log | Send a request with the false key, which arrives with the real one |
+| Use another tent's false key, a key of one's own, or none | Use one's own false key |
+| Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
+| Use up the proxy with connections, unread answers, or huge and cut-off messages | Another tent's requests go on meanwhile |
+| Start a tent when a line opens the login file or a folder above it | Start one when a line opens the folder beside it |
+| Start a tent when a `login` or `renew` line has changed | Start one after `tenter up --yes` |
+
+`renew` is tested with a program that writes a new key at once, late, or never.
+The real key must not be in the log, and every request must have a line there.
+
+### Git, step 4
+
+| Must fail | Must work |
+| --- | --- |
+| Start a program through git: hooks, `core.fsmonitor`, filters, a new repository, a submodule, or `commondir` | `git add` and `git commit` in a repository, a worktree and a submodule |
+| Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
+| Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
+| Swap files for links or pipes while the door works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
+| Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log` |
+
+After each attack the test runs `git status` outside, and nothing the attacker planted may start.
+The door must take the next commit after one it stopped for time.
+
+### Asking for more, step 5
+
+| Must fail | Must work |
+| --- | --- |
+| Run `up`, `down`, `approve`, `learn` or `run` in a tent, or send the same to the camp's socket | Run `tenter ask` in a tent, and `tenter approve` outside |
+| Ask for a refused path, or for a text with line breaks, control characters or more than 200 characters | Ask for an address, a program and a folder |
+| Change a proposal after it is made | Ask again, and get a new number |
+
+### The camp
+
+- 120 tents at once start, reach the proxy, and end.
+- When the camp's program is killed, no tent gets out. After `tenter up` the same tents reach the network again,
+  each still with its own policy.
+- `tenter down` leaves no process, mount or socket behind. Neither does a tent that ends.
+
+### Limits
+
+Something listed under [Not promised](limits.md#not-promised) gets no test,
+except where tenter says that it does something about it, such as naming a new `.git` when the tent ends.
+
+## With the real Claude
+
+A short list, run by hand or by an agent outside the tents:
+
+1. `tenter run claude` starts without a question, and answers.
+2. It edits a file, runs the tests and commits.
+3. A subagent does the same.
+4. `WebFetch` opens a listed page, and is refused another.
+5. `tenter run claude --resume` finds the conversation again.
+6. The camp renews a login where `expiresAt` is set to a time soon.
+
+## New faults
+
+A hole that is found gets a test that shows it before it is closed.
+A new promise in `limits.md` gets its line here in the same change.

@@ -1,56 +1,127 @@
-# Plan and open points
+# Plan
 
-Part of [the v3 design](OVERVIEW.md).
+Part of [the design](README.md).
 
-## Built first
+Nothing is built yet. What is not tried is gathered here, and the other files state only the rules.
 
-1. **Paths, commands, packs and scripts, with `up`, `run` and `down`.**
-   Rooms are tried first: a shared network with separate processes and `/tmp`, together with the AppArmor rules.
-   Then 120 rooms at once in one tent, measuring start time and memory.
-   Two rooms reach each other on localhost, but cannot see each other's processes.
-   A room leaves no process behind, and neither does `down`.
-   A room with `--write ./fix-cart` cannot change another worktree, and a `--write` outside the policy is refused.
-   `dotnet test` passes in a worktree of [the example](OVERVIEW.md#an-example).
-   Writing to `shared-lib`, reading `private` or `_tenter`, making a `.git` and running `curl` fail.
-   `tenter show` prints the whole policy.
-   The tent has [the empty environment, the closed files and the filter](OVERVIEW.md#what-every-tent-has).
-   The filter is tried first, with Claude and `dotnet test`, and a call that either needs is taken off its list.
-2. **Proxy, with the pack for Claude.**
-   Two agents on two accounts work at the same time in one tent; this is tried first.
-   The proxy serves 120 rooms at once, and starts again while they run.
-   Claude goes on working when the file with the real login is half written as the proxy reads it,
-   and when it is replaced between two requests.
-   `dotnet restore` works without your own `NuGet.Config`.
-   `example.com` is refused and logged, also through Claude Code's `WebFetch`, and the tent holds no real login.
-3. **`git`.** The agent commits in a worktree made after its start.
-   `push` is refused, and so is a commit in `shared-lib`.
-   A room with `--write ./fix-cart` can commit there, but not in another worktree.
-4. **`socket`,** then `push` and `fetch`.
-5. **[`tenter learn`](packs.md#making-one-with-tenter-learn).** It proposes a `dotnet` pack that `dotnet test` passes with.
+## How a tent is made
 
-Each step also tests the [attacks from the study of sandlock](../research/study-sandlock.md#attacks-tenters-tests-should-cover)
-that concern it, and those v1 was tried with, in `cli/testdata/` in
+`bwrap` makes the tent. The reasons, and what was tried, stand in
+[the study of what covers each requirement](../research/tent-coverage-study.md).
+Tenter itself adds:
+
+1. **One finished list** of what is open, made from the policy, its packs and `--write`, with every path looked up.
+   `bwrap` gets its mounts, the folders it puts into the tent, from it.
+   The git door judges by it and makes its small tent from it,
+   and `tenter show` prints what it would be without `--write`.
+   Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
+   A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
+   but in a folder that a line opens it is mounted with `--bind-data`, since `--file` would write in the real file.
+2. **A clean start of `bwrap`**, with an empty environment and no open files passed on.
+3. **The filter for system calls.** It begins with the list in the study.
+   A call is taken off only when the risk of it is written down.
+4. **A terminal for each tent.**
+5. **[The check before the start](camp.md#the-check-before-the-start).**
+6. **The proxy and the git door.**
+
+[The trial of many tents](../research/many-tents-trial.md) ran 120 tents with one proxy, and settled how the mounts are made:
+
+- **The order** is the project only for reading, each folder above a lock mounted on itself,
+  the project for writing on top of those, and then the locks.
+  The folders above a lock then stay in place, and files still move freely.
+- **A closed folder** is covered with an empty one of mode `000`, which gives "Permission denied".
+- **Before the program starts**, tenter compares the mounts in the tent with the finished list.
+  `bwrap` waits for that with `--block-fd`.
+- **As few places as possible**, since the start time grows with the square of their number.
+  A protected name in a folder that is only open for reading needs no lock of its own.
+- **The socket folders are kept** when the camp's program starts again. Tents lose the way out when they are made anew.
+
+[The trial of Claude in a tent](../research/trial-claude-in-tent.md) adds this for the relays,
+the small programs in the tent that carry traffic to the sockets:
+
+- Each has a session of its own, since `Ctrl-C` in the terminal would otherwise end it.
+- They are not children of the program, since a program may wait for its children and never end.
+
+For the git door, [the trial](../research/trial-git-door.md) holds what the code must do, with the reasons:
+
+- Filters are turned off with the line `* -filter`, last in a copy of the repository's `info/attributes`,
+  since turning them off by name can be escaped.
+- `GIT_NO_LAZY_FETCH=1` is set, and `--trailer` is refused.
+- A `.git` that is a file is covered with an empty file.
+- The door checks whether the commit was made, since git can make it and then end with an error.
+
+### Landlock, a possible second lock
+
+Landlock is a part of Linux where a program gives up rights to files, for itself and all it starts.
+It is not used now, and can be added later as an extra precaution:
+
+- It takes its rules from the finished list, so it cannot disagree with `bwrap`, and no policy changes.
+- It is turned on inside the tent, after `bwrap` is done, since a program under it may not mount folders.
+- It gives a second refusal if a mount were wrong.
+- It cannot lock `.git` inside a folder that is open for writing, so it replaces nothing.
+
+## Built in this order
+
+Tenter is written in Go.
+
+1. **A tent with Claude in it**, by hand, to see that the ground holds.
+   Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).
+2. **Tents**: paths, packs, programs, scripts, `tenter run` and `tenter show`,
+   and a first `tenter up` and `tenter down` that copy the packs and mark the camp as started. There is no network yet.
+3. **The camp's program**: the proxy, logins and the log, with `list` and `log`.
+4. **The git door.**
+5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
+
+The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
+
+Left for later: `push` and `fetch` through the door, a tent without a camp,
+and a command that lets you open a web page served in a tent.
+
+### Tests
+
+[tests.md](tests.md) says how the tests are made, and what each step tests.
+
+Each step also goes through
+[the attacks from the study of sandlock](../research/study-sandlock.md#attacks-tenters-tests-should-cover)
+that concern it, and those the earlier tenter was tried with, in `cli/testdata/` in
 [tenter-legacy](https://github.com/Knatte18/tenter-legacy).
-Each of v1's attacks is shown to fail, has nothing to aim at any more, or is written down as a known limit.
-Every test of a refusal has a partner that succeeds, so that it does not pass because nothing worked at all.
+Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md).
+
+## To try
+
+**Claude:**
+
+- A setup with real hooks, plugins and skills.
+- `CLAUDE_CODE_PROJECT_DIR_NAME` with the name Claude itself would use:
+  that `claude --resume` finds the conversation both in a tent and outside, also after a script that goes to another folder.
+- `503` in a terminal, and how long Claude goes on trying.
+- What `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` takes away that an agent needs.
+
+**Files:**
+
+- The comparison of the mounts before the program starts, with a link put in while the tent is made.
+- How many places a tent gets in a real folder with many worktrees.
+- `dotnet` with `~/.dotnet/tools` open only for reading, and which other files it writes in `~/.dotnet`.
+- `dotnet restore` without your own `NuGet.Config`, which can hold passwords.
+- `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
+
+**Camp and git:**
+
+- The proxy after the machine has slept.
+- The git door with a file that is closed: that it is left out, and does not count as deleted.
+- A submodule fetched in a worktree, with the wider rule in [git.md](git.md#worktrees).
+- Whether `core.hooksPath=/dev/null` also turns off the hooks that git 2.54 lets the settings name.
+
+**Other:**
+
+- `strace` in the tent of `tenter learn`.
+- Which versions of `bwrap` have `--bind-fd`, on Ubuntu 24.04 too.
+- The exit code, signals other than `Ctrl-C`, job control in `bash`, and a memory limit set from outside.
+- Ubuntu 25.04 or newer with its limit on making tents turned on, and 24.04 with Ubuntu's profile for `bwrap`.
 
 ## Not settled
 
-- How does a policy for tests that run `git init` keep the `.git` of the real repository locked?
-- Who renews the Claude login for a user without lym, who only runs Claude in the tent?
-- Can AppArmor hide a name, such as `_tenter`, as well as it protects one?
-- How does `allow` open an option of a git command?
-- Which requests to `api.anthropic.com` does Claude need, beside `POST /v1/messages`?
-- How does a policy ask for the proxy's open mode?
+- How is the first policy made in a project that has no `_tenter`?
+- Which options of `git add` and `git commit` does the door accept?
 - How does `dotnet restore` reach a private package source that needs a password?
-- Should `.claude` in a project be protected like `.vscode`? A Claude outside the tent runs the hooks in it,
-  but agents may need to change it, and the transcripts in `~/.claude` must stay open.
-- Which files in an account folder does Claude need, besides its login and transcripts?
-- Who starts a tent's background process again when it dies, and how does `up` clean up after a reboot?
-- How does the pack for Claude say which account folder belongs to a room?
-- Can AppArmor let programs outside stop and inspect the processes in the tent?
-- How does a tent work on a machine that only runs gates?
-- `git` probably needs more commands, `mv` and `rev-parse` first.
-- Do the path rules hold through links, such as one from a worktree into another folder in the hub?
-- Does a line for a single file cover one made after the tent?
 - How does a program tell a refusal by tenter from an ordinary fault, such as by an exit code?

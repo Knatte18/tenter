@@ -1,0 +1,91 @@
+# What tenter promises, and what it does not
+
+Part of [the design](README.md).
+
+## Promised
+
+These hold with the limits listed under [Not promised](#not-promised).
+
+- The agent reads and changes only the files the policy and its packs open.
+- It connects only to the addresses they open.
+- It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
+- It cannot change a `.git` that lay in an opened folder when its tent started. Commits go through the git door.
+- It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
+- It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
+- It cannot see or stop what runs outside its tent.
+
+## Not promised
+
+### Secrets
+
+- **A closed file, such as `.env`, that is made or replaced while a tent runs can be read.**
+  Many editors replace the file when they save.
+  Keep secrets outside the folders a policy opens; there they do not exist for the agent.
+- **What the agent can read, it can send** to any open address.
+- **A tent with Claude in it cannot keep a secret the agent can read.**
+  A request to Claude can make Anthropic's servers fetch any address, such as `https://example.com/?d=<a file>`,
+  and the proxy sees only an ordinary request.
+- **An open site may give access to others.** Many sites share the servers of one large provider,
+  and an agent can sometimes reach another of them. The log shows only the open one.
+- **An address where anyone can get a name below it, such as `github.io`, opens places an attacker can own.**
+- **A secret that was once committed can be read** from `.git`. Whoever commits one must clean it out.
+- **A password in `.git/config` can be read**, such as a key in the address of a remote.
+  Let git's credential helper keep it instead.
+- **A key in Claude's `settings.json` can be read**, such as one under `env`, since the agent can read your Claude setup.
+- **A login no pack in the tent names is an ordinary file.**
+  A line that opens the folder around it, such as that of another Claude account, lets the agent read it.
+- **Claude's transcripts of `webshop/hub` and `webshop-hub` lie in one folder**, so a tent in one can read both.
+  This happens only when two paths differ in nothing but such signs.
+- **The policy holds no secrets**, since the agent can read it.
+- **`tenter learn` opens every address and all of `/usr`** while it runs.
+  A test an agent wrote can then send what the policy opens to any address.
+- **A company network several steps away can be reached** when it uses public numbers and its address is open.
+
+### What runs outside later
+
+- **The agent can make a new `.git` or `.vscode`** where there was none.
+  Tenter names it [when the tent ends](camp.md#a-tent), but not when `tenter run` is killed.
+- **A submodule you have not fetched can be filled by the agent**,
+  and `git status` in your own project can then start what it left there.
+- **A folder can be a git repository without a `.git` in it.**
+  `git config --global safe.bareRepository explicit` makes git leave such folders alone.
+- **A Claude outside the tent obeys what the agent wrote** in a transcript, a `CLAUDE.md` or a `CLAUDE.local.md`.
+  Read them first, or run Claude in a tent.
+- **Tenter does not look for a second name on git's object files**, the ones that hold the history,
+  since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
+- **It can change a build script** that you run yourself.
+- **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
+- **A commit can hold something the git door would have left out**, such as a new repository or a link,
+  when the agent changes files while git works. You see it in the commit before you push.
+- **What it commits can run on a build server** once it is pushed, such as a file in `.github/workflows`.
+- **The protected names are the common ones, not all.** A `*.code-workspace` file can also start something in an editor.
+
+### Other
+
+- **An agent outside the tents can change the policy**, and do all else you can.
+- **An agent in a tent can talk an agent outside into a change**, by the reason in its `tenter ask`
+  or by text in a file, such as a `_tenter` it made in a new folder.
+  Tell an agent outside what it may say yes to. What it changes stands in git, and `tenter run` prints it.
+- **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
+  since the tent's network leads nowhere.
+- **The agent cannot reach a server on your machine**, such as a database for tests.
+  One that has a socket file can be reached, through [a pack that opens its folder](packs.md#a-program-outside-the-tent).
+- **Agents in different tents can overwrite each other's files**, in folders both can write in.
+  They can also talk there, reach each other's servers, and lend each other what their tents have, such as an open address.
+  This holds also when `--write` or another account gives them different rights.
+- **`dotnet restore` outside the tents can collide with one inside** that fetches the same new package.
+  Set `NUGET_SCRATCH` outside too, as [the pack](packs.md#examples) does, and they wait for each other.
+- **`read` stops changes to files, not talk.** The agent can use a socket or a pipe that lies in a folder under `read`.
+- **A change outside can remove a lock.**
+  When a program outside replaces or deletes a locked file, the new one is not locked until the next tent.
+  With `_tenter`, the agent could then change the policy for the next tent,
+  which prints the changed lines when it starts.
+  When `.tenter` has lost its lock too, the agent can hide even that.
+  Stop the tents before you switch branches or run `git clean`.
+- **Claude cannot save a permission you give it in a tent**, since `.claude` is locked.
+  Write it in `.claude/settings.local.json` outside the tent.
+- **Text from the tent can put something on your clipboard** in some terminals. Look before you paste into another one.
+  What tenter itself prints and logs holds only ordinary characters.
+- **`git diff` fails where a closed file is in git.** The agent cannot read it.
+- **Chrome works only with its own sandbox turned off.**
+- **A fault in the kernel can open a tent.** Only a virtual machine protects against that.

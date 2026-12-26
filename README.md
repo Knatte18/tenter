@@ -8,7 +8,7 @@ It is for running code you do not fully trust, such as a coding agent or the tes
 ## Status
 
 This is a new tenter, written from scratch. It is designed but not built, so there is nothing to install yet.
-[docs/design](docs/design/OVERVIEW.md) holds the design and what is built first.
+[docs/design](docs/design/README.md) holds the design and what is built first.
 
 The earlier tenter lives in [tenter-legacy](https://github.com/Knatte18/tenter-legacy), and is kept for reference only.
 Its releases, `v0.1.0` to `v0.17.0`, were published under the module path `github.com/Knatte18/tenter`, which this repository keeps.

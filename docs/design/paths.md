@@ -1,89 +1,127 @@
 # Paths
 
-Part of [the v3 design](OVERVIEW.md).
+Part of [the design](README.md).
 
-- `write`: can be read and changed.
-- `read`: can be seen but not changed.
-- `exclude`: the content is not available, as if not listed. Needed only inside an opened folder.
+A file or folder that no line opens does not exist in the tent. Three lists say what is opened:
 
-Each lists files and folders.
-A policy always has all three, in that order, also when one is empty, as in `read: []`.
+- `write`: the agent can read it and change it.
+- `read`: the agent can read it, but not change it.
+- `exclude`: closed, though it lies in an opened folder.
+  The agent sees the name, and gets "Permission denied" when it opens it.
 
-A line has one of three forms:
+## How a line is written
 
-- `.` or `./docs` is relative to the policy's `path`.
-  Where the tent is started never matters.
-- `~/...` or `/...` is a full path.
-  It may hold a `*` for a part of one name, as in `~/.claude-account*/projects`, which covers what exists when the tent is made.
-- A bare name, such as `.env`, matches every file and folder of that name in the tent, also ones made later.
+| Form | Example | What it covers |
+| --- | --- | --- |
+| Relative | `.`, `./docs` | A place under the policy's `path` |
+| Full | `~/Code/shared-lib`, `/usr/lib/dotnet` | That place |
+| Bare name | `.env` | Every file and folder of that name in the folders the policy itself opens. Only under `exclude` |
 
-There are no other patterns.
+In every form a `*` stands for a part of one name, as in `"*.pem"`.
+A line that starts with `*` needs the quotes, since `*` has a meaning of its own first in a YAML word.
+A bare name does not reach the folders only a pack opens, since `*.pem` would close the certificates of the system.
+To close something there, write its full path.
+To open the folder `docs`, write `./docs`. A bare `docs` under `write` or `read` is refused.
+The one exception is a [protected name](#names-tenter-protects), which the policy opens by its bare name.
 
-## Where `path` starts
+`path` is where relative lines start, and is itself a full path or relative to the `_tenter` folder.
+It opens nothing by itself.
+The policy then works on every machine, wherever the project lies.
 
-`path` is a full path, or relative to the folder the policy file lies in, so the policy works on every machine.
-It gives no access by itself.
+**A line covers what exists when the tent starts.**
+A new file in an opened folder is open like the rest of that folder.
+A new `.env` is therefore not closed, and [limits.md](limits.md) says what that means.
 
-| The policy file | `path` |
-| --- | --- |
-| `webshop/_tenter/webshopT.yaml` | `..` |
-| `webshop-hub/_bolt/_tenter/webshopT.yaml` | `../..` |
-
-`tenter show` prints the full path.
-
-## Environment variables
-
-A file or folder can come from a variable, in a policy or a pack:
+### Paths from variables
 
 ```yaml
 path:  ${env:WEBSHOP_PATH:-..}                  # the variable, or else ".."
-write: ["${env:WEBSHOP_OUT}"]                   # no default: must be set
 read:  ["${env:SHARED_DATA:-~/shared}/prices"]
+write: ["${env:WEBSHOP_OUT}"]                   # no default: must be set
 ```
 
-- What stands after `:-` is the default, used when the variable is missing or empty. It follows the ordinary path rules.
-- When a variable is missing or empty and has no default, no tent is made, and tenter names the variable.
-  `${env:SHARED_DATA}/prices` would otherwise become `/prices`.
-- The variable itself must hold a full path.
-- Tenter reads it outside the tent, when the tent is made, from the environment it is started in.
-  It reads no `.env` file, since the agent might be able to change one.
-- It works only in paths, and is refused in `commands`, `network`, `env` and `allow`.
-  The file in git then always shows what the agent may do.
-- It does not bring the variable into the tent. The [`env` pack](packs.md#environment-variables) does that.
+- What stands after `:-` is used when the variable is missing or empty.
+  Without it, a missing variable stops the start: `${env:SHARED_DATA}/prices` would otherwise become `/prices`.
+- The variable holds a full path.
+- Tenter reads it from where `tenter run` is started, and never from a `.env` file, which an agent might change.
+  For `path`, it reads the variable where `tenter up` is started.
+- It works only in paths, so the file in git always shows which programs and addresses are open.
+- It does not bring the variable into the tent. [`env`](packs.md#environment-variables) does that.
 
-Lym writes variables in the same way, and its code for it, `internal/yamlengine/resolve.go`, can be copied.
-Two things must differ: lym lets an empty variable without a default through, and it expands every value.
+`${folder-as-name}` is the folder `tenter run` is started in, written as one name:
+the full path, with a `-` for every character that is not a letter from a to z, small or capital, or a digit.
+`~/Code/webshop` becomes `-home-me-Code-webshop`.
+Some programs, such as Claude, name their folders that way. It works in paths and in the values under `env`.
 
 ## Which line wins
 
-The most precise line wins, whichever its list:
+The most precise line wins, whichever list it stands in:
 
 ```yaml
 write:   [./webshop]          # can be changed
-read:    [.]                  # the rest of the hub can only be read
-exclude: [./webshop/private]  # does not exist for the agent
+read:    [.]                  # the rest can only be read
+exclude: [./webshop/private]  # closed
 ```
 
-A name is as deep as the entry it matches, so `.git` under `read` wins over a writable folder above it.
-When the very same entry is in several lists, the last of them wins, which is the strictest.
+A bare name, or a line with `*`, is as precise as the file it matches,
+so `.env` under `exclude` wins over the folder around it.
+Between two equally precise lines, the strictest wins.
+A folder under `scripts` or `commands` is opened for reading, but such a line never takes away what `write` opens.
 Lines from the policy and from its packs are weighed together.
 
-## Names tenter protects by itself
+## Folders that are missing
 
-- **`.git`** is under `read`, so search and build tools can read it.
-  A policy that lists `.git` itself replaces this, as in [a tent with free git](doors.md#a-tent-with-free-git).
-- **`_tenter`** is under `exclude`, and no policy can change that.
-  The policy can therefore lie inside a folder the agent works in, and the agent can neither read it nor make a new one.
-- **`.vscode`, `.idea`, `.envrc`, `.mcp.json`, `.husky` and `.githooks`** are under `read`.
-  An editor, a shell, git or an agent outside the tent can run what they say, just because you open the project.
-  A policy that lists one of them itself replaces this, such as `write: [., .vscode]`.
+- A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.
+- A missing path under `read` or `exclude` is skipped.
+- A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,
+  it is made, empty, so that there is something to close.
+  With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.
+  A bare name, such as `private/`, makes nothing.
 
-A refusal says which line caused it, since a hidden folder otherwise looks like a fault.
+## Links
 
-## How the names are enforced
+A symbolic link is a file that points to another place.
 
-AppArmor enforces the names.
-`sudo tenter add` loads them, once per machine and again when the list of names changes.
-A trial on 2026-12-22 passed every case for `.git` and `_tenter`:
-the agent could not make, change, move or delete one, also in a worktree made while the tent ran.
-The other names, and hiding one such as `_tenter` or `.env`, are not yet tried.
+- Tenter follows a link in a path, and opens what it points to.
+- When the link lies in a folder the policy or a pack opens for writing, tenter makes no tent,
+  and names the line and the link.
+  An agent could have made it, to open something else.
+  This holds also when `--write` leaves that folder out, since an agent in another tent may have made the link.
+- A link put into the path while tenter makes the tent is not followed.
+  Before the program starts, tenter checks that every folder and lock landed where it should, and stops when one did not.
+
+## Names tenter protects
+
+Some files run by themselves when you use the project outside the tent.
+Git runs what lies in `.git/hooks`, and an editor may run a task from `.vscode`.
+Tenter therefore locks these names in every folder the policy opens,
+so that the agent can read them but not change them:
+
+`.git`, `.claude`, `.vscode`, `.idea`, `.envrc`, `.mcp.json`, `.husky`, `.githooks`
+
+- The list lies in tenter itself, so an edit of a pack cannot lose a name.
+- The policy opens a name by listing it bare, as in `write: [., .vscode]`. A pack cannot open one.
+- **Nothing opens `.git` for writing.** Commits go through [the git door](git.md#the-git-door).
+- Every other line under `write` that names or points into a protected name in these folders,
+  such as `./.vscode/tasks.json`, is refused.
+- **A repository that a worktree in the project belongs to is locked too**, whatever its folder is called,
+  such as `webshop.git` beside the worktrees. [git.md](git.md#worktrees) says how tenter knows it.
+- The same name outside these folders, such as `~/.claude` in your home folder, is not protected.
+  A line can open it, or something in it.
+  `.git` is the exception: a line under `write` that names one, or points into one, is refused wherever it lies.
+- The agent cannot rename or move a folder that holds a locked file.
+- In the folders only a pack opens, such as the package folders, only `.git` is locked.
+  Some packages hold a `.vscode`, and could not be replaced otherwise.
+- A name that is missing when the tent starts is not locked. When the agent makes one,
+  tenter names it [when the tent ends](camp.md#a-tent), and the next tent locks it.
+
+### Tenter's own folders
+
+These rules hold wherever the folders lie, and no line changes them but the one named here:
+
+- Every `_tenter` can be read but not changed. The camp's own is always in the tent, also when no line opens it,
+  so the agent knows what is open and [what to ask for](packs.md#when-an-agent-needs-more).
+  `exclude: [_tenter]` closes it.
+  One that arrives while a tent runs, such as in a new worktree, is locked from the next tent.
+- Every `.tenter`, where tenter keeps its log, is closed.
+- `/run/user/<your number>/tenter` is closed, but for the tent's own sockets.

@@ -2,7 +2,7 @@
 
 [Sandlock](https://github.com/multikernel/sandlock) is a sandbox for one process on Linux.
 It is written in Rust, under Apache 2.0.
-This study compares it with [the v3 design](../design/OVERVIEW.md).
+This study compares it with [the v3 design](https://github.com/Knatte18/tenter/blob/2c62601/docs/design/OVERVIEW.md).
 
 ```yaml
 status:   answered 2026-12-24
@@ -389,7 +389,7 @@ It cannot be used from outside the library (*code*, `transparent_proxy/mod.rs`),
 
 ## Open points in the plan
 
-| Open point in [plan.md](../design/plan.md) | What sandlock shows |
+| Open point in [plan.md](https://github.com/Knatte18/tenter/blob/2c62601/docs/design/plan.md) | What sandlock shows |
 | --- | --- |
 | A policy for tests that run `git init`, with the real `.git` locked | No answer. It has no rules for names |
 | Who renews the Claude login without lym | No answer. Renewal is left out on purpose (*docs*, `docs/sandbox-reference.md`) |

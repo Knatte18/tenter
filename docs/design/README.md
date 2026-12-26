@@ -1,0 +1,75 @@
+# The design of tenter
+
+A tent is a closed area on a Linux machine where a coding agent works.
+It starts with a few ordinary programs, none of your files and no network.
+A file you write, the policy, lists what is opened.
+
+The agent works with your real folders, at their real paths, and with your real package folders.
+It should notice as little of the tent as possible, while the tent keeps the rest of the machine out of its reach.
+
+| File | What it holds |
+| --- | --- |
+| [camp.md](camp.md) | Starting and stopping, and what every tent has |
+| [paths.md](paths.md) | Which files the agent can read and change, and the names tenter protects |
+| [packs.md](packs.md) | The policy, the packs, programs, scripts and variables, and how an agent asks for more |
+| [git.md](git.md) | How the agent commits |
+| [network.md](network.md) | Which addresses the agent reaches, the log, and logins the agent never sees |
+| [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
+| [limits.md](limits.md) | What tenter promises, and what it does not |
+| [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
+| [tests.md](tests.md) | How each promise is tested |
+| [glossary.md](glossary.md) | What each word means |
+
+## An example
+
+The agent works in the repository `webshop`, and reads the folder `shared-lib` beside it.
+The policy lies in the repository, in a folder named `_tenter`:
+
+```yaml
+# ~/Code/webshop/_tenter/policy.yaml
+path:    ..                    # seen from this folder, so ~/Code/webshop
+
+write:   [.]                   # read and change
+read:    [~/Code/shared-lib]   # see, not change
+exclude: [.env, ./private]     # closed
+
+packs:   [claude, dotnet, git]
+network: [learn.microsoft.com]
+```
+
+```sh
+tenter up ~/Code/webshop/_tenter    # starts the camp: from now on, work here happens in tents
+cd ~/Code/webshop
+tenter run claude                   # makes a tent, and starts Claude in it
+tenter down                         # stops every tent, and the camp
+```
+
+- A **camp** is what the tents of one project share: the policy, the way to the network, and the way to commit.
+- A **tent** is made for one agent when it starts, and is gone when it ends.
+  A second `tenter run` makes a second tent in the same camp.
+- A **pack** is a file that opens what one tool needs.
+  `dotnet` opens the program, its package folders and the address the packages come from.
+
+## How it is put together
+
+![A camp with one tent: the agent reads and writes real folders, reaches the network through the proxy, and commits through the git door](figures/tent.svg)
+
+Tenter makes a tent with `bwrap`, a small program that most Linux systems have a package for.
+`bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
+
+The agent has two ways out, and both are tenter's own programs, which run outside the tent:
+
+1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
+2. **The git door** runs `git add` and `git commit`, since the agent itself cannot write in `.git`.
+
+## What the machine needs
+
+- Linux with a `bwrap` that has the option `--bind-fd`, as version 0.10 and newer do.
+- Leave for `bwrap` to make tents without `sudo`.
+  Ubuntu gives it from version 25.04.
+  On 24.04 an administrator turns on Ubuntu's own profile for `bwrap`, once per machine.
+
+`tenter up` makes a small tent first, and says what is missing when that fails.
+There is no weaker mode for a machine that cannot make tents.
+
+Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
