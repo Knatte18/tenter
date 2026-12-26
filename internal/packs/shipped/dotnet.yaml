@@ -1,0 +1,6 @@
+# dotnet.yaml
+commands: [dotnet]
+read:     [/usr/lib/dotnet, ~/.dotnet/tools]
+write:    [~/.nuget/packages, ~/.local/share/NuGet]
+network:  [api.nuget.org]
+env:      [NUGET_SCRATCH=~/.local/share/NuGet/scratch]   # where NuGet keeps its locks

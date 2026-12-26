@@ -1,0 +1,5 @@
+# go.yaml
+commands: [go, gofmt]
+read:     [/usr/lib/go-*, /usr/share/go-*]
+write:    [~/go/pkg/mod, ~/.cache/go-build]
+network:  [proxy.golang.org, sum.golang.org]

@@ -1,0 +1,101 @@
+// Package tenttest holds what tests share: a throwaway project with a home and a runtime folder of its own.
+// It runs tenter's commands on the project, each as a process.
+package tenttest
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/cli"
+)
+
+// standIn is the first argument that makes a test binary run a command of tenter.
+const standIn = "run-as-tenter"
+
+// Main runs the tests, or a command of tenter when the test binary was started as its stand-in.
+// A package that runs tenter on a Project must call it from its TestMain.
+func Main(m *testing.M) {
+	if len(os.Args) > 3 && os.Args[1] == standIn {
+		userNumber, err := strconv.Atoi(os.Args[2])
+		if err != nil {
+			panic(err)
+		}
+		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// settings returns the settings of a tenter whose machine lies in the folder machine.
+func settings(userNumber int, machine string) cli.Settings {
+	return cli.Settings{
+		UserNumber:    userNumber,
+		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
+		TentMark:      filepath.Join(machine, "tent-mark"),
+		LingerFolder:  filepath.Join(machine, "linger"),
+	}
+}
+
+// Project is a throwaway project, with a machine of its own around it.
+type Project struct {
+	// Folder is the project's folder, and is empty at first.
+	Folder string
+	// Home is the home folder that tenter sees.
+	Home string
+	// Machine holds the folders of the system that tenter uses: run, linger, and tent-mark, which exists only in a tent.
+	Machine string
+	// UserNumber is the number of the user that tenter sees.
+	UserNumber int
+	// Variables are added to the environment of tenter, each as NAME=value.
+	Variables []string
+}
+
+// NewProject returns an empty project that is gone when the test ends.
+func NewProject(t *testing.T) *Project {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := &Project{
+		Folder:     filepath.Join(base, "project"),
+		Home:       filepath.Join(base, "home"),
+		Machine:    filepath.Join(base, "machine"),
+		UserNumber: os.Getuid(),
+	}
+	for _, folder := range []string{project.Folder, project.Home, filepath.Join(project.Machine, "run")} {
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return project
+}
+
+// Write puts content in the file name in the project, and makes the folders it lies in.
+func (project *Project) Write(t *testing.T, name, content string) {
+	t.Helper()
+	file := filepath.Join(project.Folder, name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Tenter runs a command of tenter in the project's folder, and returns what it wrote and its exit code.
+func (project *Project) Tenter(t *testing.T, arguments ...string) (output string, exitCode int) {
+	t.Helper()
+	command := exec.Command(os.Args[0], append([]string{standIn, strconv.Itoa(project.UserNumber), project.Machine}, arguments...)...)
+	command.Dir = project.Folder
+	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + os.Getenv("PATH")}, project.Variables...)
+	written, err := command.CombinedOutput()
+	var ended *exec.ExitError
+	if err != nil && !errors.As(err, &ended) {
+		t.Fatal(err)
+	}
+	return string(written), command.ProcessState.ExitCode()
+}
