@@ -372,24 +372,30 @@ exclude: [./shut]
 
 func TestProgramsAndVariablesOfTheTent(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t, "bin1/tool -> ../opt/tool", "opt/tool", "bin2/other", "bin3/unlisted", "scripts/tool")
+	m := newMachine(t, "bin1/shared", "bin1/tool -> ../opt/tool", "opt/tool", "bin2/other", "bin3/unlisted", "scripts/tool")
 	input := m.input(t, `path: ..
 read: [BASE/bin2]
 scripts: [BASE/scripts]
 commands: [tool, gone]
 env: [EDITOR, NOT_SET, "A=~/x", "NAME=${folder-as-name}"]
-`, "env: ['A=~/x']")
+`, "commands: [shared]\nenv: ['A=~/x']")
+	second, err := policy.ReadPack("second", []byte("commands: [shared]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Packs = append(input.Packs, compile.Pack{Name: "second", Lines: second})
 	list, err := compile.Compile(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPlaces := []string{"link bin1/tool policy:4", "read bin2 policy:2", "locked camp/_tenter", "read opt/tool policy:4",
-		"read scripts policy:3"}
+	wantPlaces := []string{"read bin1/shared pack:1", "link bin1/tool policy:4", "read bin2 policy:2", "locked camp/_tenter",
+		"read opt/tool policy:4", "read scripts policy:3"}
 	if got := m.describe(list); !reflect.DeepEqual(got, wantPlaces) {
 		t.Errorf("places = %q; want %q", got, wantPlaces)
 	}
-	if want := []place.Program{{Name: "tool", Path: m.base + "/bin1/tool"}}; !reflect.DeepEqual(list.Programs, want) {
-		t.Errorf("Programs = %q; want %q", list.Programs, want)
+	wantPrograms := []place.Program{{Name: "shared", Path: m.base + "/bin1/shared"}, {Name: "tool", Path: m.base + "/bin1/tool"}}
+	if !reflect.DeepEqual(list.Programs, wantPrograms) {
+		t.Errorf("Programs = %q; want %q", list.Programs, wantPrograms)
 	}
 	wantPath := []string{m.base + "/bin1", m.base + "/bin2", m.base + "/scripts"}
 	if !reflect.DeepEqual(list.SearchPath, wantPath) {

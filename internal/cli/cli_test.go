@@ -61,7 +61,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # shipped with tenter: dotnet, git, go\n"
+	const want = "path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: dotnet, git, go\n"
 	if string(first) != want {
 		t.Errorf("the first policy is %q; want %q", first, want)
 	}

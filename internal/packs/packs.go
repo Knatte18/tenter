@@ -21,10 +21,13 @@ var shippedFiles embed.FS
 // shippedChecksums holds the checksum of every version of each pack ever shipped, oldest first.
 // No released version is ever taken out, since its checksum shows that nobody has changed a copy of it.
 var shippedChecksums = map[string][]string{
-	"default": {"8da7ccd420ac2b5963a6b05abc0195992c2a6fd8ea5d682cbf080398b53db552"},
-	"dotnet":  {"ffa57c4e05718cfd6cd7be25128949c05adf6220c21651d7a53630f0fce5829e"},
-	"git":     {"ec2feabd869e5ec38ea22e3cd3bd13c69bbb7d478f335f3ea591f79a02625577"},
-	"go":      {"15c715f32a6bbc59c821f54aafcfb8fa8a6cfccfd1fb8c0ad46f25eb4f8bdab1"},
+	"default": {
+		"8da7ccd420ac2b5963a6b05abc0195992c2a6fd8ea5d682cbf080398b53db552",
+		"f28a2081d4cfa28b81f2d209c044a1255544b1f00bd07f26e259782de30d86c9",
+	},
+	"dotnet": {"ffa57c4e05718cfd6cd7be25128949c05adf6220c21651d7a53630f0fce5829e"},
+	"git":    {"ec2feabd869e5ec38ea22e3cd3bd13c69bbb7d478f335f3ea591f79a02625577"},
+	"go":     {"15c715f32a6bbc59c821f54aafcfb8fa8a6cfccfd1fb8c0ad46f25eb4f8bdab1"},
 }
 
 // Collection is the packs that one version of tenter ships.

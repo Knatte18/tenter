@@ -22,9 +22,21 @@ The **policy** is written with the same lines, for what only this project needs,
   To change or remove anything else, edit the pack.
 - A pack cannot name another pack.
 - A key tenter does not know, a key given twice, and an anchor or alias, YAML's `&` and `*`, stop the start.
-- Addresses and programs from all the files are added together.
+- Addresses and programs from all the files are added together, so several packs may name the same program, such as `jq`.
   Two different values for one variable, or two different sets of rules for one address, stop the start.
   So does a line that sets a variable tenter sets itself.
+
+## What belongs where
+
+- **In [`default`](#the-default-pack)**, which is in every tent:
+  small, ordinary programs that suit any project and need no network, such as `patch` and `unzip`.
+- **In a pack of its own:** a tool that needs more than its program, such as folders, addresses or variables.
+  `go`, `dotnet` and `git` are such packs.
+- **In a pack for a purpose**, such as `claude`: what the purpose needs, the ordinary programs included.
+- **Under `commands` in the policy:** a single program that only some projects need, such as `make` or `jq`.
+  Tenter ships no pack `dev` for these, since the name would not say what it opens.
+
+Bundles, packs that hold what projects mostly take together, come later, once use shows which belong together.
 
 ## Where the files lie
 
@@ -51,7 +63,7 @@ Before you start an agent under someone else's policy, run `tenter up`, and read
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # shipped with tenter: dotnet, git, go
+packs:   []      # none. You can add: dotnet, git, go
 ```
 
 It asks nothing, and guesses nothing about the project, since you know which tools it needs.
@@ -138,7 +150,7 @@ The agent can write a program that does what `curl` does, but that program too r
 `default` is always in, without being listed.
 It holds the ordinary programs, so that no project lists them:
 those of coreutils, such as `ls`, `cat`, `cp` and `mkdir`, and those of findutils, grep and diffutils,
-and `bash`, `sh`, `env`, `sed`, `awk`, `tar`, `gzip`, `ps` and `rg`.
+and `bash`, `sh`, `env`, `sed`, `awk`, `tar`, `gzip`, `unzip`, `patch`, `ps` and `rg`.
 Under `read` it has what nearly every program needs: shared libraries, languages, terminals, certificates and time zones,
 and never all of `/usr` or `/etc`.
 Network tools such as `curl` are left out.

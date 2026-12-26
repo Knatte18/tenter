@@ -126,6 +126,8 @@ commands:
   - awk
   - tar
   - gzip
+  - unzip
+  - patch
   - ps
   - rg
 read:

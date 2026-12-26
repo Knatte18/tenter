@@ -19,7 +19,7 @@ const (
 const firstPolicy = `path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # shipped with tenter: dotnet, git, go
+packs:   []      # none. You can add: dotnet, git, go
 `
 
 // init makes a _tenter folder with a policy in the folder given.
