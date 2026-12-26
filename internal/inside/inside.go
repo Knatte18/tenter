@@ -1,13 +1,19 @@
 // Package inside is tenter's own first program in a tent.
 // It starts the user's program when it is told to, and tells the one who made the tent how that went.
+// Later it tells when the program stops, goes on and ends.
+// When its input is a terminal, the program has that terminal, and starts in the foreground there.
+// It also passes on the signals it is sent.
 // The two talk through a socket, which the user's program does not get.
 package inside
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 )
@@ -38,9 +44,22 @@ func KeepFilesFromPrograms() error {
 	return nil
 }
 
-// Run runs as the first program in a tent, and returns its exit code.
-// The process must have been started for this, with the socket as its open file number 3.
-func Run() int {
+// RunWhenAsked does what a process in a tent was started for, when arguments ask for that, and never returns then.
+// arguments are all those of this process, with its own file first.
+// The first program in a tent must have the socket as its open file number 3.
+func RunWhenAsked(arguments []string) {
+	const beforeProgram = 3
+	switch {
+	case len(arguments) == 2 && arguments[1] == Argument:
+		os.Exit(run(arguments[0]))
+	case len(arguments) > beforeProgram && arguments[1] == foregroundArgument:
+		os.Exit(becomeProgram(arguments[2], arguments[beforeProgram:]))
+	}
+}
+
+// run runs as the first program in a tent, and returns its exit code.
+// ownFile is the file that this process runs from.
+func run(ownFile string) int {
 	// Nothing the agent starts may read the memory or the open files of this process.
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
 		return exitFailed
@@ -52,11 +71,13 @@ func Run() int {
 	if err := (Message{Kind: Ready}).send(socket); err != nil {
 		return exitFailed
 	}
-	start, err := readStart(socket)
+	// Both the start message and the signals after it are read through this one, which may read ahead.
+	orders := bufio.NewReader(socket)
+	start, err := readStart(orders)
 	if err != nil {
 		return exitFailed
 	}
-	process, refusal := startProgram(start)
+	process, refusal := startProgram(ownFile, start)
 	if refusal != (Message{}) {
 		// When this fails, the maker of the tent is gone, and the tent ends too.
 		_ = refusal.send(socket)
@@ -65,14 +86,30 @@ func Run() int {
 	if err := (Message{Kind: Started}).send(socket); err != nil {
 		return exitFailed
 	}
-	code := waitFor(process)
+	go passSignals(orders, process)
+	code := waitFor(process, socket)
 	_ = Message{Kind: Ended, Number: uint32(code)}.send(socket)
 	return code
 }
 
+// passSignals sends each signal that comes from the one who made the tent to a process group.
+func passSignals(from io.Reader, group int) {
+	for {
+		message, err := ReadMessage(from)
+		if err != nil {
+			return
+		}
+		if message.Kind == Signal {
+			// This fails only when the group is gone.
+			_ = syscall.Kill(-group, syscall.Signal(message.Number))
+		}
+	}
+}
+
 // startProgram starts the program in a session of the tent's own, and returns its process id.
+// The program gets a process group of its own.
 // The message is empty unless the program could not be started.
-func startProgram(start Start) (process int, refusal Message) {
+func startProgram(ownFile string, start Start) (process int, refusal Message) {
 	path := start.Path
 	if path == "" {
 		found := false
@@ -86,12 +123,28 @@ func startProgram(start Start) (process int, refusal Message) {
 	if err := limitOpenFiles(start.OpenFiles); err != nil {
 		return 0, notStarted(err)
 	}
-	process, err := syscall.ForkExec(path, start.Arguments, &syscall.ProcAttr{
+	// The kernel sends SIGHUP to the leader of the session when its terminal is gone,
+	// and the program decides itself what a hangup means.
+	// A caught signal goes back to the default in the program, and an ignore from nohup must stay.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	hasTerminal, err := takeTerminal()
+	if err != nil {
+		return 0, notStarted(err)
+	}
+	attributes := &syscall.ProcAttr{
 		Dir:   start.Folder,
 		Env:   start.Environment,
 		Files: []uintptr{0, 1, 2},
-		Sys:   &syscall.SysProcAttr{Setpgid: true},
-	})
+		// A program in the group of this process could not be stopped, since the parent of that group is outside.
+		Sys: &syscall.SysProcAttr{Setpgid: true},
+	}
+	if hasTerminal {
+		process, err = forkInForeground(ownFile, path, start.Arguments, attributes)
+	} else {
+		process, err = syscall.ForkExec(path, start.Arguments, attributes)
+	}
 	if err != nil {
 		return 0, notStarted(err)
 	}
@@ -127,18 +180,24 @@ func limitOpenFiles(soft uint64) error {
 	return syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit)
 }
 
-// waitFor waits until the process has ended.
+// waitFor waits until the process has ended, and writes a message each time it stops or goes on.
 // It returns the process's exit code, or 128 and the number of the signal that ended it.
-func waitFor(process int) int {
+func waitFor(process int, messages io.Writer) int {
 	for {
 		var status syscall.WaitStatus
-		_, err := syscall.Wait4(process, &status, 0, nil)
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		} else if err != nil {
+		_, err := syscall.Wait4(process, &status, syscall.WUNTRACED|syscall.WCONTINUED, nil)
+		// When a message cannot be sent, the maker of the tent is gone, and the tent ends too.
+		switch {
+		case errors.Is(err, syscall.EINTR):
+		case err != nil:
 			return exitFailed
+		case status.Stopped():
+			_ = Message{Kind: Stopped}.send(messages)
+		case status.Continued():
+			_ = Message{Kind: Continued}.send(messages)
+		default:
+			return ExitCode(status)
 		}
-		return ExitCode(status)
 	}
 }
 

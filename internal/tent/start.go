@@ -1,4 +1,4 @@
-// start.go holds the outer side of the ready and start messages, and of the end of the program.
+// start.go holds the outer side of the ready and start messages.
 
 package tent
 
@@ -65,19 +65,4 @@ func (made *tent) startProgram(input Input) error {
 		return &NotStartedError{Name: program.Name, Err: syscall.Errno(message.Number)}
 	}
 	return fmt.Errorf("the first program in the tent said %d, and not whether it started %s", message.Kind, program.Name)
-}
-
-// waitUntilEnded returns the exit code that the first program says the program ended with.
-// It is not known when the first program ends without saying so.
-// Every other message is ignored, since an agent can have sent it.
-func (made *tent) waitUntilEnded() (code int, isKnown bool) {
-	for {
-		message, err := inside.ReadMessage(made.socket)
-		if err != nil {
-			return 0, false
-		}
-		if message.Kind == inside.Ended {
-			return int(message.Number & 0xff), true
-		}
-	}
 }

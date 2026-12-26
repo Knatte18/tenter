@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
+
+	"github.com/Knatte18/tenter/internal/terminal"
 )
 
 const (
@@ -70,17 +72,17 @@ func (given *files) close() {
 
 // ends holds both ends of what tenter and the tent talk through.
 type ends struct {
-	streams                   *streams
+	streams                   *terminal.Streams
 	socket, theirSocket       *os.File
 	info, theirInfo           *os.File
 	arguments, theirArguments *os.File
 }
 
-// openEnds opens the pipes and the socket pair.
-func openEnds() (*ends, error) {
+// openEnds opens the program's terminal or pipes, and the socket pair and pipes that tenter itself uses.
+func openEnds(outer terminal.Outer) (*ends, error) {
 	opened := &ends{}
 	var err error
-	if opened.streams, err = openStreams(); err != nil {
+	if opened.streams, err = terminal.Open(outer); err != nil {
 		return nil, err
 	}
 	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
@@ -102,7 +104,7 @@ func openEnds() (*ends, error) {
 
 // closeTheirs closes the ends that only the tent uses.
 func (opened *ends) closeTheirs() {
-	opened.streams.closeTheirs()
+	opened.streams.CloseTheirs()
 	opened.theirSocket.Close()
 	opened.theirInfo.Close()
 	opened.theirArguments.Close()
@@ -110,7 +112,7 @@ func (opened *ends) closeTheirs() {
 
 // closeOurs closes the ends that tenter uses.
 func (opened *ends) closeOurs() {
-	opened.streams.closeOurs()
+	opened.streams.Close()
 	opened.socket.Close()
 	opened.info.Close()
 	opened.arguments.Close()

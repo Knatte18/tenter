@@ -6,12 +6,13 @@ import (
 	"encoding/binary"
 	"encoding/gob"
 	"io"
+	"syscall"
 )
 
-// Kind says what a message from the tent means.
+// Kind says what a message means.
 type Kind uint8
 
-// The kinds of message from the tent, in the order they can come.
+// The kinds of message. All but Signal come from the tent.
 const (
 	// Ready means that the tent is made, and that the first program waits for the start message.
 	Ready Kind = iota + 1
@@ -20,28 +21,38 @@ const (
 	NotFound
 	// NotStarted has the number of the error that the kernel gave.
 	NotStarted
+	// Stopped and Continued come each time that the program has stopped or gone on.
+	Stopped
+	Continued
 	// Ended has the exit code of the program, or 128 and the number of the signal that ended it.
 	Ended
+	// Signal goes to the tent after the start message, and has the number of a signal for the program's process group.
+	Signal
 )
 
-// Message is what the first program says.
+// Message is what the first program says, and what it is told once the program runs.
 // It holds only numbers, since an agent that takes the first program over can send any message.
 type Message struct {
 	Kind   Kind
 	Number uint32
 }
 
-// ReadMessage returns the next message from the tent.
-// The error is io.EOF when the first program has ended.
+// ReadMessage returns the next message.
+// The error is io.EOF when the other side has ended.
 func ReadMessage(from io.Reader) (Message, error) {
 	var message Message
 	err := binary.Read(from, binary.LittleEndian, &message)
 	return message, err
 }
 
-// send writes the message to the one who made the tent.
+// send writes the message to the other side.
 func (message Message) send(to io.Writer) error {
 	return binary.Write(to, binary.LittleEndian, message)
+}
+
+// SendSignal asks the first program to signal the program's process group. The program must have been started.
+func SendSignal(to io.Writer, signal syscall.Signal) error {
+	return Message{Kind: Signal, Number: uint32(signal)}.send(to)
 }
 
 // Start is the start message, which says what the first program starts.

@@ -10,11 +10,9 @@ import (
 	"github.com/Knatte18/tenter/internal/inside"
 )
 
-// main runs the command line with the folders of the real machine, or the first program when it is started in a tent.
+// main runs the command line with the folders of the real machine, or what it was started for in a tent.
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == inside.Argument {
-		os.Exit(inside.Run())
-	}
+	inside.RunWhenAsked(os.Args)
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,

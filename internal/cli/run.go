@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
@@ -18,6 +19,7 @@ import (
 	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/safepath"
 	"github.com/Knatte18/tenter/internal/tent"
+	"github.com/Knatte18/tenter/internal/terminal"
 )
 
 // runArguments is what tenter run was asked for.
@@ -36,6 +38,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	handOverSignals := p.catchSignals()
 	folder, found, err := p.currentCamp(": run tenter up first")
 	if err != nil {
 		return 0, err
@@ -72,9 +75,11 @@ func (p program) runProgram(arguments []string) (int, error) {
 		return 0, err
 	}
 	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
-	output, errorOutput := &firstErrorWriter{to: p.output}, &firstErrorWriter{to: p.errors}
+	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
+	input.Outer = terminal.Look(p.input, p.output, p.errors)
+	input.Signals, input.Stop = handOverSignals(), stopSelf
 	// Unless SIGPIPE is asked for, a write to standard output or errors that has no reader ends this process.
 	// The tent would end with it.
 	// The signal is not ignored, since the program would inherit that.
@@ -85,7 +90,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 	if err != nil {
 		return code, explainStart(err, list)
 	}
-	for _, written := range []*firstErrorWriter{output, errorOutput} {
+	for _, written := range []*outsideWriter{output, errorOutput} {
 		// A reader that is gone is an ordinary end.
 		if written.err != nil && !errors.Is(written.err, syscall.EPIPE) {
 			p.note("the program's output could not all be written: %v", written.err)
@@ -94,15 +99,26 @@ func (p program) runProgram(arguments []string) (int, error) {
 	return code, nil
 }
 
-// firstErrorWriter passes each write on, and keeps the first error that one of them gives.
-type firstErrorWriter struct {
+// outsideWriter writes to a stream of whoever started tenter, and waits while that stream is full.
+// It keeps the first error that a write gives.
+type outsideWriter struct {
 	to  io.Writer
 	err error
 }
 
 // Write implements io.Writer.
-func (w *firstErrorWriter) Write(data []byte) (int, error) {
-	count, err := w.to.Write(data)
+func (w *outsideWriter) Write(data []byte) (count int, err error) {
+	const pause = 10 * time.Millisecond
+	for {
+		var written int
+		written, err = w.to.Write(data[count:])
+		count += written
+		// Another program can make the stream non-blocking, and a write then fails for as long as it is full.
+		if !errors.Is(err, syscall.EAGAIN) {
+			break
+		}
+		time.Sleep(pause)
+	}
 	if w.err == nil {
 		w.err = err
 	}

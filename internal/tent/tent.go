@@ -15,6 +15,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/terminal"
 )
 
 // Program is what a tent is made for.
@@ -51,7 +52,7 @@ type Input struct {
 	Explanation string
 	Program     Program
 
-	// Input, Output and Errors are those of the program, which gets a pipe for each.
+	// Input, Output and Errors are those of the program, which gets a terminal or pipes of its own for them.
 	Input  io.Reader
 	Output io.Writer
 	Errors io.Writer
@@ -60,6 +61,17 @@ type Input struct {
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
 	Made func(firstProcess int) error
+
+	// Outer says which of Input, Output and Errors are a terminal.
+	Outer terminal.Outer
+	// Signals gives the signals that this process gets.
+	// Before the program is started, one that would end a program ends the run.
+	// Later all are passed on, but for SIGWINCH.
+	Signals <-chan os.Signal
+	// Stop stops this process as SIGTSTP does, and returns when it has been continued.
+	// With wholeGroup it first stops the rest of the process group, as the key Ctrl-Z does.
+	// It must be set when Signals is.
+	Stop func(wholeGroup bool)
 }
 
 // BwrapError means that bwrap could not make the tent.
@@ -113,8 +125,9 @@ func (e *NotStartedError) Unwrap() error {
 // Run makes a tent, runs the program in it, and returns the program's exit code.
 // For a program that a signal ended, the code is 128 and the number of the signal.
 // An error always means that the program was never started.
-// All output is written when it returns.
-func Run(input Input) (int, error) {
+// All output is written when it returns, and the outer terminal has the settings it had.
+// Meanwhile this process stops when the program does.
+func Run(input Input) (code int, err error) {
 	// The kernel ends bwrap with the thread that started it, not with the process.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -123,6 +136,13 @@ func Run(input Input) (int, error) {
 		return 0, err
 	}
 	defer made.end()
+	stopEarlyEnd := made.endOnSignal(input)
+	defer func() {
+		// The error is only what the signal led to.
+		if signalErr := stopEarlyEnd(); signalErr != nil {
+			err = signalErr
+		}
+	}()
 	firstProcess, err := made.waitUntilReady()
 	if err != nil {
 		return 0, err
@@ -137,6 +157,9 @@ func Run(input Input) (int, error) {
 		if err := input.Made(firstProcess); err != nil {
 			return 0, err
 		}
+	}
+	if err := stopEarlyEnd(); err != nil {
+		return 0, err
 	}
 	if err := made.startProgram(input); err != nil {
 		return 0, err
@@ -160,7 +183,7 @@ func Try(input Input) error {
 // tent is a tent that is being made, or that is live.
 type tent struct {
 	bwrap   *exec.Cmd
-	streams *streams
+	streams *terminal.Streams
 	// socket leads to the first program in the tent.
 	socket *os.File
 	// info is where bwrap writes the number of the first process.
@@ -182,7 +205,7 @@ func begin(input Input) (*tent, error) {
 	if err := checkOpenFiles(planned); err != nil {
 		return nil, err
 	}
-	ends, err := openEnds()
+	ends, err := openEnds(input.Outer)
 	if err != nil {
 		return nil, err
 	}
@@ -202,9 +225,9 @@ func begin(input Input) (*tent, error) {
 	made.bwrap = exec.Command(input.Bwrap, "--args", given.add(ends.theirArguments), "--", ownFile, inside.Argument)
 	made.bwrap.Dir = "/"
 	made.bwrap.Env = []string{}
-	made.bwrap.Stdin = ends.streams.theirInput
-	made.bwrap.Stdout = ends.streams.theirOutput
-	made.bwrap.Stderr = ends.streams.theirErrors
+	made.bwrap.Stdin = ends.streams.TheirInput
+	made.bwrap.Stdout = ends.streams.TheirOutput
+	made.bwrap.Stderr = ends.streams.TheirErrors
 	made.bwrap.ExtraFiles = given.list
 	made.bwrap.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
 	if err := made.bwrap.Start(); err != nil {
@@ -229,10 +252,12 @@ func begin(input Input) (*tent, error) {
 	return made, nil
 }
 
-// finish carries input and output until the tent is gone, and returns the exit code of the program.
+// finish carries input, output and signals until the tent is gone, and returns the exit code of the program.
 func (made *tent) finish(input Input, waitForTent func()) int {
-	waitForOutput := made.streams.copy(input.Input, input.Output, input.Errors)
-	code, isKnown := made.waitUntilEnded()
+	waitForOutput := made.streams.Carry(input.Input, input.Output, input.Errors)
+	defer made.streams.GiveTerminalBack()
+	made.streams.TakeTerminal()
+	code, isKnown := made.waitUntilEnded(input)
 	// What an agent sends as an end counts only when bwrap ends too.
 	_ = made.bwrap.Wait()
 	if !isKnown {
@@ -240,7 +265,7 @@ func (made *tent) finish(input Input, waitForTent func()) int {
 	}
 	// bwrap can end a moment before the tent's first process does, and with that one all others are gone.
 	waitForTent()
-	waitForOutput()
+	made.waitForOutput(input, waitForOutput)
 	return code
 }
 
@@ -257,11 +282,11 @@ func (made *tent) refusal() error {
 func (made *tent) lastWords() (string, error) {
 	made.socket.Close()
 	_ = made.bwrap.Wait()
-	said, err := io.ReadAll(made.streams.errors)
+	said, err := made.streams.ReadErrors()
 	if err != nil {
 		return "", err
 	}
-	text := strings.TrimSpace(string(said))
+	text := strings.TrimSpace(said)
 	if text == "" {
 		text = "it ended with " + made.bwrap.ProcessState.String() + ", and gave no reason"
 	}
@@ -276,5 +301,5 @@ func (made *tent) end() {
 		_ = made.bwrap.Process.Kill()
 		_ = made.bwrap.Wait()
 	}
-	made.streams.closeOurs()
+	made.streams.Close()
 }

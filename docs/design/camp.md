@@ -125,12 +125,16 @@ No policy can turn these off:
 - **An empty environment.** Variables from your terminal do not come in, since they often hold logins.
   [`env`](packs.md#environment-variables) lets single ones in.
 - **No open files from outside.** A file that was open at the start would otherwise go past every rule for paths.
-  Input and output are the exception, and tenter carries them through pipes when they are not a terminal,
+  Input, output and errors are the exception, and tenter carries them through a terminal or pipes of the tent's own,
   so that `tenter run dotnet test > result.txt` works and the agent never holds the file itself.
 - **A filter on system calls.** A system call is how a program asks the kernel, the core of Linux, for something.
   The filter refuses those that ordinary programs do not need and that could harm the tent, such as mounting a disk.
-- **A terminal of its own**, when you start it from one.
+- **A terminal of its own**, when both input and output of `tenter run` are a terminal, and pipes otherwise.
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
+  `tenter run` reads its input as soon as the program runs,
+  so a run in a loop that reads a file takes the rest of the file,
+  and a run piped to a program that also reads the terminal, such as `less`, shares the keys with it.
+  `</dev/null` on `tenter run` avoids both.
 - **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
   A socket is a file two programs talk through.
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,

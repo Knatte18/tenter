@@ -1,0 +1,170 @@
+// terminal_test.go runs tents from a real shell in a terminal, and signals tenter run.
+
+package cli_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Knatte18/tenter/internal/tenttest"
+)
+
+// plainBash is a shell with job control that leaves the terminal's settings alone.
+const plainBash = "bash --norc --noprofile --noediting -i"
+
+func TestRunFromATerminal(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, "write: [.]")
+	project.Write(t, "in-tent.sh", `
+		trap 'stty size' WINCH
+		trap 'echo interrupted $((1+1))' INT
+		test -t 0 && test -t 1 && test ! -t 2 || echo wrong streams
+		stty size
+		while :; do
+			# A signal right before the read is seen only when the read ends.
+			read -r -t 0.1 line || continue
+			test "$line" != end || break
+			echo "<$line>"
+		done
+		echo problem >&2
+		exit 3`)
+	project.Write(t, "ask.sh", `echo ready $((1+1)); read -r line; echo "<$line>"`)
+	// Only a stop of the whole process group reaches the shell that runs this.
+	project.Write(t, "outside.sh", "$TENTER bash in-tent.sh 2> errors.txt; echo code $?")
+
+	terminal := tenttest.NewTerminal(t, 40, 100)
+	// An empty argument would be lost when the shell splits TENTER into words.
+	project.WhenOpened = ":"
+	command := project.Command("run")
+	shell := exec.Command("sh", "-c", "exec "+plainBash)
+	shell.Dir = command.Dir
+	shell.Env = append(command.Env, "TENTER="+strings.Join(command.Args, " "))
+	terminal.Start(t, shell)
+	terminal.Type(t, "echo shell $((1+1))\r")
+	terminal.WaitFor(t, "shell 2")
+	before := terminal.Settings(t)
+
+	terminal.Type(t, "sh outside.sh\r")
+	terminal.WaitFor(t, "40 100")
+	terminal.SetSize(t, 50, 120)
+	terminal.WaitFor(t, "50 120")
+	terminal.Type(t, "\x03")
+	terminal.WaitFor(t, "interrupted 2")
+	terminal.Type(t, "\x1a")
+	terminal.WaitFor(t, "Stopped")
+	// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "fg\r")
+	terminal.WaitFor(t, "fg\r\nsh outside.sh")
+	terminal.Type(t, "typed\r")
+	terminal.WaitFor(t, "<typed>")
+	terminal.Type(t, "end\r")
+	terminal.WaitFor(t, "code 3")
+	if after := terminal.Settings(t); after != before {
+		t.Errorf("the terminal has the settings %v after the tent; want %v", after, before)
+	}
+	if content, err := os.ReadFile(filepath.Join(project.Folder, "errors.txt")); err != nil || string(content) != "problem\n" {
+		t.Errorf("errors that go to a file are %q, %v; want problem", content, err)
+	}
+
+	terminal.Type(t, "$TENTER sh ask.sh | cat\r")
+	terminal.WaitFor(t, "ready 2")
+	terminal.Type(t, "\x1a")
+	terminal.WaitFor(t, "Stopped")
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "fg\r")
+	terminal.WaitFor(t, "fg\r\n$TENTER sh ask.sh")
+	terminal.Type(t, "typed\r")
+	terminal.WaitFor(t, "<typed>")
+	// Until the shell asks for more, tenter run reads what is typed.
+	terminal.WaitFor(t, "$ ")
+
+	// A process in the background that read the terminal would be stopped.
+	terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 4' & wait $!; echo code $?\r")
+	terminal.WaitFor(t, "code 4")
+	terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 5' > /dev/null & wait $!; echo code $?\r")
+	terminal.WaitFor(t, "code 5")
+
+	terminal.Type(t, "$TENTER "+plainBash+"; echo code $?\r")
+	terminal.Type(t, "sh -c 'echo running $((1+1)); exec sleep 1000'\r")
+	terminal.WaitFor(t, "running 2")
+	terminal.Type(t, "\x1a")
+	terminal.WaitFor(t, "Stopped")
+	terminal.Type(t, "test -e /etc/tenter && echo still in the tent $((1+1))\r")
+	terminal.WaitFor(t, "still in the tent 2")
+	// The first exit of a shell with a stopped job only warns.
+	terminal.Type(t, "exit 6\rexit 6\r")
+	terminal.WaitFor(t, "code 6")
+
+	// The pause after the hangup is long enough for a tent that dies of it to take the program along.
+	project.Write(t, "hangup.sh", `
+		trap 'hungup=1' HUP
+		echo ready $((1+1))
+		until test "$hungup"; do sleep 0.01; done
+		sleep 0.5
+		echo > saved`)
+	terminal.Type(t, "$TENTER sh hangup.sh\r")
+	terminal.WaitFor(t, "ready 2")
+	terminal.HangUp(t)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(project.Folder, "saved")); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the program did not go on after the hangup of its terminal: %v", err)
+		}
+	}
+}
+
+func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, "write: [.]")
+	caught := project.Command("run", "sh", "-c", `trap 'code=9' TERM; echo ready; until test "$code"; do sleep 0.01; done; exit $code`)
+	startReady(t, caught)
+	if err := caught.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := caught.Wait(); caught.ProcessState.ExitCode() != 9 {
+		t.Errorf("a program that lives through TERM gave %v; want its own exit status 9", err)
+	}
+
+	const memory = "8000000"
+	command := project.Command("run", "sh", "-c", "ulimit -v")
+	limited := exec.Command("sh", append([]string{"-c", "ulimit -v " + memory + ` && exec "$0" "$@"`}, command.Args...)...)
+	limited.Dir, limited.Env = command.Dir, command.Env
+	if got := run(t, limited); got.output != memory+"\n" {
+		t.Errorf("the limit on memory in the tent is %q; want %s\n%s", got.output, memory, got.errors)
+	}
+
+	programs, begun := filepath.Join(project.Machine, "bin"), filepath.Join(project.Machine, "begun")
+	if err := os.Mkdir(programs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(begun, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	neverReady := "#!/bin/sh\necho > " + begun + "\nexec sleep 1000\n"
+	if err := os.WriteFile(filepath.Join(programs, "bwrap"), []byte(neverReady), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project.Variables = []string{"PATH=" + programs + ":" + os.Getenv("PATH")}
+	early := project.Command("run", "true")
+	var said strings.Builder
+	early.Stderr = &said
+	if err := early.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(begun); err != nil {
+		t.Fatal(err)
+	}
+	if err := early.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := early.Wait(); early.ProcessState.ExitCode() != 125 || !strings.Contains(said.String(), "a signal came first") {
+		t.Errorf("TERM before the start gave %v and %q; want exit status 125 and the signal named", err, said.String())
+	}
+}

@@ -117,7 +117,6 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 - `strace` in the tent of `tenter learn`.
 - Which versions of `bwrap` have `--bind-fd`, on Ubuntu 24.04 too.
-- The exit code, signals other than `Ctrl-C`, job control in `bash`, and a memory limit set from outside.
 - Ubuntu 25.04 or newer with its limit on making tents turned on, and 24.04 with Ubuntu's profile for `bwrap`.
 
 ## Not settled

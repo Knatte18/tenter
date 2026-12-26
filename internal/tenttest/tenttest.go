@@ -1,7 +1,8 @@
 // Package tenttest holds what tests share: a throwaway project with a home and a runtime folder of its own.
 // It runs tenter's commands on the project, each as a process.
 // It also runs the real git, without the settings of the user or the machine.
-// It also holds the attacking program, which tries one thing that a tent must stop.
+// It also holds the attacking program, which tries one thing that a tent must stop,
+// and a terminal that a test types in and reads.
 package tenttest
 
 import (
@@ -21,12 +22,10 @@ import (
 const standIn = "run-as-tenter"
 
 // Main runs the tests, unless the first argument makes the test binary something else:
-// tenter itself, the first program in a tent, or the attacking program.
+// tenter itself, what tenter starts itself as in a tent, or the attacking program.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == inside.Argument {
-		os.Exit(inside.Run())
-	}
+	inside.RunWhenAsked(os.Args)
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
