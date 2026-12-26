@@ -24,27 +24,21 @@ import (
 const gitName = "git"
 
 // explanation is what an agent can read about its tent. It has room for the path of the policy.
-const explanation = `This is a tent: a closed area that holds only the files and programs that a policy opens.
+const explanation = `You are in a tent: you see and reach only what a policy opens.
 
-- A file or program that you miss may exist outside, where you cannot reach it.
-- Some files are closed on purpose, and give "Permission denied".
-- Some files can be read and not changed, and give "Read-only file system".
-- A .git that was here when the tent started cannot be changed. All that changes it fails there,
-  such as git add, git commit, git switch and git stash: ask for it to be run outside the tent.
-  Undo a change with git show HEAD:<file> > <file>, and use rm or mv in place of git rm or git mv.
-- In a new repository that you make, as in /tmp, all of git works.
-- The only way to the network is tenter's proxy, which HTTPS_PROXY and HTTP_PROXY name. It lets through what the policy opens.
-- A 403 from the proxy means that it refuses the address or the request, and the answer says why.
-  For an address that a line can open, it holds that line.
-- A 503 from the proxy means that you should try again,
-  or, when the answer says so, that someone outside the tent must run tenter up.
-- A login that was here when the tent started is a false one, and works only here.
-  The proxy puts the real one in on the way out. A 401 from the proxy says when someone must log in outside the tent.
-- What you write in /tmp, or in the home folder outside the opened folders, is gone when the tent ends.
+- "Permission denied", or a file or program that is missing: it may be closed on purpose. Do not look for a way round.
+- "Read-only file system": you can read it, not change it.
+- A .git that was here at the start is locked, so git add, commit, switch and stash fail. Ask for them to be run outside.
+  Undo a change with git show HEAD:<file> > <file>, and use rm and mv, not git rm and git mv.
+  In a repository you make yourself, all of git works.
+- The network goes only through the proxy in HTTPS_PROXY and HTTP_PROXY.
+  403: refused, and the answer says why. 503: try again, or do what the answer says.
+- Logins here are false and work only here. 401 from the proxy: if the answer says so, someone must log in outside the tent.
+- /tmp, and the home folder outside the opened folders, are gone when the tent ends.
 
-The policy is %s.
-Only someone outside the tent can change it, and a change holds from the next tent.
-If you need more, say which line is missing and why.
+The policy is %s. Read it to see what is open.
+Need more? Say which line is missing and why.
+Only someone outside can change the policy, and a change holds from the next tent.
 `
 
 // startedPrograms holds the full paths of the programs that tenter starts outside the tents.

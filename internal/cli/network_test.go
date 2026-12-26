@@ -135,8 +135,8 @@ done`
 	if got := ask("/v1/other"); !strings.HasPrefix(got, "403 ") {
 		t.Errorf("a request that is not listed gave %s; want 403", got)
 	}
-	if got := ask("look"); strings.Contains(got, first) || strings.Contains(got, second) || !strings.Contains(got, "a false one") {
-		t.Errorf("the tent sees %s; want no real key, and the text about the false one", got)
+	if got := ask("look"); strings.Contains(got, first) || strings.Contains(got, second) || !strings.Contains(got, "Logins here are false") {
+		t.Errorf("the tent sees %s; want no real key, and the text about the false logins", got)
 	}
 	if got := ask("other"); got != "200 \"sent\"\n" {
 		t.Fatalf("a request to the address without a login gave %s; want the answer of the server", got)

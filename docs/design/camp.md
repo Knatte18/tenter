@@ -241,11 +241,13 @@ No policy can turn these off:
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.
-  It says that this is a tent, that some files are closed on purpose, what git can do here,
-  where the policy lies, and how to ask for a change.
-  It also says that a `403` from the proxy means that it refuses the address or the request, and that the answer says why.
-  A `503` means to try again, or, when the answer says so, that someone outside must run `tenter up`.
-  It says that a login in the tent is a false one that works only there, and names no program.
+  It says that this is a tent, that what is missing or denied may be closed on purpose,
+  and that the agent shall not look for a way round a closed door.
+  It says what git can do here, where the policy lies, and how to ask for a change.
+  It also says that a `403` from the proxy means a refusal, and that the answer says why.
+  A `503` means to try again, or to do what the answer says.
+  It says that logins in the tent are false and work only there, and names no program.
+  A `401` from the proxy means that someone must log in outside the tent, when the answer says so.
   A pack can point its agent to the text, as [the pack `claude`](claude.md#the-files-the-pack-puts-in) does.
 
 ## The check before the start
