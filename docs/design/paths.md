@@ -115,7 +115,7 @@ Tenter makes some places for every tent. A line in any list that leads to one of
 
 - `/`, `/etc`, `/run`, `/run/user`, `/run/user/<number>` and `/tmp`. Folders below them can be opened.
 - `/proc`, `/dev`, `/run/tenter` and `/run/user/<number>/tenter`, with all that is in them.
-- `/etc/passwd`, `/etc/group`, `/etc/hosts` and `/etc/tenter`.
+- `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/gitconfig` and `/etc/tenter`.
 
 The exception is a line under `exclude` that reaches such a place only through [a link](#links).
 

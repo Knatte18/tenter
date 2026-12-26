@@ -11,6 +11,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
+	"github.com/Knatte18/tenter/internal/standin"
 )
 
 const (
@@ -62,7 +63,12 @@ func planArguments(input Input) ([]argument, *checks, error) {
 		planned = append(planned, mount("--ro-bind-fd", sockets, socketFolder)...)
 		checked.addMount(sockets, socketFolder, true)
 	}
-	places, err := planPlaces(input.List, input.SystemLinks, checked)
+	if input.Git != "" {
+		git := lookedUp(input.Git)
+		planned = append(planned, mount("--ro-bind-fd", git, standin.RealGit)...)
+		checked.addMount(git, standin.RealGit, true)
+	}
+	places, err := planPlaces(input, own, checked)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -139,6 +145,9 @@ func planSystemFiles(input Input) []argument {
 	}
 	if len(input.Certificates) > 0 {
 		contents = append(contents, struct{ path, content string }{place.CertificatesFile, string(input.Certificates)})
+	}
+	if input.GitConfig != "" {
+		contents = append(contents, struct{ path, content string }{"/etc/gitconfig", input.GitConfig})
 	}
 	var planned []argument
 	for _, file := range contents {

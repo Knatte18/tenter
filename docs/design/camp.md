@@ -114,17 +114,28 @@ A `tenter run` that has not ended ten seconds after that is killed too, and `res
 The camp's program is stopped after the tents, in the same way as by `tenter up`.
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
-To stop one tent, use `kill` on the process id that `tenter list` shows.
+To stop one tent, use `kill` on the process id that `tenter list` shows:
+
+```text
+PROGRAM  FOLDER       STARTED              PROCESS
+claude   webshop      2026-12-26 19:04:04  2325184
+sh       webshop/src  2026-12-26 19:10:31  2325977
+```
+
+A folder is written from the name of the folder that the camp covers.
 
 ### Every camp at once
 
 `tenter camps` prints a line for each of your camps, sorted by path:
 
-- the path it covers
-- its `_tenter` folder, when that does not lie directly in the path
-- `running`, `stopping` or `crashed`
-- the number of live tents
-- when `tenter up` made the camp, which a new program for it does not change
+```text
+PATH                   STATE    TENTS  STARTED              POLICY
+/home/me/Code/webshop  running  2      2026-12-26 19:04:04  /home/me/Code/webshop/_tenter
+```
+
+- The state is `running`, `stopping` or `crashed`.
+- The time is when `tenter up` made the camp, which a new program for it does not change.
+- The policy is the `_tenter` folder.
 
 A camp whose record cannot be read, such as one of another version, is listed with what is known about it.
 
@@ -226,6 +237,7 @@ No policy can turn these off:
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
+  A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.

@@ -5,8 +5,8 @@ package cli
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -30,47 +30,100 @@ func (p program) showLog(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	if onlyRefused {
+		return p.showRefused(found)
+	}
+	return p.showLines(found)
+}
+
+// showLines prints every line of the log of the camp found, and says so when there is none.
+func (p program) showLines(found camp.Camp) error {
+	records := camp.RecordsFolder(found.TenterFolder)
 	output := bufio.NewWriter(p.output)
-	refused := refusals{outcomes: map[string][]netlog.Outcome{}}
-	for line, err := range netlog.Lines(camp.RecordsFolder(found.TenterFolder)) {
-		switch {
-		case err != nil:
-			p.warn("a part of the log is left out: %v", err)
-		case onlyRefused:
-			refused.add(line)
-		default:
-			fmt.Fprintln(output, escape(describeLine(line)))
+	shown := newTable(output, "TIME", "FOLDER", "ADDRESS", "RESULT")
+	// The log can be too large for the memory, so it is read once for the widths and once more to be printed.
+	for line, err := range netlog.Lines(records) {
+		if err == nil {
+			shown.fit(logCells(line, found.Path))
 		}
 	}
-	refused.print(output)
+	isWhole := true
+	for line, err := range netlog.Lines(records) {
+		if err != nil {
+			isWhole = false
+			p.warn("a part of the log is left out: %v", err)
+			continue
+		}
+		if err := shown.print(logCells(line, found.Path)); err != nil {
+			return err
+		}
+	}
+	if !shown.hasRows && isWhole {
+		p.tell("nothing is logged")
+	}
 	return output.Flush()
 }
 
-// describeLine returns a line of the log as it is printed.
-func describeLine(line netlog.Line) string {
-	parts := []string{line.Time.Local().Format(timeForm)}
+// showRefused prints each refused address in the log of the camp found, and says so when there is none.
+func (p program) showRefused(found camp.Camp) error {
+	refused := refusals{outcomes: map[string][]netlog.Outcome{}}
+	isWhole := true
+	for line, err := range netlog.Lines(camp.RecordsFolder(found.TenterFolder)) {
+		if err != nil {
+			isWhole = false
+			p.warn("a part of the log is left out: %v", err)
+			continue
+		}
+		refused.add(line)
+	}
+	rows := refused.rows()
+	if len(rows) == 0 && isWhole {
+		p.tell("nothing is logged as refused")
+	}
+	return printTable(p.output, []string{"ADDRESS", "RESULT"}, rows)
+}
+
+// logCells returns the time, folder, address and result of a line of the log, for a camp that covers campPath.
+func logCells(line netlog.Line, campPath string) []string {
+	moment, folder := line.Time.Local().Format(timeForm), noValue
 	if line.Folder != "" {
-		parts = append(parts, line.Folder)
+		folder = folderInCamp(campPath, line.Folder)
 	}
 	switch {
 	case line.IsFull:
-		return strings.Join(append(parts, "the log of this day is full, so the rest of the day is only counted"), "  ")
+		return []string{moment, folder, noValue, "the log of this day is full, so the rest of the day is only counted"}
 	case line.Counts != nil:
 		var counts []string
 		for _, outcome := range slices.Sorted(maps.Keys(line.Counts)) {
 			counts = append(counts, fmt.Sprintf("%d %s", line.Counts[outcome], outcome))
 		}
-		return strings.Join(append(parts, "without a line of their own: "+strings.Join(counts, "; ")), "  ")
+		return []string{moment, folder, noValue, "without a line of their own: " + strings.Join(counts, "; ")}
 	}
-	parts = append(parts, addressText(line.Address))
+	var details []string
 	if line.Method != "" {
-		parts = append(parts, strings.TrimSpace(line.Method+" "+line.Path))
+		details = append(details, strings.TrimSpace(line.Method+" "+line.Path))
 	}
-	parts = append(parts, string(line.Outcome))
 	if line.Count > 0 {
-		parts = append(parts, fmt.Sprintf("%d more in that minute", line.Count))
+		details = append(details, fmt.Sprintf("%d more in that minute", line.Count))
 	}
-	return strings.Join(parts, "  ")
+	result := string(line.Outcome)
+	if len(details) > 0 {
+		result += " (" + strings.Join(details, "; ") + ")"
+	}
+	return []string{moment, folder, addressText(line.Address), result}
+}
+
+// folderInCamp returns folder as it is printed for a camp that covers campPath: from the name of that path on.
+// folder is seen from campPath or is a full path. One that lies elsewhere is returned as it is.
+func folderInCamp(campPath, folder string) string {
+	if filepath.IsAbs(folder) {
+		seen, err := filepath.Rel(campPath, folder)
+		if err != nil || !filepath.IsLocal(seen) {
+			return folder
+		}
+		folder = seen
+	}
+	return filepath.Join(filepath.Base(campPath), folder)
 }
 
 // addressText returns the address of a request as it is printed.
@@ -110,16 +163,18 @@ func (refused *refusals) add(line netlog.Line) {
 	}
 }
 
-// print writes one line for each address, and one for the refusals without an address when there are any.
-func (refused *refusals) print(output io.Writer) {
+// rows returns the address and result of each refused address, and a last row for the refusals without one.
+func (refused *refusals) rows() [][]string {
+	var rows [][]string
 	for _, address := range refused.addresses {
 		var texts []string
 		for _, outcome := range refused.outcomes[address] {
 			texts = append(texts, string(outcome))
 		}
-		fmt.Fprintln(output, escape(addressText(address)+"  "+strings.Join(texts, "; ")))
+		rows = append(rows, []string{addressText(address), strings.Join(texts, "; ")})
 	}
 	if refused.unnamed > 0 {
-		fmt.Fprintf(output, "%d more refusals have no address in the log\n", refused.unnamed)
+		rows = append(rows, []string{noValue, fmt.Sprintf("%d more refusals have no address in the log", refused.unnamed)})
 	}
+	return rows
 }

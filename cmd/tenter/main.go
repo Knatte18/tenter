@@ -12,11 +12,13 @@ import (
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
+	"github.com/Knatte18/tenter/internal/standin"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
 // main runs the command line with the folders of the real machine, or what it was started for in a tent or a camp.
 func main() {
+	standin.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, login.Limits{AskedAfter: 5 * time.Minute, KilledAfter: 10 * time.Second}, proxy.New(proxy.Real()))
 	userNumber := os.Geteuid()

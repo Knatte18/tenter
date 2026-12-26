@@ -19,22 +19,24 @@ import (
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
+	"github.com/Knatte18/tenter/internal/standin"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
-// standIn is the first argument that makes a test binary run a command of tenter.
-const standIn = "run-as-tenter"
+// tenterWord is the first argument that makes a test binary run a command of tenter.
+const tenterWord = "run-as-tenter"
 
-// Main runs the tests, unless the first argument makes the test binary something else:
-// tenter itself, what tenter starts itself as in a tent or for a camp, or the attacking program.
+// Main runs the tests, unless the name or the first argument makes the test binary something else:
+// tenter itself, what tenter starts itself as in a tent or for a camp, git in a tent, or the attacking program.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
+	standin.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
-	if len(os.Args) > 4 && os.Args[1] == standIn {
+	if len(os.Args) > 4 && os.Args[1] == tenterWord {
 		userNumber, err := strconv.Atoi(os.Args[2])
 		if err != nil {
 			panic(err)
@@ -126,7 +128,7 @@ func (project *Project) Write(t *testing.T, name, content string) {
 
 // Command returns a command of tenter that starts in the project's folder.
 func (project *Project) Command(arguments ...string) *exec.Cmd {
-	command := exec.Command(os.Args[0], append([]string{standIn, strconv.Itoa(project.UserNumber), project.Machine, project.WhenOpened},
+	command := exec.Command(os.Args[0], append([]string{tenterWord, strconv.Itoa(project.UserNumber), project.Machine, project.WhenOpened},
 		arguments...)...)
 	command.Dir = project.Folder
 	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + os.Getenv("PATH")}, project.Variables...)

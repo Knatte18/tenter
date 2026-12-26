@@ -139,10 +139,11 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
 - A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
-- A program tenter itself starts outside the tents, such as `bwrap` or the program in
+- A program tenter itself starts outside the tents, such as `bwrap`, `git` or the program in
   [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
   since an agent could have put it there. The same goes for tenter's own file.
   No tent is made while one of them lies in such a folder, also when `--write` leaves the folder out.
+  For `git`, this holds also when the policy does not list it.
   For a program of `renew`, the program that its first line names counts too,
   and so do the folders that other live tents have open for writing.
 

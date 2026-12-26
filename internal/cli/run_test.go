@@ -579,7 +579,8 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		{programs, "tool", "#!/bin/sh\necho program"},
 		{scripts, "tool", "#!/bin/sh\necho script"},
 		{scripts, "other", "#!/bin/sh\necho other script"},
-		{filepath.Join(project.Folder, "planted"), "bwrap", "#!/bin/sh\necho x > " + project.Folder + "/started"},
+		{filepath.Join(project.Folder, "planted-bwrap"), "bwrap", "#!/bin/sh\necho x > " + project.Folder + "/started"},
+		{filepath.Join(project.Folder, "planted-git"), "git", "#!/bin/sh\necho x > " + project.Folder + "/started"},
 	} {
 		if err := os.MkdirAll(file.folder, 0o755); err != nil {
 			t.Fatal(err)
@@ -598,12 +599,14 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		}
 	}
 
-	project.Variables = []string{"PATH=" + filepath.Join(project.Folder, "planted") + ":" + os.Getenv("PATH")}
-	mustRun(t, project, "up")
-	for _, arguments := range [][]string{{"run", "true"}, {"run", "--write", "docs", "true"}} {
-		mustRefuse(t, project, filepath.Join(project.Folder, "_tenter", "policy.yaml")+":2: the line opens ", arguments...)
+	for _, planted := range []string{"planted-bwrap", "planted-git"} {
+		project.Variables = []string{"PATH=" + filepath.Join(project.Folder, planted) + ":" + os.Getenv("PATH")}
+		mustRun(t, project, "up")
+		for _, arguments := range [][]string{{"run", "true"}, {"run", "--write", "docs", "true"}, {"show"}} {
+			mustRefuse(t, project, filepath.Join(project.Folder, "_tenter", "policy.yaml")+":2: the line opens ", arguments...)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(project.Folder, "started")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the planted bwrap was started: %v", err)
+		t.Errorf("a planted program was started: %v", err)
 	}
 }

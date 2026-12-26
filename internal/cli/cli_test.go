@@ -49,6 +49,17 @@ func mustRefuse(t *testing.T, project *tenttest.Project, reason string, argument
 	}
 }
 
+// sameTime is what withSameTimes puts in the place of every time.
+const sameTime = "2000-01-01 00:00:00"
+
+// printedTime matches a time as tenter prints it.
+var printedTime = regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)
+
+// withSameTimes returns what a command printed with every time replaced by one that is always the same.
+func withSameTimes(printed string) string {
+	return printedTime.ReplaceAllString(printed, sameTime)
+}
+
 func TestCampGoesFromInitToDown(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
@@ -130,11 +141,13 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	if said := mustRun(t, project, "up"); !strings.Contains(said, "tenter: the camp of "+other+"/_tenter is started") {
 		t.Errorf("tenter up said %q; want the camp of the folder in the variable started", said)
 	}
-	rows := regexp.MustCompile("^" + regexp.QuoteMeta(other+"/inner  from "+other+"/_tenter  running  live tents: 0  since ") + "2.*\n" +
-		regexp.QuoteMeta(project.Folder+"  crashed  live tents: 1  since ") + "2.*\n$")
+	inner := other + "/inner"
+	want := fmt.Sprintf("%-*s  STATE    TENTS  STARTED              POLICY\n", len(inner), "PATH") +
+		fmt.Sprintf("%s  running  0      %s  %s/_tenter\n", inner, sameTime, other) +
+		fmt.Sprintf("%-*s  crashed  1      %s  %s/_tenter\n", len(inner), project.Folder, sameTime, project.Folder)
 	before := listed()
-	if !rows.MatchString(before.output) || before.errors != "" {
-		t.Errorf("tenter camps printed\n%s; want it to match\n%s\n%s", before.output, rows, before.errors)
+	if withSameTimes(before.output) != want || before.errors != "" {
+		t.Errorf("tenter camps printed\n%s; want\n%s\n%s", before.output, want, before.errors)
 	}
 
 	records, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "camp.json"))

@@ -62,8 +62,8 @@ func (p program) show(arguments []string) error {
 		return err
 	}
 	// Without bwrap the list is the same, and tenter up says that it is missing.
-	bwrap, _ := findBwrap()
-	input, err := p.compileInput(used, folder, found, bwrap)
+	started, _ := findStartedPrograms()
+	input, err := p.compileInput(used, folder, found, started)
 	if err != nil {
 		return err
 	}
@@ -89,9 +89,9 @@ func (p program) show(arguments []string) error {
 }
 
 // compileInput gathers what the finished list of a tent started in startFolder is made from.
-// bwrap is the path that tents are made with, and may be empty when none is made.
+// The path of bwrap in started may be empty when no tent is made.
 // The ready-made files that the list puts in are added to the files of used when the list is made.
-func (p program) compileInput(used *sources, startFolder string, found camp.Camp, bwrap string) (compile.Input, error) {
+func (p program) compileInput(used *sources, startFolder string, found camp.Camp, started startedPrograms) (compile.Input, error) {
 	home, err := homeFolder()
 	if err != nil {
 		return compile.Input{}, err
@@ -105,8 +105,10 @@ func (p program) compileInput(used *sources, startFolder string, found camp.Camp
 		return compile.Input{}, err
 	}
 	ownPrograms := []string{own}
-	if bwrap != "" {
-		ownPrograms = append(ownPrograms, bwrap)
+	for _, path := range []string{started.bwrap, started.git} {
+		if path != "" {
+			ownPrograms = append(ownPrograms, path)
+		}
 	}
 	return compile.Input{
 		Policy:        used.policy,

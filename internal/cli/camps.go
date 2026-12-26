@@ -3,9 +3,8 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
-	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -23,28 +22,18 @@ func (p program) listCamps(arguments []string) error {
 	if len(listed) == 0 {
 		p.tell("there is no camp")
 	}
-	var errs []error
+	var rows [][]string
 	for _, one := range listed {
 		if one.Fault != nil {
 			p.warn("not all is known about a camp: %v", one.Fault)
 		}
-		_, err := fmt.Fprintln(p.output, escape(listedCamp(one)))
-		errs = append(errs, err)
+		state := "running"
+		switch one.State {
+		case camp.Stopping, camp.Crashed:
+			state = string(one.State)
+		}
+		rows = append(rows, []string{orUnknown(one.Path), state, strconv.Itoa(one.LiveTents), startedText(one.Started),
+			orUnknown(one.TenterFolder)})
 	}
-	return errors.Join(errs...)
-}
-
-// listedCamp returns the line that is printed about a camp.
-func listedCamp(one camp.ListedCamp) string {
-	state := "running"
-	switch one.State {
-	case camp.Stopping, camp.Crashed:
-		state = string(one.State)
-	}
-	from := ""
-	if one.TenterFolder != filepath.Join(one.Path, tenterName) {
-		from = "  from " + orUnknown(one.TenterFolder)
-	}
-	return fmt.Sprintf("%s%s  %s  live tents: %d  since %s",
-		orUnknown(one.Path), from, state, one.LiveTents, startedText(one.Started))
+	return printTable(p.output, []string{"PATH", "STATE", "TENTS", "STARTED", "POLICY"}, rows)
 }

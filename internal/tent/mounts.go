@@ -58,13 +58,25 @@ func openPlace(path string) (*os.File, error) {
 }
 
 // planPlaces returns the arguments that open and close the places of the list, and adds the checks of them to checked.
-func planPlaces(list place.List, systemLinks []string, checked *checks) ([]argument, error) {
+// It puts standIn in the place of git when the tent holds that.
+func planPlaces(input Input, standIn *source, checked *checks) ([]argument, error) {
+	list := input.List
 	places := slices.Clone(list.Places)
+	isGit := func(one place.Place) bool { return one.Path == input.Git }
+	if input.Git != "" && !slices.ContainsFunc(places, isGit) {
+		// Git then lies in a folder that is open.
+		places = append(places, place.Place{Path: input.Git, Kind: place.Read})
+	}
 	slices.SortFunc(places, func(a, b place.Place) int { return comparePaths(a.Path, b.Path) })
 	held := foldersToHold(places)
 
 	var made, sealed []argument
 	for _, one := range places {
+		if isGit(one) {
+			made = append(made, mount("--ro-bind-fd", standIn, one.Path)...)
+			checked.addMount(standIn, one.Path, true)
+			continue
+		}
 		switch one.Kind {
 		case place.Read, place.Locked:
 			from := lookedUp(one.Path)
@@ -87,7 +99,7 @@ func planPlaces(list place.List, systemLinks []string, checked *checks) ([]argum
 			made = append(made, argument{text: one.Path})
 			checked.addClosed(one.Path, syscall.S_IFREG)
 		case place.Link:
-			if !slices.Contains(systemLinks, one.Path) {
+			if !slices.Contains(input.SystemLinks, one.Path) {
 				made = append(made, texts("--symlink", one.Target, one.Path)...)
 			}
 		case place.PutIn:

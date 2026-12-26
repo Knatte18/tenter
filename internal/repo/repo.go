@@ -102,7 +102,7 @@ func Checkouts(gitFolder string) []string {
 // In a worktree it is that of the main checkout, or the git folder itself when the repository is bare.
 // The path of folder must be looked up.
 func TopFolder(folder string) string {
-	checkout, isFound := around(folder)
+	checkout, isFound := Around(folder)
 	switch {
 	case !isFound:
 		return folder
@@ -117,8 +117,9 @@ func TopFolder(folder string) string {
 	return checkout.CommonFolder
 }
 
-// around returns the innermost checkout that folder lies in, or the bare repository.
-func around(folder string) (Checkout, bool) {
+// Around returns the innermost checkout that folder lies in, or the bare repository, and false when it lies in none.
+// The path of folder must be looked up.
+func Around(folder string) (Checkout, bool) {
 	if checkout, isFound := Repository(folder); isFound {
 		return checkout, true
 	}
@@ -132,7 +133,7 @@ func around(folder string) (Checkout, bool) {
 	if parent == folder {
 		return Checkout{}, false
 	}
-	outer, isFound := around(parent)
+	outer, isFound := Around(parent)
 	if isFound {
 		if checkout, isSubmodule := Submodule(folder, []string{outer.GitFolder}); isSubmodule {
 			return checkout, true

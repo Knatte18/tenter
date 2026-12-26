@@ -3,16 +3,44 @@
 package repo
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
 
 // maxSize is the most bytes that are read of one file.
 const maxSize = 1 << 20
+
+// packedRefs is the name of the file with the branches and tags, which grows with their number.
+const packedRefs = "packed-refs"
+
+// CheckFiles refuses a checkout where git could wait for ever, or read without end, to learn its settings and branch.
+// Each file it reads for that must be an ordinary one of a bounded size, but may be missing.
+// A file can still be replaced afterwards.
+func (checkout Checkout) CheckFiles() error {
+	for _, folder := range slices.Compact([]string{checkout.GitFolder, checkout.CommonFolder}) {
+		for _, name := range []string{"HEAD", "config", "commondir", "config.worktree", packedRefs} {
+			path := filepath.Join(folder, name)
+			info, err := os.Lstat(path)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return err
+			case !info.Mode().IsRegular():
+				return fmt.Errorf("%s must be an ordinary file", path)
+			case name != packedRefs && info.Size() > maxSize:
+				return fmt.Errorf("%s holds more than %d bytes", path, maxSize)
+			}
+		}
+	}
+	return nil
+}
 
 // readSmallFile returns the content of an ordinary file, and false for anything else and for one that is too large.
 func readSmallFile(path string) (string, bool) {

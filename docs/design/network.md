@@ -87,14 +87,15 @@ Most programs follow these variables. One that does not has no network.
 The proxy logs what the tents ask for, both what it lets through and what it refuses. `tenter log` prints it, oldest first:
 
 ```text
-2026-12-25 09:41:07  cart  api.nuget.org  let through
-2026-12-25 09:42:10  cart  example.com  refused, not listed
-2026-12-25 09:42:31  cart  api.example.com  POST /v1/other  refused, not listed under allow
-2026-12-25 09:43:00  cart  example.com  refused, not listed  12 more in that minute
+TIME                 FOLDER        ADDRESS          RESULT
+2026-12-25 09:41:07  webshop/cart  api.nuget.org    let through
+2026-12-25 09:42:10  webshop/cart  example.com      refused, not listed
+2026-12-25 09:42:31  webshop/cart  api.example.com  refused, not listed under allow (POST /v1/other)
+2026-12-25 09:43:00  webshop/cart  example.com      refused, not listed (12 more in that minute)
 ```
 
-- After the time stands the folder the program was started in, seen from the policy's `path`.
-  Then comes the address, with its port when that is not 443.
+- The folder is the one the program was started in, written from the name of the folder that the policy's `path` leads to.
+- The address has its port when that is not 443.
 - For an address with [rules](#logins-the-agent-never-sees) the method and the path stand there too, without what follows `?`.
   Other traffic is encrypted, so the log shows the site, but not the page or what was sent.
 - No header, body or key is ever in it.

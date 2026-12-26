@@ -80,7 +80,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 			return 0, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
 		}
 	}
-	input, err := p.tentInput(list, ready.bwrap, found)
+	input, err := p.tentInput(list, ready.started, found)
 	if err != nil {
 		return 0, err
 	}
@@ -247,8 +247,8 @@ func readRunArguments(arguments []string) (runArguments, error) {
 // preparedList is a finished list, with what it was made from.
 type preparedList struct {
 	list place.List
-	// bwrap is the path that the list was checked with.
-	bwrap string
+	// started holds the paths that the list was checked with.
+	started startedPrograms
 	// files holds the content of the policy, the packs and the ready-made files, by their paths in the _tenter folder.
 	files map[string][]byte
 }
@@ -261,11 +261,11 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 		return preparedList{}, err
 	}
 	defer records.Release()
-	bwrap, err := findBwrap()
+	started, err := findStartedPrograms()
 	if err != nil {
 		return preparedList{}, err
 	}
-	input, err := p.compileInput(used, folder, found, bwrap)
+	input, err := p.compileInput(used, folder, found, started)
 	if err != nil {
 		return preparedList{}, err
 	}
@@ -284,7 +284,7 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 			"go to a folder that the policy opens", folder)
 	}
 	p.noteList(list)
-	return preparedList{list: list, bwrap: bwrap, files: used.files}, nil
+	return preparedList{list: list, started: started, files: used.files}, nil
 }
 
 // noteList tells the user what the list says about itself, and which lines of the policy open nothing.

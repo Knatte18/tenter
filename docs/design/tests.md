@@ -49,17 +49,18 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass, with six exceptions:
+- Nothing waits for time to pass, with seven exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
+  the time that the git which reads your settings gets before it is killed,
   the camp's program, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   and the short pauses of programs in the terminal tests,
   such as the one in which a tent that dies of a hangup would take its program along.
-  All six are real, since they wait for real processes, folders and connections.
-  The tests shorten the first three,
-  and leave the fourth and the fifth as they are, since those times are constants.
+  All seven are real, since they wait for real processes, folders and connections.
+  The tests shorten the first four,
+  and leave the fifth and the sixth as they are, since those times are constants.
   The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
 - Nothing needs the internet.
 
@@ -147,7 +148,9 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
 | Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
 | Swap files for links or pipes while the door works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
-| Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log` |
+| Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
+| Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
+| Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
 
 After each attack the test runs `git status` outside, and nothing the attacker planted may start.
 The door must take the next commit after one it stopped for time.

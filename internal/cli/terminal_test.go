@@ -19,8 +19,15 @@ const plainBash = "bash --norc --noprofile --noediting -i"
 
 func TestRunFromATerminal(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']")
+	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']\npacks: [git]")
 	routeToServer(t, project, "open.test", "23.1.2.3")
+	project.Write(t, "editor.sh", `#!/bin/sh
+		trap 'echo interrupted $((1+1)); exit 0' INT
+		echo ready $((1+1))
+		while :; do sleep 0.01; done`)
+	if err := os.Chmod(filepath.Join(project.Folder, "editor.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	project.Write(t, "in-tent.sh", `
 		trap 'stty size' WINCH
 		trap 'echo interrupted $((1+1))' INT
@@ -95,6 +102,20 @@ func TestRunFromATerminal(t *testing.T) {
 	terminal.WaitFor(t, "code 5")
 
 	terminal.Type(t, "$TENTER "+plainBash+"; echo code $?\r")
+	// Git itself goes on after Ctrl-C while an editor runs, so its exit code shows that what waits for it does too.
+	// With a space in the editor's name, git would start a shell around it, which Ctrl-C ends.
+	terminal.Type(t, "GIT_EDITOR=./editor.sh git config --file /tmp/settings --edit\r")
+	terminal.WaitFor(t, "ready 2")
+	terminal.Type(t, "\x1a")
+	terminal.WaitFor(t, "Stopped")
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "fg\r")
+	terminal.WaitFor(t, "fg\r\nGIT_EDITOR=")
+	terminal.Type(t, "\x03")
+	terminal.WaitFor(t, "interrupted 2")
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "echo git $?\r")
+	terminal.WaitFor(t, "git 0")
 	terminal.Type(t, "sh -c 'echo running $((1+1)); exec sleep 1000'\r")
 	terminal.WaitFor(t, "running 2")
 	terminal.Type(t, "\x1a")

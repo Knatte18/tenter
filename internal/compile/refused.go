@@ -13,7 +13,7 @@ import (
 )
 
 // refusedPaths holds the places that tenter makes for every tent. A line can still name what lies in the folders.
-var refusedPaths = []string{"/", "/etc", "/run", "/run/user", "/tmp", "/etc/passwd", "/etc/group", "/etc/hosts"}
+var refusedPaths = []string{"/", "/etc", "/run", "/run/user", "/tmp", "/etc/passwd", "/etc/group", "/etc/hosts", "/etc/gitconfig"}
 
 // refusedTrees holds the places that no line can name, nor anything in them.
 var refusedTrees = []string{"/proc", "/dev", "/run/tenter", "/etc/tenter"}

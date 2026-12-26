@@ -3,8 +3,8 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,24 +31,21 @@ func (p program) list(arguments []string) error {
 	if len(tents) == 0 {
 		p.tell("the camp has no live tents")
 	}
-	var errs []error
+	var rows [][]string
 	for _, tent := range tents {
-		_, err := fmt.Fprintln(p.output, escape(listedTent(tent)))
-		errs = append(errs, err)
+		folder := tent.StartFolder
+		if folder != "" {
+			folder = folderInCamp(found.Path, folder)
+		}
+		rows = append(rows, []string{orUnknown(tent.Program), orUnknown(folder), startedText(tent.Started), strconv.Itoa(tent.ProcessID)})
 	}
-	return errors.Join(errs...)
-}
-
-// listedTent returns the line that is printed about a tent.
-func listedTent(tent camp.Tent) string {
-	return fmt.Sprintf("%s  in %s  since %s  process %d",
-		orUnknown(tent.Program), orUnknown(tent.StartFolder), startedText(tent.Started), tent.ProcessID)
+	return printTable(p.output, []string{"PROGRAM", "FOLDER", "STARTED", "PROCESS"}, rows)
 }
 
 // startedText returns a time in seconds since 1970 as it is printed. It is 0 when it is unknown.
 func startedText(seconds int64) string {
 	if seconds == 0 {
-		return "an unknown time"
+		return orUnknown("")
 	}
 	return time.Unix(seconds, 0).Format(timeForm)
 }

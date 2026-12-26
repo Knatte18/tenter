@@ -52,7 +52,12 @@ type Input struct {
 	Explanation string
 	// Certificates is the content of place.CertificatesFile. When it is empty, the tent has no such file.
 	Certificates []byte
-	Program      Program
+	// Git is the looked-up path of the file that the name git leads to in the tent.
+	// This process's own file lies there in the tent, and the real git elsewhere. When it is empty, the tent has no git.
+	Git string
+	// GitConfig is the content of /etc/gitconfig. When it is empty, the tent has no such file.
+	GitConfig string
+	Program   Program
 	// SocketFolder is the looked-up path of the folder with the sockets that lead out of the tent.
 	// When it is empty, the tent has no way out.
 	SocketFolder string

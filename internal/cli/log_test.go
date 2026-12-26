@@ -29,7 +29,10 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 				t.Errorf("%s, tenter %v printed\n%s; want it to hold %q", when, arguments, printed, part)
 			}
 		}
-		return printed
+		if strings.Contains(printed, "  .  ") {
+			t.Errorf("%s, tenter %v printed\n%s; want the name of the folder, and no .", when, arguments, printed)
+		}
+		return withSameTimes(printed)
 	}
 	inProject := func(script string) {
 		t.Helper()
@@ -47,9 +50,16 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	}
 	log, refused := []string{"log"}, []string{"log", "--refused"}
 
+	shows("before any request", log, "tenter: nothing is logged\n")
+	shows("before any request", refused, "tenter: nothing is logged as refused\n")
 	mustServe("at first")
 	fetch("https://first.test/")
-	shows("at first", log, "  .  open.test:80  let through\n", "  .  first.test  refused, not listed\n")
+	const wantLog = "TIME                 FOLDER   ADDRESS       RESULT\n" +
+		sameTime + "  project  open.test:80  let through\n" +
+		sameTime + "  project  first.test    refused, not listed\n"
+	if printed := shows("at first", log); printed != wantLog {
+		t.Errorf("tenter log printed\n%s; want\n%s", printed, wantLog)
+	}
 
 	inProject("rm -r .tenter")
 	fetch("https://second.test/")
@@ -80,23 +90,28 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	fetch("https://sixth.test/")
 	fetch("https://seventh.test/")
 
-	other, fetchOther := startFetcher(t, project)
+	project.Write(t, "src/file", "")
+	below := *project
+	below.Folder = filepath.Join(project.Folder, "src")
+	other, fetchOther := startFetcher(t, &below)
 	// An answer shows that the tent is recorded.
 	if got := fetchOther("http://open.test/"); got != "200 \"served\"\n" {
 		t.Errorf("another tent got %s; want the answer of the server", got)
 	}
-	inList := []string{
-		fmt.Sprintf("sh  in %s  since 2", project.Folder), fmt.Sprintf("  process %d\n", tent.Process.Pid),
-		fmt.Sprintf("  process %d\n", other.Process.Pid),
-	}
-	if printed := shows("with a program", []string{"list"}, inList...); strings.Index(printed, inList[1]) > strings.Index(printed, inList[2]) ||
-		strings.Contains(printed, "crashed") {
-		t.Errorf("tenter list printed\n%s; want the oldest tent first, and no crash", printed)
+	wantList := "PROGRAM  FOLDER       STARTED              PROCESS\n" +
+		fmt.Sprintf("sh       project      %s  %d\n", sameTime, tent.Process.Pid) +
+		fmt.Sprintf("sh       project/src  %s  %d\n", sameTime, other.Process.Pid)
+	if printed := shows("with a program", []string{"list"}); printed != wantList {
+		t.Errorf("tenter list printed\n%s; want the oldest tent first, and no crash:\n%s", printed, wantList)
 	}
 	killProgram(t, project)
-	shows("without a program", []string{"list"}, append(inList, "has crashed")...)
-	shows("without a program", log, "sixth.test  refused, not listed\n", "seventh.test")
-	const want = "sixth.test  refused, not listed\nseventh.test  refused, not listed\n1 more refusals have no address in the log\n"
+	if printed := shows("without a program", []string{"list"}, "has crashed"); !strings.HasSuffix(printed, "\n"+wantList) {
+		t.Errorf("without a program, tenter list printed\n%s; want it to end with\n%s", printed, wantList)
+	}
+	shows("without a program", log, "  project      sixth.test    refused, not listed\n", "seventh.test",
+		"  project/src  open.test:80  let through\n")
+	const want = "ADDRESS       RESULT\nsixth.test    refused, not listed\nseventh.test  refused, not listed\n" +
+		"-             1 more refusals have no address in the log\n"
 	if printed := shows("without a program", refused); printed != want {
 		t.Errorf("tenter log --refused printed %q; want %q", printed, want)
 	}

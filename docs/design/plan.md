@@ -80,6 +80,8 @@ Tenter is written in Go.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
 4. **The git door.**
+   The stand-in for git in the tent and `/etc/gitconfig` are done.
+   Until the door is there, `git add` and `git commit` fail where `.git` is locked, and the stand-in says so.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.

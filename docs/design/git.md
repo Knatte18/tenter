@@ -14,15 +14,23 @@ In the tent, `git` is a small program of tenter's, a stand-in for the real one:
 | The agent runs | What happens |
 | --- | --- |
 | `git add`, `git commit` where `.git` is locked | The stand-in sends it to the git door |
-| `git add`, `git commit` where the agent can write in `.git`, such as in a repository it has just made | The stand-in starts the real git, in the tent |
-| Everything else, such as `git status`, `git diff` and `git log` | The stand-in starts the real git, in the tent |
+| `git add`, `git commit` where the agent can write in `.git`, such as in a repository it has just made | The stand-in becomes the real git, in the tent |
+| What only asks, such as `git status`, `git diff` and `git log` | The stand-in becomes the real git, in the tent |
+| Everything else, such as `git merge`, `git switch` or an alias | The stand-in starts the real git, in the tent, and waits for it |
 
 A command that must change a locked `.git`, such as `git merge` or `git switch`, fails in the tent.
 This lock is what protects the repository.
-The stand-in takes the place of `/usr/bin/git` too, but an agent that searches can find the real git and start it.
-It gains nothing by that, since the lock is the same.
+The stand-in is tenter's own file, mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
+The real git lies at `/run/tenter/git`, and an agent that starts it there gains nothing, since the lock is the same.
 
-When the lock stops a command, the stand-in says why, and to ask you to run it outside the tent.
+When a command that the stand-in waited for fails and `.git` is locked,
+the stand-in adds one line that says so, and what to do instead.
+It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
+
+- `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
+- An alias for `add` or `commit` does not reach the door. The line then says to write the command out.
+- With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the stand-in always becomes the real git.
+
 The [text for the agent](camp.md#what-every-tent-has) names what it can do itself:
 
 - `git show HEAD:<file> > <file>` undoes a change.
@@ -82,8 +90,20 @@ You push from an ordinary terminal, after looking at what was committed.
 
 `git init` works in the tent's `/tmp`, and in a new folder in the project, and the agent can commit there.
 Tests that make repositories therefore work.
-Tenter gives the tent an `/etc/gitconfig` with your name and address and nothing else,
-so that these commits have a name.
+Tenter gives a tent that holds `git` an `/etc/gitconfig` with your name and address and nothing else,
+so that these commits have a name:
+
+- It holds those of `user.name`, `user.email`, `author.name`, `author.email`, `committer.name` and `committer.email`
+  that you have, as they count in the folder the program starts in.
+  An `includeIf` line with `gitdir` or `onbranch` is followed, and one with `hasconfig` is not.
+  Where `.git` is a link, or a file that tenter does not follow, such as one from `git init --separate-git-dir`,
+  these lines count as if the repository were not there.
+- `tenter run` has git read them outside the tent, from `~/.gitconfig` and `~/.config/git/config`,
+  or from the file that `GIT_CONFIG_GLOBAL` names. What the repository sets itself is not among them.
+  A file of yours that may not be read is left out, and `tenter run` says so.
+- An agent may have made the git folder that git then looks in.
+  `tenter run` therefore first checks that the files git reads there are ordinary ones, and ends git after five seconds.
+  When either stops it, the tent is started without `/etc/gitconfig`, and `tenter run` says why.
 
 The next tent finds the new `.git` in the project and locks it, and commits there then go through the door.
 
