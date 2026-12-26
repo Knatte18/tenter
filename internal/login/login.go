@@ -1,5 +1,6 @@
-// Package login reads the files that programs keep their real logins in.
+// Package login reads the files that programs keep their real logins in, and has them renewed before their keys expire.
 // It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
+// A process of its own runs the command that renews a file, so that the command lives on when a camp's program ends.
 package login
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Knatte18/tenter/internal/safepath"
@@ -155,4 +157,16 @@ func endOfJWT(text string) (time.Time, bool) {
 	}
 	end, _ := claims["exp"].(float64)
 	return endFromNumber(end)
+}
+
+// TurnOffCoreDumps keeps the kernel from writing the memory of this process anywhere when it crashes.
+func TurnOffCoreDumps() error {
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
+		return err
+	}
+	// The limit does not hold where the kernel gives core dumps to a program, such as systemd-coredump.
+	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
+		return errno
+	}
+	return nil
 }

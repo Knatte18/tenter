@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
 )
 
@@ -24,6 +26,7 @@ type served struct {
 	campFolder string
 	parts      []Part
 	faults     faultFile
+	renewals   *login.Renewals
 	// requests is the camp's own socket.
 	requests net.Listener
 
@@ -44,7 +47,16 @@ func beginServing(at Place, parts []Part, environment []string, faults faultFile
 		faults:     faults,
 		tents:      map[string]func(){},
 	}
-	given := Given{Environment: environment, CampFolder: at.CampFolder, Records: faults.records, Report: faults.write}
+	all.renewals = &login.Renewals{
+		Renew: func(file string, expires []string) string {
+			return login.Job{CampFolder: at.CampFolder, File: file, Expires: expires}.Run()
+		},
+		Report: faults.write,
+		Now:    time.Now,
+		Guard:  all.guard,
+	}
+	given := Given{Environment: environment, CampFolder: at.CampFolder, Records: faults.records,
+		WaitForLogin: all.renewals.Wait, Report: faults.write}
 	for started, part := range parts {
 		if err := part.Start(given); err != nil {
 			stopParts(parts[:started])
@@ -86,8 +98,10 @@ func (all *served) serve(held *camp.HeldTent) error {
 		return err
 	}
 	ended, end := context.WithCancel(context.Background())
+	release := all.renewals.Use(list)
 	all.tents[held.Name] = func() {
 		end()
+		release()
 		closeAll(slices.Concat(listeners...))
 	}
 	for i, part := range all.parts {

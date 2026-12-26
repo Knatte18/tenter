@@ -73,8 +73,8 @@ func (c *compiler) useWorktree(worktree repo.Checkout, isClosed bool, decided de
 	}
 	c.outside[common] = true
 	c.addFound(common, rule{level: read})
-	c.addNote("the worktree " + worktree.Folder + " belongs to a repository outside the folders the policy opens: " +
-		"the pack git opens " + common + " for reading")
+	c.list.Notes = append(c.list.Notes, "the worktree "+worktree.Folder+
+		" belongs to a repository outside the folders the policy opens: the pack git opens "+common+" for reading")
 	// The worktrees of a bare repository can lie in its folder, and no line opens the others.
 	for _, folder := range repo.Checkouts(common) {
 		other, isOpen := decided.nearest(folder)
@@ -104,7 +104,7 @@ func (c *compiler) guardRepositories() error {
 				switch {
 				case r.level != write:
 				case path == common:
-					c.addNote(path + " is the git folder of a repository with worktrees, so it is locked, though " +
+					c.addWarning(path + " is the git folder of a repository with worktrees, so it is locked, though " +
 						positionText(r.from.Position) + " opens it for writing")
 				case r.starred == "":
 					return refuseAt(r.from.Position, path+" lies in "+common+

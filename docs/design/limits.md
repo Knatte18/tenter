@@ -65,6 +65,11 @@ These hold with the limits listed under [Not promised](#not-promised).
   Read them first, or run Claude in a tent.
 - **Tenter does not look for a second name on git's object files**, the ones that hold the history,
   since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
+- **What [renews a login](network.md#renewing-a-login) can start what an agent wrote** in these cases:
+  - It lies in a folder of the `PATH` that only a tent which has ended could write in,
+    or one that starts while the command runs.
+  - It is a second name, a hard link, in such a folder for a file that an agent can write in.
+  - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
 - **It can change a build script** that you run yourself.
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
 - **A commit can hold something the git door would have left out**, such as a new repository or a link,
@@ -93,6 +98,10 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **Without `enable-linger`, a tent that outlives your last login is known to no command.**
   Linux then removes the folder where the camp is marked, and the camp's program ends.
   Such a tent ends only with its own `tenter run`.
+- **Two commands can renew one login at the same time**, and one can then lose what the other fetched.
+  It happens when the small process that runs the first is killed:
+  the command goes on, without a time limit and without a lock.
+  It can also happen after a logout without `enable-linger`, since the lock is gone with the folder it lies in.
 - **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
   since the tent's network leads nowhere.
 - **The agent cannot reach a server on your machine**, such as a database for tests.

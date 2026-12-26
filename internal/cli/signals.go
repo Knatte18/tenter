@@ -44,7 +44,7 @@ func (p program) catchSignals() (handOver func() <-chan os.Signal) {
 				case syscall.SIGCONT, syscall.SIGWINCH:
 				default:
 					// What runs now, such as waiting for a lock, cannot be told to end.
-					p.say("error", (&tent.SignalError{Signal: got}).Error())
+					p.say("error: ", (&tent.SignalError{Signal: got}).Error())
 					os.Exit(exitRefused)
 				}
 			case <-asked:

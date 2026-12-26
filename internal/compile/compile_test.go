@@ -3,6 +3,7 @@
 package compile_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/tenttest"
@@ -105,16 +107,16 @@ func (m machine) describe(list place.List) []string {
 	return texts
 }
 
-// checkNotes checks that each note of list holds the part in want that has its place.
-func (m machine) checkNotes(t *testing.T, list place.List, want []string) {
+// checkTold checks that each line of told holds the part in want that has its place.
+func (m machine) checkTold(t *testing.T, told, want []string) {
 	t.Helper()
-	if len(list.Notes) != len(want) {
-		t.Errorf("notes =\n%q; want\n%q", list.Notes, want)
+	if len(told) != len(want) {
+		t.Errorf("the user is told\n%q; want\n%q", told, want)
 		return
 	}
 	for i, part := range want {
-		if part = strings.ReplaceAll(part, "BASE", m.base); !strings.Contains(list.Notes[i], part) {
-			t.Errorf("note %d is %q; want it to hold %q", i, list.Notes[i], part)
+		if part = strings.ReplaceAll(part, "BASE", m.base); !strings.Contains(told[i], part) {
+			t.Errorf("line %d is %q; want it to hold %q", i, told[i], part)
 		}
 	}
 }
@@ -130,8 +132,8 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 		onlyWrite string
 		// want leaves out the camp's own _tenter, which is locked in every tent.
 		want []string
-		// notes holds a part of each note, in which BASE stands for the machine's folder.
-		notes []string
+		// warnings holds a part of each warning, in which BASE stands for the machine's folder.
+		warnings []string
 	}{
 		{
 			name:   "nested folders",
@@ -231,7 +233,7 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			want: []string{"read certs pack:1", "closed-file certs/c policy:4", "write project policy:2",
 				"closed-file project/data/a policy:4", "closed-folder project/kept policy:4", "closed-file project/own policy:4",
 				"closed-file project/star/k.key policy:4"},
-			notes: []string{
+			warnings: []string{
 				"BASE/project/named to BASE/certs/c, which is closed only while",
 				"BASE/project/f to BASE/run/tenter, which tenter makes",
 				"BASE/project/a.pem to BASE/project/data/a, which is closed only while",
@@ -286,7 +288,7 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			if got := m.describe(list); !reflect.DeepEqual(got, want) {
 				t.Errorf("places =\n%q; want\n%q", got, want)
 			}
-			m.checkNotes(t, list, tt.notes)
+			m.checkTold(t, list.Warnings, tt.warnings)
 		})
 	}
 }
@@ -431,7 +433,7 @@ network: [NRK.no]
 
 func TestAddressesWithRulesAndTheirLogins(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t, "real/login.json", "home/.example -> ../real", "home/beside/", "project/fix/",
+	m := newMachine(t, "real/login.json", "home/.example -> ../real", "home/beside/", "project/fix/", "bin1/renewer",
 		"camp/_tenter/files/false", "camp/_tenter/files/settings")
 	for name, content := range map[string]string{
 		"false":    `{"token": "a.b.${false-key}"}`,
@@ -452,7 +454,8 @@ network:
     via: LOGIN_URL
     allow: [GET /]
     login: {file: ~/.example/login.json, key: token, adds: {X-B: b, X-A: a.c}}
-  - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d}}
+  - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d, renew: renewer}}
+env: [C=3, "D=~/d"]
 files: {~/.example/login.json: "false", ~/settings: settings}
 `, `env: [B=2, A]
 network:
@@ -462,7 +465,8 @@ network:
     via: LOGIN_URL
     allow: [GET /]
     login: {file: BASE/real/login.json, key: token, header: authorization, adds: {X-A: a.c, X-B: b}}
-  - {address: login.example.com:8443, via: GONE_URL, allow: [GET /], login: {file: ~/gone/login.json, key: token}}
+  - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d, renew: renewer}}
+  - {address: login.example.com:8443, via: GONE_URL, allow: [GET /], login: {file: ~/gone/login.json, key: token, expires: b, renew: no-renewer -x}}
 `)
 	input.FalseKey = "FALSE"
 	input.OnlyWrite = []string{m.base + "/project/fix"}
@@ -479,14 +483,26 @@ network:
 			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization",
 				Adds: []place.AddedHeader{{Name: "X-A", Field: []string{"a", "c"}}, {Name: "X-B", Field: []string{"b"}}}}},
 		{Host: "trust.example.com", Port: 443, Decider: at("policy", 12), Trust: "CERTIFICATES", Allow: root,
-			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization", Expires: []string{"a", "d"}}},
+			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization", Expires: []string{"a", "d"},
+				Renew: []string{"renewer"}, RenewEnvironment: []place.Variable{{Name: "C", Value: "3"}, {Name: "D", Value: m.base + "/home/d"}}}},
 		{Host: "trust2.example.com", Port: 443, Decider: at("pack", 3), Trust: "CERTIFICATES", Allow: root,
 			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization"}},
-		{Host: "login.example.com", Port: 8443, Decider: at("pack", 9), Variable: "GONE_URL", LocalPort: 28131, Allow: root,
-			Login: &place.Login{File: m.base + "/home/gone/login.json", Key: []string{"token"}, Header: "Authorization"}},
+		{Host: "login.example.com", Port: 8443, Decider: at("pack", 10), Variable: "GONE_URL", LocalPort: 28131, Allow: root,
+			Login: &place.Login{File: m.base + "/home/gone/login.json", Key: []string{"token"}, Header: "Authorization", Expires: []string{"b"},
+				Renew: []string{"no-renewer", "-x"}, RenewEnvironment: []place.Variable{{Name: "B", Value: "2"}}}},
 	}
 	if !reflect.DeepEqual(list.Entries, want) || list.FalseKey != "FALSE" {
 		t.Errorf("Entries = %+v with the false key %q; want %+v", list.Entries, list.FalseKey, want)
+	}
+	outside, _ := input.Variable("PATH")
+	if list.Home != m.base+"/home" || list.OutsidePath != outside {
+		t.Errorf("Home = %q and OutsidePath = %q; want what the input holds", list.Home, list.OutsidePath)
+	}
+	// --write leaves this folder out, and another tent of the same policy can write there all the same.
+	narrowed, _ := list.Decide(m.base + "/project")
+	if by, isOpen := list.OpenForWriting(m.base + "/project/new"); narrowed.Kind != place.Read || !isOpen || by.Decider != at("policy", 2) {
+		t.Errorf("the project is %s, and %+v, %v opens it for writing; want it read, and opened by line 2",
+			kindNames[narrowed.Kind], by, isOpen)
 	}
 	if len(list.Network) != 1 || list.Network[0].Host != "example.com" {
 		t.Errorf("Network = %v; want only example.com", list.Network)
@@ -497,18 +513,20 @@ network:
 	if got := list.Environment[len(list.Environment)-len(wantVariables):]; !reflect.DeepEqual(got, wantVariables) {
 		t.Errorf("the last variables are %q; want %q", got, wantVariables)
 	}
-	inPack := []string{"A", "B=2"}
+	inPolicy, inPack := []string{"C=3", "D=~/d"}, []string{"A", "B=2"}
 	wantLogins := place.WrittenLogins{
-		{File: "policy", Address: "login.example.com:443", Rules: []string{"via: LOGIN_URL", "allow: GET /",
+		{File: "policy", Address: "login.example.com:443", Environment: inPolicy, Rules: []string{"via: LOGIN_URL", "allow: GET /",
 			"file: ~/.example/login.json", "key: token", "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"}},
-		{File: "policy", Address: "trust.example.com:443", Rules: []string{"trust: CERTIFICATES", "allow: GET /",
-			"file: ~/.example/login.json", "key: token", "header: Authorization", "expires: a.d"}},
+		{File: "policy", Address: "trust.example.com:443", Environment: inPolicy, Rules: []string{"trust: CERTIFICATES", "allow: GET /",
+			"file: ~/.example/login.json", "key: token", "header: Authorization", "expires: a.d", "renew: renewer"}},
 		{File: "pack", Address: "trust2.example.com:443", Environment: inPack, Rules: []string{"trust: CERTIFICATES", "allow: GET /",
 			"file: ~/.example/login.json", "key: token", "header: Authorization"}},
 		{File: "pack", Address: "login.example.com:443", Environment: inPack, Rules: []string{"via: LOGIN_URL", "allow: GET /",
 			"file: " + m.base + "/real/login.json", "key: token", "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"}},
+		{File: "pack", Address: "trust.example.com:443", Environment: inPack, Rules: []string{"trust: CERTIFICATES", "allow: GET /",
+			"file: ~/.example/login.json", "key: token", "header: Authorization", "expires: a.d", "renew: renewer"}},
 		{File: "pack", Address: "login.example.com:8443", Environment: inPack, Rules: []string{"via: GONE_URL", "allow: GET /",
-			"file: ~/gone/login.json", "key: token", "header: Authorization"}},
+			"file: ~/gone/login.json", "key: token", "header: Authorization", "expires: b", "renew: no-renewer -x"}},
 	}
 	if !reflect.DeepEqual(list.Logins, wantLogins) {
 		t.Errorf("Logins =\n%q; want\n%q", list.Logins, wantLogins)
@@ -521,7 +539,81 @@ network:
 			t.Errorf("%s is %s and holds %q; want a file put in with %q", path, kindNames[found.Kind], found.Content, content)
 		}
 	}
-	m.checkNotes(t, list, []string{"the login file BASE/home/gone/login.json is missing"})
+	m.checkTold(t, list.Warnings, []string{"the login file BASE/home/gone/login.json is missing",
+		"login.example.com is not renewed (pack:10): no-renewer"})
+}
+
+func TestShippedPackClaudeOpensOnlyItsOwnAccount(t *testing.T) {
+	t.Parallel()
+	const pack = "claude"
+	for _, tt := range []struct {
+		name string
+		// account is the folder in the machine that the variable names, and empty when it is not set.
+		account string
+		// login and start are where the false login and the file about the first start are put in.
+		login, start string
+	}{
+		{"without a variable", "", "home/.claude/.credentials.json", "home/.claude.json"},
+		{"with a variable", "accounts/two", "accounts/two/.credentials.json", "accounts/two/.claude.json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t, "bin1/claude", "home/.claude/.credentials.json", "home/.claude/settings.json",
+				"accounts/two/.credentials.json", "accounts/two/settings.json", "accounts/two/history")
+			input := m.input(t, "path: ..\nwrite: [.]", "")
+			content, err := packs.Shipped().File(pack)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, err := policy.ReadPack("pack", content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input.Packs = []compile.Pack{{Name: pack, Lines: lines, Uncopied: packs.Shipped().Folder(pack)}}
+			input.FalseKey = "FALSE"
+			usual := input.Variable
+			input.Variable = func(name string) (string, bool) {
+				if name == "CLAUDE_CONFIG_DIR" {
+					if tt.account == "" {
+						return "", false
+					}
+					return m.base + "/" + tt.account, true
+				}
+				return usual(name)
+			}
+			list, err := compile.Compile(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			account := m.base + "/" + filepath.Dir(tt.login)
+			if len(list.Entries) != 1 || list.Entries[0].Login.File != m.base+"/"+tt.login || len(list.Warnings) > 0 {
+				t.Errorf("the entries are %+v, with the warnings %q; want one with the login of the account", list.Entries, list.Warnings)
+			}
+			putIn := map[string]map[string]any{}
+			for _, p := range list.Places {
+				if p.Kind != place.PutIn || filepath.Ext(p.Path) != ".json" {
+					continue
+				}
+				read := map[string]any{}
+				if err := json.Unmarshal(p.Content, &read); err != nil {
+					t.Errorf("%s is no JSON: %v\n%s", p.Path, err, p.Content)
+				}
+				putIn[strings.TrimPrefix(p.Path, m.base+"/")] = read
+			}
+			login, _ := putIn[tt.login]["claudeAiOauth"].(map[string]any)
+			if len(putIn) != 3 || login["accessToken"] != "FALSE" || putIn[tt.start]["hasCompletedOnboarding"] != true {
+				t.Errorf("the files put in are %v; want the false login, the start and the settings", putIn)
+			}
+			for path, want := range map[string]place.Kind{
+				account + "/projects/-home-me-S-k-1/a": place.Write, account + "/projects/-home-me-S-k-1/memory/a": place.ClosedFolder,
+				account + "/settings.json": place.Read, account + "/projects/other": 0, account + "/history": 0,
+			} {
+				if found, _ := list.Decide(path); found.Kind != want {
+					t.Errorf("%s is %q; want %q", path, kindNames[found.Kind], kindNames[want])
+				}
+			}
+		})
+	}
 }
 
 func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
@@ -597,7 +689,7 @@ func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
 	if !reflect.DeepEqual(repositories, wantRepositories) {
 		t.Errorf("Repositories =\n%q; want\n%q", repositories, wantRepositories)
 	}
-	m.checkNotes(t, list, []string{"BASE/far/main/.git for reading", "BASE/far/bare for reading"})
+	m.checkTold(t, list.Notes, []string{"BASE/far/main/.git for reading", "BASE/far/bare for reading"})
 	putIn, _ := list.Decide(m.base + "/home/start.json")
 	if want := `{"` + m.base + `/project/main": 1}`; string(putIn.Content) != want {
 		t.Errorf("the file put in holds %q; want %q", putIn.Content, want)
@@ -672,6 +764,14 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 		{name: "own program", policy: "write: [., BASE/bin1]", own: "bin1/bwrap", line: 2, reason: "bwrap"},
 		{name: "own program left out by --write", policy: "write: [., BASE/bin1]", onlyWrite: "project", own: "bin1/bwrap", line: 2, reason: "bwrap"},
 		{name: "own program behind a link", policy: "write: [., BASE/bin2]", own: "bin2/bwrap", line: 2, reason: "bwrap"},
+		{name: "program of renew", policy: withLogin("write: [BASE/bin1]", "~/a, expires: b, renew: bwrap"),
+			line: 2, reason: "to renew a login"},
+		{name: "program of renew by its full path", policy: withLogin("write: [BASE/bin1]", "~/a, expires: b, renew: BASE/bin1/bwrap"),
+			line: 2, reason: "to renew a login"},
+		{name: "program of renew left out by --write", policy: withLogin("write: [., BASE/bin1]", "~/a, expires: b, renew: bwrap"),
+			onlyWrite: "project", line: 2, reason: "to renew a login"},
+		{name: "program of renew behind a link", policy: withLogin("write: [BASE/bin2]", "~/a, expires: b, renew: bwrap"),
+			line: 2, reason: "to renew a login"},
 		{name: "folder in _tenter", policy: "write:\n  - .\n  - ./_tenter/packs", line: 4, reason: "_tenter"},
 		{name: "folder in _tenter through a link", policy: "write: [./linked]", line: 2, reason: "_tenter"},
 		{name: "file in .tenter", policy: "read: [./.tenter/log]", line: 2, reason: ".tenter"},

@@ -8,6 +8,7 @@ package compile
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +23,8 @@ import (
 type Pack struct {
 	Name string
 	policy.Lines
+	// Uncopied holds the ready-made files of a pack that has no copy in TenterFolder, and is nil for any other.
+	Uncopied fs.FS
 }
 
 // Input is what a finished list is made from.
@@ -170,14 +173,14 @@ func Compile(input Input) (place.List, error) {
 	c := &compiler{
 		input:       input,
 		startName:   folderAsName(input.StartFolder),
-		outsidePath: fullFolders(outside),
+		outsidePath: safepath.FullFolders(outside),
 		rules:       map[string][]rule{},
 		links:       map[string]place.Place{},
 		programs:    map[string]foundProgram{},
 		found:       map[string][]rule{},
 		outside:     map[string]bool{},
 		list: place.List{StartFolder: input.StartFolder, ProjectFolder: input.ProjectFolder,
-			Logins: Logins(input.Policy, input.Packs)},
+			Logins: Logins(input.Policy, input.Packs), Home: input.Home, OutsidePath: outside},
 	}
 	if err := c.gatherRules(); err != nil {
 		return place.List{}, err
@@ -192,6 +195,10 @@ func Compile(input Input) (place.List, error) {
 		if err := check(widest); err != nil {
 			return place.List{}, err
 		}
+	}
+	c.list.Widest = c.widestPlaces(widest)
+	if err := c.checkRenewals(); err != nil {
+		return place.List{}, err
 	}
 	c.settleMissingFolders(widest)
 	for _, path := range mapKeys(c.rules) {
@@ -209,10 +216,19 @@ func Compile(input Input) (place.List, error) {
 	c.list.Places = c.places(final)
 	c.list.FoldersToMake = c.foldersToMake
 	c.listRepositories(final)
-	c.addLinkNotes(final)
+	c.addLinkWarnings(final)
 	c.settlePrograms()
 	c.list.Environment, err = c.environment()
 	return c.list, err
+}
+
+// widestPlaces returns the places that make a difference in decided, without links and without what files put in hold.
+func (c *compiler) widestPlaces(decided decisions) []place.Place {
+	places := slices.DeleteFunc(c.places(decided), func(p place.Place) bool { return p.Kind == place.Link })
+	for i := range places {
+		places[i].Content = nil
+	}
+	return places
 }
 
 // gatherRules adds every rule but those for the missing folders under exclude.

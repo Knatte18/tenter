@@ -26,8 +26,11 @@ const (
 	tentVersion = 2
 )
 
-// startTimeField is where the start time of a process stands in /proc/<pid>/stat, counted from 1.
-const startTimeField = 22
+// Where the parent and the start time of a process stand in /proc/<pid>/stat, counted from 1.
+const (
+	parentField    = 4
+	startTimeField = 22
+)
 
 // Tent describes a tent that is live, or about to be made.
 type Tent struct {
@@ -144,7 +147,7 @@ func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte,
 	case Crashed:
 		return nil, &CrashedError{Camp: camp}
 	}
-	settled, err := readSettled(campFolder)
+	settled, err := SettledIn(campFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +249,7 @@ func (own *OwnTent) write() error {
 // liveTents returns the live tents of the camp in campFolder, and removes the folders of those that have ended.
 // The caller must hold the lock on all camps.
 func liveTents(campFolder string) ([]Tent, error) {
-	recorded, err := recordedTents(campFolder)
+	recorded, err := readableTents(campFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -264,10 +267,27 @@ func liveTents(campFolder string) ([]Tent, error) {
 // recordedTent is what the folder of a tent says.
 type recordedTent struct {
 	folder string
-	// tent is empty when the process that made it was killed before it was written.
+	// tent is empty when its record cannot be read.
 	tent Tent
 	// isLive is false when the process that made the tent has ended.
 	isLive bool
+	// readError is why the record of a live tent cannot be read, and nil for every other tent.
+	readError error
+}
+
+// readableTents returns what recordedTents does, and an error when the record of a live tent cannot be read.
+// The caller must hold the lock on all camps.
+func readableTents(campFolder string) ([]recordedTent, error) {
+	recorded, err := recordedTents(campFolder)
+	if err != nil {
+		return nil, err
+	}
+	for _, one := range recorded {
+		if one.readError != nil {
+			return nil, one.readError
+		}
+	}
+	return recorded, nil
 }
 
 // recordedTents returns every tent that has a folder in campFolder, live or not.
@@ -287,7 +307,7 @@ func recordedTents(campFolder string) ([]recordedTent, error) {
 			return nil, err
 		}
 		if one.tent, err = readTent(filepath.Join(one.folder, tentFile)); err != nil && one.isLive {
-			return nil, err
+			one.readError = err
 		}
 		recorded = append(recorded, one)
 	}
@@ -322,16 +342,35 @@ func readTent(file string) (Tent, error) {
 
 // startTime returns when the process started, in clock ticks since the machine did.
 func startTime(process int) (uint64, error) {
+	_, started, err := readStat(process)
+	return started, err
+}
+
+// readStat returns the parent of a process, and when it started in clock ticks since the machine did.
+func readStat(process int) (parent int, started uint64, err error) {
 	file := filepath.Join("/proc", strconv.Itoa(process), "stat")
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	// The second field is the program's name in parentheses, and can itself hold spaces and parentheses.
 	fields := bytes.Fields(content[bytes.LastIndexByte(content, ')')+1:])
 	const fieldsBefore = 2
 	if len(fields) < startTimeField-fieldsBefore {
-		return 0, fmt.Errorf("%s has only %d fields", file, len(fields)+fieldsBefore)
+		return 0, 0, fmt.Errorf("%s has only %d fields", file, len(fields)+fieldsBefore)
 	}
-	return strconv.ParseUint(string(fields[startTimeField-fieldsBefore-1]), 10, 64)
+	if parent, err = strconv.Atoi(string(fields[parentField-fieldsBefore-1])); err != nil {
+		return 0, 0, err
+	}
+	started, err = strconv.ParseUint(string(fields[startTimeField-fieldsBefore-1]), 10, 64)
+	return parent, started, err
+}
+
+// Describe returns the words that tell the user which live tent is meant.
+// They leave out the program and the start folder when either is unknown.
+func (tent Tent) Describe() string {
+	if tent.Program == "" || tent.StartFolder == "" {
+		return fmt.Sprintf("a tent, which process %d runs", tent.ProcessID)
+	}
+	return fmt.Sprintf("the tent of %s in %s, which process %d runs", tent.Program, tent.StartFolder, tent.ProcessID)
 }

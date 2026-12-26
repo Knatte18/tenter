@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
@@ -68,7 +69,7 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 	loginFile := filepath.Join(folder, "login.json")
-	content := `{"tokens": {"access": "` + realKey + `", "account": "acc 1"}, "spaced": "` + realKey + ` b"}`
+	content := `{"tokens": {"access": "` + realKey + `", "account": "acc 1"}, "past": 1, "spaced": "` + realKey + ` b"}`
 	if err := os.WriteFile(loginFile, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +77,10 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 	ordinary := &place.Login{File: loginFile, Key: access, Header: "Authorization",
 		Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"tokens", "account"}}}}
 	ownHeader := &place.Login{File: loginFile, Key: access, Header: "X-Api-Key"}
+	expired := &place.Login{File: loginFile, Key: access, Header: "Authorization", Expires: []string{"past"}}
+	renewed, stillRenewed := *expired, *expired
+	renewed.Renew, stillRenewed.Renew = []string{"renewer"}, []string{"renewer"}
+	waited := map[*place.Login]error{&renewed: login.ErrNotRenewed, &stillRenewed: login.ErrStillRenewing}
 
 	const own = "Authorization: Bearer " + falseKey
 	const notListed, noFalseKey, wrongHeader = "under allow", "needs the login that this tent was given", "may stand only in"
@@ -140,6 +145,9 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			"GET /", []string{own}, 503, "no key that can be sent", ""},
 		{"added text that is missing", &place.Login{File: loginFile, Key: access, Header: "Authorization",
 			Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"gone"}}}}, "", "GET /", []string{own}, 503, "X-Account", ""},
+		{"expired key", expired, "", "GET /", []string{own}, 401, "has expired", ""},
+		{"expired key that is being renewed", &stillRenewed, "", "GET /", []string{own}, 503, "is being renewed", ""},
+		{"expired key that could not be renewed", &renewed, "", "GET /", []string{own}, 401, "has expired", ""},
 		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", ""},
 	}
 	for _, tt := range tests {
@@ -153,7 +161,7 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			server.EnableHTTP2 = true
 			server.StartTLS()
 			t.Cleanup(server.Close)
-			w := &world{server: server.Listener.Addr().String(), roots: x509.NewCertPool()}
+			w := &world{server: server.Listener.Addr().String(), roots: x509.NewCertPool(), waited: waited[tt.login]}
 			w.roots.AddCert(server.Certificate())
 			entry := place.Entry{Host: "api.example.com", Port: 443, LocalPort: 28129, Login: tt.login, Allow: []place.Request{
 				{Method: "GET", Path: "/"}, {Method: "POST", Path: "/v1/run"}, {Method: "GET", Path: "/v1/items/*/content"}}}

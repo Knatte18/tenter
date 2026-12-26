@@ -60,6 +60,8 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	terminal.Start(t, project.Command("up"))
 	terminal.WaitFor(t, "allow: GET /second")
 	terminal.WaitFor(t, "no longer allow: GET /first")
+	hasOld := fmt.Sprintf("which process %d runs, still has the old login for api.example.com:443", tent.Process.Pid)
+	terminal.WaitFor(t, hasOld)
 	terminal.WaitFor(t, "[y/N]")
 	terminal.Type(t, "\r")
 	terminal.WaitFor(t, "nothing was settled")
@@ -78,8 +80,6 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	mustRefuse(t, project, notSettled, "run", "true")
 	terminal.Type(t, "y\r")
 	terminal.WaitFor(t, "has a new program")
-	hasOld := fmt.Sprintf("which process %d runs, still has the old login for api.example.com:443", tent.Process.Pid)
-	terminal.WaitFor(t, hasOld)
 	mustRun(t, project, "run", "true")
 
 	change("MODE=a", "MODE=b")

@@ -34,7 +34,12 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	mustFind := func(state camp.State) {
 		t.Helper()
 		want.State = state
-		if found, err := camps.Find(path + "/deep/folder"); err != nil || found != want {
+		found, err := camps.Find(path + "/deep/folder")
+		if want.Started == 0 {
+			// Every later command must leave the time as the first one set it.
+			want.Started = max(found.Started, 1)
+		}
+		if err != nil || found != want {
 			t.Errorf("Find = %+v, %v; want %+v", found, err, want)
 		}
 	}
@@ -114,8 +119,11 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	again := replace(camp.Started)
 	again.Release()
 	mustFind(camp.Started)
-	if len(again.Served) != 1 || again.Served[0].Tent != tent || string(again.Served[0].List) != "list" || again.Unserved != nil {
-		t.Errorf("Replace found the tents %+v and %+v; want the one with its list", again.Served, again.Unserved)
+	everywhere, err := camps.AllLiveTents()
+	if err != nil || len(everywhere) != 1 || everywhere[0].Tent != tent || string(everywhere[0].List) != "list" ||
+		everywhere[0].Camp.TenterFolder != tenterFolder || again.Unserved != nil {
+		t.Errorf("the live tents are %+v, %v, and Replace cannot serve %+v; want the one with its list, and none",
+			everywhere, err, again.Unserved)
 	}
 	if err := own.SetFirstProcess(os.Getpid()); err != nil {
 		t.Fatal(err)

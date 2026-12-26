@@ -2,7 +2,7 @@
 
 Part of [the design](README.md).
 
-The first two steps under [Built in this order](#built-in-this-order) are done.
+The first three steps under [Built in this order](#built-in-this-order) are done.
 The other files state the rules for all steps, and do not say which are built.
 What is not tried is gathered here.
 
@@ -78,10 +78,7 @@ Tenter is written in Go.
    a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
    Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
-   The program and the proxy are done, so a tent reaches the addresses its policy lists.
-   The proxy also puts in a real login, by `via` or by `trust`, and `tenter up` asks about each login first.
-   The log, the limits for each tent, `list` and `log` are done too.
-   `renew` and the pack `claude` are not done.
+   Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
 4. **The git door.**
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
@@ -104,11 +101,25 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 **Claude:**
 
+- The shipped pack with the real Claude, by [the list in tests.md](tests.md#with-the-real-claude).
+- `renew` as the pack has it, with `--no-session-persistence`: that it renews the file and leaves no conversation.
 - A setup with real hooks, plugins and skills.
 - `CLAUDE_CODE_PROJECT_DIR_NAME` with the name Claude itself would use:
   that `claude --resume` finds the conversation both in a tent and outside, also after a script that goes to another folder.
-- `503` in a terminal, and how long Claude goes on trying.
-- What `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` takes away that an agent needs.
+- `503` in a terminal. Claude's documentation says that it tries again up to ten times, with growing pauses.
+
+**Codex**, with a pack of its own:
+
+- That its terminal program and `codex exec` start with `trust: SSL_CERT_FILE` and a false login.
+- Which paths they ask for, and that ordinary requests take over after the code `426`.
+- Which command renews the login file. `codex login status` only reads it, and `codex exec` uses some of the plan.
+
+**agy**, Google's Antigravity, with a pack of its own:
+
+- The name and form of its login file, and which command renews it.
+- That it starts with a false login, although it asks for user information.
+- That every request can be moved by `CLOUD_CODE_URL` or read under `trust`, and that it takes the camp's certificate.
+- What stops working without gRPC, which the proxy does not carry. Its changelog names gRPC for dictation.
 
 **Files:**
 

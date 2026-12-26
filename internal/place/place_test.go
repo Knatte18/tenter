@@ -22,7 +22,8 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 		Skipped:       []place.Skipped{{Position: at, InPolicy: true, Key: "read", Text: "/x\xff", Reason: "gone\xff"}},
 		FoldersToMake: []place.Folder{{Path: "/m\xff", Decider: at}},
 		Repositories:  []place.Repository{{Folder: "/r\xff", GitFolder: "/g/worktrees/r\xff", CommonFolder: "/g"}},
-		Notes:         []string{"a link \xff"},
+		Warnings:      []string{"a link \xff"},
+		Notes:         []string{"a worktree \xff"},
 		Environment:   []place.Variable{{Name: "A", Value: "\xff"}, {Name: "EMPTY"}},
 		SearchPath:    []string{"/bin\xff"},
 		Programs:      []place.Program{{Name: "a\xff", Path: "/bin\xff/a\xff"}},
@@ -41,11 +42,15 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 			{Host: "open.example.com", Port: 8443, Decider: at, Variable: "OPEN_URL", LocalPort: 28130,
 				Allow: []place.Request{{Method: "GET", Path: "/"}}},
 			{Host: "trust.example.com", Port: 443, Decider: at, Trust: "SSL_CERT_FILE", Allow: []place.Request{{Method: "GET", Path: "/"}},
-				Login: &place.Login{File: "/l", Key: []string{"a"}, Header: "Authorization", Expires: []string{"d", "e"}}},
+				Login: &place.Login{File: "/l", Key: []string{"a"}, Header: "Authorization", Expires: []string{"d", "e"},
+					Renew: []string{"a\xff", "b"}, RenewEnvironment: []place.Variable{{Name: "A", Value: "\xff"}}}},
 		},
 		Logins: place.WrittenLogins{{File: "/p\xff/policy.yaml", Address: "api.example.com:443", Rules: []string{"key: a.b"},
 			Environment: []string{"A=\xff"}}},
-		FalseKey: "FALSE",
+		FalseKey:    "FALSE",
+		Home:        "/h\xff",
+		OutsidePath: "/bin\xff:",
+		Widest:      []place.Place{{Path: "/w\xff", Kind: place.Write, Decider: at}},
 	}
 	content, err := list.Encode()
 	if err != nil {

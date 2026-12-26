@@ -65,6 +65,8 @@ func (used *sources) readPacks(tenterFolder string) error {
 		inFolder := filepath.Join(packsName, packs.FileName(name.Text))
 		file := filepath.Join(tenterFolder, inFolder)
 		content, err := readOrdinaryFile(file)
+		// uncopied holds the files of a pack that is read from tenter itself.
+		var uncopied fs.FS
 		// A link that leads nowhere is there all the same, and no copy takes its place.
 		if _, missing := os.Lstat(file); errors.Is(missing, fs.ErrNotExist) {
 			if !packs.Shipped().Has(name.Text) {
@@ -72,6 +74,7 @@ func (used *sources) readPacks(tenterFolder string) error {
 			}
 			used.missing = append(used.missing, name.Text)
 			content, err = packs.Shipped().File(name.Text)
+			uncopied = packs.Shipped().Folder(name.Text)
 		}
 		if err != nil {
 			return err
@@ -81,7 +84,7 @@ func (used *sources) readPacks(tenterFolder string) error {
 			return err
 		}
 		used.files[inFolder] = content
-		used.packs = append(used.packs, compile.Pack{Name: name.Text, Lines: lines})
+		used.packs = append(used.packs, compile.Pack{Name: name.Text, Lines: lines, Uncopied: uncopied})
 	}
 	return nil
 }
@@ -149,10 +152,10 @@ func (p program) updatePacks(names []policy.Name, folders packs.Folders) error {
 	done, err := packs.Shipped().Update(shipped, folders)
 	p.noteCopied(done.Copied, folders)
 	for _, name := range done.Replaced {
-		p.note("replaced the pack %s in %s, which nobody had changed, with the one of this tenter", name, folders.Packs)
+		p.tell("replaced the pack %s in %s, which nobody had changed, with the one of this tenter", name, folders.Packs)
 	}
 	for _, name := range done.Kept {
-		p.note("kept the pack %s, which differs from the one of this tenter: compare %s with %s", name,
+		p.warn("kept the pack %s, which differs from the one of this tenter: compare %s with %s", name,
 			filepath.Join(folders.Packs, packs.FileName(name)),
 			filepath.Join(packs.OwnCopies(folders.Records), packs.FileName(name)))
 	}
@@ -162,7 +165,7 @@ func (p program) updatePacks(names []policy.Name, folders packs.Folders) error {
 // noteCopied tells the user which packs were copied.
 func (p program) noteCopied(names []string, folders packs.Folders) {
 	for _, name := range names {
-		p.note("copied the pack %s to %s", name, filepath.Join(folders.Packs, packs.FileName(name)))
+		p.tell("copied the pack %s to %s", name, filepath.Join(folders.Packs, packs.FileName(name)))
 	}
 }
 

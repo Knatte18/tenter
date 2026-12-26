@@ -74,7 +74,7 @@ func (camps Camps) HoldTents(campFolder string, serve func(*HeldTent) error) err
 		return err
 	}
 	defer lock.Release()
-	recorded, err := recordedTents(campFolder)
+	recorded, err := readableTents(campFolder)
 	if err != nil {
 		return err
 	}

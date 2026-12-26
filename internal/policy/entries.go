@@ -4,6 +4,7 @@ package policy
 
 import (
 	"net/textproto"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,6 +43,9 @@ type Login struct {
 	Adds   []AddedHeader
 	// Expires leads to the end of the key in the file, one name for each level. It is nil when the login names none.
 	Expires []string
+	// Renew is the command that renews the file, one text for each word, and nil when the login names none.
+	// It begins with the name of a program or its full path. A login with Renew has Expires.
+	Renew []string
 }
 
 // AddedHeader is a header that gets a text from the login file.
@@ -197,6 +201,8 @@ func (r reader) login(value *yaml.Node) (*Login, error) {
 			read.Adds, err = r.addedHeaders(pair.value)
 		case "expires":
 			read.Expires, err = r.field("expires", pair.value)
+		case "renew":
+			read.Renew, err = r.renewCommand(pair.value)
 		default:
 			err = r.refuse(pair.key, "unknown key %s under login", pair.key.Value)
 		}
@@ -207,10 +213,30 @@ func (r reader) login(value *yaml.Node) (*Login, error) {
 	if read.File.Text == "" || read.Key == nil {
 		return nil, r.refuse(value, "login needs both file and key")
 	}
+	if read.Renew != nil && read.Expires == nil {
+		return nil, r.refuse(value, "renew needs expires beside it, since it runs shortly before the key expires")
+	}
 	if slices.ContainsFunc(read.Adds, func(added AddedHeader) bool { return added.Name == read.Header }) {
 		return nil, r.refuse(adds, "adds cannot name %s, which gets the key", read.Header)
 	}
 	return read, nil
+}
+
+// renewCommand returns the words of the command that node holds.
+func (r reader) renewCommand(node *yaml.Node) ([]string, error) {
+	if err := r.checkText("renew", node); err != nil {
+		return nil, err
+	}
+	words := strings.Fields(node.Value)
+	switch {
+	case len(words) == 0:
+		return nil, r.refuse(node, "renew needs a command, such as example renew")
+	case strings.Contains(words[0], "/") && !filepath.IsAbs(words[0]):
+		return nil, r.refuse(node, "renew begins with the name of a program or its full path, and not with %s", words[0])
+	case strings.Contains(node.Value, "${"):
+		return nil, r.refuse(node, "renew runs as it is written, without a shell, so a ${ is never filled in")
+	}
+	return words, nil
 }
 
 // addedHeaders returns the headers that a map under adds names.

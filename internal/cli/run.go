@@ -65,7 +65,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	defer func() {
 		if err := own.Remove(); err != nil {
-			p.note("the record of the tent cannot be removed: %v", err)
+			p.warn("the record of the tent cannot be removed: %v", err)
 		}
 	}()
 
@@ -109,7 +109,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 	for _, written := range []*outsideWriter{output, errorOutput} {
 		// A reader that is gone is an ordinary end.
 		if written.err != nil && !errors.Is(written.err, syscall.EPIPE) {
-			p.note("the program's output could not all be written: %v", written.err)
+			p.warn("the program's output could not all be written: %v", written.err)
 		}
 	}
 	p.noteMade(list, signals)
@@ -276,6 +276,9 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 	if err != nil {
 		return preparedList{}, err
 	}
+	if err := p.checkRenewals(list); err != nil {
+		return preparedList{}, err
+	}
 	if around, isDecided := list.Decide(folder); !isDecided || !around.Kind.IsReadable() {
 		return preparedList{}, fmt.Errorf("the tent does not open %s, where the program would start: "+
 			"go to a folder that the policy opens", folder)
@@ -288,15 +291,18 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 // It also says so when every address is open.
 func (p program) noteList(list place.List) {
 	for _, note := range list.Notes {
-		p.note("%s", note)
+		p.tell("%s", note)
+	}
+	for _, warning := range list.Warnings {
+		p.warn("%s", warning)
 	}
 	for _, skipped := range list.Skipped {
 		if skipped.InPolicy {
-			p.note("skipped %s under %s (%s): %s", skipped.Text, skipped.Key, deciderText(skipped.Position), skipped.Reason)
+			p.warn("skipped %s under %s (%s): %s", skipped.Text, skipped.Key, deciderText(skipped.Position), skipped.Reason)
 		}
 	}
 	if list.EveryAddress {
-		p.note("every address on the internet is open to this tent, since the policy says network: all")
+		p.warn("every address on the internet is open to this tent, since the policy says network: all")
 	}
 }
 

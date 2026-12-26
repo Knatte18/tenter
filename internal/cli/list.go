@@ -22,14 +22,14 @@ func (p program) list(arguments []string) error {
 		return err
 	}
 	if found.State == camp.Crashed {
-		p.note("%v, so its tents have no network: run tenter up to start it again", &camp.CrashedError{Camp: found})
+		p.warn("%v, so its tents have no network: run tenter up to start it again", &camp.CrashedError{Camp: found})
 	}
 	tents, err := p.camps.LiveTents(found.TenterFolder)
 	if err != nil {
 		return err
 	}
 	if len(tents) == 0 {
-		p.note("the camp has no live tents")
+		p.tell("the camp has no live tents")
 	}
 	var errs []error
 	for _, tent := range tents {
@@ -41,15 +41,22 @@ func (p program) list(arguments []string) error {
 
 // listedTent returns the line that is printed about a tent.
 func listedTent(tent camp.Tent) string {
-	started := "an unknown time"
-	if tent.Started != 0 {
-		started = time.Unix(tent.Started, 0).Format(timeForm)
+	return fmt.Sprintf("%s  in %s  since %s  process %d",
+		orUnknown(tent.Program), orUnknown(tent.StartFolder), startedText(tent.Started), tent.ProcessID)
+}
+
+// startedText returns a time in seconds since 1970 as it is printed. It is 0 when it is unknown.
+func startedText(seconds int64) string {
+	if seconds == 0 {
+		return "an unknown time"
 	}
-	orUnknown := func(text string) string {
-		if text == "" {
-			return "unknown"
-		}
-		return text
+	return time.Unix(seconds, 0).Format(timeForm)
+}
+
+// orUnknown returns text, or a word in its place when it is empty.
+func orUnknown(text string) string {
+	if text == "" {
+		return "unknown"
 	}
-	return fmt.Sprintf("%s  in %s  since %s  process %d", orUnknown(tent.Program), orUnknown(tent.StartFolder), started, tent.ProcessID)
+	return text
 }

@@ -28,6 +28,7 @@ const (
 	RefusedLoginElsewhere Outcome = "refused, with the login of the tent in another header"
 	RefusedLoginMissing   Outcome = "refused, the login file is missing"
 	RefusedLoginExpired   Outcome = "refused, the login has expired"
+	RefusedLoginRenewing  Outcome = "refused, the login is being renewed"
 	RefusedLoginUnusable  Outcome = "refused, the login file cannot be used"
 	RefusedTooMany        Outcome = "refused, too many connections at once"
 )

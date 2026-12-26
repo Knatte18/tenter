@@ -49,16 +49,17 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass, with five exceptions:
+- Nothing waits for time to pass, with six exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
+  the time that a `renew` which hangs gets before it is ended and then killed,
   the camp's program, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   and the short pauses of programs in the terminal tests,
   such as the one in which a tent that dies of a hangup would take its program along.
-  All five are real, since they wait for real processes, folders and connections.
-  The tests shorten the first two to a few seconds,
-  and leave the third and the fourth as they are, since those times are constants.
+  All six are real, since they wait for real processes, folders and connections.
+  The tests shorten the first three,
+  and leave the fourth and the fifth as they are, since those times are constants.
   The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
 - Nothing needs the internet.
 
@@ -127,8 +128,14 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start a tent when an entry with a `login`, or an `env` line beside it, has changed | Start one after `tenter up --yes`, and while a `tenter up` waits for its answer |
 | Settle a login without a yes, or one that was changed after it was shown | Settle the one that was shown |
 | Lead the log elsewhere with a link, or stop the proxy with a pipe in its place | Go on in a new `.tenter` when the old one is removed |
+| Have `renew` start a program that an agent put in the `PATH`: in an open folder, in one only another camp's tent can write in, or through a link | Have it start the same program when no agent can write there |
+| Start a tent when the program of `renew` lies where an agent can write | Start one when an unrelated link to such a place lies beside it |
 
 `renew` is tested with a program that writes a new key at once, late, or never.
+Two camps with one login file run it once between them.
+One that is under way lives on over `tenter up`, and one that hangs is ended.
+It runs for the newest tent with the settled entry, and not at all beside a tent of another version.
+The pack `claude` is tested with a stand-in for Claude, and with the ordinary programs that the machine has.
 The real key must not be in the log.
 Every request that the proxy judges must be there, by a line or in a count.
 
@@ -181,6 +188,8 @@ From step 3:
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
+- `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
+- `tenter camps` lists the camps from a folder that none of them covers, and shows one whose program was killed as crashed.
 
 ### Limits
 
@@ -196,7 +205,7 @@ A short list, run by hand or by an agent outside the tents:
 3. A subagent does the same.
 4. `WebFetch` opens a listed page, and is refused another.
 5. `tenter run claude --resume` finds the conversation again.
-6. The camp renews a login where `expiresAt` is set to a time soon.
+6. The camp renews a login where `expiresAt` is set to a time soon, and `claude --continue` does not find the renewal.
 
 ## New faults
 

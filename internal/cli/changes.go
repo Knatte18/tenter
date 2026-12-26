@@ -51,12 +51,12 @@ func (p program) printChanges(tenterFolder string, before, after map[string][]by
 		isReadyMade := name != policyName && filepath.Dir(name) != packsName
 		if isReadyMade && !(canBeShown(before[name]) && canBeShown(after[name])) {
 			// A ready-made file can hold anything, and need not have lines that can be shown.
-			p.note("since the last tent, the file %s, which is put in the tent, has changed", file)
+			p.tell("since the last tent, the file %s, which is put in the tent, has changed", file)
 			continue
 		}
-		p.note("since the last tent, these lines of %s have changed:", file)
+		p.tell("since the last tent, these lines of %s have changed:", file)
 		for _, line := range changedLines(linesOf(before[name]), linesOf(after[name])) {
-			p.note("  %s%d: %s", line.mark, line.number, strings.TrimSuffix(line.text, "\n"))
+			p.tell("  %s%d: %s", line.mark, line.number, strings.TrimSuffix(line.text, "\n"))
 		}
 	}
 }
@@ -147,10 +147,10 @@ func (p program) noteMade(list place.List, signals <-chan os.Signal) {
 		select {
 		case found := <-done:
 			for _, name := range found.names {
-				p.note("%s was not there when the tent started, and can start a program outside: look at it first", name)
+				p.warn("%s was not there when the tent started, and can start a program outside: look at it first", name)
 			}
 			for _, folder := range found.unsearched {
-				p.note("%s cannot be searched, so tenter does not know whether a name it protects was made there", folder)
+				p.warn("%s cannot be searched, so tenter does not know whether a name it protects was made there", folder)
 			}
 			return
 		case got := <-signals:
@@ -159,7 +159,7 @@ func (p program) noteMade(list place.List, signals <-chan os.Signal) {
 				stopSelf(false)
 			case syscall.SIGCONT, syscall.SIGWINCH:
 			default:
-				p.note("the search for new protected names was cut off by a signal: %v", got)
+				p.warn("the search for new protected names was cut off by a signal: %v", got)
 				return
 			}
 		}

@@ -55,6 +55,8 @@ type Camp struct {
 	// Path is the looked-up path of the folder that the camp covers.
 	Path  string
 	State State
+	// Started is when the camp was made, in seconds since 1970, and 0 when that is unknown.
+	Started int64
 }
 
 // OverlapError means that a path lies inside the path of another camp, or around it.
@@ -103,6 +105,8 @@ type record struct {
 	TenterFolder []byte `json:"tenter_folder"`
 	Path         []byte `json:"path"`
 	State        State  `json:"state"`
+	// Started is missing in the records of older versions, which can read this form all the same.
+	Started int64 `json:"started"`
 }
 
 // Find returns the camp whose path covers folder, in whatever state it is.
@@ -216,20 +220,14 @@ func (camps Camps) folderOf(tenterFolder string) string {
 
 // all returns every camp.
 func (camps Camps) all() ([]Camp, error) {
-	entries, err := os.ReadDir(camps.Folder)
+	folders, err := camps.campFolders()
 	if err != nil {
 		return nil, err
 	}
 	var all []Camp
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		camp, err := readRecord(filepath.Join(camps.Folder, entry.Name()))
-		if errors.Is(err, fs.ErrNotExist) {
-			// A command that was killed can leave a folder without a record, and such a folder is no camp.
-			continue
-		} else if err != nil {
+	for _, folder := range folders {
+		camp, err := readRecord(folder)
+		if err != nil {
 			return nil, err
 		}
 		all = append(all, camp)
@@ -237,7 +235,28 @@ func (camps Camps) all() ([]Camp, error) {
 	return all, nil
 }
 
+// campFolders returns the folder of every camp. The caller must hold the lock on all camps.
+func (camps Camps) campFolders() ([]string, error) {
+	entries, err := os.ReadDir(camps.Folder)
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	for _, entry := range entries {
+		folder := filepath.Join(camps.Folder, entry.Name())
+		// A command that was killed can leave a folder without a record, and such a folder is no camp.
+		if _, err := os.Lstat(filepath.Join(folder, recordFile)); errors.Is(err, fs.ErrNotExist) || !entry.IsDir() {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		folders = append(folders, folder)
+	}
+	return folders, nil
+}
+
 // readRecord returns the camp that the file in folder describes, in the state that was written.
+// Beside an error, the camp holds what could be read.
 func readRecord(folder string) (Camp, error) {
 	file := filepath.Join(folder, recordFile)
 	content, err := os.ReadFile(file)
@@ -245,13 +264,15 @@ func readRecord(folder string) (Camp, error) {
 		return Camp{}, err
 	}
 	r := record{}
-	if err := json.Unmarshal(content, &r); err != nil {
-		return Camp{}, fmt.Errorf("%s cannot be read: %w", file, err)
+	err = json.Unmarshal(content, &r)
+	read := Camp{TenterFolder: string(r.TenterFolder), Path: string(r.Path), State: r.State, Started: r.Started}
+	if err != nil {
+		return read, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
 	if r.Version != recordVersion {
-		return Camp{}, fmt.Errorf("%s was written by another version of tenter: stop that camp with that version", file)
+		return read, fmt.Errorf("%s was written by another version of tenter: stop that camp with that version", file)
 	}
-	return Camp{TenterFolder: string(r.TenterFolder), Path: string(r.Path), State: r.State}, nil
+	return read, nil
 }
 
 // write puts camp in its file.
@@ -265,6 +286,7 @@ func (camps Camps) write(camp Camp) error {
 		TenterFolder: []byte(camp.TenterFolder),
 		Path:         []byte(camp.Path),
 		State:        camp.State,
+		Started:      camp.Started,
 	})
 	if err != nil {
 		return err

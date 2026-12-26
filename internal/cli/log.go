@@ -35,7 +35,7 @@ func (p program) showLog(arguments []string) error {
 	for line, err := range netlog.Lines(camp.RecordsFolder(found.TenterFolder)) {
 		switch {
 		case err != nil:
-			p.note("a part of the log is left out: %v", err)
+			p.warn("a part of the log is left out: %v", err)
 		case onlyRefused:
 			refused.add(line)
 		default:

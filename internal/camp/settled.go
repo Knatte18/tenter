@@ -21,12 +21,13 @@ func (replacement *Replacement) Settle(content []byte) error {
 // Settled returns the settled logins of the camp of tenterFolder, as they were recorded.
 // It returns nothing when none are, or when there is no such camp.
 func (camps Camps) Settled(tenterFolder string) ([]byte, error) {
-	return readSettled(camps.folderOf(tenterFolder))
+	return SettledIn(camps.folderOf(tenterFolder))
 }
 
-// readSettled returns the settled logins of the camp in folder, and nothing when there are none.
-func readSettled(folder string) ([]byte, error) {
-	content, err := os.ReadFile(filepath.Join(folder, settledFile))
+// SettledIn returns the settled logins of the camp whose folder is given, as they were recorded.
+// It returns nothing when none are.
+func SettledIn(campFolder string) ([]byte, error) {
+	content, err := os.ReadFile(filepath.Join(campFolder, settledFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

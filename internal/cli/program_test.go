@@ -121,7 +121,9 @@ func TestCampNeedsItsProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustRefuse(t, project, hasCrashed, "run", "true")
-	mustRun(t, project, "up")
+	if said := mustRun(t, project, "up"); !strings.Contains(said, "tenter: warning: the camp of "+filepath.Dir(policyFile)+" had crashed") {
+		t.Errorf("tenter up of a crashed camp said %q; want a warning that says so", said)
+	}
 	mustRun(t, project, "run", "true")
 	if err := errors.Join(endInput(), tent.Wait()); err != nil {
 		t.Errorf("the tent from before ended with %v; want it to have lived on", err)

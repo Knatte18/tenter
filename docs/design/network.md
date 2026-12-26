@@ -158,26 +158,12 @@ network:
 - **`adds`** fills more headers with texts from the login file, so that they stay out of the tent.
   What the agent sent under such a name is dropped. When the file has no such text, the code is `503`.
   It cannot name `Host`, a header that frames or routes the message, or the key's own.
-- **`renew`** is a command the camp runs outside the tents when the key has three minutes left.
-  Claude renews nothing when it is asked much earlier.
-  - Only a later time in the file shows that it helped, not its exit code.
-    Until then the camp runs it again, twice a minute at most.
-  - It runs in an empty folder in `/run/user/<your number>/tenter`,
-    so that it finds no file an agent wrote in the folders above it.
-  - It gets `HOME`, and the `PATH` and the pack's `env` variables from a tent that uses the file.
-    It therefore renews the login of that tent's account, whichever terminal the camp was started in.
-  - The line is split at spaces and run without a shell,
-    and the program is [looked up as every program tenter starts outside](packs.md#programs).
-
-  It runs once for each file, however many tents use it, and only while a tent does.
-  A request that comes after the key has expired waits up to 30 seconds for it, and then gets the code `503`,
-  which makes a program such as Claude try again by itself.
-  When five minutes of tries have not helped, or there is no such line, the code is `401`,
-  with a text that says that the login must be renewed outside. A login renewed there works at once.
+- **`renew`** is a command that is run outside the tents [when the key is about to expire](#renewing-a-login).
 - **`expires`** points to seconds or milliseconds since 1970, to a date with a time zone such as `2026-12-25T09:41:00Z`,
   or to a key that is a JWT, a form of key that holds its own end.
   An end that cannot be read counts as passed.
-- `expires` and `renew` may be left out.
+  The end is compared with the clock of the machine at each request, and every ten seconds while a tent uses the file.
+- `renew` needs `expires`. Both may be left out.
 - An entry has `via` with `allow`, `via` with `allow` and `login`, or `trust` with `allow` and `login`.
   With any other combination no tent is made.
 
@@ -238,6 +224,63 @@ that holds the certificates your machine trusts and one of the camp's own.
 - Several entries may name the same variable, since they all lead to the same file.
 - `trust` needs a `login`: without one there is no reason to read the traffic.
 
+### Renewing a login
+
+The camp runs the command under `renew` when the key has three minutes left.
+Claude renews nothing when it is asked much earlier.
+Only a later time in the file shows that it helped, not its exit code.
+Until then the camp runs it again, twice a minute at most.
+
+**A request that comes after the key has expired** waits up to 30 seconds for a new one, and then gets the code `503`,
+which makes a program such as Claude try again by itself.
+When five minutes of tries have not helped, or there is no `renew`, the code is `401`,
+with a text that says that someone must log in outside.
+The camp then tries once every five minutes. A login renewed outside works at once.
+The five minutes count only time in which the machine was awake.
+The proxy keeps no idle connection to a server, so none is left over from before a sleep.
+
+**A small process of tenter's own runs the command**, in a session of its own.
+
+- It lives on when the camp's program ends or is replaced, and when the camp is stopped.
+  A command that is killed between fetching a new login and writing it loses the login.
+- It holds a lock for each login file, which all your camps share, and reads the file again once it has the lock.
+  Two camps therefore never renew one file at once.
+- After five minutes in which the machine was awake, it asks the command and all that it started to end,
+  and kills them ten seconds later. It holds the lock until the last of them has ended.
+
+**What the command gets**
+
+- The line is split at spaces and run without a shell. It gets no input, and what it writes is thrown away.
+- It runs in an empty folder in `/run/user/<your number>/tenter`,
+  so that it finds no file an agent wrote in the folders above it.
+- It gets `HOME`, `PATH` and the variables under `env` of the file its entry stands in, and nothing else.
+  When equal entries stand in several files, the first counts:
+  the policy, and then the packs in the order the policy has them.
+- All of this comes from the newest live tent of the camp that uses the file and has [the settled login](#settling-a-login).
+  The command therefore renews the login of that tent's account, whichever terminal the camp was started in.
+  Without such a tent, the camp does not renew the file.
+
+**No agent decides what runs.** The command runs beside your real login,
+so nothing it is started by, or finds by name, may lie where an agent can write.
+That is every place which the policy or a pack of any live tent opens for writing, in all your camps,
+also when `--write` leaves it out.
+
+- The program is looked up in the whole `PATH` of the tent, before each tent is made and before each run.
+  It is refused when it lies in such a place, or a link on the way to it does, or the program its first line names.
+  `tenter run` then makes no tent, and names the place and the line or the tent that opens it.
+- Before each run, folders are taken out of the `PATH` that the command gets:
+  one that lies in such a place or is reached through one, one that is no full path,
+  and one that holds a file open for writing, or a link that leads into such a place.
+- A live tent of another version of tenter, or one whose record is damaged, may not tell where its agent can write.
+  While one lives, no login is renewed. `tenter up` names it, and says to start it again.
+  When it is a tent of the camp of that `up` and its `tent.json` is damaged, `up` fails and names the file instead.
+- A program that is not on the machine stops no tent. Tenter names it, and the login is not renewed.
+
+The file `faults` in `.tenter` says why a login was not renewed.
+Of a command that ran, it says that the login file did not get a later end, and which folders were taken out of `PATH`.
+It also says when the empty folder of the command could not be removed, whether or not the file was renewed.
+[limits.md](limits.md#what-runs-outside-later) says what this does not cover.
+
 ### Settling a login
 
 A pack with a `login` line decides where your login goes, and `renew` runs a program outside the tents.
@@ -248,7 +291,9 @@ An entry with a `login` is therefore settled by `tenter up`, together with the `
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
   An entry that is gone stops nothing.
 - When the files change while `tenter up` waits for the answer, it shows what is new and asks again.
-- A live tent keeps the entry it was started with. `tenter up` names each one whose entry has been changed or removed.
+- A live tent keeps the entry it was started with.
+  Before it asks, `tenter up` names each one whose entry, or an `env` line beside it, has been changed or removed.
+  Its login is not renewed until a tent with the new entry runs.
 
 Read such a pack before you use it when it comes from someone else. `tenter up` shows the login lines before it asks,
-and `tenter show` prints them right after the packs once the camp is started.
+and `tenter show` prints them right after the packs once the camp is started, with `renew` and `trust`.

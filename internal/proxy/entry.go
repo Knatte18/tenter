@@ -101,7 +101,7 @@ func (handler *entryHandler) judge(request *http.Request) (change func(*http.Req
 	if err != nil {
 		return nil, err
 	}
-	filled, err := readLogin(request.Context(), handler.entry.Login, wordBefore)
+	filled, err := handler.waitAndReadLogin(request.Context(), wordBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +115,26 @@ func (handler *entryHandler) judge(request *http.Request) (change func(*http.Req
 		// What comes after the body could hold any of these headers again.
 		out.Trailer = nil
 	}, nil
+}
+
+// waitAndReadLogin returns the headers that the entry fills in from its login file, once its key has not expired.
+// wordBefore stands in front of the key.
+// It gives a notPassedOn when the file cannot be used, or is not renewed in time.
+func (handler *entryHandler) waitAndReadLogin(ctx context.Context, wordBefore string) (http.Header, error) {
+	asked := handler.entry.Login
+	for {
+		filled, err := readLogin(ctx, asked, wordBefore)
+		var refused *notPassedOn
+		if asked.Renew == nil || !errors.As(err, &refused) || refused.outcome != netlog.RefusedLoginExpired {
+			return filled, err
+		}
+		if waited := handler.proxy.waitForLogin(ctx, asked); errors.Is(waited, login.ErrNotRenewed) {
+			return nil, err
+		} else if waited != nil {
+			return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginRenewing,
+				"the key in the login file %s has expired and is being renewed, so try again soon", asked.File)
+		}
+	}
 }
 
 // readLogin returns the headers that asked fills in from its login file as it is now.

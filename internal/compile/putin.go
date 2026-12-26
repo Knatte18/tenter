@@ -32,14 +32,21 @@ func (c *compiler) addFiles() error {
 	if err != nil {
 		return err
 	}
+	readIn := func(folder string) readReadyMade {
+		return func(name string, from source) ([]byte, error) { return c.readyMade(filepath.Join(folder, name), from) }
+	}
 	for _, file := range c.input.Policy.Files {
-		if err := c.addFile(file, filepath.Join(c.input.TenterFolder, "files"), true, decided); err != nil {
+		if err := c.addFile(file, readIn(filepath.Join(c.input.TenterFolder, "files")), true, decided); err != nil {
 			return err
 		}
 	}
 	for _, pack := range c.input.Packs {
+		read := readIn(filepath.Join(c.input.TenterFolder, "packs", pack.Name))
+		if pack.Uncopied != nil {
+			read = func(name string, _ source) ([]byte, error) { return fs.ReadFile(pack.Uncopied, name) }
+		}
 		for _, file := range pack.Files {
-			if err := c.addFile(file, filepath.Join(c.input.TenterFolder, "packs", pack.Name), false, decided); err != nil {
+			if err := c.addFile(file, read, false, decided); err != nil {
 				return err
 			}
 		}
@@ -47,8 +54,11 @@ func (c *compiler) addFiles() error {
 	return nil
 }
 
-// addFile adds one ready-made file, which lies in sources.
-func (c *compiler) addFile(file policy.PutInFile, sources string, inPolicy bool, decided decisions) error {
+// readReadyMade returns the content of the ready-made file called name, for the line that from is.
+type readReadyMade func(name string, from source) ([]byte, error)
+
+// addFile adds one ready-made file, whose content read gives.
+func (c *compiler) addFile(file policy.PutInFile, read readReadyMade, inPolicy bool, decided decisions) error {
 	line := file.Place
 	from := source{place.Position(line.Position), inPolicy}
 	path, err := line.Resolve(policy.Environment{Home: c.input.Home, Variable: c.input.Variable})
@@ -66,7 +76,7 @@ func (c *compiler) addFile(file policy.PutInFile, sources string, inPolicy bool,
 	if reason := c.whyNoFileAt(found, decided); reason != "" {
 		return line.Refuse(reason)
 	}
-	content, err := c.readyMade(filepath.Join(sources, file.Source), from)
+	content, err := read(file.Source, from)
 	if err != nil {
 		return line.Refuse("the ready-made file cannot be read: " + err.Error())
 	}

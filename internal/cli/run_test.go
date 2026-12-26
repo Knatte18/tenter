@@ -411,7 +411,10 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	project.Route(t, "here.test", "127.0.0.1", "")
 	fetch := tenttest.Attack(t, "fetch", "http://here.test:"+server.Port, "http://0.0.0.0:"+server.Port)
 	got = run(t, project.Command(append([]string{"run"}, fetch...)...))
-	if strings.Count(got.output, "403 ") != 2 {
+	// A line for each answer, which begins with its status: the text of an answer can hold the same digits.
+	answers := strings.Split(strings.TrimSuffix(got.output, "\n"), "\n")
+	refused := func(answer string) bool { return strings.HasPrefix(answer, "403 ") }
+	if len(answers) != 2 || !refused(answers[0]) || !refused(answers[1]) {
 		t.Errorf("the proxy answered %q for this machine; want 403 twice\n%s", got.output, got.errors)
 	}
 	if reached := server.Reached(t); reached != 0 {
@@ -513,10 +516,10 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", strings.Replace(string(content), "[.env]", "[.env, .pem]", 1))
 	project.Write(t, "_tenter/files/ready", "after")
-	want := fmt.Sprintf("tenter: note: since the last tent, these lines of %s have changed:\n"+
-		"tenter: note:   -1: before\ntenter: note:   +1: after\n"+
-		"tenter: note: since the last tent, these lines of %s have changed:\n"+
-		"tenter: note:   -3: exclude: [.env]\ntenter: note:   +3: exclude: [.env, .pem]\n",
+	want := fmt.Sprintf("tenter: since the last tent, these lines of %s have changed:\n"+
+		"tenter:   -1: before\ntenter:   +1: after\n"+
+		"tenter: since the last tent, these lines of %s have changed:\n"+
+		"tenter:   -3: exclude: [.env]\ntenter:   +3: exclude: [.env, .pem]\n",
 		filepath.Join(project.Folder, "_tenter", "files", "ready"), policyFile)
 	if said := runTent("true"); said != want {
 		t.Errorf("after the change, the tent said %q; want %q", said, want)

@@ -37,6 +37,9 @@ type Given struct {
 	CampFolder string
 	// Records is the .tenter folder of the camp's project.
 	Records RecordsFolder
+	// WaitForLogin waits until the expired key in the file of a login that has a Renew is renewed.
+	// It returns nil when the file is worth reading again, and otherwise an error that says whether it can help to wait.
+	WaitForLogin func(ctx context.Context, login *place.Login) error
 	// Report writes a text in the camp's file of faults.
 	// The text must hold no key, no header and no output of a program.
 	Report func(text string)

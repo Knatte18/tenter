@@ -26,37 +26,41 @@ import (
 // and the most a file put in a tent can hold for its changed lines to be printed.
 const maxFileSize = 1 << 20
 
+// configVariable names the _tenter folder, or the folder around it, that a camp is started from without an argument.
+const configVariable = "TENTER_CONFIG_DIR"
+
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
+// Without either, the variable for it names the folder, and else the current one holds it.
 // A camp that is already started gets a new program, and an error in a check leaves the old one running.
 // It asks before it lets the tents use a login that is new or changed, unless it gets --yes.
 func (p program) up(arguments []string) error {
 	isSure := slices.Contains(arguments, sureOption)
 	arguments = slices.DeleteFunc(slices.Clone(arguments), func(argument string) bool { return argument == sureOption })
-	folder, err := pathArgument("up", arguments)
-	if err != nil {
-		return err
-	}
-	tenterFolder, err := findTenterFolder(folder)
+	tenterFolder, err := namedTenterFolder(arguments)
 	if err != nil {
 		return err
 	}
 	// agreed holds the logins that the user was shown last and said yes to.
 	var agreed place.WrittenLogins
-	for {
+	for isFirst := true; ; isFirst = false {
 		ready, err := p.prepareCamp(tenterFolder)
 		if err != nil {
 			return err
 		}
-		if isSure {
+		isAgreed := len(ready.changed.NotIn(agreed)) == 0
+		if isFirst || !isAgreed {
 			p.noteLogins(ready.changed, ready.settled)
+			if err := p.noteOldTents(tenterFolder, ready.logins); err != nil {
+				ready.records.Release()
+				return err
+			}
 		}
-		if isSure || len(ready.changed.NotIn(agreed)) == 0 {
+		if isSure || isAgreed {
 			defer ready.records.Release()
 			return p.startCamp(ready)
 		}
 		// Every tenter run would otherwise wait for the answer too, so the files are read again after it.
 		ready.records.Release()
-		p.noteLogins(ready.changed, ready.settled)
 		if err := p.askToSettle(); err != nil {
 			return err
 		}
@@ -131,17 +135,16 @@ func (p program) startCamp(ready preparedCamp) error {
 	}
 	switch replacement.Before {
 	case camp.Started:
-		p.note("the camp was already started, has a new program, and covers %s", ready.path)
+		p.tell("the camp of %s was already started, has a new program, and covers %s", ready.tenterFolder, ready.path)
 	case camp.Crashed:
-		p.note("the camp had crashed, is started again, and covers %s", ready.path)
+		p.warn("the camp of %s had crashed, is started again, and covers %s", ready.tenterFolder, ready.path)
 	default:
-		p.note("the camp is started, and covers %s", ready.path)
+		p.tell("the camp of %s is started, and covers %s", ready.tenterFolder, ready.path)
 	}
 	for _, tent := range replacement.Unserved {
-		p.note("%s, was made by another version of tenter, so it has no network until you start it again",
-			describeTent(tent))
+		p.warn("%s, was made by another version of tenter, so it has no network until you start it again",
+			tent.Describe())
 	}
-	p.noteOldLogins(replacement.Served, ready.logins)
 	p.noteLinger()
 	return p.noteOpenFiles()
 }
@@ -190,6 +193,26 @@ func readOrdinaryFile(file string) ([]byte, error) {
 		return nil, fmt.Errorf("%s holds more than %d bytes, which no policy or pack does", file, maxFileSize)
 	}
 	return content, err
+}
+
+// namedTenterFolder returns the looked-up path of the _tenter folder that a camp is to be started from.
+func namedTenterFolder(arguments []string) (string, error) {
+	named := os.Getenv(configVariable)
+	if len(arguments) > 0 || named == "" {
+		folder, err := pathArgument("up", arguments)
+		if err != nil {
+			return "", err
+		}
+		return findTenterFolder(folder)
+	}
+	if !filepath.IsAbs(named) {
+		return "", fmt.Errorf("%s must hold a full path, and holds %s", configVariable, named)
+	}
+	found, err := findTenterFolder(filepath.Clean(named))
+	if err != nil {
+		return "", fmt.Errorf("%s holds %s: %w", configVariable, named, err)
+	}
+	return found, nil
 }
 
 // findTenterFolder returns the looked-up path of folder when it is a _tenter folder, and otherwise of the one in it.
@@ -263,7 +286,7 @@ func (p program) noteOpenFiles() error {
 		return err
 	}
 	if limit.Max < needed {
-		p.note("the hard limit on open files, which ulimit -Hn shows, is %d, "+
+		p.warn("the hard limit on open files, which ulimit -Hn shows, is %d, "+
 			"and %d tents that use the network as much as they can need %d: raise it, and run tenter up again",
 			limit.Max, tents, needed)
 	}
@@ -277,8 +300,8 @@ func (p program) noteLinger() {
 		_, err = os.Stat(filepath.Join(p.settings.LingerFolder, owner))
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		p.note("the camp is gone when you log out everywhere: run loginctl enable-linger once to keep it")
+		p.warn("the camp is gone when you log out everywhere: run loginctl enable-linger once to keep it")
 	} else if err != nil {
-		p.note("tenter cannot tell whether the camp lives on when you log out: %v", err)
+		p.warn("tenter cannot tell whether the camp lives on when you log out: %v", err)
 	}
 }

@@ -21,6 +21,7 @@ var shippedFiles embed.FS
 // shippedChecksums holds the checksum of every version of each pack ever shipped, oldest first.
 // No released version is ever taken out, since its checksum shows that nobody has changed a copy of it.
 var shippedChecksums = map[string][]string{
+	"claude": {"99d18142f16288b8f9d6c790a0bdeab3360896ed506d79d2b4ec7c995937a15c"},
 	"default": {
 		"8da7ccd420ac2b5963a6b05abc0195992c2a6fd8ea5d682cbf080398b53db552",
 		"f28a2081d4cfa28b81f2d209c044a1255544b1f00bd07f26e259782de30d86c9",
@@ -83,6 +84,15 @@ func (shipped Collection) Has(name string) bool {
 // File returns the content of the pack's file. The name must be that of a shipped pack.
 func (shipped Collection) File(name string) ([]byte, error) {
 	return fs.ReadFile(shipped.Files, FileName(name))
+}
+
+// Folder returns the files in the folder beside the pack's file. The name must be that of a shipped pack.
+func (shipped Collection) Folder(name string) fs.FS {
+	folder, err := fs.Sub(shipped.Files, name)
+	if err != nil {
+		panic(err)
+	}
+	return folder
 }
 
 // IsUnchanged reports whether the copy of a pack in packsFolder is one that was shipped at some time.

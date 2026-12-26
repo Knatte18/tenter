@@ -19,7 +19,7 @@ const (
 const firstPolicy = `path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: dotnet, git, go
+packs:   []      # none. You can add: claude, dotnet, git, go
 `
 
 // init makes a _tenter folder with a policy in the folder given.
@@ -38,6 +38,6 @@ func (p program) init(arguments []string) error {
 	if err := os.WriteFile(file, []byte(firstPolicy), 0o644); err != nil {
 		return errors.Join(err, os.RemoveAll(tenterFolder))
 	}
-	p.note("made %s: read it, and then run tenter up", file)
+	p.tell("made %s: read it, and then run tenter up", file)
 	return nil
 }

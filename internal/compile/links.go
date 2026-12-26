@@ -127,8 +127,8 @@ func (c *compiler) isClosedByLink(path string) bool {
 	return slices.ContainsFunc(c.found[path], func(r rule) bool { return r.level == closed && r.throughLink })
 }
 
-// addLinkNotes tells the user what the links under exclude closed in decided, and what they left as it is.
-func (c *compiler) addLinkNotes(decided decisions) {
+// addLinkWarnings tells the user what the links under exclude closed in decided, and what they left as it is.
+func (c *compiler) addLinkWarnings(decided decisions) {
 	for _, excluded := range c.excludedLinks {
 		var paths []string
 		for _, link := range excluded.links {
@@ -139,14 +139,14 @@ func (c *compiler) addLinkNotes(decided decisions) {
 		around, isDecided := decided.nearest(excluded.target)
 		switch {
 		case excluded.fate == shutTarget:
-			c.addNote(start + "a place that cannot be looked up, which is left as it is")
+			c.addWarning(start + "a place that cannot be looked up, which is left as it is")
 		case excluded.fate == refusedTarget:
-			c.addNote(start + c.refusedPlace(excluded.target) + ", which tenter makes for every tent and leaves as it is")
+			c.addWarning(start + c.refusedPlace(excluded.target) + ", which tenter makes for every tent and leaves as it is")
 		case excluded.fate == outsideTarget && isDecided && around.Kind.IsReadable():
-			c.addNote(start + excluded.target + ", which is left open, since the policy itself does not open it: " +
+			c.addWarning(start + excluded.target + ", which is left open, since the policy itself does not open it: " +
 				"list its full path under exclude to close it")
 		case excluded.fate == closedTarget && c.isClosedOnlyThroughLinks(decided, excluded.target):
-			c.addNote(start + excluded.target + ", which is closed only while the link is there: " +
+			c.addWarning(start + excluded.target + ", which is closed only while the link is there: " +
 				"list that path itself under exclude")
 		}
 	}
@@ -161,9 +161,9 @@ func (c *compiler) isClosedOnlyThroughLinks(decided decisions, path string) bool
 	})
 }
 
-// addNote adds a line that the user is told, once.
-func (c *compiler) addNote(note string) {
-	if !slices.Contains(c.list.Notes, note) {
-		c.list.Notes = append(c.list.Notes, note)
+// addWarning adds a line about something that the user should look at, once.
+func (c *compiler) addWarning(warning string) {
+	if !slices.Contains(c.list.Warnings, warning) {
+		c.list.Warnings = append(c.list.Warnings, warning)
 	}
 }

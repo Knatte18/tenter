@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,7 +21,7 @@ func TestMain(m *testing.M) {
 	tenttest.Main(m)
 }
 
-// mustRun runs a command that must succeed and say only notes, and returns what it said.
+// mustRun runs a command that must succeed and say no error, and returns what it said.
 func mustRun(t *testing.T, project *tenttest.Project, arguments ...string) string {
 	t.Helper()
 	output, code := project.Tenter(t, arguments...)
@@ -27,8 +29,8 @@ func mustRun(t *testing.T, project *tenttest.Project, arguments ...string) strin
 		t.Fatalf("tenter %v ended with %d: %s", arguments, code, output)
 	}
 	for line := range strings.Lines(output) {
-		if !strings.HasPrefix(line, "tenter: note: ") {
-			t.Errorf("tenter %v said %q; want only notes", arguments, line)
+		if !strings.HasPrefix(line, "tenter: ") || strings.HasPrefix(line, "tenter: error: ") {
+			t.Errorf("tenter %v said %q; want only messages, and no error", arguments, line)
 		}
 	}
 	return output
@@ -61,14 +63,15 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: dotnet, git, go\n"
+	const want = "path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: claude, dotnet, git, go\n"
 	if string(first) != want {
 		t.Errorf("the first policy is %q; want %q", first, want)
 	}
 	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter")+" is already there", "init")
 
-	if said := mustRun(t, project, "up"); !strings.Contains(said, "enable-linger") {
-		t.Errorf("tenter up said %q; want enable-linger named", said)
+	isStarted := fmt.Sprintf("tenter: the camp of %s is started, and covers %s\n", filepath.Dir(policyFile), project.Folder)
+	if said := mustRun(t, project, "up"); !strings.Contains(said, isStarted) || !strings.Contains(said, "enable-linger") {
+		t.Errorf("tenter up said %q; want %q and enable-linger named", said, isStarted)
 	}
 	if _, err := os.Stat(filepath.Join(packsFolder, "go.yaml")); err == nil {
 		t.Error("tenter up copied a pack the policy does not name")
@@ -91,6 +94,65 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	mustRun(t, project, "down")
 	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
 	mustRun(t, project, "up", "inner")
+}
+
+func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nread: [., "+strconv.Quote(tenttest.Attacker(t))+"]")
+	project.Write(t, "../other/_tenter/policy.yaml", "path: ../inner")
+	project.Write(t, "../other/inner/file", "")
+	other := filepath.Join(filepath.Dir(project.Folder), "other")
+	// listed returns what tenter camps prints in a folder that no camp covers, and what it says.
+	listed := func() finished {
+		t.Helper()
+		command := project.Command("camps")
+		command.Dir = project.Machine
+		got := run(t, command)
+		if got.code != 0 {
+			t.Errorf("tenter camps ended with %d: %s", got.code, got.errors)
+		}
+		return got
+	}
+
+	for _, wrong := range []string{filepath.Join(other, "inner"), "../other"} {
+		project.Variables = []string{"TENTER_CONFIG_DIR=" + wrong}
+		mustRefuse(t, project, "TENTER_CONFIG_DIR ", "up")
+	}
+	if got := listed(); got.output != "" || got.errors != "tenter: there is no camp\n" {
+		t.Errorf("without a camp, tenter camps printed %q and said %q; want no row and a message", got.output, got.errors)
+	}
+
+	project.Variables = []string{"TENTER_CONFIG_DIR=" + other}
+	mustRun(t, project, "up", ".")
+	startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+	killProgram(t, project)
+	if said := mustRun(t, project, "up"); !strings.Contains(said, "tenter: the camp of "+other+"/_tenter is started") {
+		t.Errorf("tenter up said %q; want the camp of the folder in the variable started", said)
+	}
+	rows := regexp.MustCompile("^" + regexp.QuoteMeta(other+"/inner  from "+other+"/_tenter  running  live tents: 0  since ") + "2.*\n" +
+		regexp.QuoteMeta(project.Folder+"  crashed  live tents: 1  since ") + "2.*\n$")
+	before := listed()
+	if !rows.MatchString(before.output) || before.errors != "" {
+		t.Errorf("tenter camps printed\n%s; want it to match\n%s\n%s", before.output, rows, before.errors)
+	}
+
+	records, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "camp.json"))
+	if err != nil || len(records) != 2 {
+		t.Fatalf("the camps have the records %q, %v; want two", records, err)
+	}
+	content, err := os.ReadFile(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ofOtherForm := strings.Replace(string(content), `"version":1`, `"version":99`, 1)
+	if err := os.WriteFile(records[0], []byte(ofOtherForm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if after := listed(); after.output != before.output || !strings.Contains(after.errors, "tenter: warning: ") {
+		t.Errorf("with a record of another form, tenter camps printed\n%s; want\n%s and a warning, not %q",
+			after.output, before.output, after.errors)
+	}
 }
 
 // filesBelow returns the path, rights, size and time of change of all that lies in folder.
@@ -121,7 +183,9 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	project.Write(t, ".git/config", "")
 	project.Write(t, "a/.env", "")
 	mustRun(t, project, "up")
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out]\nexclude: [.env]\npacks: [go]")
+	project.Variables = []string{"PATH=/usr/bin"}
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out]\nexclude: [.env]\npacks: [go, claude]\n"+
+		"network: [open.example.com, {address: other.example.com, via: OTHER_URL, allow: [GET /]}]")
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	before := filesBelow(t, filepath.Dir(project.Folder))
 
@@ -150,6 +214,17 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 				t.Errorf("tenter %v printed\n%s; want it to hold %q", tt.arguments, output, want)
 			}
 		}
+	}
+	// The pack claude is not copied, so its files are read from tenter itself.
+	rest, _ := project.Tenter(t, "show")
+	for _, want := range []string{"claude  (not copied yet)", "  api.anthropic.com:443  through ANTHROPIC_BASE_URL  (", "    renew: claude ",
+		"  other.example.com:443  through OTHER_URL  (", "open addresses:\n", "  open.example.com:443  (", " places:\n",
+		"  file put in        " + project.Home + "/.claude.json"} {
+		_, after, isFound := strings.Cut(rest, want)
+		if !isFound {
+			t.Errorf("tenter show has no %q in\n%s", want, rest)
+		}
+		rest = after
 	}
 	if after := filesBelow(t, filepath.Dir(project.Folder)); !slices.Equal(after, before) {
 		t.Errorf("tenter show left\n%q; want\n%q", after, before)

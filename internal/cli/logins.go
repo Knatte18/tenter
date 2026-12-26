@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/policy"
 )
 
 // settledLogins returns the settled logins of the camp of tenterFolder.
@@ -21,7 +22,7 @@ func (p program) settledLogins(tenterFolder string) (place.WrittenLogins, error)
 	}
 	settled, err := place.DecodeLogins(content)
 	if err != nil {
-		p.note("%v, so each login counts as new", err)
+		p.warn("%v, so each login counts as new", err)
 	}
 	return settled, nil
 }
@@ -38,12 +39,12 @@ func (p program) noteLogins(changed, settled place.WrittenLogins) {
 			state = "changed"
 			gone = slices.DeleteFunc(settledLines(settled[at]), func(line string) bool { return slices.Contains(lines, line) })
 		}
-		p.note("the login for %s in %s is %s:", login.Address, login.File, state)
+		p.tell("the login for %s in %s is %s:", login.Address, login.File, state)
 		for _, line := range lines {
-			p.note("  %s", line)
+			p.tell("  %s", line)
 		}
 		for _, line := range gone {
-			p.note("  no longer %s", line)
+			p.tell("  no longer %s", line)
 		}
 	}
 }
@@ -87,23 +88,50 @@ func checkSettled(logins place.WrittenLogins, content []byte) error {
 	return nil
 }
 
-// noteOldLogins names each live tent that has a login which settled does not hold as it is,
-// and each whose logins cannot be compared with those.
-func (p program) noteOldLogins(tents []camp.ServedTent, settled place.WrittenLogins) {
-	for _, tent := range tents {
-		list, err := place.Decode(tent.List)
-		if err != nil {
-			p.note("tenter cannot tell which logins a tent has: %s: %v", describeTent(tent.Tent), err)
+// noteOldTents names each live tent of the camp of tenterFolder that has a login which logins does not hold as it is.
+// It also names each live tent of any camp whose record keeps every login from being renewed.
+func (p program) noteOldTents(tenterFolder string, logins place.WrittenLogins) error {
+	tents, err := p.camps.AllLiveTents()
+	if err != nil {
+		return err
+	}
+	writers, unknown := login.WritersOf(tents)
+	for _, writer := range writers {
+		if writer.Tent.Camp.TenterFolder != tenterFolder {
 			continue
 		}
-		// A list of an older form can have an entry with a login, and nothing of how the login was written.
-		if len(list.Logins) == 0 && slices.ContainsFunc(list.Entries, func(entry place.Entry) bool { return entry.Login != nil }) {
-			p.note("%s, was started by an older tenter, so tenter cannot tell whether its login is an old one "+
-				"until you start it again", describeTent(tent.Tent))
-			continue
-		}
-		if old := list.Logins.NotIn(settled); len(old) > 0 {
-			p.note("%s, still has the old login for %s until you start it again", describeTent(tent.Tent), old[0].Address)
+		if old := writer.List.Logins.NotIn(logins); len(old) > 0 {
+			p.warn("%s, still has the old login for %s until you start it again, "+
+				"and that login is not renewed until a tent with the new one runs", writer.Tent.Tent.Describe(), old[0].Address)
 		}
 	}
+	for _, tent := range unknown {
+		p.warn("%s, does not say where its agent can write, so no login is renewed while it lives: start it again",
+			tent.Describe())
+	}
+	return nil
+}
+
+// checkRenewals refuses a list with a renew command when the agent of a live tent could replace the program of it.
+func (p program) checkRenewals(list place.List) error {
+	isRenewed := func(entry place.Entry) bool { return entry.Login != nil && entry.Login.Renew != nil }
+	if !slices.ContainsFunc(list.Entries, isRenewed) {
+		return nil
+	}
+	tents, err := p.camps.AllLiveTents()
+	if err != nil {
+		return err
+	}
+	writers, _ := login.WritersOf(tents)
+	for _, entry := range list.Entries {
+		if !isRenewed(entry) {
+			continue
+		}
+		var open *login.OpenProgramError
+		// The list already warns about a program that cannot be started for another reason.
+		if _, err := login.CheckProgram(entry.Login.Renew, list.OutsidePath, writers); errors.As(err, &open) {
+			return policy.Position(entry.Decider).Refuse(open.Error())
+		}
+	}
+	return nil
 }

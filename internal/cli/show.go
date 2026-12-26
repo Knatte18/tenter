@@ -165,10 +165,20 @@ func (p program) printList(list place.List) error {
 			if login.Expires != nil {
 				line("    expires: %s of the same file", strings.Join(login.Expires, "."))
 			}
+			if login.Renew != nil {
+				line("    renew: %s", strings.Join(login.Renew, " "))
+			}
 		}
 		for _, request := range entry.Allow {
 			line("    allow: %s %s", request.Method, request.Path)
 		}
+	}
+	line("open addresses:")
+	if list.EveryAddress {
+		line("  every address on the internet")
+	}
+	for _, open := range list.Network {
+		line("  %s:%d  (%s)", open.Host, open.Port, deciderText(open.Decider))
 	}
 	line("%d places:", len(list.Places))
 	for _, shown := range list.Places {
@@ -198,12 +208,9 @@ func (p program) printList(list place.List) error {
 	for _, listed := range list.Programs {
 		line("  %s  %s", listed.Name, listed.Path)
 	}
-	line("open addresses:")
-	if list.EveryAddress {
-		line("  every address on the internet")
-	}
-	for _, open := range list.Network {
-		line("  %s:%d  (%s)", open.Host, open.Port, deciderText(open.Decider))
+	line("warnings:")
+	for _, warning := range list.Warnings {
+		line("  %s", warning)
 	}
 	line("notes:")
 	for _, note := range list.Notes {

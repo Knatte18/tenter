@@ -1,4 +1,5 @@
 // program.go finds the programs that the camps of a project have in the background, and ends them.
+// It also says how long such a program lets a login be renewed.
 
 package tenttest
 
@@ -8,7 +9,45 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/Knatte18/tenter/internal/login"
 )
+
+// renewWaitFile is the file in the folder Machine that holds how long a renew command may take.
+const renewWaitFile = "renew-wait"
+
+// EndRenewsAfter gives each renew command that the project's camps start from now on only the time wait.
+func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Machine, renewWaitFile), []byte(wait.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// renewLimits returns how long a renew command may take, when arguments are those of the process that runs it.
+func renewLimits(arguments []string) login.Limits {
+	limits := login.Limits{AskedAfter: time.Minute, KilledAfter: time.Second}
+	if machine, isKnown := machineOf(arguments); isKnown {
+		// Without the file, the test has asked for no other time.
+		if content, err := os.ReadFile(filepath.Join(machine, renewWaitFile)); err == nil {
+			if limits.AskedAfter, err = time.ParseDuration(string(content)); err != nil {
+				panic(err)
+			}
+		}
+	}
+	return limits
+}
+
+// machineOf returns the folder Machine of the project whose camp a process works for, given all its arguments.
+// It reports false for a process that works for none.
+func machineOf(arguments []string) (string, bool) {
+	if len(arguments) < 3 || !filepath.IsAbs(arguments[2]) {
+		return "", false
+	}
+	// The folder of a camp lies in Machine, in run/tenter.
+	return filepath.Dir(filepath.Dir(filepath.Dir(arguments[2]))), true
+}
 
 // CampFolder returns the folder where the project's one camp is marked.
 func (project *Project) CampFolder(t *testing.T) string {
@@ -52,7 +91,8 @@ func readProgramID(t *testing.T, campFolder string) int {
 	return read.ProcessID
 }
 
-// endPrograms kills every program that a camp of the project still has, and returns when they are gone.
+// endPrograms kills every program that a camp of the project still has.
+// It returns when they are gone, and when no login is being renewed.
 func (project *Project) endPrograms(t *testing.T) {
 	t.Helper()
 	for _, record := range project.programRecords(t) {
@@ -72,4 +112,25 @@ func (project *Project) endPrograms(t *testing.T) {
 		}
 		lock.Close()
 	}
+	for _, file := range project.LoginLocks(t) {
+		lock, err := os.Open(file)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+			t.Error(err)
+		}
+		lock.Close()
+	}
+}
+
+// LoginLocks returns the path of the lock for each login file that the project's camps have renewed.
+func (project *Project) LoginLocks(t *testing.T) []string {
+	t.Helper()
+	locks, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "login-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return locks
 }

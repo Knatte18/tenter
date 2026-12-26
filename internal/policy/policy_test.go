@@ -133,7 +133,10 @@ func TestWrongLinesAreRefusedWithFileAndLine(t *testing.T) {
 		{"trust and via without login", packFile, "network:\n  - address: a.example.com\n    via: A\n    trust: B\n    allow: [GET /]", 4, "cannot stand together"},
 		{"address alone in a map", packFile, "network: [{address: a.example.com}]", 1, "written alone"},
 		{"rules without an address", packFile, "network: [{via: A, allow: [GET /]}]", 1, "address line"},
-		{"renewing that nothing obeys yet", packFile, entryWith("GET /", "file: ~/a, key: a, renew: b"), 1, "unknown key renew"},
+		{"renewing a key without an end", packFile, entryWith("GET /", "file: ~/a, key: a, renew: b"), 1, "needs expires"},
+		{"renewing with nothing", packFile, entryWith("GET /", "file: ~/a, key: a, expires: b, renew: ' '"), 1, "needs a command"},
+		{"renewing with a relative path", packFile, entryWith("GET /", "file: ~/a, key: a, expires: b, renew: ./b c"), 1, "full path"},
+		{"renewing with a variable", packFile, entryWith("GET /", "file: ~/a, key: a, expires: b, renew: 'b ${env:C}'"), 1, "without a shell"},
 		{"variable tenter sets under via", packFile, "network: [{address: a.example.com, via: HTTP_PROXY, allow: [GET /]}]", 1, "sets HTTP_PROXY"},
 		{"variable tenter sets under trust", packFile, "network:\n  - address: a.example.com\n    trust: PATH", 3, "sets PATH"},
 		{"no request under allow", packFile, "network: [{address: a.example.com, via: A, allow: []}]", 1, "lists no request"},
@@ -217,7 +220,7 @@ network:
       key: tokens.access
       header: x-goog-api-key
       adds: {x-account: tokens.account}
-  - {address: plain.example.com, trust: SSL_CERT_FILE, allow: [GET /], login: {file: /a, key: b, expires: c.d}}
+  - {address: plain.example.com, trust: SSL_CERT_FILE, allow: [GET /], login: {file: /a, key: b, expires: c.d, renew: tool  -p ok}}
 `
 	at := func(line int) policy.Position { return policy.Position{File: "policy.yaml", Line: line} }
 	read, err := policy.ReadPolicy("policy.yaml", []byte(content))
@@ -304,7 +307,8 @@ network:
 				Adds: []policy.AddedHeader{{Name: "X-Account", Field: []string{"tokens", "account"}}}}},
 		{Address: policy.Address{Position: at(15), Host: "plain.example.com", Port: 443}, Trust: "SSL_CERT_FILE",
 			Allow: []policy.Request{{Method: "GET", Path: "/"}},
-			Login: &policy.Login{File: file(15, "/a"), Key: []string{"b"}, Header: "Authorization", Expires: []string{"c", "d"}}},
+			Login: &policy.Login{File: file(15, "/a"), Key: []string{"b"}, Header: "Authorization", Expires: []string{"c", "d"},
+				Renew: []string{"tool", "-p", "ok"}}},
 	}
 	if !reflect.DeepEqual(withRules.Entries, wantEntries) {
 		t.Errorf("Entries = %+v; want %+v", withRules.Entries, wantEntries)

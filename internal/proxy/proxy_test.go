@@ -60,6 +60,8 @@ type world struct {
 	server string
 	// roots vouches for the server, when it encrypts.
 	roots *x509.CertPool
+	// waited is what waiting for an expired login gives.
+	waited error
 
 	mutex sync.Mutex
 	// lookedUp holds the names that were looked up, and reached the numbers that were connected to.
@@ -171,7 +173,8 @@ func serveList(t *testing.T, w *world, list place.List) servedTent {
 	tent := servedTent{addresses: map[string]string{}, campFolder: t.TempDir(), records: filepath.Join(t.TempDir(), ".tenter")}
 	served := proxy.New(w.outside())
 	err := served.Start(program.Given{CampFolder: tent.campFolder, Records: program.RecordsFolder{Path: tent.records},
-		Report: func(text string) { t.Error(text) }})
+		WaitForLogin: func(context.Context, *place.Login) error { return w.waited },
+		Report:       func(text string) { t.Error(text) }})
 	if err != nil {
 		t.Fatal(err)
 	}

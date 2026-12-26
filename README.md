@@ -9,11 +9,10 @@ It is for running code you do not fully trust, such as a coding agent or the tes
 
 This is a new tenter, written from scratch.
 Its tents work, with the folders, programs and network addresses you list.
+Your real logins stay outside them, and are renewed there.
+[The pack `claude`](docs/design/claude.md) runs Claude Code this way, but has so far been tried only with a stand-in for it.
 
-These do not work yet:
-
-- The proxy puts in a login that you keep up to date yourself, but renews none: `renew` is refused.
-- `git add` and `git commit` do not work in a repository that was there when the tent started.
+`git add` and `git commit` do not work yet in a repository that was there when the tent started.
 
 There is no release. With Go and `bwrap` installed, build it from a clone:
 

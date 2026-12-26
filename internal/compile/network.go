@@ -16,12 +16,12 @@ import (
 // It refuses those that say different things about one address or one variable.
 func (c *compiler) addNetwork() error {
 	c.list.EveryAddress = c.input.Policy.EveryAddress != nil
-	if err := c.addEntries(c.input.Policy.Entries, true); err != nil {
+	if err := c.addEntries(c.input.Policy.Lines, true); err != nil {
 		return err
 	}
 	lines := slices.Clone(c.input.Policy.Network)
 	for _, pack := range c.input.Packs {
-		if err := c.addEntries(pack.Entries, false); err != nil {
+		if err := c.addEntries(pack.Lines, false); err != nil {
 			return err
 		}
 		lines = append(lines, pack.Network...)
@@ -47,11 +47,19 @@ func addressOf(line policy.Address) place.Address {
 }
 
 // addEntries adds the addresses with rules that one policy or pack lists.
-func (c *compiler) addEntries(lines []policy.Entry, inPolicy bool) error {
-	for _, line := range lines {
+func (c *compiler) addEntries(lines policy.Lines, inPolicy bool) error {
+	for _, line := range lines.Entries {
 		added, err := c.entryOf(line, inPolicy)
 		if err != nil {
 			return err
+		}
+		if added.Login != nil && added.Login.Renew != nil {
+			for _, variable := range lines.Env {
+				if value, isSet := c.valueOf(variable); isSet {
+					added.Login.RenewEnvironment = append(added.Login.RenewEnvironment,
+						place.Variable{Name: variable.Name, Value: value})
+				}
+			}
 		}
 		if earlier, isListed := c.list.EntryFor(line.Host, line.Port); isListed {
 			if !hasSameRules(earlier, added) {
@@ -111,7 +119,8 @@ func (c *compiler) entryOf(line policy.Entry, inPolicy bool) (place.Entry, error
 	if err != nil {
 		return place.Entry{}, err
 	}
-	entry.Login = &place.Login{File: file, Key: line.Login.Key, Header: line.Login.Header, Expires: line.Login.Expires}
+	entry.Login = &place.Login{File: file, Key: line.Login.Key, Header: line.Login.Header, Expires: line.Login.Expires,
+		Renew: line.Login.Renew}
 	for _, added := range line.Login.Adds {
 		entry.Login.Adds = append(entry.Login.Adds, place.AddedHeader(added))
 	}
@@ -122,6 +131,12 @@ func (c *compiler) entryOf(line policy.Entry, inPolicy bool) (place.Entry, error
 // hasSameRules reports whether two entries for one address differ in nothing but where they stand.
 func hasSameRules(a, b place.Entry) bool {
 	a.Decider, a.LocalPort = b.Decider, b.LocalPort
+	if a.Login != nil && b.Login != nil {
+		// The variables come from the file around the entry.
+		login := *a.Login
+		login.RenewEnvironment = b.Login.RenewEnvironment
+		a.Login = &login
+	}
 	return reflect.DeepEqual(a, b)
 }
 

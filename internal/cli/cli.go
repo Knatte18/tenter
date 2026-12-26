@@ -1,6 +1,9 @@
 // Package cli holds tenter's commands, all text to the user, and the exit codes.
-// A refusal is a line that begins with "tenter: error: ", and all else tenter says begins with "tenter: note: ".
-// What a command is asked to print, such as the finished list, is written apart from both.
+// Each message is a line of one of three kinds.
+// One that begins with "tenter: " says that all is as it should be.
+// One that begins with "tenter: warning: " says that it works, and that the user should look at something.
+// One that begins with "tenter: error: " says that the command was refused or failed.
+// What a command is asked to print, such as the finished list, is written apart from these.
 package cli
 
 import (
@@ -65,7 +68,7 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 	}
 	code, err := p.run(arguments)
 	if err != nil {
-		p.say("error", err.Error())
+		p.say("error: ", err.Error())
 		return exitRefused
 	}
 	return code
@@ -80,7 +83,8 @@ func (p program) run(arguments []string) (int, error) {
 		return 0, err
 	}
 	if len(arguments) == 0 {
-		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show, tenter list, tenter log or tenter down")
+		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show, tenter list, tenter camps, " +
+			"tenter log or tenter down")
 	}
 	command, rest := arguments[0], arguments[1:]
 	switch command {
@@ -94,12 +98,14 @@ func (p program) run(arguments []string) (int, error) {
 		return exitDone, p.show(rest)
 	case "list":
 		return exitDone, p.list(rest)
+	case "camps":
+		return exitDone, p.listCamps(rest)
 	case "log":
 		return exitDone, p.showLog(rest)
 	case "down":
 		return exitDone, p.down(rest)
 	}
-	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show, list, log and down", command)
+	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show, list, camps, log and down", command)
 }
 
 // checkMachine refuses a processor, a user and a place that tenter does not run for.
@@ -118,14 +124,19 @@ func (p program) checkMachine() error {
 	return nil
 }
 
-// note tells the user something that is no refusal.
-func (p program) note(format string, arguments ...any) {
-	p.say("note", fmt.Sprintf(format, arguments...))
+// tell writes a message to the user about something that is as it should be.
+func (p program) tell(format string, arguments ...any) {
+	p.say("", fmt.Sprintf(format, arguments...))
 }
 
-// say writes one line of the given kind.
+// warn writes a message about something that works, and that the user should look at all the same.
+func (p program) warn(format string, arguments ...any) {
+	p.say("warning: ", fmt.Sprintf(format, arguments...))
+}
+
+// say writes one line, in which kind stands before message.
 func (p program) say(kind, message string) {
-	fmt.Fprintf(p.errors, "tenter: %s: %s\n", kind, escape(message))
+	fmt.Fprintf(p.errors, "tenter: %s%s\n", kind, escape(message))
 }
 
 // pathArgument returns the full path that the one argument names, or that of the current folder when there is none.

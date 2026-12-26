@@ -90,7 +90,7 @@ func (camps Camps) holdTents(tenterFolder string) ([]*endingTent, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	recorded, err := recordedTents(folder)
+	recorded, err := readableTents(folder)
 	if err != nil {
 		return nil, err
 	}

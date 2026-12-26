@@ -3,10 +3,16 @@
 package cli_test
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,6 +92,113 @@ func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 	}
 	if shown, _ := project.Tenter(t, "show"); !strings.Contains(shown, "  go  (not one that this tenter has shipped)\n") {
 		t.Errorf("tenter show printed\n%s; want the changed pack marked", shown)
+	}
+}
+
+// pageWith returns a PDF with one page, where text is written in a font that the file names and does not hold.
+// font is what the file says about it, and text is written as PDF has it.
+func pageWith(font, text string) string {
+	content := "BT /F 40 Tf 20 40 Td " + text + " Tj ET"
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
+		font,
+		"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /FontDescriptor 7 0 R" +
+			" /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> >>",
+		"<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 4 /FontBBox [0 -200 1000 900] /ItalicAngle 0" +
+			" /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 >>",
+	}
+	file, offsets := "%PDF-1.4\n", ""
+	for i, object := range objects {
+		offsets += fmt.Sprintf("%010d 00000 n \n", len(file))
+		file += fmt.Sprintf("%d 0 obj\n%s\nendobj\n", i+1, object)
+	}
+	return file + fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n%strailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n",
+		len(objects)+1, offsets, len(objects)+1, len(file))
+}
+
+func TestPackClaudeWorksWithAStandIn(t *testing.T) {
+	t.Parallel()
+	const realKey = "REAL-KEY"
+	project := tenttest.NewProject(t)
+	tools := filepath.Join(filepath.Dir(project.Folder), "tools")
+	// It takes the place of the real program, reads the login where that does, and is given what sends a request.
+	writeProgram(t, tools+"/claude", `key=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
+[ "$(jq .hasCompletedOnboarding "$HOME/.claude.json")" = true ] && grep -q /etc/tenter /etc/claude-code/CLAUDE.md || exit 1
+echo "$key"
+exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
+	project.Variables = []string{"PATH=" + tools + ":/usr/bin:/bin"}
+	loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
+	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	arrived := make(chan string, 1)
+	project.ServeAs(t, "api.anthropic.com", "23.1.2.3", http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		arrived <- request.Host + " " + request.Header.Get("Authorization")
+		_, _ = io.WriteString(to, "answered")
+	}))
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
+	mustRun(t, project, "up", "--yes")
+
+	got := run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
+	key, answer, _ := strings.Cut(got.output, "\n")
+	if got.code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
+		t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.code, got.output, got.errors)
+	}
+	if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
+		t.Errorf("the server got %q; want %q", request, want)
+	}
+
+	project.Write(t, "latin.pdf", pageWith("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "(Tent)"))
+	project.Write(t, "japanese.pdf", pageWith("<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H"+
+		" /DescendantFonts [6 0 R] >>", "<65E5672C>"))
+	hasFonts := func(pattern string) bool {
+		found, err := filepath.Glob(pattern)
+		return err == nil && len(found) > 0
+	}
+	for _, tt := range []struct {
+		name, script, want string
+		// page is an image that the script draws, and that must not be empty.
+		page string
+		// can is false when the machine lacks what the work needs beside the program.
+		can bool
+	}{
+		{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
+			"first\n", "", true},
+		{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
+		{"pgrep", "sleep 60 & pgrep -x sleep > found && [ $(cat found) = $! ] && echo found", "found\n", "", true},
+		{"which", "which sh", "/bin/sh\n", "", true},
+		{"file", "file -b latin.pdf", "PDF document", "", true},
+		{"less", "echo shown | less", "shown\n", "", true},
+		{"pdftoppm", "pdftoppm -gray -singlefile latin.pdf latin", "", "latin.pgm", hasFonts("/usr/share/fonts/*/*")},
+		{"pdftoppm", "pdftoppm -gray -singlefile japanese.pdf japanese", "", "japanese.pgm",
+			hasFonts("/usr/share/poppler/cMap/Adobe-Japan1") && hasFonts("/usr/share/fonts/*/*/*CJK*")},
+	} {
+		if _, err := exec.LookPath("/usr/bin/" + tt.name); err != nil || !tt.can {
+			t.Logf("the machine lacks what %s needs", tt.name)
+			continue
+		}
+		did := run(t, project.Command("run", "sh", "-c", tt.script))
+		if did.code != 0 || !strings.Contains(did.output, tt.want) {
+			t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.code, did.output, tt.want, did.errors)
+		}
+		if tt.page == "" {
+			continue
+		}
+		image, err := os.ReadFile(filepath.Join(project.Folder, tt.page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each sign of a page has a dark middle, and an empty page is white all over.
+		header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
+		if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
+			t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.errors)
+		}
 	}
 }
 

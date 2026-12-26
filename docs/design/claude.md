@@ -7,14 +7,38 @@ and uses lines that every pack can use, so another agent gets a pack of its own 
 When Claude changes, you change the pack, and not tenter.
 
 ```yaml
-# claude.yaml, without the lines for your own setup
-commands: [claude]
+# claude.yaml: Claude Code with a false login, and the ordinary programs it uses beyond the pack default.
+# The real login stays outside the tent. The proxy puts the real key in each request that goes out.
+commands: [claude, git, jq, pgrep, which, file, less, pdftoppm]
 env:
   - CLAUDE_CONFIG_DIR
   - CLAUDE_CODE_PROJECT_DIR_NAME=${folder-as-name}
   - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-write:    ["${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}"]
-exclude:  ["${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}/memory/"]
+write:
+  # the conversations of the folder that the tent is started in
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}"
+exclude:
+  # A Claude outside the tent would obey what an agent wrote here.
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}/memory/"
+read:
+  # your own setup of Claude
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/settings.json"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/skills"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/plugins"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/agents"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/commands"
+  # what git needs
+  - /usr/lib/git-core
+  - /usr/share/git-core
+  # what file knows the types of files by
+  - /usr/lib/file
+  - /usr/share/misc
+  # the fonts of pdftoppm, and what it needs for Chinese, Japanese and Korean text
+  - /etc/fonts
+  - /usr/share/fonts
+  - /usr/share/fontconfig
+  - /usr/share/poppler
 network:
   - address: api.anthropic.com
     via:     ANTHROPIC_BASE_URL
@@ -23,7 +47,7 @@ network:
       file:    "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"
       key:     claudeAiOauth.accessToken
       expires: claudeAiOauth.expiresAt
-      renew:   claude --safe-mode -p ok
+      renew:   claude --safe-mode --no-session-persistence -p ok
 files:
   "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json": false-login.json
   "${env:CLAUDE_CONFIG_DIR:-~}/.claude.json":              start.json
@@ -37,6 +61,12 @@ The last variable turns off updates and reports, which the proxy refuses anyway 
 
 [The trial of Claude in a tent](../research/trial-claude-in-tent.md) shows that Claude works this way.
 
+The pack lists the ordinary programs that Claude uses beyond those in [`default`](packs.md#the-default-pack),
+and the folders they need, so it works without other packs.
+`curl` and `gh` are left out: the first is a network tool, and the second needs a login.
+Fonts in other places, such as `/usr/local/share/fonts` or your home folder, are not opened.
+`pdftoppm` leaves out text that it has no font for, and still ends with 0.
+
 ## The login
 
 Claude's login file holds two keys: one that goes with each request and lasts some hours,
@@ -44,8 +74,11 @@ and one that Claude uses to fetch a new one.
 `renew` starts the ordinary Claude outside the tents with a tiny request,
 and Claude then renews its file as it always does.
 `--safe-mode` leaves out your hooks and plugins, which would otherwise run each time.
-This works also when the key has expired, as after a night when the machine slept: tried on 2026-12-26,
-with a key that had expired almost four hours before.
+`--no-session-persistence` saves no conversation.
+Each renewal would otherwise leave one among those of the tent's folder, where `claude --continue` picks the newest.
+Without that flag, the line was tried on 2026-12-26, also with a key that had expired almost four hours before,
+as after a night when the machine slept.
+With the flag it [has not been tried](plan.md#to-try).
 Tenter never touches the second key.
 
 `false-login.json` has the form of the real file, but holds the false key, nothing to renew it with,

@@ -5,17 +5,25 @@ package tenttest
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/carry"
 	"github.com/Knatte18/tenter/internal/proxy"
@@ -23,6 +31,9 @@ import (
 
 // namesFile is the file in the folder Machine that holds the names of the test's network.
 const namesFile = "names.json"
+
+// rootFile is the file in the folder Machine that holds the certificate of a server for a host.
+const rootFile = "root.pem"
 
 // destination is where a name leads in the test's network.
 type destination struct {
@@ -62,24 +73,53 @@ func readNames(machine string) (map[string]destination, error) {
 	return names, json.Unmarshal(content, &names)
 }
 
-// testRoots returns the certificate of every httptest server that encrypts.
-// It holds for example.com and the names right below it.
-func testRoots() *x509.CertPool {
+// ServeAs runs handler as an encrypting server for host until the test ends, and makes host lead there.
+// number is what host is looked up as. A camp's program trusts the server when it is started after this.
+func (project *Project) ServeAs(t *testing.T, host, number string, handler http.Handler) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	about := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true}
+	certificate, err := x509.CreateCertificate(rand.Reader, about, about, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{certificate}, PrivateKey: key}}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	content := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate})
+	if err := os.WriteFile(filepath.Join(project.Machine, rootFile), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project.Route(t, host, number, server.Listener.Addr().String())
+}
+
+// testRoots returns the certificate of every httptest server that encrypts, and that of the last server for a host.
+// The first holds for example.com and the names right below it.
+func testRoots(machine string) *x509.CertPool {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
+	// Without the file, the test has no server for a host of its own.
+	if content, err := os.ReadFile(filepath.Join(machine, rootFile)); err == nil {
+		roots.AppendCertsFromPEM(content)
+	}
 	return roots
 }
 
 // outside returns the test's network for the program of a camp, when arguments are those that such a program has.
 func outside(arguments []string) proxy.Outside {
 	real := proxy.Real()
-	if len(arguments) < 3 || !filepath.IsAbs(arguments[2]) {
+	machine, isKnown := machineOf(arguments)
+	if !isKnown {
 		return real
 	}
-	// The folder of a camp lies in Machine, in run/tenter.
-	machine := filepath.Dir(filepath.Dir(filepath.Dir(arguments[2])))
 	return proxy.Outside{
 		LookUp: func(_ context.Context, host string) ([]netip.Addr, error) {
 			names, err := readNames(machine)
@@ -92,7 +132,7 @@ func outside(arguments []string) proxy.Outside {
 			}
 			return []netip.Addr{found.Number}, nil
 		},
-		Roots:    testRoots(),
+		Roots:    testRoots(machine),
 		Networks: real.Networks,
 		Connect: func(ctx context.Context, to netip.AddrPort) (carry.Connection, error) {
 			names, err := readNames(machine)

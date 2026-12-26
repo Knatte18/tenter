@@ -1,0 +1,9 @@
+{
+  "claudeAiOauth": {
+    "accessToken": "${false-key}",
+    "refreshToken": "",
+    "expiresAt": 4102444800000,
+    "scopes": ["user:inference", "user:profile"],
+    "subscriptionType": "max"
+  }
+}

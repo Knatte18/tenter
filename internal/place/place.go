@@ -14,9 +14,10 @@ import (
 const (
 	// fileVersion is the one that is written.
 	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
-	fileVersion = 3
+	fileVersion = 4
 	// oldestVersion is the oldest one that can still be read.
 	// Form 1 had no Entries, and form 2 had no Trust, no Expires and no Logins.
+	// Form 3 had no Renew, no Home, no OutsidePath and no Widest.
 	oldestVersion = 1
 )
 
@@ -168,6 +169,10 @@ type Login struct {
 	Adds   []AddedHeader
 	// Expires leads to the end of the key in the file, one name for each level. When it is nil, the key has no known end.
 	Expires []string
+	// Renew is the command that renews the file outside the tents, one text for each word. It is nil when there is none.
+	Renew []string
+	// RenewEnvironment holds the variables that Renew gets beside HOME and PATH.
+	RenewEnvironment []Variable
 }
 
 // AddedHeader is a header that gets a text from the login file.
@@ -185,7 +190,9 @@ type List struct {
 	Skipped       []Skipped
 	FoldersToMake []Folder
 	Repositories  []Repository
-	// Notes are told to the user when the tent is started, each as one line.
+	// Warnings are told to the user when the tent is started, each as one line. They are what the user should look at.
+	Warnings []string
+	// Notes are told in the same way, and are about what is as it should be.
 	Notes []string
 	// Environment holds every variable of the tent but PATH.
 	Environment []Variable
@@ -212,6 +219,13 @@ type List struct {
 	Logins WrittenLogins
 	// FalseKey is what the tent has in place of every real key. It is empty when no entry has a Login.
 	FalseKey string
+	// Home is the full path of the home folder outside.
+	Home string
+	// OutsidePath is the value that PATH had outside when the tent was started.
+	OutsidePath string
+	// Widest holds what the lines open and close when --write narrows nothing. It holds no Link and no Content.
+	// It has at least one place, but is empty in a list of an older form.
+	Widest []Place
 }
 
 // EntryFor returns the entry for a port of host, which must be in small letters, and false when there is none.
@@ -234,8 +248,20 @@ func (list List) OpensAddress(host string, port int) bool {
 // Decide returns the place that decides for path, and false when nothing opens or closes it.
 // The path must be looked up.
 func (list List) Decide(path string) (Place, bool) {
+	return nearestOf(list.Places, path)
+}
+
+// OpenForWriting returns the place that lets an agent write at path when --write narrows nothing.
+// It reports false when none does. The path must be looked up, and need not exist.
+func (list List) OpenForWriting(path string) (Place, bool) {
+	nearest, isDecided := nearestOf(list.Widest, path)
+	return nearest, isDecided && nearest.Kind == Write
+}
+
+// nearestOf returns the one of places that decides for path, and false when none does.
+func nearestOf(places []Place, path string) (Place, bool) {
 	var nearest Place
-	for _, place := range list.Places {
+	for _, place := range places {
 		if len(place.Path) > len(nearest.Path) && Covers(place.Path, path) {
 			nearest = place
 		}

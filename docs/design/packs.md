@@ -65,7 +65,7 @@ and look at the whole with `tenter show` before you start an agent.
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: dotnet, git, go
+packs:   []      # none. You can add: claude, dotnet, git, go
 ```
 
 It asks nothing, and guesses nothing about the project, since you know which tools it needs.
@@ -143,6 +143,8 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
   since an agent could have put it there. The same goes for tenter's own file.
   No tent is made while one of them lies in such a folder, also when `--write` leaves the folder out.
+  For a program of `renew`, the program that its first line names counts too,
+  and so do the folders that other live tents have open for writing.
 
 The list guides ordinary work, and is not the wall.
 The agent can write a program that does what `curl` does, but that program too reaches only what the tent opens.

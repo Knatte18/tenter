@@ -1,0 +1,46 @@
+# claude.yaml: Claude Code with a false login, and the ordinary programs it uses beyond the pack default.
+# The real login stays outside the tent. The proxy puts the real key in each request that goes out.
+commands: [claude, git, jq, pgrep, which, file, less, pdftoppm]
+env:
+  - CLAUDE_CONFIG_DIR
+  - CLAUDE_CODE_PROJECT_DIR_NAME=${folder-as-name}
+  - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+write:
+  # the conversations of the folder that the tent is started in
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}"
+exclude:
+  # A Claude outside the tent would obey what an agent wrote here.
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}/memory/"
+read:
+  # your own setup of Claude
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/settings.json"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/skills"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/plugins"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/agents"
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/commands"
+  # what git needs
+  - /usr/lib/git-core
+  - /usr/share/git-core
+  # what file knows the types of files by
+  - /usr/lib/file
+  - /usr/share/misc
+  # the fonts of pdftoppm, and what it needs for Chinese, Japanese and Korean text
+  - /etc/fonts
+  - /usr/share/fonts
+  - /usr/share/fontconfig
+  - /usr/share/poppler
+network:
+  - address: api.anthropic.com
+    via:     ANTHROPIC_BASE_URL
+    allow:   [POST /v1/messages]
+    login:
+      file:    "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"
+      key:     claudeAiOauth.accessToken
+      expires: claudeAiOauth.expiresAt
+      renew:   claude --safe-mode --no-session-persistence -p ok
+files:
+  "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json": false-login.json
+  "${env:CLAUDE_CONFIG_DIR:-~}/.claude.json":              start.json
+  /etc/claude-code/CLAUDE.md:                              CLAUDE.md
+  /etc/claude-code/managed-settings.json:                  settings.json

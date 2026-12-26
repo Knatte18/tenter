@@ -10,6 +10,7 @@ Part of [the design](README.md).
 | `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
+| `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
@@ -24,8 +25,15 @@ Everything after the program's name belongs to the program, as in `tenter run do
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 
 What tenter itself says goes to standard error, so it does not mix with what a program prints.
-A refusal is a line that begins with `tenter: error: `, and names the file and line when a line of a policy is the reason.
-All else tenter says begins with `tenter: note: `.
+Each line is of one of three kinds:
+
+| Begins with | When | Examples |
+| --- | --- | --- |
+| `tenter: ` | All is as it should be | The camp is started; a pack was replaced; the lines that changed since the last tent |
+| `tenter: warning: ` | It works, but you should look at it | A crashed camp that was started again; a line that was skipped; a missing login file |
+| `tenter: error: ` | It stopped | A line of a policy that breaks a rule, named with its file and line |
+
+What a command is asked to print, such as the rows of `tenter list`, goes to standard output without such a beginning.
 
 A command that is refused, or that fails, ends with the exit code 125, and any other with 0.
 `tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
@@ -38,7 +46,16 @@ Its 125 means that the program never started, but [a program can end with 125 to
 There is one camp for each `_tenter` folder, and it has one policy.
 The camp runs the proxy and the git door, one of each, however many tents there are.
 
-- Every command but `init` and `up` finds the camp from the folder you stand in: the camp whose `path` covers it.
+- `tenter up` takes a `_tenter` folder, or a folder that holds one. It uses the first of these:
+  1. the folder given as an argument
+  2. the folder in the variable `TENTER_CONFIG_DIR`, when that is set and not empty
+  3. the current folder
+
+  The variable must hold a full path. When it names no such folder, `tenter up` stops and names the variable.
+  It can linger in a shell and start the camp of another project,
+  so the line that says the camp is started names the `_tenter` folder beside the path.
+- Every command but `init`, `up` and `camps` finds the camp from the folder you stand in: the camp whose `path` covers it.
+  None of them reads `TENTER_CONFIG_DIR`.
   A folder has at most one camp:
   `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
 - `path` is settled by `tenter up` and stays the same until `tenter down`.
@@ -76,10 +93,13 @@ Each camp has one program in the background, which is tenter's own file.
 Such a crash is a fault in tenter, to be fixed there, and nothing starts the program again by itself.
 
 **`tenter up` for a camp that has crashed or still runs** starts its program again, and the tents live on.
-It makes every check and asks about logins first,
-so a policy with a fault, or a no, leaves the old program running and the settled logins as they were.
+It makes every check and asks about logins first.
+Before it asks, it names the live tents with an old login,
+and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
+A policy with a fault, or a no, leaves the old program running and the settled logins as they were.
 The packs may have been updated by then.
 The old program is asked to end, and is killed after ten seconds.
+A login that is being renewed is no part of it, and goes on.
 A `tenter run` started meanwhile waits for the new program.
 When the new program does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
@@ -95,6 +115,18 @@ The camp's program is stopped after the tents, in the same way as by `tenter up`
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows.
+
+### Every camp at once
+
+`tenter camps` prints a line for each of your camps, sorted by path:
+
+- the path it covers
+- its `_tenter` folder, when that does not lie directly in the path
+- `running`, `stopping` or `crashed`
+- the number of live tents
+- when `tenter up` made the camp, which a new program for it does not change
+
+A camp whose record cannot be read, such as one of another version, is listed with what is known about it.
 
 ### Who may change the policy
 
@@ -228,7 +260,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp's program, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, and what each tent was started with | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

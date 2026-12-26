@@ -22,7 +22,7 @@ func (p program) canAsk() bool {
 
 // ask asks question, and reports whether the answer is a yes. There must be a terminal to ask in.
 func (p program) ask(question string) (bool, error) {
-	fmt.Fprintf(p.errors, "tenter: note: %s [y/N] ", question)
+	fmt.Fprintf(p.errors, "tenter: %s [y/N] ", question)
 	answer, err := bufio.NewReader(p.input).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err

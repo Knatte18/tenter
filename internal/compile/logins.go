@@ -70,6 +70,9 @@ func writtenRules(entry policy.Entry) []string {
 	if entry.Login.Expires != nil {
 		rules = append(rules, "expires: "+strings.Join(entry.Login.Expires, "."))
 	}
+	if entry.Login.Renew != nil {
+		rules = append(rules, "renew: "+strings.Join(entry.Login.Renew, " "))
+	}
 	return rules
 }
 
@@ -145,7 +148,7 @@ func (c *compiler) addLogin(entry policy.Entry, inPolicy bool) (string, error) {
 
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		c.addNote("the login file " + path + " is missing, so requests to " + entry.Host +
+		c.addWarning("the login file " + path + " is missing, so requests to " + entry.Host +
 			" are refused until you have logged in outside the tents")
 		return path, nil
 	} else if err != nil {

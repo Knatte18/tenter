@@ -86,12 +86,12 @@ func (p program) tryTent(used *sources, found camp.Camp) error {
 		list, err = compile.Compile(input)
 	}
 	if err != nil {
-		p.note("tenter has not tried whether this machine can make tents, since this policy gives none here: %v", err)
+		p.warn("tenter has not tried whether this machine can make tents, since this policy gives none here: %v", err)
 		return nil
 	}
 	// Such a line stops every program, but says nothing about where bwrap lies, so the machine is still tried.
 	if err := tent.CheckOwnPlaces(list); err != nil {
-		p.note("%v", err)
+		p.warn("%v", err)
 	}
 	empty, err := p.tentInput(place.List{StartFolder: found.Path}, bwrap, found)
 	if err != nil {

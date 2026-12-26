@@ -2,6 +2,7 @@
 // It is tenter's own file, started in a hidden mode, and depends on nothing of the terminal or folder it is started from.
 // It is made of parts, which each serve the live tents through sockets in each tent's folder.
 // The package starts the program, runs as it, and asks it to serve a new tent.
+// It also has the login files of live tents renewed, each in a process of its own that can outlive the program.
 package program
 
 import (
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/login"
 )
 
 // argument is the first argument that makes tenter's own file run as the program of a camp.
@@ -105,9 +107,12 @@ func Start(place Place, environment []string) error {
 	return command.Process.Release()
 }
 
-// RunWhenAsked runs as the program of a camp when arguments ask for that, and never returns then.
+// RunWhenAsked runs as the program of a camp, or renews a login file for one, when arguments ask for that.
+// It never returns then.
 // arguments are all those of this process, with its own file first. The program is made of parts.
-func RunWhenAsked(arguments []string, parts ...Part) {
+// limits says how long renewing may take.
+func RunWhenAsked(arguments []string, limits login.Limits, parts ...Part) {
+	login.RunWhenAsked(arguments, limits)
 	const all = 4
 	if len(arguments) == all && arguments[1] == argument {
 		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, parts))
@@ -182,7 +187,7 @@ type heldCamp struct {
 // hold makes this process the program of the camp whose folder is at path.
 // It keeps the memory of the process off the disk, and lets it have as many open files as the machine allows.
 func hold(path string) (*heldCamp, error) {
-	if err := turnOffCoreDumps(); err != nil {
+	if err := login.TurnOffCoreDumps(); err != nil {
 		return nil, fmt.Errorf("turn off core dumps: %w", err)
 	}
 	if err := raiseOpenFiles(); err != nil {
@@ -247,18 +252,6 @@ func (held *heldCamp) whyGone() (string, error) {
 		return "another folder has taken the place of " + path, nil
 	}
 	return "", nil
-}
-
-// turnOffCoreDumps keeps the kernel from writing the memory of this process anywhere when it crashes.
-func turnOffCoreDumps() error {
-	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
-		return err
-	}
-	// The limit does not hold where the kernel gives core dumps to a program, such as systemd-coredump.
-	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
-		return errno
-	}
-	return nil
 }
 
 // raiseOpenFiles raises the soft limit on open files of this process to the hard one.

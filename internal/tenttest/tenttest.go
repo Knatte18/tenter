@@ -30,7 +30,7 @@ const standIn = "run-as-tenter"
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args, proxy.New(outside(os.Args)))
+	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}

@@ -4,12 +4,12 @@
 package compile
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 
+	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/safepath"
@@ -17,9 +17,6 @@ import (
 
 // commandsKey is the key that programs are listed under.
 const commandsKey = "commands"
-
-// executable is the right to start a file, as the access call takes it.
-const executable = 1
 
 // SystemLinks holds the links that every tent has, whatever the policy opens.
 var SystemLinks = []string{"/bin", "/sbin", "/lib", "/lib64"}
@@ -56,7 +53,7 @@ func WhyAbsent(list place.List, name, outsidePath string) Absence {
 	if isSkipped {
 		return ListedButMissing
 	}
-	if _, _, found := findProgram(fullFolders(outsidePath), name); found {
+	if _, _, found := safepath.FindProgram(safepath.FullFolders(outsidePath), name); found {
 		return NotListed
 	}
 	return Unknown
@@ -96,7 +93,7 @@ func (c *compiler) addCommand(name policy.Name, inPolicy bool) error {
 	if _, known := c.programs[name.Text]; known {
 		return nil
 	}
-	path, found, exists := findProgram(c.outsidePath, name.Text)
+	path, found, exists := safepath.FindProgram(c.outsidePath, name.Text)
 	if !exists {
 		c.skip(from, commandsKey, name.Text, "no folder in PATH has this program")
 		return nil
@@ -113,33 +110,6 @@ func (c *compiler) addCommand(name policy.Name, inPolicy bool) error {
 	c.addLinks(found.Links, from)
 	c.programs[name.Text] = foundProgram{from: from, path: path, file: found.Path}
 	return nil
-}
-
-// findProgram returns the first program called name in folders, and what its path leads to.
-func findProgram(folders []string, name string) (path string, found safepath.Found, exists bool) {
-	for _, folder := range folders {
-		path := filepath.Join(folder, name)
-		found, err := safepath.LookUp(path)
-		if err != nil || !found.Exists {
-			continue
-		}
-		info, err := os.Lstat(found.Path)
-		if err == nil && info.Mode().IsRegular() && syscall.Access(found.Path, executable) == nil {
-			return path, found, true
-		}
-	}
-	return "", safepath.Found{}, false
-}
-
-// fullFolders returns the folders in a value of PATH, each once, without the relative and the empty ones.
-func fullFolders(value string) []string {
-	var folders []string
-	for _, folder := range filepath.SplitList(value) {
-		if folder = filepath.Clean(folder); filepath.IsAbs(folder) && !slices.Contains(folders, folder) {
-			folders = append(folders, folder)
-		}
-	}
-	return folders
 }
 
 // settlePrograms fills in the programs and the PATH of the tent from the places of the list.
@@ -185,6 +155,24 @@ func (c *compiler) isInTent(found safepath.Found) bool {
 	}
 	decider, isDecided := c.list.Decide(found.Path)
 	return isDecided && decider.Kind.IsReadable() || c.list.HasOpenPlaceBelow(found.Path)
+}
+
+// checkRenewals refuses a renew line whose program an agent in the tent of the list could replace.
+// It warns about one whose program cannot be started, since the login is then not renewed.
+func (c *compiler) checkRenewals() error {
+	for _, entry := range c.list.Entries {
+		if entry.Login == nil || entry.Login.Renew == nil {
+			continue
+		}
+		_, err := login.CheckProgram(entry.Login.Renew, c.list.OutsidePath, []login.Writer{{List: c.list}})
+		var open *login.OpenProgramError
+		if errors.As(err, &open) {
+			return policy.Position(open.Opened.Decider).Refuse(open.Error())
+		} else if err != nil {
+			c.addWarning(fmt.Sprintf("the login for %s is not renewed (%s): %v", entry.Host, positionText(entry.Decider), err))
+		}
+	}
+	return nil
 }
 
 // checkOwnPrograms refuses a program of tenter's own that lies where decided lets an agent write,

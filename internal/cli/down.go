@@ -34,7 +34,7 @@ func (p program) down(arguments []string) error {
 	if err := p.camps.RemoveStopped(found.TenterFolder); err != nil {
 		return err
 	}
-	p.note("the camp that covered %s is stopped", found.Path)
+	p.tell("the camp that covered %s is stopped", found.Path)
 	return nil
 }
 
@@ -58,26 +58,17 @@ func (p program) markStopping(tenterFolder string, isSure bool) error {
 	}
 }
 
-// describeTent returns the words that tell the user which live tent is meant.
-// They leave out the program and the start folder when either is unknown.
-func describeTent(tent camp.Tent) string {
-	if tent.Program == "" || tent.StartFolder == "" {
-		return fmt.Sprintf("a tent, which process %d runs", tent.ProcessID)
-	}
-	return fmt.Sprintf("the tent of %s in %s, which process %d runs", tent.Program, tent.StartFolder, tent.ProcessID)
-}
-
 // askToStop asks whether the live tents are to be stopped. Every answer but a yes is an error.
 func (p program) askToStop(live []camp.Tent) error {
 	named := make([]string, len(live))
 	for i, tent := range live {
-		named[i] = describeTent(tent)
+		named[i] = tent.Describe()
 	}
 	text := "the camp has live tents: " + strings.Join(named, "; ")
 	if !p.canAsk() {
 		return fmt.Errorf("%s. There is no terminal to ask in, so run tenter down %s to stop them", text, sureOption)
 	}
-	p.note("%s", text)
+	p.tell("%s", text)
 	isYes, err := p.ask("stop them?")
 	if err == nil && !isYes {
 		err = errors.New("nothing was stopped, since the answer was not y")

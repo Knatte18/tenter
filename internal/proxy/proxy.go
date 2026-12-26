@@ -44,10 +44,12 @@ const (
 
 // Proxy is the proxy of one camp. Proxies are made by New, and implement program.Part.
 type Proxy struct {
-	outside   Outside
-	report    func(text string)
-	authority *authority
-	log       *netlog.Writer
+	outside Outside
+	report  func(text string)
+	// waitForLogin is that of program.Given.
+	waitForLogin func(ctx context.Context, login *place.Login) error
+	authority    *authority
+	log          *netlog.Writer
 }
 
 // New returns a proxy that reaches the world through outside.
@@ -72,7 +74,7 @@ func (proxy *Proxy) Start(given program.Given) error {
 	if proxy.authority, err = openAuthority(given.CampFolder); err != nil {
 		return fmt.Errorf("the camp's own certificate cannot be used: %w", err)
 	}
-	proxy.report = given.Report
+	proxy.report, proxy.waitForLogin = given.Report, given.WaitForLogin
 	proxy.log = netlog.NewWriter(given.Records, given.Report, netlog.LongestFile)
 	return nil
 }
