@@ -18,6 +18,9 @@ A file or folder that no line opens does not exist in the tent. Three lists say 
 | Bare name | `.env` | Every file and folder of that name in the folders the policy itself opens. Only under `exclude` |
 
 In every form a `*` stands for a part of one name, as in `"*.pem"`.
+Unlike in a shell, it also covers names that start with a dot.
+A `*` alone does not open a [protected name](#names-tenter-protects) for writing:
+the policy must list the bare name too.
 A line that starts with `*` needs the quotes, since `*` has a meaning of its own first in a YAML word.
 A bare name does not reach the folders only a pack opens, since `*.pem` would close the certificates of the system.
 To close something there, write its full path.
@@ -72,7 +75,8 @@ Lines from the policy and from its packs are weighed together.
 ## Folders that are missing
 
 - A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.
-- A missing path under `read` or `exclude` is skipped.
+- A missing path under `read` or `exclude` is skipped, unless a `write` line makes a folder there or below it.
+  The line then holds for it.
 - A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,
   it is made, empty, so that there is something to close.
   With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.

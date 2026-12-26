@@ -17,5 +17,5 @@ func main() {
 		RuntimeFolder: filepath.Join("/run/user", strconv.Itoa(userNumber), "tenter"),
 		TentMark:      "/etc/tenter",
 		LingerFolder:  "/var/lib/systemd/linger",
-	}, os.Args[1:], os.Stderr))
+	}, os.Args[1:], os.Stdout, os.Stderr))
 }

@@ -3,8 +3,11 @@
 package cli_test
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,6 +91,69 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	mustRun(t, project, "down")
 	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
 	mustRun(t, project, "up", "inner")
+}
+
+// filesBelow returns the path, rights, size and time of change of all that lies in folder.
+func filesBelow(t *testing.T, folder string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		files = append(files, fmt.Sprint(path, info.Mode(), info.Size(), info.ModTime()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	project.Write(t, "_tenter/policy.yaml", "path: ..")
+	project.Write(t, ".git/config", "")
+	project.Write(t, "a/.env", "")
+	mustRun(t, project, "up")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out]\nexclude: [.env]\npacks: [go]")
+	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	before := filesBelow(t, filepath.Dir(project.Folder))
+
+	tests := []struct {
+		arguments []string
+		want      []string
+	}{
+		{[]string{"show"}, []string{
+			" places:\n",
+			"  read and change    " + project.Folder + "  (" + policyFile + ":2)\n",
+			"  " + project.Folder + "/out  (" + policyFile + ":2)\n",
+			"  " + project.Home + "/go/pkg/mod  (" + project.Folder + "/_tenter/packs/go.yaml:4)\n",
+		}},
+		{[]string{"show", "a/new"}, []string{"does not exist, and is open for writing: " + policyFile + ":2 decides"}},
+		{[]string{"show", "a/.env"}, []string{"is closed: " + policyFile + ":3 decides"}},
+		{[]string{"show", ".git/config"}, []string{"locked against changes: tenter's own rule decides"}},
+		{[]string{"show", project.Machine}, []string{"is not in the tent: no line opens it"}},
+	}
+	for _, tt := range tests {
+		output, code := project.Tenter(t, tt.arguments...)
+		if code != 0 {
+			t.Errorf("tenter %v ended with %d", tt.arguments, code)
+		}
+		for _, want := range tt.want {
+			if !strings.Contains(output, want) {
+				t.Errorf("tenter %v printed\n%s; want it to hold %q", tt.arguments, output, want)
+			}
+		}
+	}
+	if after := filesBelow(t, filepath.Dir(project.Folder)); !slices.Equal(after, before) {
+		t.Errorf("tenter show left\n%q; want\n%q", after, before)
+	}
 }
 
 func TestCommandsAreRefusedWithTheReason(t *testing.T) {

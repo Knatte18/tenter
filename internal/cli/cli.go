@@ -1,5 +1,6 @@
 // Package cli holds tenter's commands, all text to the user, and the exit codes.
 // A refusal is a line that begins with "tenter: error: ", and all else tenter says begins with "tenter: note: ".
+// What a command is asked to print, such as the finished list, is written apart from both.
 package cli
 
 import (
@@ -36,13 +37,15 @@ type Settings struct {
 type program struct {
 	settings Settings
 	camps    camp.Camps
+	output   io.Writer
 	errors   io.Writer
 }
 
-// Run runs the command that arguments name, writes what tenter says to errors, and returns the exit code.
+// Run runs the command that arguments name, and returns the exit code.
+// It writes what the command is asked to print to output, and what tenter says to errors.
 // arguments does not hold the name of the program itself.
-func Run(settings Settings, arguments []string, errors io.Writer) int {
-	p := program{settings: settings, camps: camp.Camps{Folder: settings.RuntimeFolder}, errors: errors}
+func Run(settings Settings, arguments []string, output, errors io.Writer) int {
+	p := program{settings: settings, camps: camp.Camps{Folder: settings.RuntimeFolder}, output: output, errors: errors}
 	if err := p.run(arguments); err != nil {
 		p.say("error", err.Error())
 		return exitRefused
@@ -62,7 +65,7 @@ func (p program) run(arguments []string) error {
 	}
 
 	if len(arguments) == 0 {
-		return errors.New("name a command: tenter init, tenter up or tenter down")
+		return errors.New("name a command: tenter init, tenter up, tenter show or tenter down")
 	}
 	command, rest := arguments[0], arguments[1:]
 	switch command {
@@ -70,10 +73,12 @@ func (p program) run(arguments []string) error {
 		return p.init(rest)
 	case "up":
 		return p.up(rest)
+	case "show":
+		return p.show(rest)
 	case "down":
 		return p.down(rest)
 	}
-	return fmt.Errorf("unknown command %s: the commands are init, up and down", command)
+	return fmt.Errorf("unknown command %s: the commands are init, up, show and down", command)
 }
 
 // note tells the user something that is no refusal.
@@ -86,20 +91,50 @@ func (p program) say(kind, message string) {
 	fmt.Fprintf(p.errors, "tenter: %s: %s\n", kind, escape(message))
 }
 
-// folderArgument returns the full path of the one folder in arguments, or of the current folder when there is none.
-func folderArgument(command string, arguments []string) (string, error) {
+// pathArgument returns the full path that the one argument names, or that of the current folder when there is none.
+func pathArgument(command string, arguments []string) (string, error) {
 	if len(arguments) > 1 {
-		return "", fmt.Errorf("tenter %s takes one folder, and got %d arguments", command, len(arguments))
+		return "", fmt.Errorf("tenter %s takes one path, and got %d arguments", command, len(arguments))
 	}
-	folder := "."
+	path := "."
 	if len(arguments) == 1 {
-		folder = arguments[0]
-		if folder == "" {
-			return "", fmt.Errorf("tenter %s got an empty name for the folder", command)
+		path = arguments[0]
+		if path == "" {
+			return "", fmt.Errorf("tenter %s got an empty path", command)
 		}
-		if folder[0] == '-' {
-			return "", fmt.Errorf("tenter %s has no option %s", command, folder)
+		if path[0] == '-' {
+			return "", fmt.Errorf("tenter %s has no option %s", command, path)
 		}
 	}
-	return filepath.Abs(folder)
+	return filepath.Abs(path)
+}
+
+// currentCamp returns the looked-up path of the current folder, and the camp that covers it.
+// advice ends the refusal when no camp does, and may be empty.
+func (p program) currentCamp(advice string) (string, camp.Camp, error) {
+	current, err := os.Getwd()
+	if err != nil {
+		return "", camp.Camp{}, err
+	}
+	folder, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		return "", camp.Camp{}, err
+	}
+	found, err := p.camps.Find(folder)
+	if errors.Is(err, camp.ErrNoCamp) {
+		return "", camp.Camp{}, fmt.Errorf("no camp covers %s%s", folder, advice)
+	}
+	return folder, found, err
+}
+
+// homeFolder returns the full path of the user's home folder.
+func homeFolder() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("HOME must hold a full path, and holds %s", home)
+	}
+	return home, nil
 }

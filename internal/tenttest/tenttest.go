@@ -24,7 +24,7 @@ func Main(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stderr))
+		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }

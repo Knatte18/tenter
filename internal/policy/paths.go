@@ -12,10 +12,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const (
-	variableStart = "${env:"
-	folderAsName  = "${folder-as-name}"
-)
+// FolderAsName is the word in a path or a value that stands for the folder a tent is started in, written as one name.
+const FolderAsName = "${folder-as-name}"
+
+const variableStart = "${env:"
 
 // protectedNames holds the names that only a bare name in the policy opens for writing.
 // .git is left out, since nothing opens it.
@@ -37,7 +37,7 @@ const (
 // Path is a path line with its variables and the home folder filled in.
 type Path struct {
 	Form PathForm
-	// Text has no slash at its end, and can hold * and ${folder-as-name}.
+	// Text has no slash at its end, and can hold * and FolderAsName.
 	// It holds .. only when it comes from the policy's path line.
 	Text string
 	// Folder is true when the line ends in a slash, and so names a folder.
@@ -154,11 +154,11 @@ func (line PathLine) checkWords(text string) error {
 	if strings.Contains(text, variableStart) {
 		return line.Refuse("a variable holds a full path, so ${env:} can stand only once, first in the line")
 	}
-	if line.Key == "path" && strings.Contains(text, folderAsName) {
-		return line.Refuse("path cannot hold " + folderAsName + ", since it is the same for every tent")
+	if line.Key == "path" && strings.Contains(text, FolderAsName) {
+		return line.Refuse("path cannot hold " + FolderAsName + ", since it is the same for every tent")
 	}
-	if strings.Contains(strings.ReplaceAll(text, folderAsName, ""), "${") {
-		return line.Refuse("the line holds a ${ that is neither ${env:NAME} nor " + folderAsName)
+	if strings.Contains(strings.ReplaceAll(text, FolderAsName, ""), "${") {
+		return line.Refuse("the line holds a ${ that is neither ${env:NAME} nor " + FolderAsName)
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (line PathLine) checkWrite(form PathForm, text string, parts []string) erro
 	if slices.Contains(parts, ".git") {
 		return line.Refuse(text + " leads to a .git, and nothing opens a .git for writing")
 	}
-	if form == Relative && slices.ContainsFunc(parts, isProtected) {
+	if form == Relative && slices.ContainsFunc(parts, IsProtected) {
 		return line.Refuse(text + " leads to a name that tenter protects, which only its bare name opens, as in write: [.vscode]")
 	}
 	return nil
@@ -226,9 +226,9 @@ func (line PathLine) checkBare(text string) error {
 		return line.Refuse(text + " must start with ./, / or ~/")
 	case line.Key == "exclude":
 		return nil
-	case line.Key == "write" && isProtected(name) && line.inPack:
+	case line.Key == "write" && IsProtected(name) && line.inPack:
 		return line.Refuse(text + " is a name that tenter protects, and a pack cannot open it")
-	case line.Key == "write" && isProtected(name):
+	case line.Key == "write" && IsProtected(name):
 		return nil
 	case line.inPack:
 		return line.Refuse(text + " is a bare name, and a pack takes only full paths here")
@@ -236,8 +236,9 @@ func (line PathLine) checkBare(text string) error {
 	return line.Refuse(text + " is a bare name, which " + line.Key + " does not take: write ./" + text)
 }
 
-// isProtected reports whether name is one that only a bare name in the policy opens for writing.
-func isProtected(name string) bool {
+// IsProtected reports whether name is one that only a bare name in the policy opens for writing.
+// It is false for .git, which nothing opens.
+func IsProtected(name string) bool {
 	return slices.Contains(protectedNames, name)
 }
 

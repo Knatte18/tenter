@@ -27,7 +27,7 @@ const maxFileSize = 1 << 20
 
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
 func (p program) up(arguments []string) error {
-	folder, err := folderArgument("up", arguments)
+	folder, err := pathArgument("up", arguments)
 	if err != nil {
 		return err
 	}
@@ -35,12 +35,7 @@ func (p program) up(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(tenterFolder, policyName)
-	content, err := readOrdinaryFile(file)
-	if err != nil {
-		return err
-	}
-	project, err := policy.ReadPolicy(file, content)
+	project, err := readPolicy(tenterFolder)
 	if err != nil {
 		return err
 	}
@@ -63,6 +58,16 @@ func (p program) up(arguments []string) error {
 	}
 	p.noteLinger()
 	return nil
+}
+
+// readPolicy returns the policy in tenterFolder.
+func readPolicy(tenterFolder string) (policy.Policy, error) {
+	file := filepath.Join(tenterFolder, policyName)
+	content, err := readOrdinaryFile(file)
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	return policy.ReadPolicy(file, content)
 }
 
 // readOrdinaryFile returns the content of file.
@@ -109,12 +114,9 @@ func findTenterFolder(folder string) (string, error) {
 
 // settlePath returns the looked-up path of the folder that the policy's path line names.
 func settlePath(line policy.PathLine, tenterFolder string) (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := homeFolder()
 	if err != nil {
 		return "", err
-	}
-	if !filepath.IsAbs(home) {
-		return "", fmt.Errorf("HOME must hold a full path, and holds %s", home)
 	}
 	resolved, err := line.Resolve(policy.Environment{Home: home, Variable: os.LookupEnv})
 	if err != nil {
@@ -153,7 +155,7 @@ func (p program) preparePacks(names []policy.Name, tenterFolder string) error {
 		}
 		file := filepath.Join(packsFolder, packs.FileName(name.Text))
 		if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-			return name.Refuse("the pack " + name.Text + " is not shipped with tenter, and there is no " + file)
+			return refuseMissingPack(name, file)
 		} else if err != nil {
 			return err
 		}
@@ -182,6 +184,11 @@ func (p program) preparePacks(names []policy.Name, tenterFolder string) error {
 		}
 	}
 	return nil
+}
+
+// refuseMissingPack returns the error for a pack that is neither shipped nor at file.
+func refuseMissingPack(name policy.Name, file string) error {
+	return name.Refuse("the pack " + name.Text + " is not shipped with tenter, and there is no " + file)
 }
 
 // explain adds what the user can do to an error from the camps, and names pathLine when that line is the reason.

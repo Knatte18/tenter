@@ -24,7 +24,7 @@ packs:   []      # shipped with tenter: dotnet, git, go
 
 // init makes a _tenter folder with a policy in the folder given.
 func (p program) init(arguments []string) error {
-	folder, err := folderArgument("init", arguments)
+	folder, err := pathArgument("init", arguments)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,41 @@
+// place_test.go tests that a finished list survives its form in a file.
+
+package place_test
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/place"
+)
+
+func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
+	t.Parallel()
+	at := place.Position{File: "/p\xff/policy.yaml", Line: 3}
+	list := place.List{
+		Places: []place.Place{
+			{Path: "/a\xff\n *", Kind: place.Write, Decider: at},
+			{Path: "/b", Kind: place.Link, Decider: at, Target: "a\xff"},
+			{Path: "/c", Kind: place.PutIn, Decider: at, Content: []byte{0, 0xff}},
+			{Path: "/d", Kind: place.Locked},
+		},
+		Skipped:       []place.Skipped{{Position: at, InPolicy: true, Key: "read", Text: "/x\xff", Reason: "gone\xff"}},
+		FoldersToMake: []place.Folder{{Path: "/m\xff", Decider: at}},
+		Repositories:  []place.Repository{{Folder: "/r\xff", GitFolder: "/g/worktrees/r\xff", CommonFolder: "/g"}},
+		Notes:         []string{"a link \xff"},
+		Environment:   []place.Variable{{Name: "A", Value: "\xff"}, {Name: "EMPTY"}},
+		SearchPath:    []string{"/bin\xff"},
+		Programs:      []place.Program{{Name: "a\xff", Path: "/bin\xff/a\xff"}},
+		StartFolder:   "/s\xff",
+	}
+	content, err := list.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read, err := place.Decode(content); err != nil || !reflect.DeepEqual(read, list) {
+		t.Errorf("Decode = %+v, %v; want %+v", read, err, list)
+	}
+	if _, err := place.Decode(content[:len(content)-1]); err == nil {
+		t.Error("Decode took a list that is cut off")
+	}
+}

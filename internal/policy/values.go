@@ -100,8 +100,8 @@ func (r reader) variables(value *yaml.Node) ([]Variable, error) {
 			return nil, r.refuse(entry, "tenter sets %s itself", name)
 		case strings.Contains(text, variableStart):
 			return nil, r.refuse(entry, "${env:} works only in paths")
-		case strings.Contains(strings.ReplaceAll(text, folderAsName, ""), "${"):
-			return nil, r.refuse(entry, "the value holds a ${ that is not %s", folderAsName)
+		case strings.Contains(strings.ReplaceAll(text, FolderAsName, ""), "${"):
+			return nil, r.refuse(entry, "the value holds a ${ that is not %s", FolderAsName)
 		}
 		variables = append(variables, Variable{Position: r.at(entry), Name: name, Value: text, HasValue: hasValue})
 	}

@@ -96,7 +96,8 @@ The agent could otherwise replace a program you run yourself.
 
 A program is in the tent when a `commands` line names it, or when it lies in a folder that another line opens.
 
-- The name is looked up as your shell does it, in the folders of the `PATH` that `tenter run` is started with.
+- The name is looked up as your shell does it, in the folders of the `PATH` that `tenter run` is started with,
+  but in the folders under [`scripts`](#scripts) last.
   The tent holds the program at the same path, and at every link on the way to it.
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.

@@ -33,6 +33,12 @@ func IsShipped(name string) bool {
 	return known
 }
 
+// Shipped returns the content of the pack as this version of tenter ships it.
+// The name must be that of a shipped pack.
+func Shipped(name string) ([]byte, error) {
+	return shipped.ReadFile("shipped/" + FileName(name))
+}
+
 // Checksums returns the SHA-256, in hexadecimal, of every version of the pack ever shipped, oldest first.
 func Checksums(name string) []string {
 	return checksums[name]
@@ -64,7 +70,7 @@ func CopyMissing(names []string, packsFolder, readyFolder string) ([]string, err
 
 // copyPack makes the pack ready in readyFolder and moves it to target.
 func copyPack(name, target, readyFolder string) error {
-	content, err := shipped.ReadFile("shipped/" + FileName(name))
+	content, err := Shipped(name)
 	if err != nil {
 		return err
 	}
