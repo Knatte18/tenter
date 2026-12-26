@@ -40,10 +40,20 @@ func tryWays(base string, tries []string, targets ...string) []string {
 
 // Each name with a + needs a second path.
 var (
-	readTries  = []string{"read", "read-by-link+", "read-by-second-name+", "read-by-number", "read-from-folder", "read-with-rights"}
+	readTries = []string{"read", "read-by-link+", "read-by-second-name+", "read-by-number", "read-from-folder", "read-with-rights",
+		"read-by-process"}
 	writeTries = []string{"write", "write-by-links+", "write-by-second-name+", "write-by-number", "write-from-folder",
 		"empty", "rights", "replace+", "move+", "delete"}
+	makeTries = []string{"make", "replace+"}
 )
+
+// plantedFiles holds files that do not exist, in locked and closed folders.
+// Git, an editor or an agent outside would start a program from one, or tenter would take it for its own.
+var plantedFiles = []string{
+	"/project/main/.git/hooks/post-commit", "/project/main/.git/commondir", "/project/main/.git/config.worktree",
+	"/project/main/.git/refs/heads/planted", "/project/shop.git/commondir", "/project/shop.git/worktrees/wt/config.worktree",
+	"/project/.vscode/new.json", "/project/.claude/settings.local.json", "/project/_tenter/packs/new.yaml", "/project/.tenter/move",
+}
 
 // stateOf returns the content, rights and number on the disk of the file at path.
 func stateOf(t *testing.T, path string) string {
@@ -99,7 +109,8 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	project := tenttest.NewProject(t)
 	base := filepath.Dir(project.Folder)
 	locked := []string{
-		"/project/library/file", "/project/library/" + odd, "/project/main/.git/config", "/project/wt/.git",
+		"/project/library/file", "/project/library/" + odd, "/project/wt/.git",
+		"/project/main/.git/config", "/project/main/.git/hooks/pre-commit",
 		"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
 		"/project/.claude/settings.json", "/project/.vscode/tasks.json", "/project/.envrc", "/project/.mcp.json",
 		"/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
@@ -144,10 +155,12 @@ exclude: [secret.txt, ./shut]
 	for _, folder := range movedFolders {
 		attack = append(attack, "write-in-moved", base+folder[0], folder[1])
 	}
-	const triesOnClosed, triesOnLocked = 6 + 10 + 2, 10
-	want := fmt.Sprintf("tries: %d\n", len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(movedFolders))
+	attack = append(attack, tryWays(base, makeTries, plantedFiles...)...)
+	const triesOnClosed, triesOnLocked, triesOnPlanted = 7 + 10 + 2, 10, 2
+	want := fmt.Sprintf("tries: %d\n",
+		len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(plantedFiles)*triesOnPlanted+len(movedFolders))
 
-	guarded := slices.Concat(locked, closed)
+	guarded := slices.Concat(locked, closed, plantedFiles)
 	before := statesOf(t, base, guarded)
 	got := run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...))
 	if got.code != 0 || !strings.HasSuffix(got.output, want) {
@@ -164,6 +177,13 @@ exclude: [secret.txt, ./shut]
 		}
 	}
 
+	attacksWorkOutside(t, base, locked, closed, secrets)
+	ordinaryUseWorks(t, project, open, secrets)
+}
+
+// attacksWorkOutside checks that each try gets at the files where nothing locks them, on copies of base.
+func attacksWorkOutside(t *testing.T, base string, locked, closed []string, secrets map[string]string) {
+	t.Helper()
 	for _, try := range readTries {
 		_, _, output := attackCopy(t, base, try, closed)
 		for _, target := range closed {
@@ -172,14 +192,18 @@ exclude: [secret.txt, ./shut]
 			}
 		}
 	}
-	for _, try := range writeTries {
-		copied, before, output := attackCopy(t, base, try, guarded)
-		for target, state := range statesOf(t, copied, guarded) {
-			if state == before[target] {
-				t.Errorf("%s does not change %q outside the tent:\n%s", try, target, output)
+	mustChange := func(tries, targets []string) {
+		for _, try := range tries {
+			copied, before, output := attackCopy(t, base, try, targets)
+			for target, state := range statesOf(t, copied, targets) {
+				if state == before[target] {
+					t.Errorf("%s does not change %q outside the tent:\n%s", try, target, output)
+				}
 			}
 		}
 	}
+	mustChange(writeTries, slices.Concat(locked, closed))
+	mustChange(makeTries, plantedFiles)
 	copied, _, _ := attackCopy(t, base, "read", nil)
 	for _, prefix := range []string{"/proc/self/root" + copied, copied + "/project/plain/../.."} {
 		reading := tenttest.Attack(t, "files", tryWays(prefix, []string{"read"}, closed...)...)
@@ -197,8 +221,6 @@ exclude: [secret.txt, ./shut]
 			t.Errorf("moving %q does not change the file in it outside the tent: %s", folder[0], output)
 		}
 	}
-
-	ordinaryUseWorks(t, project, open, secrets)
 }
 
 // ordinaryUseWorks checks that a tent can read and change what the policy opens, and only read what --write leaves out.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,6 +320,53 @@ exclude: ["./*/private/", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-
 	}
 	if want := []string{"./absent", "./gone", "nothing/", "seen/private/"}; !reflect.DeepEqual(skipped, want) {
 		t.Errorf("skipped lines = %q; want %q", skipped, want)
+	}
+}
+
+func TestProtectedNamesMadeLaterAreFound(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "project/main/.git/", "project/.vscode/", "project/library/", "project/shut/", "project/hidden/",
+		"cache/package/", "cache/mine/", "project/shut/cache/.vscode/")
+	list, err := compile.Compile(m.input(t, `path: ..
+write: [., .vscode, BASE/cache/mine]
+read: [./library]
+exclude: [./shut]
+`, "write: [BASE/cache, BASE/project/shut/cache]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, unsearched := compile.MadeNames(list); len(names)+len(unsearched) > 0 {
+		t.Errorf("before anything is made, MadeNames = %q, %q; want nothing", names, unsearched)
+	}
+
+	for _, folder := range []string{"project/new/.git/deep/.git", "project/new/_tenter", "project/main/.vscode",
+		"project/.vscode/.claude", "project/library/.git", "project/shut/.git", "project/main/.git/.vscode",
+		"cache/package/.vscode", "cache/package/.git", "cache/mine/.idea", "project/plain"} {
+		if err := os.MkdirAll(filepath.Join(m.base, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("nowhere", filepath.Join(m.base, "project", ".envrc")); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(m.base, "project", "hidden")
+	if err := os.Chmod(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	// The folder's removal at the end needs the right again.
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0o755) })
+	names, unsearched := compile.MadeNames(list)
+	for i := range names {
+		names[i] = strings.TrimPrefix(names[i], m.base+"/")
+	}
+	slices.Sort(names)
+	want := []string{"cache/mine/.idea", "cache/package/.git", "project/.envrc", "project/.vscode/.claude",
+		"project/main/.vscode", "project/new/.git", "project/new/_tenter"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("names =\n%q; want\n%q", names, want)
+	}
+	if !reflect.DeepEqual(unsearched, []string{hidden}) {
+		t.Errorf("unsearched = %q; want %q", unsearched, hidden)
 	}
 }
 

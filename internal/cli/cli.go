@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/inside"
@@ -35,6 +36,10 @@ type Settings struct {
 	LingerFolder string
 	// Opened is called between opening what a tent mounts and mounting it. It must be set.
 	Opened func()
+	// AskedWait is how long tenter down waits for the programs that it has asked to end, before it kills them.
+	AskedWait time.Duration
+	// KilledWait is how long it then waits for each tenter run to end by itself, before it kills that too.
+	KilledWait time.Duration
 }
 
 // program is one run of tenter.

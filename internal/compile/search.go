@@ -26,7 +26,7 @@ func (c *compiler) search() error {
 				c.rules[path] = slices.Concat(c.rules[path], some)
 			}
 		}
-		c.searched, c.gitPaths, c.linkedNames = map[string]bool{}, nil, nil
+		c.searched, c.gitPaths, c.linkedNames, c.list.ProtectedNames = map[string]bool{}, nil, nil, nil
 		if err := c.searchOnce(); err != nil {
 			return err
 		}
@@ -96,6 +96,9 @@ func (c *compiler) searchBelow(path string, isDir, inPolicyFolder bool) error {
 	name := filepath.Base(path)
 	// A git folder outside the open folders is only opened for reading: it is no checkout of the tent.
 	isOutside := c.outside[path]
+	if isGuarded(name, inPolicyFolder) {
+		c.list.ProtectedNames = append(c.list.ProtectedNames, path)
+	}
 	switch {
 	case name == recordsName:
 		c.addRule(path, rule{level: closed})

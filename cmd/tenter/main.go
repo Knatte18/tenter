@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/inside"
@@ -20,5 +21,7 @@ func main() {
 		TentMark:      "/etc/tenter",
 		LingerFolder:  "/var/lib/systemd/linger",
 		Opened:        func() {},
+		AskedWait:     10 * time.Second,
+		KilledWait:    10 * time.Second,
 	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

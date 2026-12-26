@@ -1,8 +1,10 @@
-// packs_test.go tests that the programs of the shipped packs work in real tents.
+// packs_test.go tests the copies of the shipped packs, and that their programs work in real tents.
 
 package cli_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +44,48 @@ func TestProgramsOfTheDefaultPackStart(t *testing.T) {
 	got := run(t, project.Command(append([]string{"run", "sh", "-c", tryAll, "sh"}, names...)...))
 	if !strings.HasPrefix(got.output, "tried ") || len(names) < 100 {
 		t.Errorf("of %q, these do not start: %q\n%s", names, got.output, got.errors)
+	}
+}
+
+func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, "write: [.]\npacks: [go]")
+	file := filepath.Join(project.Folder, "_tenter", "packs", "go.yaml")
+	move := filepath.Join(project.Folder, ".tenter", "move")
+	shipped, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = "read: [/old]\n"
+	for _, finish := range [][]string{{"run", "true"}, {"up"}} {
+		// This is what is left when the copying stops after the pack's folder and before its file.
+		project.Write(t, "_tenter/packs/go.yaml", old)
+		project.Write(t, ".tenter/move/go.yaml", string(shipped))
+		mustRefuse(t, project, "the copying of a pack was cut off: run tenter up", "show")
+		if content, err := os.ReadFile(file); err != nil || string(content) != old {
+			t.Errorf("tenter show left %q, %v in the pack; want it unchanged", content, err)
+		}
+		mustRun(t, project, finish...)
+		if content, err := os.ReadFile(file); err != nil || string(content) != string(shipped) {
+			t.Errorf("tenter %v left %q, %v in the pack; want the shipped one", finish, content, err)
+		}
+		if _, err := os.Lstat(move); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("tenter %v left %s: %v", finish, move, err)
+		}
+	}
+
+	project.Write(t, "_tenter/packs/go.yaml", old)
+	own := filepath.Join(project.Folder, ".tenter", "packs", "go.yaml")
+	if said := mustRun(t, project, "up"); !strings.Contains(said, "kept the pack go") || !strings.Contains(said, own) {
+		t.Errorf("tenter up said %q; want the kept pack and %s named", said, own)
+	}
+	for path, want := range map[string]string{file: old, own: string(shipped)} {
+		if content, err := os.ReadFile(path); err != nil || string(content) != want {
+			t.Errorf("%s holds %q, %v after tenter up; want %q", path, content, err, want)
+		}
+	}
+	if shown, _ := project.Tenter(t, "show"); !strings.Contains(shown, "  go  (not one that this tenter has shipped)\n") {
+		t.Errorf("tenter show printed\n%s; want the changed pack marked", shown)
 	}
 }
 

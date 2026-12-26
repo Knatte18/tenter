@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// ErrNoRecords means that there is no .tenter folder.
+var ErrNoRecords = errors.New("there is no .tenter folder")
+
 // Lock is a lock that is held until it is released.
 type Lock struct {
 	file *os.File
@@ -21,20 +24,50 @@ func (lock *Lock) Release() {
 	lock.file.Close()
 }
 
-// Records is the .tenter folder beside a _tenter folder, locked for one writer.
+// Records is the .tenter folder beside a _tenter folder, locked for one writer or for readers.
+// The lock also guards the policy and the packs in _tenter.
 type Records struct {
 	*Lock
 	// Folder is the path of .tenter.
 	Folder string
 }
 
-// LockRecords waits until no one else holds the .tenter folder beside tenterFolder, and locks it.
+// LockRecords waits until no one else holds the .tenter folder beside tenterFolder, and locks it for one writer.
 // It makes the folder when it is missing, with a .gitignore that keeps all of it out of git.
 func LockRecords(tenterFolder string) (Records, error) {
-	folder := filepath.Join(filepath.Dir(tenterFolder), ".tenter")
+	folder := recordsFolder(tenterFolder)
 	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return Records{}, err
 	}
+	records, err := openRecords(folder, syscall.LOCK_EX)
+	if err != nil {
+		return Records{}, err
+	}
+	if err := ignoreInGit(folder); err != nil {
+		records.Release()
+		return Records{}, err
+	}
+	return records, nil
+}
+
+// ShareRecords waits until no writer holds the .tenter folder beside tenterFolder, and locks it for reading.
+// Several can do so at once.
+// It changes nothing on the disk, and a missing folder is ErrNoRecords.
+func ShareRecords(tenterFolder string) (Records, error) {
+	records, err := openRecords(recordsFolder(tenterFolder), syscall.LOCK_SH)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Records{}, ErrNoRecords
+	}
+	return records, err
+}
+
+// recordsFolder returns the path of the .tenter folder beside tenterFolder.
+func recordsFolder(tenterFolder string) string {
+	return filepath.Join(filepath.Dir(tenterFolder), ".tenter")
+}
+
+// openRecords locks the .tenter folder at folder in the way given.
+func openRecords(folder string, way int) (Records, error) {
 	// An agent can have made a link of this name, which would lead tenter's writing to another place.
 	file, err := os.OpenFile(folder, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
@@ -42,15 +75,8 @@ func LockRecords(tenterFolder string) (Records, error) {
 	} else if err != nil {
 		return Records{}, err
 	}
-	lock, err := lockAlone(file)
-	if err != nil {
-		return Records{}, err
-	}
-	if err := ignoreInGit(folder); err != nil {
-		lock.Release()
-		return Records{}, err
-	}
-	return Records{Lock: lock, Folder: folder}, nil
+	lock, err := lockFileAs(file, way)
+	return Records{Lock: lock, Folder: folder}, err
 }
 
 // ignoreInGit makes a .gitignore for everything in folder, when folder has none.
@@ -81,8 +107,14 @@ func ignoreInGit(folder string) error {
 // lockAlone waits until no one else has a lock on file, and locks it.
 // It closes file when that fails.
 func lockAlone(file *os.File) (*Lock, error) {
+	return lockFileAs(file, syscall.LOCK_EX)
+}
+
+// lockFileAs waits until file can be locked in the way given, LOCK_EX or LOCK_SH, and locks it.
+// It closes file when that fails.
+func lockFileAs(file *os.File, way int) (*Lock, error) {
 	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
+		err := syscall.Flock(int(file.Fd()), way)
 		if err == nil {
 			return &Lock{file: file}, nil
 		}

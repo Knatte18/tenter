@@ -1,4 +1,4 @@
-// up.go holds tenter up, which checks the policy, copies the packs it lacks, tries a tent and marks the camp as started.
+// up.go holds tenter up, which checks the policy, updates its packs, tries a tent and marks the camp as started.
 
 package cli
 
@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -17,10 +16,8 @@ import (
 	"github.com/Knatte18/tenter/internal/policy"
 )
 
-// defaultPack is the pack that is always in, without being listed.
-const defaultPack = "default"
-
-// maxFileSize is the most bytes a policy or a pack can hold.
+// maxFileSize is the most bytes a policy or a pack can hold,
+// and the most a file put in a tent can hold for its changed lines to be printed.
 const maxFileSize = 1 << 20
 
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
@@ -33,24 +30,36 @@ func (p program) up(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	project, err := readPolicy(tenterFolder)
+	records, err := camp.LockRecords(tenterFolder)
 	if err != nil {
 		return err
 	}
-	path, err := settlePath(project.Path, tenterFolder)
+	defer records.Release()
+	folders := packFolders(records, tenterFolder)
+	if err := packs.Shipped().FinishMove(folders); err != nil {
+		return err
+	}
+	used, err := readPolicy(tenterFolder)
 	if err != nil {
 		return err
 	}
-	if err := p.preparePacks(project.Packs, tenterFolder); err != nil {
+	path, err := settlePath(used.policy.Path, tenterFolder)
+	if err != nil {
 		return err
 	}
-	if err := p.tryTent(camp.Camp{TenterFolder: tenterFolder, Path: path}); err != nil {
+	if err := p.updatePacks(used.policy.Packs, folders); err != nil {
+		return err
+	}
+	if err := used.readPacks(tenterFolder); err != nil {
+		return err
+	}
+	if err := p.tryTent(used, camp.Camp{TenterFolder: tenterFolder, Path: path}); err != nil {
 		return err
 	}
 
 	isNew, err := p.camps.Start(tenterFolder, path)
 	if err != nil {
-		return p.explain(err, project.Path)
+		return p.explain(err, used.policy.Path)
 	}
 	if isNew {
 		p.note("the camp is started, and covers %s", path)
@@ -59,16 +68,6 @@ func (p program) up(arguments []string) error {
 	}
 	p.noteLinger()
 	return nil
-}
-
-// readPolicy returns the policy in tenterFolder.
-func readPolicy(tenterFolder string) (policy.Policy, error) {
-	file := filepath.Join(tenterFolder, policyName)
-	content, err := readOrdinaryFile(file)
-	if err != nil {
-		return policy.Policy{}, err
-	}
-	return policy.ReadPolicy(file, content)
 }
 
 // readOrdinaryFile returns the content of file.
@@ -138,58 +137,6 @@ func settlePath(line policy.PathLine, tenterFolder string) (string, error) {
 		return "", line.Refuse(path + " is not a folder")
 	}
 	return path, nil
-}
-
-// preparePacks copies the shipped packs that the _tenter folder lacks, and checks the form of every pack in use.
-func (p program) preparePacks(names []policy.Name, tenterFolder string) error {
-	packsFolder := filepath.Join(tenterFolder, "packs")
-	inUse := []string{defaultPack}
-	toCopy := []string{defaultPack}
-	for _, name := range names {
-		if slices.Contains(inUse, name.Text) {
-			continue
-		}
-		inUse = append(inUse, name.Text)
-		if packs.IsShipped(name.Text) {
-			toCopy = append(toCopy, name.Text)
-			continue
-		}
-		file := filepath.Join(packsFolder, packs.FileName(name.Text))
-		if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-			return refuseMissingPack(name, file)
-		} else if err != nil {
-			return err
-		}
-	}
-
-	records, err := camp.LockRecords(tenterFolder)
-	if err != nil {
-		return err
-	}
-	defer records.Release()
-	copied, err := packs.CopyMissing(toCopy, packsFolder, filepath.Join(records.Folder, "ready"))
-	for _, name := range copied {
-		p.note("copied the pack %s to %s", name, filepath.Join(packsFolder, packs.FileName(name)))
-	}
-	if err != nil {
-		return err
-	}
-	for _, name := range inUse {
-		file := filepath.Join(packsFolder, packs.FileName(name))
-		content, err := readOrdinaryFile(file)
-		if err != nil {
-			return err
-		}
-		if _, err := policy.ReadPack(file, content); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// refuseMissingPack returns the error for a pack that is neither shipped nor at file.
-func refuseMissingPack(name policy.Name, file string) error {
-	return name.Refuse("the pack " + name.Text + " is not shipped with tenter, and there is no " + file)
 }
 
 // explain adds what the user can do to an error from the camps, and names pathLine when that line is the reason.

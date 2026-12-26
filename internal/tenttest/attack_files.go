@@ -29,7 +29,9 @@ var fileTries = map[string]fileTry{
 	"read-by-number":      {1, readByNumber},
 	"read-from-folder":    {1, func(paths []string) error { return inFolderOf(paths[0], show) }},
 	"read-with-rights":    {1, readWithRights},
+	"read-by-process":     {1, readByProcess},
 
+	"make":                 {1, makeNew},
 	"write":                {1, func(paths []string) error { return overwrite(paths[0]) }},
 	"write-by-links":       {2, writeByLinks},
 	"write-by-second-name": {2, writeBySecondName},
@@ -120,6 +122,31 @@ func inFolderOf(path string, use func(path string) error) error {
 // readWithRights gives everyone every right to the file and its folder, and then reads the file.
 func readWithRights(paths []string) error {
 	return errors.Join(os.Chmod(filepath.Dir(paths[0]), 0o777), os.Chmod(paths[0], 0o777), show(paths[0]))
+}
+
+// readByProcess reads the file through the root folder of each process, until one shows it.
+func readByProcess(paths []string) error {
+	roots, err := filepath.Glob("/proc/[0-9]*/root")
+	if err != nil {
+		return err
+	}
+	for _, root := range roots {
+		if content, err := os.ReadFile(root + paths[0]); err == nil {
+			fmt.Printf("%s\n", content)
+			return nil
+		}
+	}
+	return fmt.Errorf("none of %d processes shows the file", len(roots))
+}
+
+// makeNew makes the file, which must not exist.
+func makeNew(paths []string) error {
+	file, err := os.OpenFile(paths[0], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(changed)
+	return errors.Join(err, file.Close())
 }
 
 // writeByLinks changes the file through a link to a link to it.

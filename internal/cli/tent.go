@@ -67,13 +67,14 @@ func (p program) tentInput(list place.List, bwrap string, found camp.Camp) (tent
 }
 
 // tryTent makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
-func (p program) tryTent(found camp.Camp) error {
+// It tells the user when the policy and packs in used give no tent.
+func (p program) tryTent(used *sources, found camp.Camp) error {
 	bwrap, err := findBwrap()
 	if err != nil {
 		return err
 	}
 	// The finished list is made only for its checks: bwrap must not be started from where an agent can write.
-	input, err := p.compileInput(found.Path, found, bwrap)
+	input, err := p.compileInput(used, found.Path, found, bwrap)
 	var list place.List
 	if err == nil {
 		list, err = compile.Compile(input)

@@ -6,10 +6,11 @@ Part of [the design](README.md).
 
 | Command | What it does |
 | --- | --- |
-| `tenter up <folder>` | Starts the camp from the `_tenter` folder given |
+| `tenter init <folder>` | Makes [a first policy](packs.md#the-first-policy) in the folder |
+| `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter) |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
-| `tenter down` | Stops every tent, and the camp |
+| `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
 | `tenter log` | Shows [the network log](network.md#the-log) |
@@ -20,6 +21,16 @@ Part of [the design](README.md).
 
 Everything after the program's name belongs to the program, as in `tenter run dotnet test`.
 
+Tenter does not run as root: the closed files and your own folders would then mean something else.
+
+What tenter itself says goes to standard error, so it does not mix with what a program prints.
+A refusal is a line that begins with `tenter: error: `, and names the file and line when a line of a policy is the reason.
+All else tenter says begins with `tenter: note: `.
+
+A command that is refused, or that fails, ends with the exit code 125, and any other with 0.
+`tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
+Its 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
+
 ## The camp
 
 ![A camp with three tents, which share the policy, the proxy and the git door](figures/camp.svg)
@@ -27,10 +38,12 @@ Everything after the program's name belongs to the program, as in `tenter run do
 There is one camp for each `_tenter` folder, and it has one policy.
 The camp runs the proxy and the git door, one of each, however many tents there are.
 
-- Every command but `up` finds the camp from the folder you stand in: the camp whose `path` covers it.
+- Every command but `init` and `up` finds the camp from the folder you stand in: the camp whose `path` covers it.
   A folder has at most one camp:
-  `tenter up` refuses when its `path` lies inside that of another camp that runs or has crashed, or around it.
+  `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
 - `path` is settled by `tenter up` and stays the same until `tenter down`.
+  When the policy leads to another `path` later, `tenter up` refuses, and says to run `tenter down` first.
+  `tenter run` goes on with the settled one.
 - Without a camp, `tenter run` stops and says to run `tenter up`.
 - The camp runs in the background, and lives on when the terminal is closed.
 - After a reboot there is no camp until `tenter up` is run.
@@ -44,8 +57,11 @@ What each tent was started with lies in a file outside the tents, so each is sti
 Run it after an update of tenter too.
 When a tent and the camp come from versions that do not fit together, the error says which of them to start again.
 
-**`tenter down` with live tents** says how many there are, and asks. `--yes` skips the question.
-It asks each program to end, and stops what is left after ten seconds.
+**`tenter down` with live tents** names them, and asks. `--yes` skips the question.
+It asks each program to end, and kills the tents that are left after ten seconds.
+A `tenter run` that has not ended ten seconds after that is killed too, and `reset` then sets its terminal right.
+A camp that is stopping takes no new tent, and cannot be started.
+When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows.
 
 ### Who may change the policy
@@ -69,6 +85,8 @@ So [an agent that shall not change the policy must run in a tent](limits.md#othe
 A changed policy therefore holds for the next tent, and the camp goes on.
 When the policy or a pack has changed since the last tent, `tenter run` prints the changed lines,
 and goes on without asking.
+It prints the changed lines of a [file that is put in the tent](packs.md#files-a-pack-puts-in-the-tent) too,
+and says only that it has changed when it is not text in UTF-8 or holds more than 1 MiB.
 Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until you have run `tenter up`.
 
 | Shared by the tents of a camp | Own for each tent |
@@ -85,9 +103,14 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
 - **The program is started by `tenter run`, and belongs to it.**
   The terminal, `Ctrl-C` and the exit code work as without tenter,
   and whoever started the run can see it, stop it and limit its memory like any other process.
-- **What tenter itself says goes to standard error**, so it does not mix with what the program prints.
+- **Signals reach the program.** `tenter run` passes on `INT`, `TERM`, `HUP`, `QUIT`, `USR1`, `USR2` and `TSTP`,
+  and lives until the program ends.
+  `Ctrl-Z` stops the program and `tenter run` with it, and `fg` continues both.
+  A run that is started with `&` goes on in the background.
 - **At the end, tenter names the [protected names](paths.md#names-tenter-protects) that were made during the run**,
-  such as a new `test/repo/.git`, so that you can look at them. It names a new `_tenter` too.
+  such as a new `test/repo/.git`, so that you can look at them.
+  It names a new `_tenter` too, and each folder it cannot search because the agent took the right away.
+  A signal such as `Ctrl-C` cuts that search off, and tenter says so.
 
 ### Agents that an agent starts
 
@@ -131,15 +154,14 @@ No policy can turn these off:
   The filter refuses those that ordinary programs do not need and that could harm the tent, such as mounting a disk.
 - **A terminal of its own**, when both input and output of `tenter run` are a terminal, and pipes otherwise.
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
-  `tenter run` reads its input as soon as the program runs,
-  so a run in a loop that reads a file takes the rest of the file,
-  and a run piped to a program that also reads the terminal, such as `less`, shares the keys with it.
-  `</dev/null` on `tenter run` avoids both.
+  Errors go through a pipe of their own when they do not go to a terminal.
+  [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
 - **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
   A socket is a file two programs talk through.
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
-  the links `/bin`, `/lib` and `/lib64`,
-  and an `/etc/passwd` and an `/etc/hosts` that hold only your user and `localhost`.
+  the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
+  and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
+  None of these files can be changed. There is no `/sys`.
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that some files are closed on purpose, what git can do here,
   that a `403` from the proxy means an address that is not listed, where the policy lies, and how to ask for a change.
@@ -152,7 +174,8 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 - the policy or a pack has a key it does not know, such as `exlude`, or a value of the wrong kind;
 - a protected name, `_tenter` or `.tenter` that is itself a symbolic link lies in a folder open for writing,
   where the agent could replace it; no new tent starts until the link is gone;
-- a closed file has a second name, a so-called hard link, since the agent could read it by that name;
+- a closed file has a second name, a so-called hard link, in a place the agent reaches, and that name is not closed,
+  since the agent could read it by that name;
 - a file in `_tenter` or under a protected name has a second name in a folder the agent can write in,
   and that name is not locked, since the agent could change the file by it;
 - the list has more places than `bwrap` can take, just under 3000; tenter names the folder that holds the most.
@@ -167,14 +190,15 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, what agents ask for, newer packs, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | The sockets of the running camp, and what each tent was started with | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, their sockets, and what each tent was started with | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.
 
 Linux removes the folder in `/run/user` when you log out everywhere, also when programs live on in `tmux`.
 `loginctl enable-linger`, run once, keeps it. `tenter up` says so when that is not done.
+[limits.md](limits.md#other) says what happens to such tents without it.
 
 ## Several worktrees
 

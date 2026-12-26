@@ -27,6 +27,9 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 		SearchPath:    []string{"/bin\xff"},
 		Programs:      []place.Program{{Name: "a\xff", Path: "/bin\xff/a\xff"}},
 		StartFolder:   "/s\xff",
+
+		ProtectedNames: []string{"/a\xff/.git"},
+		PolicyFolders:  []string{"/a\xff"},
 	}
 	content, err := list.Encode()
 	if err != nil {

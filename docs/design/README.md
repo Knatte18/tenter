@@ -38,6 +38,7 @@ network: [learn.microsoft.com]
 ```
 
 ```sh
+tenter init ~/Code/webshop          # makes a first policy, which you then change to the one above
 tenter up ~/Code/webshop/_tenter    # starts the camp: from now on, work here happens in tents
 cd ~/Code/webshop
 tenter run claude                   # makes a tent, and starts Claude in it
@@ -64,7 +65,9 @@ The agent has two ways out, and both are tenter's own programs, which run outsid
 
 ## What the machine needs
 
-- Linux with a `bwrap` that has the option `--bind-fd`, as version 0.10 and newer do.
+- Linux on the processor `amd64`. The filter on system calls has been tried on no other.
+- A `bwrap` that has the option `--bind-fd`, as version 0.10 and newer do.
+  Ubuntu 24.04 has it in its updated `bwrap` 0.9.0, but not in the one it was first released with.
 - Leave for `bwrap` to make tents without `sudo`.
   Ubuntu gives it from version 25.04.
   On 24.04 an administrator turns on Ubuntu's own profile for `bwrap`, once per machine.

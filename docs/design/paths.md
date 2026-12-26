@@ -22,6 +22,9 @@ Unlike in a shell, it also covers names that start with a dot.
 A `*` alone does not open a [protected name](#names-tenter-protects) for writing:
 the policy must list the bare name too.
 A line that starts with `*` needs the quotes, since `*` has a meaning of its own first in a YAML word.
+A bare name closes nothing inside a `.git`, since git would break,
+and what was committed can be read from the history anyway.
+It does reach into a git folder of any other name, such as `webshop.git`, since an agent can make a folder look like one.
 A bare name does not reach the folders only a pack opens, since `*.pem` would close the certificates of the system.
 To close something there, write its full path.
 To open the folder `docs`, write `./docs`. A bare `docs` under `write` or `read` is refused.
@@ -69,6 +72,8 @@ exclude: [./webshop/private]  # closed
 A bare name, or a line with `*`, is as precise as the file it matches,
 so `.env` under `exclude` wins over the folder around it.
 Between two equally precise lines, the strictest wins.
+A folder that a line opens inside a closed one is therefore open.
+The closed folder around it still cannot be listed, but another name in it then gives "No such file".
 A folder under `scripts` or `commands` is opened for reading, but such a line never takes away what `write` opens.
 Lines from the policy and from its packs are weighed together.
 
@@ -89,6 +94,7 @@ Lines from the policy and from its packs are weighed together.
 A symbolic link is a file that points to another place.
 
 - Tenter follows a link in a path, and opens what it points to.
+  The link is made in the tent too, so the path works there as you wrote it.
 - When the link lies in a folder the policy or a pack opens for writing, tenter makes no tent,
   and names the line and the link.
   An agent could have made it, to open something else.

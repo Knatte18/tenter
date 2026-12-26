@@ -72,6 +72,16 @@ These hold with the limits listed under [Not promised](#not-promised).
   by swapping a folder for a link while a tent is made.
   It can be an empty file or folder, or a link the tent was to hold, in any place you can write.
   Nothing already there is changed.
+- **An agent can make its own run look refused.**
+  A program can end with 125 and write `tenter: error: ` itself.
+  Whoever started the run cannot tell that from a real refusal.
+  It can do so only for its own run.
+- **`tenter run` reads its input as soon as the program runs**, as `ssh` does.
+  In a loop that reads a file, it takes the rest of the file.
+  Piped to a program that also reads the terminal, such as `less`, it shares the keys with it.
+  `</dev/null` on `tenter run` avoids both.
+- **Without `enable-linger`, a tent that outlives your last login is known to no command.**
+  Linux then removes the folder where the camp is marked. Such a tent ends only with its own `tenter run`.
 - **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
   since the tent's network leads nowhere.
 - **The agent cannot reach a server on your machine**, such as a database for tests.

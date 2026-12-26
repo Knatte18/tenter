@@ -2,7 +2,9 @@
 
 Part of [the design](README.md).
 
-Nothing is built yet. What is not tried is gathered here, and the other files state only the rules.
+The first two steps under [Built in this order](#built-in-this-order) are done.
+The other files state the rules for all steps, and do not say which are built.
+What is not tried is gathered here.
 
 ## How a tent is made
 
@@ -31,9 +33,11 @@ Tenter itself adds:
 - **The order** is the project only for reading, each folder above a lock mounted on itself,
   the project for writing on top of those, and then the locks.
   The folders above a lock then stay in place, and files still move freely.
-- **A closed folder** is covered with an empty one of mode `000`, which gives "Permission denied".
+- **A closed folder** is covered with an empty one of mode `0000`, which gives "Permission denied".
+  With an open folder inside it, the mode is `0111`, so that the path to the open one works.
 - **Before the program starts**, tenter compares the mounts in the tent with the finished list.
-  Tenter's own first program reports when every mount is made, and waits until tenter has compared them.
+  Tenter's own first program says that it is ready when every mount is made, and then waits for a start message.
+  Tenter sends it only when each mount is right, and without it nothing of the agent's runs.
 - **As few places as possible**, since the start time grows with the square of their number.
   A protected name in a folder that is only open for reading needs no lock of its own.
 - **The socket folders are kept** when the camp's program starts again. Tents lose the way out when they are made anew.
@@ -68,9 +72,10 @@ Tenter is written in Go.
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).
-2. **Tents**: paths, packs, programs, scripts, `tenter run` and `tenter show`,
-   and a first `tenter up` and `tenter down` that copy the packs and mark the camp as started. There is no network yet.
-3. **The camp's program**: the proxy, logins and the log, with `list` and `log`.
+2. **Tents**: paths, packs, programs, scripts, `tenter init`, `tenter run` and `tenter show`,
+   a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
+   Done. There is no network yet, and no camp's program.
+3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
 4. **The git door.**
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
@@ -101,8 +106,6 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 **Files:**
 
-- How many places a tent gets in a real folder with many worktrees.
-- `dotnet` with `~/.dotnet/tools` open only for reading, and which other files it writes in `~/.dotnet`.
 - `dotnet restore` without your own `NuGet.Config`, which can hold passwords.
 - `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
 
@@ -110,18 +113,14 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 - The proxy after the machine has slept.
 - The git door with a file that is closed: that it is left out, and does not count as deleted.
-- A submodule fetched in a worktree, with the wider rule in [git.md](git.md#worktrees).
 - Whether `core.hooksPath=/dev/null` also turns off the hooks that git 2.54 lets the settings name.
 
 **Other:**
 
 - `strace` in the tent of `tenter learn`.
-- Which versions of `bwrap` have `--bind-fd`, on Ubuntu 24.04 too.
 - Ubuntu 25.04 or newer with its limit on making tents turned on, and 24.04 with Ubuntu's profile for `bwrap`.
 
 ## Not settled
 
-- How is the first policy made in a project that has no `_tenter`?
 - Which options of `git add` and `git commit` does the door accept?
 - How does `dotnet restore` reach a private package source that needs a password?
-- How does a program tell a refusal by tenter from an ordinary fault, such as by an exit code?

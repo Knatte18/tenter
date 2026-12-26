@@ -1,9 +1,11 @@
-// camp_test.go tests how camps start, are found and stop, and the lock on .tenter.
+// camp_test.go tests how camps start, are found and stop, and what is kept in .tenter under its lock.
 
 package camp_test
 
 import (
+	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -57,22 +59,33 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if err := own.SetFirstProcess(os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	var live *camp.LiveTentsError
-	if err := camps.MarkStopping(tenterFolder); !errors.As(err, &live) || len(live.Tents) != 1 {
-		t.Fatalf("MarkStopping with a live tent: error = %v; want a LiveTentsError with one tent", err)
+	var refused *camp.LiveTentsError
+	err = camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return false })
+	if !errors.As(err, &refused) || len(refused.Tents) != 1 {
+		t.Fatalf("MarkStopping with a tent nobody agreed to: error = %v; want a LiveTentsError with one tent", err)
 	}
-	if live.Tents[0].FirstProcessStart == 0 {
+	if found, err := camps.Find(path); err != nil || found != want {
+		t.Errorf("Find after a refused MarkStopping = %+v, %v; want %+v", found, err, want)
+	}
+	live := refused.Tents
+	if live[0].FirstProcessStart == 0 {
 		t.Error("the live tent has no start time")
 	}
-	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), live.Tents[0].FirstProcessStart
-	if live.Tents[0] != tent {
-		t.Errorf("the live tent is %+v; want %+v", live.Tents[0], tent)
+	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), live[0].FirstProcessStart
+	if live[0] != tent {
+		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
 	}
-	if err := own.Remove(); err != nil {
+	// The tent's processes are those of this test, which a camp that is not stopping must leave alone.
+	if err := camps.StopTents(tenterFolder, 0, 0); err != nil {
+		t.Errorf("StopTents of a started camp: %v", err)
+	}
+	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := camps.MarkStopping(tenterFolder); err != nil {
+	if err := camps.RemoveStopped(tenterFolder); !errors.As(err, new(*camp.LiveTentsError)) {
+		t.Errorf("RemoveStopped with a live tent: error = %v; want a LiveTentsError", err)
+	}
+	if err := own.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := camps.AddTent(tenterFolder, tent, nil); !errors.As(err, new(*camp.StoppingError)) {
@@ -150,6 +163,34 @@ func TestRecordsHaveOneWriterAndFollowNoLink(t *testing.T) {
 	if err != nil || string(ignored) != "*\n" {
 		t.Errorf(".gitignore = %q, %v; want *", ignored, err)
 	}
+
+	records, err := camp.LockRecords(tenterFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files, isThere, err := records.Last(); err != nil || isThere {
+		t.Errorf("Last before any copy = %q, %v, %v; want none", files, isThere, err)
+	}
+	for _, want := range []map[string][]byte{
+		{"policy.yaml": []byte("a\xff"), "packs/go.yaml": []byte("b"), "files/deep/x": nil},
+		{"policy.yaml": []byte("c")},
+	} {
+		if err := records.ReplaceLast(want); err != nil {
+			t.Fatal(err)
+		}
+		if files, isThere, err := records.Last(); err != nil || !isThere || !maps.EqualFunc(files, want, bytes.Equal) {
+			t.Errorf("Last = %q, %v, %v; want %q", files, isThere, err, want)
+		}
+	}
+	// This is what is left when the replacing stops between its two moves.
+	last := filepath.Join(records.Folder, "last")
+	if err := os.Rename(last, last+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if files, isThere, err := records.Last(); err != nil || !isThere || string(files["policy.yaml"]) != "c" {
+		t.Errorf("Last after a replacing that was cut off = %q, %v, %v; want the copy before", files, isThere, err)
+	}
+	records.Release()
 
 	linked, target := t.TempDir(), t.TempDir()
 	if err := os.Symlink(target, filepath.Join(linked, ".tenter")); err != nil {

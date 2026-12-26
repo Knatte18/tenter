@@ -21,6 +21,7 @@ The **policy** is written with the same lines, for what only this project needs,
   To close a file or folder a pack opens, list it under `exclude` in the policy.
   To change or remove anything else, edit the pack.
 - A pack cannot name another pack.
+- A key tenter does not know, a key given twice, and an anchor or alias, YAML's `&` and `*`, stop the start.
 - Addresses and programs from all the files are added together.
   Two different values for one variable, or two different sets of rules for one address, stop the start.
   So does a line that sets a variable tenter sets itself.
@@ -42,6 +43,20 @@ The **policy** is written with the same lines, for what only this project needs,
 The folder is in git, so it follows the project to other people and machines.
 Before you start an agent under someone else's policy, run `tenter up`, and read the policy with `tenter show`.
 
+### The first policy
+
+`tenter init` makes `_tenter/policy.yaml` in a project that has no `_tenter`:
+
+```yaml
+path:    ..
+write:   [.]
+exclude: [.env]
+packs:   []      # shipped with tenter: dotnet, git, go
+```
+
+It asks nothing, and guesses nothing about the project, since you know which tools it needs.
+It never changes a file that is there. Read the policy, change it, and run `tenter up`.
+
 ### Packs shipped with tenter
 
 `tenter up` copies `default` and those the policy names to `packs/`, where you can read them and change them.
@@ -50,11 +65,16 @@ Tenter knows the checksum of every pack it has shipped, a number that shows whet
 `tenter show` marks each pack that is not one of them.
 A pack and the folder beside it, such as `claude.yaml` and `claude/`, count as one:
 a change in either is a change of the pack.
-When a new version of tenter has a newer pack, `tenter up` sorts it out:
+`tenter up` compares each copy with the packs this tenter has shipped:
 
-- A copy you have not changed is replaced, but never by an older one.
-- A copy you have changed is kept.
-  `tenter up` puts the newer one in `.tenter/packs/` and names both files, so that you can compare them with `diff`.
+- A copy of an earlier version, which nobody has changed, is replaced.
+- Any other copy is kept: you have changed it, or it comes from a newer tenter.
+  `tenter up` puts its own version in `.tenter/packs/` and names both files, so that you can compare them with `diff`.
+  It cannot tell which of the two is newer.
+
+A pack is a file and a folder, so replacing it takes two moves.
+When tenter is stopped between them, the next `tenter up` or `tenter run` finishes the move before it reads the packs.
+`tenter show` changes nothing, so it stops and says to run `tenter up`.
 
 ## Examples
 
@@ -99,12 +119,16 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
 - The name is looked up as your shell does it, in the folders of the `PATH` that `tenter run` is started with,
   but in the folders under [`scripts`](#scripts) last.
   The tent holds the program at the same path, and at every link on the way to it.
+- `PATH` in the tent has the folders where a listed program was found first, in the order they have outside.
+  The other folders of your `PATH` that the tent has come next, and those under `scripts` last.
+- A name with a `/` in `tenter run` is a path, and the tent must open it.
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
 - A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
-- A program tenter itself starts outside the tents, such as `bwrap` or the one in
+- A program tenter itself starts outside the tents, such as `bwrap` or the program in
   [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
-  since an agent could have put it there.
+  since an agent could have put it there. The same goes for tenter's own file.
+  No tent is made while one of them lies in such a folder, also when `--write` leaves the folder out.
 
 The list guides ordinary work, and is not the wall.
 The agent can write a program that does what `curl` does, but that program too reaches only what the tent opens.
@@ -115,8 +139,15 @@ The agent can write a program that does what `curl` does, but that program too r
 It holds the ordinary programs, so that no project lists them:
 those of coreutils, such as `ls`, `cat`, `cp` and `mkdir`, and those of findutils, grep and diffutils,
 and `bash`, `sh`, `env`, `sed`, `awk`, `tar`, `gzip`, `ps` and `rg`.
-Under `read` it has what nearly every program needs: shared libraries, certificates and time zones.
+Under `read` it has what nearly every program needs: shared libraries, languages, terminals, certificates and time zones,
+and never all of `/usr` or `/etc`.
 Network tools such as `curl` are left out.
+
+### The pack `git`
+
+`git` opens the program and the two folders it needs, `/usr/lib/git-core` and `/usr/share/git-core`.
+When a worktree belongs to a repository outside the open folders,
+it also opens [that repository's git folder](git.md#worktrees) for reading.
 
 ## Scripts
 

@@ -6,7 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +16,6 @@ import (
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/safepath"
 	"github.com/Knatte18/tenter/internal/tent"
 )
@@ -47,9 +46,24 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	records, err := camp.ShareRecords(found.TenterFolder)
+	if err == nil {
+		defer records.Release()
+		if hasMove, err := packs.HasMove(records.Folder); err != nil {
+			return err
+		} else if hasMove {
+			return errors.New("the copying of a pack was cut off: run tenter up to finish it")
+		}
+	} else if !errors.Is(err, camp.ErrNoRecords) {
+		return err
+	}
+	used, err := readSources(found.TenterFolder)
+	if err != nil {
+		return err
+	}
 	// Without bwrap the list is the same, and tenter up says that it is missing.
 	bwrap, _ := findBwrap()
-	input, err := p.compileInput(folder, found, bwrap)
+	input, err := p.compileInput(used, folder, found, bwrap)
 	if err != nil {
 		return err
 	}
@@ -61,6 +75,9 @@ func (p program) show(arguments []string) error {
 		return err
 	}
 	if len(arguments) == 0 {
+		if err := p.printPacks(used, found.TenterFolder); err != nil {
+			return err
+		}
 		return p.printList(list)
 	}
 	answer, err := explainPath(list, path)
@@ -73,16 +90,8 @@ func (p program) show(arguments []string) error {
 
 // compileInput gathers what the finished list of a tent started in startFolder is made from.
 // bwrap is the path that tents are made with, and may be empty when none is made.
-// It changes nothing on the disk: a shipped pack that is not copied yet is read from tenter itself.
-func (p program) compileInput(startFolder string, found camp.Camp, bwrap string) (compile.Input, error) {
-	project, err := readPolicy(found.TenterFolder)
-	if err != nil {
-		return compile.Input{}, err
-	}
-	used, err := readPacks(project.Packs, found.TenterFolder)
-	if err != nil {
-		return compile.Input{}, err
-	}
+// The ready-made files that the list puts in are added to the files of used when the list is made.
+func (p program) compileInput(used *sources, startFolder string, found camp.Camp, bwrap string) (compile.Input, error) {
 	home, err := homeFolder()
 	if err != nil {
 		return compile.Input{}, err
@@ -100,8 +109,8 @@ func (p program) compileInput(startFolder string, found camp.Camp, bwrap string)
 		ownPrograms = append(ownPrograms, bwrap)
 	}
 	return compile.Input{
-		Policy:        project,
-		Packs:         used,
+		Policy:        used.policy,
+		Packs:         used.packs,
 		ProjectFolder: found.Path,
 		TenterFolder:  found.TenterFolder,
 		RuntimeFolder: p.settings.RuntimeFolder,
@@ -110,34 +119,28 @@ func (p program) compileInput(startFolder string, found camp.Camp, bwrap string)
 		User:          owner,
 		Variable:      os.LookupEnv,
 		OwnPrograms:   ownPrograms,
+		Used: func(path string, content []byte) {
+			used.files[strings.TrimPrefix(path, found.TenterFolder+"/")] = content
+		},
 	}, nil
 }
 
-// readPacks returns the default pack and those named, each once.
-func readPacks(names []policy.Name, tenterFolder string) ([]compile.Pack, error) {
-	var used []compile.Pack
-	for _, name := range append([]policy.Name{{Text: defaultPack}}, names...) {
-		if slices.ContainsFunc(used, func(pack compile.Pack) bool { return pack.Name == name.Text }) {
-			continue
+// printPacks prints the packs in use, and which of them are not as some version of tenter shipped them.
+func (p program) printPacks(used *sources, tenterFolder string) error {
+	text := "packs:\n"
+	for _, pack := range used.packs {
+		about := "as tenter shipped it"
+		if slices.Contains(used.missing, pack.Name) {
+			about = "not copied yet"
+		} else if isUnchanged, err := packs.Shipped().IsUnchanged(pack.Name, filepath.Join(tenterFolder, packsName)); err != nil {
+			return err
+		} else if !isUnchanged {
+			about = "not one that this tenter has shipped"
 		}
-		file := filepath.Join(tenterFolder, "packs", packs.FileName(name.Text))
-		content, err := readOrdinaryFile(file)
-		if errors.Is(err, fs.ErrNotExist) {
-			if !packs.IsShipped(name.Text) {
-				return nil, refuseMissingPack(name, file)
-			}
-			content, err = packs.Shipped(name.Text)
-		}
-		if err != nil {
-			return nil, err
-		}
-		lines, err := policy.ReadPack(file, content)
-		if err != nil {
-			return nil, err
-		}
-		used = append(used, compile.Pack{Name: name.Text, Lines: lines})
+		text += "  " + escape(pack.Name+"  ("+about+")") + "\n"
 	}
-	return used, nil
+	_, err := io.WriteString(p.output, text)
+	return err
 }
 
 // printList prints all that the finished list holds.

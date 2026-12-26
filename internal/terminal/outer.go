@@ -34,6 +34,11 @@ func Look(input io.Reader, output, errors io.Writer) Outer {
 	return found
 }
 
+// IsTerminal reports whether stream is an open terminal.
+func IsTerminal(stream any) bool {
+	return asTerminal(stream) != nil
+}
+
 // asTerminal returns stream as an open terminal, and nil when it is anything else.
 func asTerminal(stream any) *os.File {
 	file, isFile := stream.(*os.File)

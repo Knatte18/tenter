@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/inside"
@@ -43,6 +44,8 @@ func Main(m *testing.M) {
 // It runs the shell script whenOpened between opening what a tent mounts and mounting it.
 func settings(userNumber int, machine, whenOpened string) cli.Settings {
 	return cli.Settings{
+		AskedWait:     3 * time.Second,
+		KilledWait:    3 * time.Second,
 		UserNumber:    userNumber,
 		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
 		TentMark:      filepath.Join(machine, "tent-mark"),

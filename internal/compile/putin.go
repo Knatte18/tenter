@@ -128,8 +128,14 @@ func (c *compiler) readyMade(path string, from source) ([]byte, error) {
 		return nil, &fs.PathError{Op: "read", Path: found.Path, Err: fs.ErrInvalid}
 	}
 	content, err := os.ReadFile(found.Path)
-	if err != nil || !bytes.Contains(content, []byte(repositoryWord)) {
-		return content, err
+	if err != nil {
+		return nil, err
+	}
+	if c.input.Used != nil {
+		c.input.Used(path, content)
+	}
+	if !bytes.Contains(content, []byte(repositoryWord)) {
+		return content, nil
 	}
 	return bytes.ReplaceAll(content, []byte(repositoryWord), []byte(repo.TopFolder(c.input.StartFolder))), nil
 }

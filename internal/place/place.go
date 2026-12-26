@@ -116,6 +116,11 @@ type List struct {
 	Programs   []Program
 	// StartFolder is the looked-up path of the folder the program starts in. The tent need not open it.
 	StartFolder string
+	// ProtectedNames holds the path of each protected name that was found in what the list opens, locked or not.
+	ProtectedNames []string
+	// PolicyFolders holds the path of everything that the policy itself opens, and not only a pack.
+	// What lies in such a folder is not named by itself.
+	PolicyFolders []string
 }
 
 // Decide returns the place that decides for path, and false when nothing opens or closes it.

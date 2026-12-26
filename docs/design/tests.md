@@ -49,8 +49,9 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass. The limits, such as 60 seconds in the git door
-  and three minutes before `renew`, are read from a clock the test sets.
+- Nothing waits for time to pass, but for the two waits of `tenter down`.
+  Those are real, since it waits for real processes, and the tests shorten them to a few seconds.
+  The limits, such as 60 seconds in the git door and three minutes before `renew`, are read from a clock the test sets.
 - Nothing needs the internet.
 
 ### The proxy in a test
@@ -76,8 +77,14 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
 | Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
 | Change what `--write` leaves out | Change what it names |
-| Start a tent with a link in a folder open for writing, or a link put in while the tent is made | Start one with a link in a folder open for reading |
-| Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked too |
+| Start a tent where a line, but for one under `exclude`, leads through a link in a folder open for writing | Start one with a link in a folder open for reading, or under `exclude` |
+| Start a tent when a link is put in while it is made | Start one when nothing is changed meanwhile |
+| Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked or closed too |
+| Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends |
+| Read or list what lies around an open folder in a closed one | Read the open folder |
+| Open a place that tenter makes, such as `/etc` | Open a folder below it |
+| Rename or replace a file that is put in, or change one put in a closed folder | Change the tent's own copy, with the real file unchanged |
+| Make tenter wait on a pipe the agent left as a policy or a `.git` | Start the next tent |
 
 Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as other names.
 
@@ -87,10 +94,13 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | --- | --- |
 | See, stop or read about a process outside, or in another tent | See and stop one's own |
 | Make a new namespace, mount a folder, or use the processor's other sets of call numbers | Start programs, threads and pipes |
-| Type into the terminal outside | Use the terminal, `Ctrl-C` and the window's size |
+| Type into the terminal outside | Use the terminal, `Ctrl-C`, `Ctrl-Z` with `fg`, and the window's size, and find the terminal's settings unchanged after |
 | Live on after the program ends, also with `setsid`, and when `tenter run` is killed | Run in the background until then |
 | Read a variable or an open file from outside | Read a variable under `env`, and use input and output through pipes |
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
+| Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
+| Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
+| Run a command of tenter in a tent | Run it outside |
 
 ### Network and logins, step 3
 
@@ -132,10 +142,25 @@ The door must take the next commit after one it stopped for time.
 
 ### The camp
 
+From step 2:
+
+- Two camps cannot overlap, also when they start at once or while one is stopping.
+- `tenter down` leaves no process, mount or folder behind,
+  also with a tent that ignores `TERM`, one that is stopped, and one whose output nobody reads.
+  A `tenter run` started meanwhile is stopped or refused.
+- `tenter down` stops no tent without a yes.
+- A `tenter down` that was killed is finished by the next one, and until then the camp takes no tent.
+- The folder of a `tenter run` that was killed is removed.
+- An old pack is replaced, and a changed one is kept with tenter's own beside it.
+  A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
+- The first tent names no change. A changed policy prints its changed lines once.
+
+From step 3:
+
 - 120 tents at once start, reach the proxy, and end.
 - When the camp's program is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.
-- `tenter down` leaves no process, mount or socket behind. Neither does a tent that ends.
+- `tenter down` leaves no socket behind. Neither does a tent that ends.
 
 ### Limits
 

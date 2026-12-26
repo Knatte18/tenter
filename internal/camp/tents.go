@@ -165,6 +165,33 @@ func (own *OwnTent) write() error {
 // liveTents returns the live tents of the camp in campFolder, and removes the folders of those that have ended.
 // The caller must hold the lock on all camps.
 func liveTents(campFolder string) ([]Tent, error) {
+	recorded, err := recordedTents(campFolder)
+	if err != nil {
+		return nil, err
+	}
+	var live []Tent
+	for _, one := range recorded {
+		if one.isLive {
+			live = append(live, one.tent)
+		} else if err := os.RemoveAll(one.folder); err != nil {
+			return nil, err
+		}
+	}
+	return live, nil
+}
+
+// recordedTent is what the folder of a tent says.
+type recordedTent struct {
+	folder string
+	// tent is empty when the process that made it was killed before it was written.
+	tent Tent
+	// isLive is false when the process that made the tent has ended.
+	isLive bool
+}
+
+// recordedTents returns every tent that has a folder in campFolder, live or not.
+// The caller must hold the lock on all camps.
+func recordedTents(campFolder string) ([]recordedTent, error) {
 	folder := filepath.Join(campFolder, tentsFolder)
 	entries, err := os.ReadDir(folder)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -172,26 +199,18 @@ func liveTents(campFolder string) ([]Tent, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	var live []Tent
+	var recorded []recordedTent
 	for _, entry := range entries {
-		one := filepath.Join(folder, entry.Name())
-		isLive, err := isLocked(filepath.Join(one, lockFile))
-		if err != nil {
+		one := recordedTent{folder: filepath.Join(folder, entry.Name())}
+		if one.isLive, err = isLocked(filepath.Join(one.folder, lockFile)); err != nil {
 			return nil, err
 		}
-		if !isLive {
-			if err := os.RemoveAll(one); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		tent, err := readTent(filepath.Join(one, tentFile))
-		if err != nil {
+		if one.tent, err = readTent(filepath.Join(one.folder, tentFile)); err != nil && one.isLive {
 			return nil, err
 		}
-		live = append(live, tent)
+		recorded = append(recorded, one)
 	}
-	return live, nil
+	return recorded, nil
 }
 
 // readTent returns the tent that file describes.

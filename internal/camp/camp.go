@@ -1,4 +1,6 @@
-// Package camp keeps track of the camps of one user, and holds the locks that guard what is written about them.
+// Package camp keeps track of the camps of one user, and stops their tents.
+// It holds the locks that guard what is written about them.
+// It also keeps a copy of the policy and packs of a project's last tent.
 // Each camp has a folder in the user's runtime folder.
 // A file in it says which _tenter the camp belongs to, which path it covers, and whether it is started or stopping.
 // Beside that file lies a folder for each live tent.
@@ -13,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -155,9 +158,10 @@ func (camps Camps) Find(folder string) (Camp, error) {
 	return Camp{}, ErrNoCamp
 }
 
-// MarkStopping marks the camp of tenterFolder as stopping.
-// A camp with live tents stays as it is, and gives an error that names them.
-func (camps Camps) MarkStopping(tenterFolder string) error {
+// MarkStopping marks the camp of tenterFolder as stopping, after which it takes no new tent.
+// isAgreed is asked about each live tent, and says whether that tent may be stopped.
+// When it says no to any, the camp stays as it is, and the error is a LiveTentsError that names those.
+func (camps Camps) MarkStopping(tenterFolder string, isAgreed func(Tent) bool) error {
 	lock, err := camps.lock()
 	if err != nil {
 		return err
@@ -175,8 +179,8 @@ func (camps Camps) MarkStopping(tenterFolder string) error {
 	if err != nil {
 		return err
 	}
-	if len(live) > 0 {
-		return &LiveTentsError{Camp: camp, Tents: live}
+	if refused := slices.DeleteFunc(live, isAgreed); len(refused) > 0 {
+		return &LiveTentsError{Camp: camp, Tents: refused}
 	}
 	camp.State = Stopping
 	return camps.write(camp)
@@ -184,6 +188,7 @@ func (camps Camps) MarkStopping(tenterFolder string) error {
 
 // RemoveStopped removes what is written about the camp of tenterFolder when it is stopping.
 // A camp that is started, or already gone, stays as it is.
+// So does one with live tents, which gives an error that names them.
 func (camps Camps) RemoveStopped(tenterFolder string) error {
 	lock, err := camps.lock()
 	if err != nil {
@@ -200,6 +205,14 @@ func (camps Camps) RemoveStopped(tenterFolder string) error {
 	}
 	if camp.State != Stopping {
 		return nil
+	}
+	// Without its folder, no command would find a tent that is still live.
+	live, err := liveTents(folder)
+	if err != nil {
+		return err
+	}
+	if len(live) > 0 {
+		return &LiveTentsError{Camp: camp, Tents: live}
 	}
 	return os.RemoveAll(folder)
 }

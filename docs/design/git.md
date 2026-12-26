@@ -106,6 +106,9 @@ Tenter therefore follows a `.git` file only when both of these hold, with links 
 An agent cannot put a folder there, since that repository is locked or not in its tent.
 Every other `.git` file is locked, but not followed.
 
+An agent can make a whole false repository, with its worktree, in a folder it can write in.
+What counts as a repository therefore only locks a folder, and never leaves a name in it open that a line closes.
+
 - When the repository lies outside the opened folders, the pack `git` opens its git folder for reading,
   and tenter names it in one line at the start.
   Other worktrees that lie in that git folder stay closed.

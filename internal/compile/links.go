@@ -71,7 +71,10 @@ func openedText(opened decision) string {
 // inPolicyFolder is true when the policy itself opens the folder that the link lies in.
 func (c *compiler) matchLink(path string, inPolicyFolder bool) error {
 	name := filepath.Base(path)
-	if name == recordsName || isAlwaysLocked(name) || inPolicyFolder && policy.IsProtected(name) && !c.isOpened(name) {
+	if isGuarded(name, inPolicyFolder) {
+		c.list.ProtectedNames = append(c.list.ProtectedNames, path)
+	}
+	if name == recordsName || isGuarded(name, inPolicyFolder) && !c.isOpened(name) {
 		c.linkedNames = append(c.linkedNames, path)
 	}
 	if !inPolicyFolder {

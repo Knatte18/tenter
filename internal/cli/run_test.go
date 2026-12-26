@@ -268,6 +268,7 @@ func TestNestedRegionsHold(t *testing.T) {
 		"ls a/closed",
 		"echo x > a/closed/new",
 		"cat a/closed/hidden",
+		"mv a/closed a/gone && cat a/gone/hidden && mv a/gone a/closed",
 		"cat secret.txt",
 		"chmod 644 secret.txt",
 	}
@@ -394,6 +395,16 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		t.Error("the signal from outside did nothing; want it to end the process")
 	}
 
+	// The built program refuses every command in a tent. Here it gets past that, and still finds no camp.
+	nested := project.Command("run", "true")
+	got = run(t, project.Command(append([]string{"run"}, nested.Args...)...))
+	if got.code != 125 || !strings.Contains(got.errors, "no camp covers") {
+		t.Errorf("tenter run in a tent ended with %d and said %q; want 125 and no camp", got.code, got.errors)
+	}
+	if got := run(t, nested); got.code != 0 {
+		t.Errorf("the same tenter run outside ended with %d: %s", got.code, got.errors)
+	}
+
 	server := tenttest.NewServer(t, rand.Text())
 	connect := tenttest.Attack(t, "connect", server.Port, server.Name)
 	run(t, project.Command(append([]string{"run"}, connect...)...))
@@ -449,7 +460,7 @@ func TestNothingLivesLongerThanTheTent(t *testing.T) {
 
 	killed := project.Command(append([]string{"run"}, attack...)...)
 	startReady(t, killed)
-	mustRefuse(t, project, fmt.Sprintf("this version of tenter stops no live tent, so end these first: %s in %s, which process %d runs",
+	mustRefuse(t, project, fmt.Sprintf("the camp has live tents: %s in %s, which process %d runs. There is no terminal to ask in",
 		attack[0], project.Folder, killed.Process.Pid), "down")
 	if err := killed.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -458,7 +469,76 @@ func TestNothingLivesLongerThanTheTent(t *testing.T) {
 		t.Error("tenter run ended well after it was killed")
 	}
 	waitForLock(t, held)
+	mustRun(t, project, "run", "true")
+	if left, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "tents", "*")); err != nil || len(left) > 0 {
+		t.Errorf("the next tent left %v, %v of the killed one; want nothing", left, err)
+	}
 	mustRun(t, project, "down")
+}
+
+func TestRunTellsWhatHasChanged(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, "write: [.]\nexclude: [.env]\nfiles: {~/.app: ready}")
+	project.Write(t, "_tenter/files/ready", "before")
+	// A line under exclude that names no file gets a note of its own.
+	project.Write(t, ".env", "")
+	project.Write(t, ".pem", "")
+	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	const changed, made = "since the last tent", "was not there when the tent started"
+	runTent := func(script string) string {
+		t.Helper()
+		got := run(t, project.Command("run", "sh", "-c", script))
+		if got.code != 0 {
+			t.Errorf("%s ended with %d: %s", script, got.code, got.errors)
+		}
+		return got.errors
+	}
+	mustBeQuiet := func(when string) {
+		t.Helper()
+		if said := runTent("true"); strings.Contains(said, changed) || strings.Contains(said, made) {
+			t.Errorf("the tent %s said %q; want no change named", when, said)
+		}
+	}
+
+	mustBeQuiet("that is the first")
+	content, err := os.ReadFile(policyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, "_tenter/policy.yaml", strings.Replace(string(content), "[.env]", "[.env, .pem]", 1))
+	project.Write(t, "_tenter/files/ready", "after")
+	want := fmt.Sprintf("tenter: note: since the last tent, these lines of %s have changed:\n"+
+		"tenter: note:   -1: before\ntenter: note:   +1: after\n"+
+		"tenter: note: since the last tent, these lines of %s have changed:\n"+
+		"tenter: note:   -3: exclude: [.env]\ntenter: note:   +3: exclude: [.env, .pem]\n",
+		filepath.Join(project.Folder, "_tenter", "files", "ready"), policyFile)
+	if said := runTent("true"); said != want {
+		t.Errorf("after the change, the tent said %q; want %q", said, want)
+	}
+	mustBeQuiet("after the one that named the change")
+
+	said := runTent("mkdir -p new/.git new/_tenter plain unread && touch .envrc && chmod 0 unread")
+	for _, name := range []string{"new/.git", "new/_tenter", ".envrc"} {
+		if !strings.Contains(said, filepath.Join(project.Folder, name)+" "+made) {
+			t.Errorf("the tent that made %s said %q; want it named", name, said)
+		}
+	}
+	if strings.Count(said, made) != 3 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
+		t.Errorf("the tent said %q; want three names and the folder that cannot be searched", said)
+	}
+	if err := os.Chmod(filepath.Join(project.Folder, "unread"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustBeQuiet("after the one that made the names")
+
+	// Whoever opens a pipe waits for a writer, who never comes.
+	runTent("mkdir -p pipes/_tenter && mkfifo pipes/_tenter/policy.yaml pipes/.git")
+	mustBeQuiet("after the one that made pipes")
+	mustRefuse(t, project, filepath.Join(project.Folder, "pipes", "_tenter", "policy.yaml")+" must be an ordinary file", "up", "pipes")
+	reading := exec.Command("timeout", "0.2", "cat", filepath.Join(project.Folder, "pipes", "_tenter", "policy.yaml"))
+	if got := run(t, reading); got.code != 124 {
+		t.Errorf("an ordinary read of the pipe ended with %d; want it to wait until it is stopped", got.code)
+	}
 }
 
 func TestTentWithManyPlacesKeepsTheLimitOnOpenFiles(t *testing.T) {

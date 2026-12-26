@@ -1,6 +1,7 @@
 // Package compile turns the lines of a policy and its packs into the finished list of one tent.
 // It weighs the lines against each other, looks up every path, and finds the names that are locked or closed.
 // It finds the repositories in the open folders, and refuses links and second names that would let an agent past a line.
+// It also finds the protected names that came into being since a list was made.
 // It reads the disk and changes nothing on it.
 package compile
 
@@ -47,6 +48,9 @@ type Input struct {
 	OnlyWrite []string
 	// OwnPrograms holds the full paths of the programs that tenter itself starts outside the tents.
 	OwnPrograms []string
+	// Used is called with each ready-made file that is put in: its path in TenterFolder, and its content as it lies there.
+	// It may be nil.
+	Used func(path string, content []byte)
 }
 
 // source is the line that a rule comes from.
@@ -183,6 +187,11 @@ func Compile(input Input) (place.List, error) {
 		}
 	}
 	c.settleMissingFolders(widest)
+	for _, path := range mapKeys(c.rules) {
+		if _, byPolicy := c.opens(path); byPolicy {
+			c.list.PolicyFolders = append(c.list.PolicyFolders, path)
+		}
+	}
 	if err := c.narrow(widest); err != nil {
 		return place.List{}, err
 	}

@@ -43,10 +43,11 @@ func (p program) runProgram(arguments []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	list, bwrap, err := p.prepareList(asked.onlyWrite, folder, found)
+	ready, err := p.prepareList(asked.onlyWrite, folder, found)
 	if err != nil {
 		return 0, err
 	}
+	list := ready.list
 
 	content, err := list.Encode()
 	if err != nil {
@@ -65,12 +66,15 @@ func (p program) runProgram(arguments []string) (int, error) {
 		}
 	}()
 
+	if err := p.noteChanges(found.TenterFolder, ready.files); err != nil {
+		return 0, err
+	}
 	for _, missing := range list.FoldersToMake {
 		if err := safepath.MakeFolder(missing.Path); err != nil {
 			return 0, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
 		}
 	}
-	input, err := p.tentInput(list, bwrap, found)
+	input, err := p.tentInput(list, ready.bwrap, found)
 	if err != nil {
 		return 0, err
 	}
@@ -79,7 +83,8 @@ func (p program) runProgram(arguments []string) (int, error) {
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
 	input.Outer = terminal.Look(p.input, p.output, p.errors)
-	input.Signals, input.Stop = handOverSignals(), stopSelf
+	signals := handOverSignals()
+	input.Signals, input.Stop = signals, stopSelf
 	// Unless SIGPIPE is asked for, a write to standard output or errors that has no reader ends this process.
 	// The tent would end with it.
 	// The signal is not ignored, since the program would inherit that.
@@ -96,6 +101,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 			p.note("the program's output could not all be written: %v", written.err)
 		}
 	}
+	p.noteMade(list, signals)
 	return code, nil
 }
 
@@ -154,33 +160,42 @@ func readRunArguments(arguments []string) (runArguments, error) {
 	return asked, nil
 }
 
-// prepareList copies the packs that are missing, and returns the finished list and the bwrap it was checked with.
+// preparedList is a finished list, with what it was made from.
+type preparedList struct {
+	list place.List
+	// bwrap is the path that the list was checked with.
+	bwrap string
+	// files holds the content of the policy, the packs and the ready-made files, by their paths in the _tenter folder.
+	files map[string][]byte
+}
+
+// prepareList copies the packs that are missing, and returns the finished list.
 // It tells the user what the list leaves out, and refuses a list that does not open the start folder.
-func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp) (list place.List, bwrap string, err error) {
-	project, err := readPolicy(found.TenterFolder)
+func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp) (preparedList, error) {
+	records, used, err := p.openSources(found.TenterFolder)
 	if err != nil {
-		return place.List{}, "", err
+		return preparedList{}, err
 	}
-	if err := p.preparePacks(project.Packs, found.TenterFolder); err != nil {
-		return place.List{}, "", err
-	}
-	if bwrap, err = findBwrap(); err != nil {
-		return place.List{}, "", err
-	}
-	input, err := p.compileInput(folder, found, bwrap)
+	defer records.Release()
+	bwrap, err := findBwrap()
 	if err != nil {
-		return place.List{}, "", err
+		return preparedList{}, err
+	}
+	input, err := p.compileInput(used, folder, found, bwrap)
+	if err != nil {
+		return preparedList{}, err
 	}
 	input.OnlyWrite = onlyWrite
-	if list, err = compile.Compile(input); err != nil {
-		return place.List{}, "", err
+	list, err := compile.Compile(input)
+	if err != nil {
+		return preparedList{}, err
 	}
 	if around, isDecided := list.Decide(folder); !isDecided || !around.Kind.IsReadable() {
-		return place.List{}, "", fmt.Errorf("the tent does not open %s, where the program would start: "+
+		return preparedList{}, fmt.Errorf("the tent does not open %s, where the program would start: "+
 			"go to a folder that the policy opens", folder)
 	}
 	p.noteList(list, input.Policy)
-	return list, bwrap, nil
+	return preparedList{list: list, bwrap: bwrap, files: used.files}, nil
 }
 
 // noteList tells the user what the list says about itself, and which lines of the policy open nothing.
