@@ -150,6 +150,19 @@ func (p program) printList(list place.List) error {
 		fmt.Fprintln(output, escape(fmt.Sprintf(format, arguments...)))
 	}
 
+	line("addresses with rules:")
+	for _, entry := range loginsFirst(list.Entries) {
+		line("  %s:%d  through %s  (%s)", entry.Host, entry.Port, entry.Variable, deciderText(entry.Decider))
+		if login := entry.Login; login != nil {
+			line("    login: %s of %s, in the header %s", strings.Join(login.Key, "."), login.File, login.Header)
+			for _, added := range login.Adds {
+				line("    adds: %s of the same file, in the header %s", strings.Join(added.Field, "."), added.Name)
+			}
+		}
+		for _, request := range entry.Allow {
+			line("    allow: %s %s", request.Method, request.Path)
+		}
+	}
 	line("%d places:", len(list.Places))
 	for _, shown := range list.Places {
 		text := shown.Path
@@ -200,6 +213,19 @@ func (p program) printList(list place.List) error {
 	line("starts in:")
 	line("  %s", list.StartFolder)
 	return output.Flush()
+}
+
+// loginsFirst returns entries with those that have a login first, and otherwise in the same order.
+func loginsFirst(entries []place.Entry) []place.Entry {
+	return slices.SortedStableFunc(slices.Values(entries), func(a, b place.Entry) int {
+		switch {
+		case a.Login != nil && b.Login == nil:
+			return -1
+		case a.Login == nil && b.Login != nil:
+			return 1
+		}
+		return 0
+	})
 }
 
 // deciderText names the line at position, or tenter itself for a rule of its own.

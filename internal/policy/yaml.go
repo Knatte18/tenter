@@ -16,8 +16,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// noLogins is why a line that is about a login is refused.
-const noLogins = "this version of tenter takes no logins"
+// The words that are filled in only in the content of ready-made files.
+const (
+	// FalseKeyWord stands for the false key of the tent.
+	FalseKeyWord = "${false-key}"
+	// ViaStart is followed by the name of a variable and a }, and stands for the address that the variable gets.
+	ViaStart = "${via:"
+)
 
 // parserLine finds the line number in an error text of the YAML parser.
 var parserLine = regexp.MustCompile(`^yaml: line (\d+): `)
@@ -135,8 +140,11 @@ func (r reader) checkForm(node *yaml.Node) error {
 		return r.refuse(node, "a tag, %s, is not allowed", node.Tag)
 	case strings.Contains(node.Value, "\x00"):
 		return r.refuse(node, "a zero byte is not allowed")
-	case strings.Contains(node.Value, "${false-key}"):
-		return r.refuse(node, "${false-key} cannot be used: %s", noLogins)
+	}
+	for _, word := range []string{FalseKeyWord, ViaStart} {
+		if strings.Contains(node.Value, word) {
+			return r.refuse(node, "%s works only inside a file that a line under files puts in the tent", word)
+		}
 	}
 	if node.Kind == yaml.MappingNode {
 		firstLine := map[string]int{}

@@ -48,6 +48,8 @@ type Input struct {
 	OnlyWrite []string
 	// OwnPrograms holds the full paths of the programs that tenter itself starts outside the tents.
 	OwnPrograms []string
+	// FalseKey is what the tent gets in place of every real key. It may be empty when no tent is made.
+	FalseKey string
 	// Used is called with each ready-made file that is put in: its path in TenterFolder, and its content as it lies there.
 	// It may be nil.
 	Used func(path string, content []byte)
@@ -133,6 +135,10 @@ type compiler struct {
 	written       []writtenPath
 	scripts       []string
 	held          []heldLine
+	logins        []loginFile
+	// missingHits and starredLines hold what the lines that open something say beyond their rules.
+	missingHits   []missingHit
+	starredLines  []starredLine
 	missing       []missingFolder
 	foldersToMake []place.Folder
 	programs      map[string]foundProgram
@@ -204,7 +210,6 @@ func Compile(input Input) (place.List, error) {
 	c.listRepositories(final)
 	c.addLinkNotes(final)
 	c.settlePrograms()
-	c.addNetwork()
 	c.list.Environment, err = c.environment()
 	return c.list, err
 }
@@ -212,6 +217,9 @@ func Compile(input Input) (place.List, error) {
 // gatherRules adds every rule but those for the missing folders under exclude.
 func (c *compiler) gatherRules() error {
 	if err := c.addOwnFolders(); err != nil {
+		return err
+	}
+	if err := c.addNetwork(); err != nil {
 		return err
 	}
 	if err := c.addLines(c.input.Policy.Lines, true); err != nil {
@@ -223,7 +231,11 @@ func (c *compiler) gatherRules() error {
 		}
 	}
 	c.settleHeldLines()
-	for _, step := range []func() error{c.addCommands, c.checkProtectedWrites, c.search, c.guardRepositories, c.addFiles} {
+	steps := []func() error{
+		// The search drops lines with a * in closed folders, and adds rules for repositories, so the logins are checked twice.
+		c.addCommands, c.checkLogins, c.checkProtectedWrites, c.search, c.checkLogins, c.guardRepositories, c.addFiles,
+	}
+	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
 		}

@@ -193,7 +193,7 @@ func (line PathLine) classify(text string) (Path, error) {
 		return Path{Form: form, Text: trimSlashes(text), Folder: folder}, err
 	case "write":
 		err = line.checkWrite(form, text, parts)
-	case "files":
+	case "files", "file":
 		if folder || strings.Contains(text, "*") {
 			err = line.Refuse(text + " must name one file")
 		}

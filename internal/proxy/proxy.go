@@ -1,10 +1,12 @@
 // Package proxy is the part of the camp's program that carries the network traffic of the tents.
 // It judges each request by the finished list of the tent it comes from, and lets it through or refuses it.
+// It puts the real key in the requests to an address with a login, and never gives the key to a tent.
 // It never connects to this machine or the local network.
 package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -13,17 +15,31 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/carry"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 )
 
-// SocketName is the name of the proxy's socket in the socket folder of each tent.
+// SocketName is the name of the socket for ordinary requests in the socket folder of each tent.
 const SocketName = "proxy"
 
-// webPort is the port of a web page that is not encrypted, when the address names none.
-const webPort = 80
+// EntrySocketName returns the name of the socket for the requests to an entry alone.
+func EntrySocketName(entry place.Entry) string {
+	return fmt.Sprintf("via-%d", entry.LocalPort)
+}
+
+// The ports of web pages, when the address names none.
+const (
+	webPort       = 80
+	encryptedPort = 443
+)
+
+// longestHandshake is how long a server may take to begin the encryption.
+const longestHandshake = 10 * time.Second
 
 // Proxy is the proxy of one camp. Proxies are made by New, and implement program.Part.
 type Proxy struct {
@@ -36,9 +52,13 @@ func New(outside Outside) *Proxy {
 	return &Proxy{outside: outside}
 }
 
-// SocketName implements program.Part.
-func (*Proxy) SocketName() string {
-	return SocketName
+// SocketNames implements program.Part.
+func (*Proxy) SocketNames(list place.List) []string {
+	names := []string{SocketName}
+	for _, entry := range list.Entries {
+		names = append(names, EntrySocketName(entry))
+	}
+	return names
 }
 
 // Start implements program.Part.
@@ -51,19 +71,49 @@ func (proxy *Proxy) Start(given program.Given) error {
 func (*Proxy) Stop() {}
 
 // Serve implements program.Part.
-func (proxy *Proxy) Serve(ended context.Context, list place.List, listener net.Listener) {
+func (proxy *Proxy) Serve(ended context.Context, list place.List, listeners []net.Listener) {
+	handlers := []http.Handler{&tentHandler{proxy: proxy, ended: ended, list: list}}
+	for _, entry := range list.Entries {
+		handlers = append(handlers, &entryHandler{proxy: proxy, entry: entry, falseKey: list.FalseKey})
+	}
+	var serving sync.WaitGroup
+	for i, handler := range handlers {
+		serving.Go(func() { proxy.serveAt(ended, listeners[i], handler) })
+	}
+	serving.Wait()
+}
+
+// serveAt has handler answer the requests to listener until ended is done.
+func (proxy *Proxy) serveAt(ended context.Context, listener net.Listener, handler http.Handler) {
 	server := &http.Server{
-		Handler:     &tentHandler{proxy: proxy, ended: ended, list: list},
+		Handler:     proxy.reportPanics(handler),
 		BaseContext: func(net.Listener) context.Context { return ended },
 		// What the library would write can hold parts of a request.
 		ErrorLog: log.New(io.Discard, "", 0),
+		// The server would otherwise answer OPTIONS * itself, without handler judging it.
+		DisableGeneralOptionsHandler: true,
 	}
 	stop := context.AfterFunc(ended, func() { server.Close() })
 	defer stop()
 	_ = server.Serve(listener)
 }
 
-// tentHandler answers the requests of one tent.
+// reportPanics returns a handler that does as handler does, and reports a panic before it cuts the request off.
+func (proxy *Proxy) reportPanics(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		defer func() {
+			if caught := recover(); caught != nil {
+				if caught != http.ErrAbortHandler {
+					proxy.report("the proxy cut off a request, since tenter has a fault: " + program.DescribePanic(caught))
+				}
+				panic(http.ErrAbortHandler)
+			}
+		}()
+		handler.ServeHTTP(to, request)
+	})
+}
+
+// tentHandler answers the ordinary requests of one tent.
 type tentHandler struct {
 	proxy *Proxy
 	// ended is done when the tent has ended.
@@ -73,14 +123,6 @@ type tentHandler struct {
 
 // ServeHTTP implements http.Handler.
 func (tent *tentHandler) ServeHTTP(to http.ResponseWriter, request *http.Request) {
-	defer func() {
-		if caught := recover(); caught != nil {
-			if caught != http.ErrAbortHandler {
-				tent.proxy.report("the proxy cut off a request, since tenter has a fault: " + program.DescribePanic(caught))
-			}
-			panic(http.ErrAbortHandler)
-		}
-	}()
 	switch {
 	case request.Method == http.MethodConnect:
 		tent.tunnel(to, request)
@@ -144,10 +186,28 @@ func (tent *tentHandler) forward(to http.ResponseWriter, request *http.Request) 
 		answerError(to, err)
 		return
 	}
+	tent.proxy.passOn(to, request, destination{address: asked, scheme: "http", defaultPort: webPort}, func(*http.Request) {})
+}
+
+// destination is where a request is passed on to.
+type destination struct {
+	address
+	// scheme is http, or https when the proxy encrypts the request itself.
+	scheme string
+	// defaultPort is the port that the scheme has when an address names none.
+	defaultPort uint16
+}
+
+// passOn sends a request to its destination, and the answer back.
+// It calls change with the request that goes out, right before it does.
+func (proxy *Proxy) passOn(to http.ResponseWriter, request *http.Request, asked destination, change func(*http.Request)) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return tent.proxy.outside.connect(ctx, asked)
+			return proxy.outside.connect(ctx, asked.address)
 		},
+		// Set like this, the transport speaks only HTTP/1.1, where an unread answer takes little memory.
+		TLSClientConfig:     &tls.Config{RootCAs: proxy.outside.Roots},
+		TLSHandshakeTimeout: longestHandshake,
 		// Each request gets a connection of its own, to a number that was judged for it.
 		DisableKeepAlives:  true,
 		DisableCompression: true,
@@ -155,14 +215,15 @@ func (tent *tentHandler) forward(to http.ResponseWriter, request *http.Request) 
 	forwarder := httputil.ReverseProxy{
 		Rewrite: func(both *httputil.ProxyRequest) {
 			both.Out.URL = &url.URL{
-				Scheme: "http", Host: asked.String(),
+				Scheme: asked.scheme, Host: asked.String(),
 				Path: both.In.URL.Path, RawPath: both.In.URL.RawPath,
 				RawQuery: both.In.URL.RawQuery, ForceQuery: both.In.URL.ForceQuery,
 			}
 			both.Out.Host = both.Out.URL.Host
-			if asked.port == webPort {
-				both.Out.Host = both.Out.Host[:len(both.Out.Host)-len(":80")]
+			if asked.port == asked.defaultPort {
+				both.Out.Host = strings.TrimSuffix(both.Out.Host, fmt.Sprintf(":%d", asked.port))
 			}
+			change(both.Out)
 		},
 		Transport: transport,
 		// An answer that comes in pieces reaches the tent piece by piece.

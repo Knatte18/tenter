@@ -5,6 +5,7 @@ package proxy_test
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -41,11 +42,17 @@ var numbers = map[string][]string{
 	"neighbour.nrk.no":   {"23.9.9.9"},
 	"neighbour6.nrk.no":  {"64:ff9b::23.9.9.9"},
 	"mixed.nrk.no":       {"127.0.0.1", "23.1.2.7"},
+	"api.nrk.no":         {"23.1.2.8"},
+	"below.api.nrk.no":   {"23.1.2.9"},
+	"api.example.com":    {"23.1.2.10"},
+	"here.example.com":   {"127.0.0.1"},
 }
 
 // world is a network where every connection goes to one server, and that remembers what the proxy did.
 type world struct {
 	server string
+	// roots vouches for the server, when it encrypts.
+	roots *x509.CertPool
 
 	mutex sync.Mutex
 	// lookedUp holds the names that were looked up, and reached the numbers that were connected to.
@@ -79,10 +86,12 @@ func (w *world) outside() proxy.Outside {
 			}
 			return connection.(*net.TCPConn), nil
 		},
+		Roots: w.roots,
 	}
 }
 
-// serveTent serves a tent with the list given, and returns a connection from the tent and what ends the tent.
+// serveTent serves a tent with the list given in a world with a server that does not encrypt.
+// It returns a connection from the tent and what ends the tent.
 func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, end func()) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
@@ -90,27 +99,43 @@ func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, en
 	}))
 	t.Cleanup(server.Close)
 	w.server = server.Listener.Addr().String()
+	return connectTo(t, w, list, proxy.SocketName)
+}
+
+// connectTo serves a tent with the list given, and returns a connection from the tent to the socket called name.
+// It also returns what ends the tent.
+func connectTo(t *testing.T, w *world, list place.List, name string) (connection net.Conn, end func()) {
+	t.Helper()
 	served := proxy.New(w.outside())
 	if err := served.Start(program.Given{Report: func(text string) { t.Error(text) }}); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	names := served.SocketNames(list)
+	listeners := make([]net.Listener, len(names))
+	for i := range names {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { listener.Close() })
+		listeners[i] = listener
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	end = func() {
 		cancel()
-		listener.Close()
+		for _, listener := range listeners {
+			listener.Close()
+		}
 	}
 	var serving sync.WaitGroup
-	serving.Go(func() { served.Serve(ended, list, listener) })
+	serving.Go(func() { served.Serve(ended, list, listeners) })
 	t.Cleanup(func() {
 		end()
 		serving.Wait()
 		served.Stop()
 	})
-	if connection, err = net.Dial("tcp", listener.Addr().String()); err != nil {
+	connection, err := net.Dial("tcp", listeners[slices.Index(names, name)].Addr().String())
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { connection.Close() })
@@ -141,6 +166,7 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 	t.Parallel()
 	const some, all = false, true
 	const numberReason, formReason, localReason = "is a number, and only names", "not an ordinary name", "leads to this machine"
+	const entryReason = "the address in the variable API_URL"
 	tests := []struct {
 		name string
 		// every is true when the policy opens every address, and otherwise it opens nrk.no on the ports 443 and 80.
@@ -163,6 +189,12 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		{"listed as the end of another name", some, "CONNECT evilnrk.no:443", 403, "network: [evilnrk.no]", ""},
 		{"another port", some, "CONNECT nrk.no:22", 403, "network: [nrk.no:22]", ""},
 		{"every address", all, "CONNECT other.no:8443", 200, "", "23.1.2.5:8443"},
+
+		{"address with rules", some, "CONNECT API.nrk.no:443", 403, entryReason, ""},
+		{"address with rules and every address", all, "CONNECT api.nrk.no:443", 403, entryReason, ""},
+		{"address with rules as a page", all, "GET http://api.nrk.no:443/", 403, entryReason, ""},
+		{"another port of an address with rules", some, "GET http://api.nrk.no/", 200, "host api.nrk.no,", "23.1.2.8:80"},
+		{"below an address with rules", some, "CONNECT below.api.nrk.no:443", 200, "", "23.1.2.9:443"},
 
 		{"dot at the end", some, "CONNECT nrk.no.:443", 403, formReason, ""},
 		{"dot at the end with every address", all, "CONNECT nrk.no.:443", 403, formReason, ""},
@@ -206,7 +238,7 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			list := place.List{EveryAddress: tt.every}
+			list := place.List{EveryAddress: tt.every, Entries: []place.Entry{{Host: "api.nrk.no", Port: 443, Variable: "API_URL"}}}
 			if !tt.every {
 				list.Network = []place.Address{{Host: "nrk.no", Port: 443}, {Host: "nrk.no", Port: 80}}
 			}

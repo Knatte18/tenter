@@ -73,6 +73,10 @@ func judge(text string, defaultPort uint16, list place.List) (address, error) {
 	if !policy.IsHost(host) {
 		return address{}, refuse("%q is not an ordinary name with a dot in it, so no line in the policy opens it", host)
 	}
+	if entry, hasEntry := list.EntryFor(host, int(port)); hasEntry {
+		return address{}, refuse("%s takes only some requests from this tent, so an ordinary connection to it is refused. "+
+			"Send the requests to the address in the variable %s instead", host, entry.Variable)
+	}
 	if !list.OpensAddress(host, int(port)) {
 		return address{}, refuse("%s is not open in this tent. This line in the policy would open it:\nnetwork: [%s]",
 			net.JoinHostPort(host, strconv.Itoa(int(port))), lineFor(host, port))

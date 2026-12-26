@@ -1,15 +1,17 @@
 // network.go gives the camps of a project a network of the test's own, where names lead to servers that the test runs.
-// Only the lookup and the connecting are replaced, and the proxy judges as it always does.
+// Only the lookup, the connecting and the trusted certificates are replaced, and the proxy judges as it always does.
 
 package tenttest
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -60,10 +62,20 @@ func readNames(machine string) (map[string]destination, error) {
 	return names, json.Unmarshal(content, &names)
 }
 
+// testRoots returns the certificate of every httptest server that encrypts.
+// It holds for example.com and the names right below it.
+func testRoots() *x509.CertPool {
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	return roots
+}
+
 // outside returns the test's network for the program of a camp, when arguments are those that such a program has.
 func outside(arguments []string) proxy.Outside {
 	real := proxy.Real()
-	if len(arguments) < 3 {
+	if len(arguments) < 3 || !filepath.IsAbs(arguments[2]) {
 		return real
 	}
 	// The folder of a camp lies in Machine, in run/tenter.
@@ -80,6 +92,7 @@ func outside(arguments []string) proxy.Outside {
 			}
 			return []netip.Addr{found.Number}, nil
 		},
+		Roots:    testRoots(),
 		Networks: real.Networks,
 		Connect: func(ctx context.Context, to netip.AddrPort) (carry.Connection, error) {
 			names, err := readNames(machine)

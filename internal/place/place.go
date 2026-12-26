@@ -10,8 +10,14 @@ import (
 	"strings"
 )
 
-// fileVersion is the version of the list's form in a file, and changes whenever a field gets another meaning.
-const fileVersion = 1
+// The versions of the list's form in a file.
+const (
+	// fileVersion is the one that is written.
+	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
+	fileVersion = 2
+	// oldestVersion is the oldest one that can still be read. Form 1 had no Entries.
+	oldestVersion = 1
+)
 
 // Kind says what a tent does with a place.
 type Kind int
@@ -113,6 +119,54 @@ type Address struct {
 	Decider Position
 }
 
+// Entry is an address with rules, which hold for that address and port alone, and not for the names below it.
+// They win over every Address, and over a list that opens every address.
+type Entry struct {
+	// Host is in small letters.
+	Host    string
+	Port    int
+	Decider Position
+	// Variable is the variable of the tent that holds the LocalAddress.
+	Variable string
+	// LocalPort is the port of the tent's own address 127.0.0.1 that leads to the proxy for this entry alone.
+	LocalPort int
+	// Allow holds the only requests that are let through.
+	Allow []Request
+	// Login is nil when no login is put in.
+	Login *Login
+}
+
+// LocalAddress returns the address that programs in the tent send their requests to.
+func (entry Entry) LocalAddress() string {
+	return fmt.Sprintf("http://127.0.0.1:%d", entry.LocalPort)
+}
+
+// Request is a kind of request that is let through.
+type Request struct {
+	Method string
+	// Path begins with a slash. A part of it that is * stands for any one part that is not empty.
+	Path string
+}
+
+// Login says where a real login lies outside the tent, and where it goes in a request.
+type Login struct {
+	// File is the looked-up path of the login file, which need not exist.
+	File string
+	// Key leads to the key in the file, one name for each level.
+	Key []string
+	// Header gets the key, and is written as in "X-Api-Key".
+	Header string
+	Adds   []AddedHeader
+}
+
+// AddedHeader is a header that gets a text from the login file.
+type AddedHeader struct {
+	// Name is written as in "X-Api-Key".
+	Name string
+	// Field leads to the text in the file, one name for each level.
+	Field []string
+}
+
 // List is the finished list of one tent.
 type List struct {
 	// Places are sorted by path, and no two have the same.
@@ -138,9 +192,23 @@ type List struct {
 	Network []Address
 	// EveryAddress is true when every address on the internet is open, whatever Network holds.
 	EveryAddress bool
+	// Entries holds the addresses with rules. No two have the same host and port, the same Variable or the same LocalPort.
+	Entries []Entry
+	// FalseKey is what the tent has in place of every real key. It is empty when no entry has a Login.
+	FalseKey string
 }
 
-// OpensAddress reports whether the list opens a port of host, which must be in small letters.
+// EntryFor returns the entry for a port of host, which must be in small letters, and false when there is none.
+func (list List) EntryFor(host string, port int) (Entry, bool) {
+	at := slices.IndexFunc(list.Entries, func(entry Entry) bool { return entry.Host == host && entry.Port == port })
+	if at < 0 {
+		return Entry{}, false
+	}
+	return list.Entries[at], true
+}
+
+// OpensAddress reports whether the list opens a port of host without rules. The host must be in small letters.
+// An entry for that host and port goes before what it says.
 func (list List) OpensAddress(host string, port int) bool {
 	return list.EveryAddress || slices.ContainsFunc(list.Network, func(open Address) bool {
 		return port == open.Port && (host == open.Host || strings.HasSuffix(host, "."+open.Host))
@@ -201,7 +269,7 @@ func Decode(content []byte) (List, error) {
 	if err := gob.NewDecoder(bytes.NewReader(content)).Decode(&read); err != nil {
 		return List{}, fmt.Errorf("the finished list cannot be read: %w", err)
 	}
-	if read.Version != fileVersion {
+	if read.Version < oldestVersion || read.Version > fileVersion {
 		return List{}, fmt.Errorf("the finished list was written by another version of tenter, in form %d and not %d",
 			read.Version, fileVersion)
 	}

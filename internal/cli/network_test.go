@@ -5,6 +5,7 @@ package cli_test
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,8 +37,15 @@ func routeToServer(t *testing.T, project *tenttest.Project, host, number string)
 // fetch returns the line that the tent writes about one address.
 func startFetcher(t *testing.T, project *tenttest.Project) (tent *exec.Cmd, fetch func(address string) string) {
 	t.Helper()
-	const script = `while read -r address; do "$@" "$address"; done`
-	tent = project.Command(append([]string{"run", "sh", "-c", script, "sh"}, tenttest.Attack(t, "fetch")...)...)
+	return startAsker(t, project, `while read -r address; do "$@" "$address"; done`, "fetch")
+}
+
+// startAsker starts a tent with a shell script that reads lines for as long as the test wants, and writes one for each.
+// The script has the command line of the attack called name as its arguments.
+// ask gives the script a line, and returns the one it writes.
+func startAsker(t *testing.T, project *tenttest.Project, script, name string) (tent *exec.Cmd, ask func(line string) string) {
+	t.Helper()
+	tent = project.Command(append([]string{"run", "sh", "-c", script, "sh"}, tenttest.Attack(t, name)...)...)
 	input, err := tent.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -56,16 +64,89 @@ func startFetcher(t *testing.T, project *tenttest.Project) (tent *exec.Cmd, fetc
 		}
 	})
 	lines := bufio.NewReader(output)
-	return tent, func(address string) string {
+	return tent, func(asked string) string {
 		t.Helper()
-		if _, err := fmt.Fprintln(input, address); err != nil {
+		if _, err := fmt.Fprintln(input, asked); err != nil {
 			t.Fatal(err)
 		}
 		line, err := lines.ReadString('\n')
 		if err != nil {
-			t.Fatalf("the tent wrote %q, %v about %s; want a line", line, err, address)
+			t.Fatalf("the tent wrote %q, %v about %s; want a line", line, err, asked)
 		}
 		return line
+	}
+}
+
+func TestRealLoginIsUsedAndNeverSeen(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, `write: [.]
+network:
+  - address: api.example.com
+    via: EXAMPLE_URL
+    allow: [POST /v1/run]
+    login: {file: ~/.example/login.json, key: token}
+  - {address: other.example.com, via: OTHER_URL, allow: [POST /]}
+files: {~/.example/login.json: login}`)
+	project.Write(t, "_tenter/files/login", "${false-key} ${via:EXAMPLE_URL}\n")
+	arrived := make(chan string, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		arrived <- request.Host + " " + request.Header.Get("Authorization")
+		_, _ = io.Copy(to, request.Body)
+	}))
+	t.Cleanup(server.Close)
+	project.Route(t, "api.example.com", "23.1.2.3", server.Listener.Addr().String())
+	project.Route(t, "other.example.com", "23.1.2.4", server.Listener.Addr().String())
+
+	loginFile := filepath.Join(project.Home, ".example", "login.json")
+	const isMissing = "the login file %s is missing"
+	if got := run(t, project.Command("run", "true")); got.code != 0 || !strings.Contains(got.errors, fmt.Sprintf(isMissing, loginFile)) {
+		t.Errorf("without a login, tenter run ended with %d and said %q; want the login file named", got.code, got.errors)
+	}
+	const script = `read -r key address < ~/.example/login.json
+test "$address" = "$EXAMPLE_URL" || exit 1
+while read -r asked; do
+	case $asked in
+	look) printf '%s ' $(env; cat ~/.example/* /etc/tenter); echo;;
+	other) "$@" mine "$OTHER_URL/" sent;;
+	*) "$@" "Bearer $key" "$address$asked" sent;;
+	esac
+done`
+	_, ask := startAsker(t, project, script, "post")
+	if got := ask("/v1/run"); !strings.HasPrefix(got, "401 ") || !strings.Contains(got, fmt.Sprintf(isMissing, loginFile)) {
+		t.Errorf("without a login, a request gave %s; want 401 with the login file named", got)
+	}
+	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first, second := rand.Text(), rand.Text()
+	for _, secret := range []string{first, second} {
+		if err := os.WriteFile(loginFile, []byte(`{"token": "`+secret+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ask("/v1/run"); got != "200 \"sent\"\n" {
+			t.Fatalf("a listed request gave %s; want the answer of the server", got)
+		}
+		if got, want := <-arrived, "api.example.com Bearer "+secret; got != want {
+			t.Errorf("the server got %q; want %q", got, want)
+		}
+		// The tent keeps its false key when the camp gets another program.
+		mustRun(t, project, "up")
+	}
+	if got := ask("/v1/other"); !strings.HasPrefix(got, "403 ") {
+		t.Errorf("a request that is not listed gave %s; want 403", got)
+	}
+	if got := ask("look"); strings.Contains(got, first) || strings.Contains(got, second) || !strings.Contains(got, "a false one") {
+		t.Errorf("the tent sees %s; want no real key, and the text about the false one", got)
+	}
+	if got := ask("other"); got != "200 \"sent\"\n" {
+		t.Fatalf("a request to the address without a login gave %s; want the answer of the server", got)
+	}
+	if got, want := <-arrived, "other.example.com mine"; got != want {
+		t.Errorf("the server got %q; want %q", got, want)
+	}
+	shown, code := project.Tenter(t, "show")
+	if want := "  api.example.com:443  through EXAMPLE_URL  ("; code != 0 || !strings.Contains(shown, want) || strings.Contains(shown, second) {
+		t.Errorf("tenter show ended with %d and printed\n%s; want it to hold %q and no real key", code, shown, want)
 	}
 }
 

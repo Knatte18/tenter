@@ -4,9 +4,11 @@ package compile
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,6 +20,10 @@ import (
 
 // repositoryWord is the word in a ready-made file that stands for the top folder of the repository.
 const repositoryWord = "${repository}"
+
+// viaWord matches the word in a ready-made file that stands for the address a variable under via gets.
+// It captures the name of the variable.
+var viaWord = regexp.MustCompile(regexp.QuoteMeta(policy.ViaStart) + `([^}]*)\}`)
 
 // addFiles adds the ready-made files that the policy and the packs put in the tent.
 // All other rules must be known, but for the missing folders under exclude.
@@ -63,6 +69,9 @@ func (c *compiler) addFile(file policy.PutInFile, sources string, inPolicy bool,
 	content, err := c.readyMade(filepath.Join(sources, file.Source), from)
 	if err != nil {
 		return line.Refuse("the ready-made file cannot be read: " + err.Error())
+	}
+	if content, err = c.fillIn(content); err != nil {
+		return line.Refuse("the ready-made file " + file.Source + " holds " + err.Error())
 	}
 	// The links of an equal second line count too.
 	c.addLinks(found.Links, from)
@@ -112,7 +121,33 @@ func (c *compiler) whyNoFileAt(found safepath.Found, decided decisions) string {
 	return ""
 }
 
-// readyMade returns the content of the ready-made file at path, with the word for the repository filled in.
+// fillIn returns content with its words filled in. The error says which word the tent has nothing for.
+func (c *compiler) fillIn(content []byte) ([]byte, error) {
+	var words []string
+	if bytes.Contains(content, []byte(repositoryWord)) {
+		words = append(words, repositoryWord, repo.TopFolder(c.input.StartFolder))
+	}
+	if bytes.Contains(content, []byte(policy.FalseKeyWord)) {
+		if !slices.ContainsFunc(c.list.Entries, func(entry place.Entry) bool { return entry.Login != nil }) {
+			return nil, errors.New(policy.FalseKeyWord + ", and no address in this tent has a login")
+		}
+		words = append(words, policy.FalseKeyWord, c.input.FalseKey)
+	}
+	for _, found := range viaWord.FindAllSubmatch(content, -1) {
+		word, name := string(found[0]), string(found[1])
+		at := slices.IndexFunc(c.list.Entries, func(entry place.Entry) bool { return entry.Variable == name })
+		if at < 0 {
+			return nil, errors.New(word + ", and no address in this tent has that name under via")
+		}
+		words = append(words, word, c.list.Entries[at].LocalAddress())
+	}
+	if len(words) == 0 {
+		return content, nil
+	}
+	return []byte(strings.NewReplacer(words...).Replace(string(content))), nil
+}
+
+// readyMade returns the content of the ready-made file at path, as it lies there.
 func (c *compiler) readyMade(path string, from source) ([]byte, error) {
 	found, err := safepath.LookUp(path)
 	if err != nil {
@@ -120,6 +155,9 @@ func (c *compiler) readyMade(path string, from source) ([]byte, error) {
 	}
 	for _, link := range found.Links {
 		c.usedLinks = append(c.usedLinks, usedLink{link: link, from: from})
+	}
+	if slices.ContainsFunc(c.logins, func(login loginFile) bool { return login.path == found.Path }) {
+		return nil, errors.New("it is the login file " + found.Path + ", which no tent may hold")
 	}
 	// Opening a pipe would wait for a writer.
 	if info, err := os.Lstat(found.Path); err != nil {
@@ -134,8 +172,5 @@ func (c *compiler) readyMade(path string, from source) ([]byte, error) {
 	if c.input.Used != nil {
 		c.input.Used(path, content)
 	}
-	if !bytes.Contains(content, []byte(repositoryWord)) {
-		return content, nil
-	}
-	return bytes.ReplaceAll(content, []byte(repositoryWord), []byte(repo.TopFolder(c.input.StartFolder))), nil
+	return content, nil
 }

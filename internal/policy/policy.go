@@ -52,6 +52,7 @@ type Lines struct {
 	Scripts  []PathLine
 	Commands []Name
 	Network  []Address
+	Entries  []Entry
 	// EveryAddress is where the policy opens every address, and nil when it does not.
 	EveryAddress *Position
 	Env          []Variable
@@ -148,7 +149,7 @@ func (r reader) addLine(lines *Lines, pair pair) error {
 	case "commands":
 		lines.Commands, err = r.commands(pair.value)
 	case "network":
-		lines.Network, lines.EveryAddress, err = r.network(pair.value)
+		err = r.addNetwork(lines, pair.value)
 	case "env":
 		lines.Env, err = r.variables(pair.value)
 	case "files":

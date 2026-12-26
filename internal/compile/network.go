@@ -1,23 +1,36 @@
-// network.go gathers the open addresses, and the variables that lead programs to the proxy.
+// network.go gathers the open addresses and the addresses with rules, and the variables that lead programs to the proxy.
 
 package compile
 
 import (
+	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 )
 
-// addNetwork adds the addresses that the policy and the packs open to the list, each once.
-func (c *compiler) addNetwork() {
+// addNetwork adds the addresses that the policy and the packs list, each once.
+// It refuses those that say different things about one address or one variable.
+func (c *compiler) addNetwork() error {
 	c.list.EveryAddress = c.input.Policy.EveryAddress != nil
+	if err := c.addEntries(c.input.Policy.Entries, true); err != nil {
+		return err
+	}
 	lines := slices.Clone(c.input.Policy.Network)
 	for _, pack := range c.input.Packs {
+		if err := c.addEntries(pack.Entries, false); err != nil {
+			return err
+		}
 		lines = append(lines, pack.Network...)
 	}
 	for _, line := range lines {
+		if entry, hasEntry := c.list.EntryFor(line.Host, line.Port); hasEntry {
+			return line.Refuse(fmt.Sprintf("%s has rules (%s), and a line without rules cannot stand beside them",
+				line.Host, positionText(entry.Decider)))
+		}
 		isListed := slices.ContainsFunc(c.list.Network, func(open place.Address) bool {
 			return open.Host == line.Host && open.Port == line.Port
 		})
@@ -25,11 +38,72 @@ func (c *compiler) addNetwork() {
 			c.list.Network = append(c.list.Network, addressOf(line))
 		}
 	}
+	return nil
 }
 
 // addressOf returns the address that a line opens.
 func addressOf(line policy.Address) place.Address {
 	return place.Address{Host: line.Host, Port: line.Port, Decider: place.Position(line.Position)}
+}
+
+// addEntries adds the addresses with rules that one policy or pack lists.
+func (c *compiler) addEntries(lines []policy.Entry, inPolicy bool) error {
+	for _, line := range lines {
+		added, err := c.entryOf(line, inPolicy)
+		if err != nil {
+			return err
+		}
+		if earlier, isListed := c.list.EntryFor(line.Host, line.Port); isListed {
+			if !hasSameRules(earlier, added) {
+				return line.Refuse(line.Host + " has other rules already: " + positionText(earlier.Decider))
+			}
+			continue
+		}
+		for _, earlier := range c.list.Entries {
+			if earlier.Variable == added.Variable {
+				return line.Refuse(fmt.Sprintf("the variable %s leads to %s already: %s",
+					added.Variable, earlier.Host, positionText(earlier.Decider)))
+			}
+		}
+		added.LocalPort = place.ProxyPort + 1 + len(c.list.Entries)
+		c.list.Entries = append(c.list.Entries, added)
+		if added.Login != nil {
+			c.list.FalseKey = c.input.FalseKey
+		}
+	}
+	return nil
+}
+
+// entryOf returns the entry that a line gives, but for its port in the tent.
+func (c *compiler) entryOf(line policy.Entry, inPolicy bool) (place.Entry, error) {
+	entry := place.Entry{Host: line.Host, Port: line.Port, Decider: place.Position(line.Position), Variable: line.Variable}
+	for _, request := range line.Allow {
+		entry.Allow = append(entry.Allow, place.Request(request))
+	}
+	// The order of the lines means nothing, so it makes no two entries differ.
+	slices.SortFunc(entry.Allow, func(a, b place.Request) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Method, b.Method))
+	})
+	entry.Allow = slices.Compact(entry.Allow)
+	if line.Login == nil {
+		return entry, nil
+	}
+	file, err := c.addLogin(line, inPolicy)
+	if err != nil {
+		return place.Entry{}, err
+	}
+	entry.Login = &place.Login{File: file, Key: line.Login.Key, Header: line.Login.Header}
+	for _, added := range line.Login.Adds {
+		entry.Login.Adds = append(entry.Login.Adds, place.AddedHeader(added))
+	}
+	slices.SortFunc(entry.Login.Adds, func(a, b place.AddedHeader) int { return cmp.Compare(a.Name, b.Name) })
+	return entry, nil
+}
+
+// hasSameRules reports whether two entries for one address differ in nothing but where they stand.
+func hasSameRules(a, b place.Entry) bool {
+	a.Decider, a.LocalPort = b.Decider, b.LocalPort
+	return reflect.DeepEqual(a, b)
 }
 
 // proxyVariables returns the variables that programs find the proxy by, and that keep them from using it in the tent.

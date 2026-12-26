@@ -12,7 +12,8 @@ import (
 	"github.com/Knatte18/tenter/internal/policy"
 )
 
-// environment returns the variables tenter sets itself, but for PATH, and then those that the lines let in.
+// environment returns the variables of the tent but PATH.
+// Those that the lines let in come after tenter's own, and those that lead to the addresses with rules come last.
 func (c *compiler) environment() ([]place.Variable, error) {
 	variables := []place.Variable{
 		{Name: "HOME", Value: c.input.Home},
@@ -31,6 +32,12 @@ func (c *compiler) environment() ([]place.Variable, error) {
 	given := map[string]string{}
 	first := map[string]policy.Position{}
 	for _, line := range lines {
+		for _, entry := range c.list.Entries {
+			if entry.Variable == line.Name {
+				return nil, line.Refuse(fmt.Sprintf("%s gets the address of the proxy for %s: %s",
+					line.Name, entry.Host, positionText(entry.Decider)))
+			}
+		}
 		value, isSet := c.valueOf(line)
 		if !isSet {
 			continue
@@ -43,6 +50,9 @@ func (c *compiler) environment() ([]place.Variable, error) {
 			return nil, line.Refuse(fmt.Sprintf("%s has another value on line %d of %s",
 				line.Name, first[line.Name].Line, first[line.Name].File))
 		}
+	}
+	for _, entry := range c.list.Entries {
+		variables = append(variables, place.Variable{Name: entry.Variable, Value: entry.LocalAddress()})
 	}
 	return variables, nil
 }

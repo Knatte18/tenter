@@ -23,6 +23,7 @@ network: [learn.microsoft.com, nrk.no]
 - Some addresses can be opened by no line, and the answer then says why and holds no line:
   a number, a name that leads to this machine or the local network, and a name in a form that `network` does not take,
   such as one with a dot at the end.
+  The same goes for an address with [rules](#logins-the-agent-never-sees), and the answer names its variable.
 - Each request is judged by itself, by the address it asks for, and never by its `Host`.
 - When the proxy cannot finish a check, or does not reach the server, it lets nothing through.
 - Each tent can have 256 connections open at once, and gets the code `503` for the next one.
@@ -102,15 +103,36 @@ network:
     login:
       file:    ~/.example/login.json     # your real login
       key:     token                     # where in the file the key stands
+      header:  X-Example-Key             # the header the key goes in, when it is not Authorization
+      adds:    {X-Account: account.id}   # more headers that are filled from the file
       expires: expiresAt                 # where it says when the key expires
       renew:   example renew             # what renews the file
 ```
 
+- **An entry covers its exact address and port**, and not the names below it.
+  It goes before every other line, also `network: all` and a line that names an address above it.
+  A plain line for the same address and port, or an entry for it that differs, stops the start. Equal entries count as one.
 - **`via`** names a variable. Tenter sets it so that the program talks to the proxy, and the proxy to the address.
+  The proxy always encrypts what it sends there, and checks the server's certificate against those of your machine.
   Traffic to other addresses is encrypted all the way, so only here can the proxy see each request.
-- **`allow`** lists requests. Method and path must match a line exactly; what follows `?` is not compared.
-- **`login`** names a file in JSON. In `key` and `expires`, a dot goes one level down.
+  Each entry has a port of its own in the tent, and two addresses cannot name one variable.
+  The variable cannot be one that tenter sets itself, or that stands under `env`.
+- **`allow`** lists requests, each as a method and a path.
+  - `*` stands for exactly one whole part of the path, of at least one character, as in `GET /v1/items/*/content`.
+  - The path is compared as it was sent. One with `%`, `//`, `\`, or a part that is `.` or `..`, matches no line.
+    What follows `?` is not compared, and is sent on.
+  - `CONNECT` and `TRACE` cannot be listed. A request that is not listed gets the code `403`.
+  - A request that asks for another protocol, such as a websocket, gets the code `426`, whatever its path.
+    Programs such as Codex then go over to ordinary requests.
+  - An answer that leads elsewhere is passed on, and never followed.
+- **`login`** names a file in JSON. In `key`, `adds` and `expires`, a dot goes one level down.
   The proxy reads the file at each request, so a login renewed outside counts at once.
+  It must be an ordinary file of at most 1 MiB.
+  One that is not whole JSON is read again for up to a second, and then the code is `503`.
+  When the file is missing, `tenter run` says so, and requests get the code `401` until it is there.
+- **`adds`** fills more headers with texts from the login file, so that they stay out of the tent.
+  What the agent sent under such a name is dropped. When the file has no such text, the code is `503`.
+  It cannot name `Host`, a header that frames or routes the message, or the key's own.
 - **`renew`** is a command the camp runs outside the tents when the key has three minutes left.
   Claude renews nothing when it is asked much earlier.
   - Only a later time in the file shows that it helped, not its exit code.
@@ -129,25 +151,41 @@ network:
   with a text that says that the login must be renewed outside. A login renewed there works at once.
 - **`expires`** points to seconds or milliseconds since 1970, or to a date such as `2026-12-25T09:41:00Z`.
 - `expires` and `renew` may be left out.
-  `allow` without `via`, or `login` without both, is refused, and no tent is made.
+  `via` and `allow` need each other, and `login` needs both. Otherwise no tent is made.
 
-The false key is a random text of its own for each tent.
+The false key is a random text of its own for each tent, of capital letters and digits.
 The pack puts it where the program looks for the real one, with [`files`](packs.md#files-a-pack-puts-in-the-tent).
 
 These rules protect the login:
 
-- No line may open the real file, or a folder it lies in, however far up.
+- No line may open the real file, or a folder it lies in, however far up, also when `--write` or another line closes it.
   Otherwise no tent is made, and the line is named.
   Closing the file alone would not hold, since a renewal can put a new file in its place.
-- Only the tent's own false key is accepted, and a request without it is refused.
+  Only a file under `files` may stand there.
+- The real file must be your own, and be neither a link nor a file with a second name.
+  Links in the folders above it are followed when the tent is made, and the proxy reads the path they led to.
+- Only the tent's own false key is accepted, and a request without it, or with its header given twice, gets the code `401`.
   The agent could otherwise bring a stranger's login, and store what it has read in the stranger's account.
-- The proxy puts the real key where the false one stands, in whichever header that is.
-  It removes `Authorization`, `Proxy-Authorization`, `X-Api-Key` and `Cookie` when they do not hold the false key.
+- The real key goes into one header: `Authorization`, or the one that `header` names.
+  The header holds one word, with at most one word before it, such as `Bearer`.
+  The proxy replaces the whole word that the false key stands in,
+  so a pack can give the false key another form, such as `<header>.<payload>.${false-key}`.
+  A request with the false key in any other header gets the code `403`.
+  A server that rejects such a header often repeats it in its answer, and would then give the agent the real key.
+- The proxy removes `Authorization`, `Proxy-Authorization`, `X-Api-Key` and `Cookie` from the request,
+  but for the header that got the real key, and `Set-Cookie` from the answer, since a cookie can be a login.
+- A real key that holds a space, a control character or anything outside ASCII is not sent, and the code is `503`.
 - The real login goes only to the address in the same entry, and only with a request that `allow` lists.
 - The proxy refuses an ordinary encrypted connection to that address, since it would go past `allow`.
+
+**Never list a request under `allow` whose answer holds a login**, such as one that fetches a new key: the agent reads the answer.
+An address that sends back what stands in the key's own header gives the login to the agent too.
+[limits.md](limits.md#secrets) names what else the proxy cannot hold back.
+
+An entry with only `via` and `allow` puts nothing in, and passes the agent's headers on as they are.
 
 A pack with a `login` line decides where your login goes, and `renew` runs a program outside the tents.
 An entry with a `login` is therefore settled by `tenter up`.
 When one is new or changed since then, `tenter run` stops and says to run `tenter up`, which shows it and asks.
 `tenter up --yes` shows it and goes on.
-Read such a pack before you use it when it comes from someone else. `tenter show` prints these lines first.
+Read such a pack before you use it when it comes from someone else. `tenter show` prints these lines right after the packs.

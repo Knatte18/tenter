@@ -4,6 +4,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -14,7 +15,7 @@ import (
 	"github.com/Knatte18/tenter/internal/carry"
 )
 
-// Outside is how the proxy reaches the world. Every function must be set, and is called by several goroutines at once.
+// Outside is how the proxy reaches the world. Each function must be set, and is called by several goroutines at once.
 type Outside struct {
 	// LookUp returns the numbers that a name leads to, the best first.
 	LookUp func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -22,6 +23,8 @@ type Outside struct {
 	Networks func() ([]netip.Prefix, error)
 	// Connect connects to a number.
 	Connect func(ctx context.Context, to netip.AddrPort) (carry.Connection, error)
+	// Roots holds the certificates that vouch for the servers of addresses with rules. When it is nil, the machine's own do.
+	Roots *x509.CertPool
 }
 
 // Real returns the real network, which no setting and no variable changes.

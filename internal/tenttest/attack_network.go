@@ -130,16 +130,35 @@ func fetch(addresses []string) error {
 	}}
 	for _, address := range addresses {
 		answer, err := client.Get(address)
-		if err != nil {
-			fmt.Printf("%q\n", err)
-			continue
-		}
-		text, err := io.ReadAll(answer.Body)
-		answer.Body.Close()
-		if err != nil {
+		if err := writeAnswer(answer, err); err != nil {
 			return err
 		}
-		fmt.Printf("%d %q\n", answer.StatusCode, strings.TrimSpace(string(text)))
 	}
+	return nil
+}
+
+// post sends the text in the last of arguments to the address in the second, with the first as the Authorization header.
+// It writes the answer as fetch does.
+func post(arguments []string) error {
+	request, err := http.NewRequest(http.MethodPost, arguments[1], strings.NewReader(arguments[2]))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", arguments[0])
+	return writeAnswer(http.DefaultClient.Do(request))
+}
+
+// writeAnswer writes one line with the code and the text of an answer, or with the error of a request that got none.
+func writeAnswer(answer *http.Response, err error) error {
+	if err != nil {
+		fmt.Printf("%q\n", err)
+		return nil
+	}
+	defer answer.Body.Close()
+	text, err := io.ReadAll(answer.Body)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%d %q\n", answer.StatusCode, strings.TrimSpace(string(text)))
 	return nil
 }

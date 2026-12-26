@@ -61,6 +61,15 @@ func readAndResolve(content string, asPack bool) error {
 	return nil
 }
 
+// entryWith returns a network line of one address with rules, which lets request through.
+// login holds what stands under login, and is left out when it is empty.
+func entryWith(request, login string) string {
+	if login != "" {
+		login = ", login: {" + login + "}"
+	}
+	return "network: [{address: a.example.com, via: A, allow: ['" + request + "']" + login + "}]"
+}
+
 func TestWrongLinesAreRefusedWithFileAndLine(t *testing.T) {
 	t.Parallel()
 	const policyFile, packFile = false, true
@@ -112,9 +121,31 @@ func TestWrongLinesAreRefusedWithFileAndLine(t *testing.T) {
 		{"default that is a .git", policyFile, "path: ..\nwrite: ['${env:MISSING:-/a/.git/}']", 2, ".git"},
 		{"path into a protected name", policyFile, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"},
 
-		{"address with a login", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    login: {file: ~/a}", 4, "no logins"},
-		{"address with rules in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 2, "no logins"},
-		{"false key", policyFile, "path: ..\nenv: ['KEY=${false-key}']", 2, "no logins"},
+		{"login without via", policyFile, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "both via and allow"},
+		{"login without allow", policyFile, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "both via and allow"},
+		{"allow without via in a pack", packFile, "network:\n  - address: a.example.com\n    allow: [GET /]", 3, "needs via"},
+		{"via without allow", packFile, "network: [{address: a.example.com, via: A}]", 1, "needs allow"},
+		{"rules without an address", packFile, "network: [{via: A, allow: [GET /]}]", 1, "address line"},
+		{"rules that nothing obeys yet", packFile, "network:\n  - address: a.example.com\n    trust: A", 3, "unknown key trust"},
+		{"end of a key that nothing obeys yet", packFile, entryWith("GET /", "file: ~/a, key: a, expires: b"), 1, "unknown key expires"},
+		{"variable tenter sets under via", packFile, "network: [{address: a.example.com, via: HTTP_PROXY, allow: [GET /]}]", 1, "sets HTTP_PROXY"},
+		{"no request under allow", packFile, "network: [{address: a.example.com, via: A, allow: []}]", 1, "lists no request"},
+		{"CONNECT under allow", packFile, entryWith("CONNECT /", ""), 1, "never let through"},
+		{"TRACE under allow", packFile, entryWith("TRACE /", ""), 1, "never let through"},
+		{"star in a part under allow", packFile, entryWith("GET /a*", ""), 1, "one whole part"},
+		{"method alone under allow", packFile, entryWith("GET", ""), 1, "a path"},
+		{"encoded sign under allow", packFile, entryWith("GET /a%2Fb", ""), 1, "a path"},
+		{"dots under allow", packFile, entryWith("GET /a/../b", ""), 1, "..,"},
+		{"login file as a bare name", policyFile, "path: ..\n" + entryWith("GET /", "file: login.json, key: a"), 2, "./login.json"},
+		{"login file with a star", packFile, entryWith("GET /", "file: ~/*.json, key: a"), 1, "one file"},
+		{"login without a key", packFile, entryWith("GET /", "file: ~/a"), 1, "both file and key"},
+		{"key with an empty name", packFile, entryWith("GET /", "file: ~/a, key: a..b"), 1, "one dot"},
+		{"key in Host", packFile, entryWith("GET /", "file: ~/a, key: a, header: host"), 1, "Host"},
+		{"added header that frames", packFile, entryWith("GET /", "file: ~/a, key: a, adds: {content-length: b}"), 1, "Content-Length"},
+		{"added header of the key", packFile, entryWith("GET /", "file: ~/a, key: a, adds: {authorization: b}"), 1, "gets the key"},
+		{"added header given twice", packFile, entryWith("GET /", "file: ~/a, key: a, adds: {X-A: b, x-a: c}"), 1, "twice"},
+		{"false key", policyFile, "path: ..\nenv: ['KEY=${false-key}']", 2, "a line under files"},
+		{"address of via", policyFile, "path: ..\nenv: ['URL=${via:A}/v1']", 2, "a line under files"},
 		{"address without a dot", policyFile, "path: ..\nnetwork: [com]", 2, "dot"},
 		{"address that is a number", policyFile, "path: ..\nnetwork: [nrk.no, 127.1]", 2, "ends in a number"},
 		{"address as a link", policyFile, "path: ..\nnetwork: ['https://nrk.no']", 2, "https"},
@@ -164,6 +195,22 @@ network: [NRK.no, "example.com:8443"]
 env: [EDITOR, "A=b=${folder-as-name}"]
 files:
   ~/.example/login.json: login/a.json
+`
+	const rules = `path: /a
+network:
+  - nrk.no
+  - address: API.example.com
+    via: API_URL
+    allow: [POST /v1/run, GET /v1/items/*/content]
+  - address: login.example.com:8443
+    via: LOGIN_URL
+    allow: [GET /]
+    login:
+      file: ~/.example/login.json
+      key: tokens.access
+      header: x-goog-api-key
+      adds: {x-account: tokens.account}
+  - {address: plain.example.com, via: PLAIN_URL, allow: [GET /], login: {file: /a, key: b}}
 `
 	at := func(line int) policy.Position { return policy.Position{File: "policy.yaml", Line: line} }
 	read, err := policy.ReadPolicy("policy.yaml", []byte(content))
@@ -229,5 +276,30 @@ files:
 	}
 	if open.EveryAddress == nil || *open.EveryAddress != at(2) {
 		t.Errorf("EveryAddress = %v; want %v", open.EveryAddress, at(2))
+	}
+
+	withRules, err := policy.ReadPolicy("policy.yaml", []byte(rules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []policy.Address{{at(3), "nrk.no", 443}}; !reflect.DeepEqual(withRules.Network, want) {
+		t.Errorf("beside addresses with rules, Network = %v; want %v", withRules.Network, want)
+	}
+	file := func(line int, text string) policy.PathLine {
+		return policy.PathLine{Position: at(line), Key: "file", Text: text}
+	}
+	wantEntries := []policy.Entry{
+		{Address: policy.Address{Position: at(4), Host: "api.example.com", Port: 443}, Variable: "API_URL",
+			Allow: []policy.Request{{Method: "POST", Path: "/v1/run"}, {Method: "GET", Path: "/v1/items/*/content"}}},
+		{Address: policy.Address{Position: at(7), Host: "login.example.com", Port: 8443}, Variable: "LOGIN_URL",
+			Allow: []policy.Request{{Method: "GET", Path: "/"}},
+			Login: &policy.Login{File: file(11, "~/.example/login.json"), Key: []string{"tokens", "access"}, Header: "X-Goog-Api-Key",
+				Adds: []policy.AddedHeader{{Name: "X-Account", Field: []string{"tokens", "account"}}}}},
+		{Address: policy.Address{Position: at(15), Host: "plain.example.com", Port: 443}, Variable: "PLAIN_URL",
+			Allow: []policy.Request{{Method: "GET", Path: "/"}},
+			Login: &policy.Login{File: file(15, "/a"), Key: []string{"b"}, Header: "Authorization"}},
+	}
+	if !reflect.DeepEqual(withRules.Entries, wantEntries) {
+		t.Errorf("Entries = %+v; want %+v", withRules.Entries, wantEntries)
 	}
 }

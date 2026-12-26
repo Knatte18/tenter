@@ -186,6 +186,7 @@ No policy can turn these off:
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
 - **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
+  The proxy has one more for each [address with rules](network.md#logins-the-agent-never-sees).
   A socket is a file two programs talk through.
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
@@ -194,8 +195,9 @@ No policy can turn these off:
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that some files are closed on purpose, what git can do here,
   where the policy lies, and how to ask for a change.
-  It also says that a `403` from the proxy means an address that is not open,
-  and a `503` that someone outside must run `tenter up`, unless the answer says that the tent has too many connections open.
+  It also says that a `403` from the proxy means that it refuses the address or the request, and that the answer says why.
+  A `503` means to try again, or, when the answer says so, that someone outside must run `tenter up`.
+  It says that a login in the tent is a false one that works only there, and names no program.
   A pack can point its agent to the text, as [the pack `claude`](claude.md#the-files-the-pack-puts-in) does.
 
 ## The check before the start

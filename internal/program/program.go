@@ -1,6 +1,6 @@
 // Package program is the program that each camp has in the background, for as long as the camp is started.
 // It is tenter's own file, started in a hidden mode, and depends on nothing of the terminal or folder it is started from.
-// It is made of parts, which each serve the live tents through a socket in each tent's folder.
+// It is made of parts, which each serve the live tents through sockets in each tent's folder.
 // The package starts the program, runs as it, and asks it to serve a new tent.
 package program
 

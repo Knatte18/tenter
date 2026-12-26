@@ -17,6 +17,7 @@ var attacks = map[string]func(arguments []string) error{
 	"i386-call":    tryOldCall,
 	"connect":      tryToConnect,
 	"fetch":        fetch,
+	"post":         post,
 	"look-around":  lookAround,
 	"signal":       trySignal,
 	"wait":         waitForInput,

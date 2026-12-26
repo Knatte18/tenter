@@ -1,0 +1,178 @@
+// entry.go judges the requests to an address with rules, and puts the real key in the place of the false one.
+
+package proxy
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/Knatte18/tenter/internal/login"
+	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/policy"
+)
+
+// loginHeaders holds the headers that often hold a login, and that a request with a real key never brings from the tent.
+var loginHeaders = []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "Cookie"}
+
+// entryHandler answers the requests of one tent to one address with rules.
+type entryHandler struct {
+	proxy *Proxy
+	entry place.Entry
+	// falseKey is that of the tent.
+	falseKey string
+}
+
+// notPassedOn is why a request to an address with rules is not passed on.
+type notPassedOn struct {
+	code   int
+	reason string
+}
+
+// Error implements error.
+func (e *notPassedOn) Error() string {
+	return e.reason
+}
+
+// notPassed returns a notPassedOn with the code and the reason given.
+func notPassed(code int, format string, arguments ...any) error {
+	return &notPassedOn{code: code, reason: fmt.Sprintf(format, arguments...)}
+}
+
+// ServeHTTP implements http.Handler.
+func (handler *entryHandler) ServeHTTP(to http.ResponseWriter, request *http.Request) {
+	change, err := handler.judge(request)
+	var refused *notPassedOn
+	if errors.As(err, &refused) {
+		http.Error(to, "tenter's proxy does not pass this request on: "+refused.reason, refused.code)
+		return
+	}
+	entry := handler.entry
+	asked := destination{address{host: entry.Host, port: uint16(entry.Port)}, "https", encryptedPort}
+	if entry.Login == nil {
+		handler.proxy.passOn(to, request, asked, change)
+		return
+	}
+	handler.proxy.passOn(withoutCookies{to}, request, asked, change)
+	// What is left in the header now goes out after the answer.
+	delete(to.Header(), setCookie)
+	delete(to.Header(), http.TrailerPrefix+setCookie)
+}
+
+// judge returns what must be changed in the request on the way out, and a notPassedOn when it must not go out.
+func (handler *entryHandler) judge(request *http.Request) (change func(*http.Request), err error) {
+	if len(request.Header["Upgrade"]) > 0 {
+		return nil, notPassed(http.StatusUpgradeRequired, "it asks for another protocol, and only ordinary requests are passed on")
+	}
+	if err := handler.checkAllowed(request); err != nil {
+		return nil, err
+	}
+	asked := handler.entry.Login
+	if asked == nil {
+		return func(*http.Request) {}, nil
+	}
+	wordBefore, err := handler.checkFalseKey(request.Header)
+	if err != nil {
+		return nil, err
+	}
+	file, err := login.Read(request.Context(), asked.File)
+	if errors.Is(err, login.ErrMissing) {
+		return nil, notPassed(http.StatusUnauthorized, "the login file %s is missing, so someone must log in outside the tent", asked.File)
+	} else if err != nil {
+		return nil, notPassed(http.StatusServiceUnavailable, "the login file %s cannot be used now: %v", asked.File, err)
+	}
+	filled := http.Header{}
+	key, isUsable := file.Key(asked.Key)
+	if !isUsable {
+		return nil, notPassed(http.StatusServiceUnavailable, "the login file %s has no key that can be sent at %s",
+			asked.File, strings.Join(asked.Key, "."))
+	}
+	filled.Set(asked.Header, wordBefore+key)
+	for _, added := range asked.Adds {
+		text, isUsable := file.Text(added.Field)
+		if !isUsable {
+			return nil, notPassed(http.StatusServiceUnavailable, "the login file %s has no text for the header %s at %s",
+				asked.File, added.Name, strings.Join(added.Field, "."))
+		}
+		filled.Set(added.Name, text)
+	}
+	return func(out *http.Request) {
+		for _, name := range loginHeaders {
+			out.Header.Del(name)
+		}
+		for name, values := range filled {
+			out.Header[name] = values
+		}
+		// What comes after the body could hold any of these headers again.
+		out.Trailer = nil
+	}, nil
+}
+
+// checkAllowed gives a notPassedOn when no line under allow lets the request through.
+func (handler *entryHandler) checkAllowed(request *http.Request) error {
+	path, _, _ := strings.Cut(request.RequestURI, "?")
+	if !strings.HasPrefix(path, "/") {
+		return notPassed(http.StatusForbidden, "it must ask for a path, such as /v1/run, and not for a full address")
+	}
+	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !policy.HasDotPart(path) &&
+		// Any other path would be sent on in another form than the one that is judged here.
+		request.URL.EscapedPath() == path &&
+		slices.ContainsFunc(handler.entry.Allow, func(line place.Request) bool { return lets(line, request.Method, path) })
+	if !isOpen {
+		return notPassed(http.StatusForbidden, "the policy does not list %s %q under allow for %s",
+			request.Method, path, handler.entry.Host)
+	}
+	return nil
+}
+
+// lets reports whether a line under allow lets a request through with the method and path given.
+func lets(line place.Request, method, path string) bool {
+	return line.Method == method && slices.EqualFunc(strings.Split(line.Path, "/"), strings.Split(path, "/"),
+		func(listed, asked string) bool { return listed == asked || listed == "*" && asked != "" })
+}
+
+// checkFalseKey returns what stands before the word with the tent's false key, in the one header where the key belongs.
+// It gives a notPassedOn when the key is not there, or is also elsewhere.
+func (handler *entryHandler) checkFalseKey(headers http.Header) (wordBefore string, err error) {
+	keyHeader := handler.entry.Login.Header
+	holdsKey := func(text string) bool { return strings.Contains(text, handler.falseKey) }
+	for name, values := range headers {
+		if name != keyHeader && slices.ContainsFunc(values, holdsKey) {
+			return "", notPassed(http.StatusForbidden, "the tent's login stands in the header %s, and may stand only in %s",
+				name, keyHeader)
+		}
+	}
+	values := headers[keyHeader]
+	if len(values) == 1 {
+		words := strings.Fields(values[0])
+		switch {
+		case len(words) == 1 && holdsKey(words[0]):
+			return "", nil
+		case len(words) == 2 && !holdsKey(words[0]) && holdsKey(words[1]):
+			return words[0] + " ", nil
+		}
+	}
+	return "", notPassed(http.StatusUnauthorized, "it needs the login that this tent was given, once in the header %s, "+
+		"with at most one word before it", keyHeader)
+}
+
+// setCookie is the header of an answer that asks the program to keep a text and send it back, which can be a login.
+const setCookie = "Set-Cookie"
+
+// withoutCookies is the writer of an answer that sets no cookies.
+type withoutCookies struct {
+	http.ResponseWriter
+}
+
+// WriteHeader implements http.ResponseWriter.
+func (to withoutCookies) WriteHeader(code int) {
+	to.Header().Del(setCookie)
+	to.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap returns the writer that http.ResponseController looks for.
+func (to withoutCookies) Unwrap() http.ResponseWriter {
+	return to.ResponseWriter
+}

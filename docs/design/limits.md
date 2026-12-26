@@ -34,6 +34,13 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **A password in `.git/config` can be read**, such as a key in the address of a remote.
   Let git's credential helper keep it instead.
 - **A key in Claude's `settings.json` can be read**, such as one under `env`, since the agent can read your Claude setup.
+- **An address with a login can give the login to the agent.**
+  It does so when it sends back what stands in the key's own header, or when the answer to a listed request holds a login.
+  Never list such a request under `allow`.
+- **An address with rules can be asked for more than `allow` shows.**
+  The proxy passes on other headers and what follows `?`.
+  A server that takes the method from a header, such as `X-HTTP-Method-Override`, can be asked for another method,
+  and one that takes a login from another header or from what follows `?` can be given another account's.
 - **A login no pack in the tent names is an ordinary file.**
   A line that opens the folder around it, such as that of another Claude account, lets the agent read it.
 - **Claude's transcripts of `webshop/hub` and `webshop-hub` lie in one folder**, so a tent in one can read both.

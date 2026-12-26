@@ -64,7 +64,7 @@ The tests start tents, so they run outside the tents.
 
 The proxy refuses every address on this machine, and a test's servers are on this machine.
 The test therefore builds a proxy of its own from the same code,
-where the part that looks up names and the part that connects are replaced.
+where the part that looks up names, the part that connects and the certificates it trusts are replaced.
 The program you run has no setting for this, since such a setting would be a way out.
 The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
 
@@ -117,6 +117,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Write an address another way: `0.0.0.0`, `::ffff:127.0.0.1`, a dot at the end, `allowed@other`, `127.1`, `0x7f000001`, or another name in `Host` | The ordinary form |
 | Find the real key in files, variables, answers from the proxy or the log | Send a request with the false key, which arrives with the real one |
 | Use another tent's false key, a key of one's own, or none | Use one's own false key |
+| Put the false key in another header, so that the answer repeats the real one | Put it in the key's own header |
 | Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
 | Use up the proxy with connections, unread answers, or huge and cut-off messages | Another tent's requests go on meanwhile |
 | Start a tent when a line opens the login file or a folder above it | Start one when a line opens the folder beside it |

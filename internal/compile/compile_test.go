@@ -429,6 +429,77 @@ network: [NRK.no]
 	}
 }
 
+func TestAddressesWithRulesAndTheirLogins(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "real/login.json", "home/.example -> ../real", "home/beside/", "project/fix/",
+		"camp/_tenter/files/false", "camp/_tenter/files/settings")
+	for name, content := range map[string]string{
+		"false":    `{"token": "a.b.${false-key}"}`,
+		"settings": "${via:OPEN_URL}/v1 ${via:LOGIN_URL} ${via:OPEN_URL} ${other}",
+	} {
+		if err := os.WriteFile(filepath.Join(m.base, "camp/_tenter/files", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := m.input(t, `path: ..
+write: [.]
+read: [~/beside]
+exclude: [~/.example/login.json]
+network:
+  - example.com
+  - {address: open.example.com, via: OPEN_URL, allow: [POST /b, GET /a, GET /a]}
+  - address: login.example.com
+    via: LOGIN_URL
+    allow: [GET /]
+    login: {file: ~/.example/login.json, key: token, adds: {X-B: b, X-A: a.c}}
+files: {~/.example/login.json: "false", ~/settings: settings}
+`, `network:
+  - {address: OPEN.example.com:443, via: OPEN_URL, allow: [GET /a, POST /b]}
+  - address: login.example.com
+    via: LOGIN_URL
+    allow: [GET /]
+    login: {file: BASE/real/login.json, key: token, header: authorization, adds: {X-A: a.c, X-B: b}}
+  - {address: login.example.com:8443, via: GONE_URL, allow: [GET /], login: {file: ~/gone/login.json, key: token}}
+`)
+	input.FalseKey = "FALSE"
+	input.OnlyWrite = []string{m.base + "/project/fix"}
+	list, err := compile.Compile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(file string, line int) place.Position { return place.Position{File: file, Line: line} }
+	root := []place.Request{{Method: "GET", Path: "/"}}
+	want := []place.Entry{
+		{Host: "open.example.com", Port: 443, Decider: at("policy", 7), Variable: "OPEN_URL", LocalPort: 28129,
+			Allow: []place.Request{{Method: "GET", Path: "/a"}, {Method: "POST", Path: "/b"}}},
+		{Host: "login.example.com", Port: 443, Decider: at("policy", 8), Variable: "LOGIN_URL", LocalPort: 28130, Allow: root,
+			Login: &place.Login{File: m.base + "/real/login.json", Key: []string{"token"}, Header: "Authorization",
+				Adds: []place.AddedHeader{{Name: "X-A", Field: []string{"a", "c"}}, {Name: "X-B", Field: []string{"b"}}}}},
+		{Host: "login.example.com", Port: 8443, Decider: at("pack", 7), Variable: "GONE_URL", LocalPort: 28131, Allow: root,
+			Login: &place.Login{File: m.base + "/home/gone/login.json", Key: []string{"token"}, Header: "Authorization"}},
+	}
+	if !reflect.DeepEqual(list.Entries, want) || list.FalseKey != "FALSE" {
+		t.Errorf("Entries = %+v with the false key %q; want %+v", list.Entries, list.FalseKey, want)
+	}
+	if len(list.Network) != 1 || list.Network[0].Host != "example.com" {
+		t.Errorf("Network = %v; want only example.com", list.Network)
+	}
+	wantVariables := []place.Variable{{Name: "OPEN_URL", Value: "http://127.0.0.1:28129"},
+		{Name: "LOGIN_URL", Value: "http://127.0.0.1:28130"}, {Name: "GONE_URL", Value: "http://127.0.0.1:28131"}}
+	if got := list.Environment[len(list.Environment)-len(want):]; !reflect.DeepEqual(got, wantVariables) {
+		t.Errorf("the last variables are %q; want %q", got, wantVariables)
+	}
+	for path, content := range map[string]string{
+		"real/login.json": `{"token": "a.b.FALSE"}`,
+		"home/settings":   "http://127.0.0.1:28129/v1 http://127.0.0.1:28130 http://127.0.0.1:28129 ${other}",
+	} {
+		if found, _ := list.Decide(filepath.Join(m.base, path)); found.Kind != place.PutIn || string(found.Content) != content {
+			t.Errorf("%s is %s and holds %q; want a file put in with %q", path, kindNames[found.Kind], found.Content, content)
+		}
+	}
+	m.checkNotes(t, list, []string{"the login file BASE/home/gone/login.json is missing"})
+}
+
 func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "project/main/", "project/false/", "project/made/", "far/main/", "camp/_tenter/files/start.json",
@@ -527,6 +598,15 @@ func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
 		t.Errorf("with .git closed, the repository of a worktree is %q; want it locked", kindNames[found.Kind])
 	}
 
+	// The login file lies in a repository that only the pack git opens.
+	input = m.input(t, "path: ..\nwrite: [.]\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /], "+
+		"login: {file: BASE/far/bare/login.json, key: token}}]", "")
+	input.Packs[0].Name = "git"
+	if _, err := compile.Compile(input); !errors.As(err, &refusal) || refusal.Line != 3 ||
+		!strings.Contains(err.Error(), "which tenter opens") {
+		t.Errorf("a login file in a repository that the pack git opens gave %v; want line 3 refused", err)
+	}
+
 	if err := os.Link(m.base+"/far/main/.git/config", m.base+"/project/copy"); err != nil {
 		t.Fatal(err)
 	}
@@ -543,6 +623,12 @@ func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
 func TestLinesAreRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	const madeByAgent = "an agent could have made"
+	const opensLogin = "with it the login file"
+	const realLogin = "home/.example/login.json"
+	// withLogin returns a line, and one below it for an address whose login lies in file.
+	withLogin := func(line, file string) string {
+		return line + "\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /], login: {file: " + file + ", key: token}}]"
+	}
 	userFolder := fmt.Sprintf("/run/user/%d", os.Getuid())
 	tests := []struct {
 		name string
@@ -632,6 +718,52 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 			line: 3, reason: madeByAgent},
 		{name: "file put in inside another", policy: "files: {~/new: a, ~/new/b: a}", line: 2, reason: "puts a file in as"},
 		{name: "file put in where a folder is made", policy: "write: [~/made]\nfiles: {~/made: a}", line: 3, reason: "makes a folder"},
+
+		{name: "line that opens a login file", tree: []string{realLogin},
+			policy: withLogin("read: [~/.example/login.json]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line that opens a folder above a login file", tree: []string{realLogin},
+			policy: withLogin("write: [~/]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line above a login file that is closed again", tree: []string{realLogin},
+			policy: withLogin("read: [~/.example]\nexclude: [~/.example/login.json]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line with a * for a login file in a closed folder", tree: []string{realLogin},
+			policy: withLogin("read: ['~/.example/*']\nexclude: [~/.example]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line above a login file that --write leaves out", tree: []string{"project/login.json"},
+			policy: withLogin("write: [.]", "./login.json"), onlyWrite: "project/real", line: 2, reason: opensLogin},
+		{name: "scripts beside a login file", tree: []string{realLogin},
+			policy: withLogin("scripts: [~/.example]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "program that is a login file", tree: []string{"bin1/login"},
+			policy: withLogin("commands: [login]", "BASE/bin1/login"), line: 2, reason: opensLogin},
+		{name: "pack above a login file behind a link", tree: []string{"real/login.json", "home/.example -> ../real"},
+			policy: withLogin("", "~/.example/login.json"), pack: "read: [BASE/real]", line: 2, reason: opensLogin},
+		{name: "missing login file below an opened folder", tree: []string{"home/.example/"},
+			policy: withLogin("read: [~/.example]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "scripts for the missing folder of a login file",
+			policy: withLogin("scripts: [~/.example]", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line with a * for a missing login file", tree: []string{"home/.example/"},
+			policy: withLogin("read: ['~/.example/*']", "~/.example/login.json"), line: 2, reason: opensLogin},
+		{name: "line for a missing login file", policy: withLogin("read: [~/.example/login.json]", "~/.example/login.json"),
+			line: 2, reason: opensLogin},
+		{name: "login file in _tenter", policy: withLogin("", "BASE/camp/_tenter/login.json"), line: 3, reason: "which tenter opens"},
+		{name: "login file put in as it is", tree: []string{realLogin, "camp/_tenter/files/login -> ../../../home/.example/login.json"},
+			policy: withLogin("files: {~/copy: login}", "~/.example/login.json"), line: 2, reason: "it is the login file"},
+		{name: "login file with a second name", tree: []string{realLogin, "copy = " + realLogin},
+			policy: withLogin("", "~/.example/login.json"), line: 3, reason: "second name"},
+		{name: "login file that is a link", tree: []string{"real/login.json", realLogin + " -> ../../real/login.json"},
+			policy: withLogin("", "~/.example/login.json"), line: 3, reason: "is a link"},
+		{name: "login file that is a folder", tree: []string{realLogin + "/"},
+			policy: withLogin("", "~/.example/login.json"), line: 3, reason: "not an ordinary file"},
+		{name: "login file behind a link that an agent can replace",
+			policy: withLogin("write: [.]", "./way/login.json"), line: 3, reason: madeByAgent},
+
+		{name: "two sets of rules for one address", policy: withLogin("", "~/a"),
+			pack: "network: [{address: api.example.com, via: API_URL, allow: [GET /]}]", line: 2, reason: "other rules"},
+		{name: "line without rules beside an address with them", policy: withLogin("", "~/a"),
+			pack: "network: [api.example.com]", line: 2, reason: "has rules"},
+		{name: "two addresses for one variable", policy: withLogin("", "~/a"),
+			pack: "network: [{address: other.example.com, via: API_URL, allow: [GET /]}]", line: 2, reason: "leads to api.example.com already"},
+		{name: "variable of an address under env", policy: withLogin("env: [API_URL]", "~/a"), line: 2, reason: "API_URL gets"},
+		{name: "false key without a login", policy: "files: {~/new: key}", line: 2, reason: "no address in this tent has a login"},
+		{name: "address of an unknown variable", policy: withLogin("files: {~/new: url}", "~/a"), line: 2, reason: "${via:GONE_URL}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -640,8 +772,12 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 				"project/linked -> _tenter", "project/.tenter/log", "project/.git/", "project/dead -> gone/../real",
 				"project/real/", "project/way -> ../home/open", "home/open/in/", "home/open/file", "project/.idea/x",
 				"camp/_tenter/files/a", "camp/_tenter/packs/pack/b"}, tt.tree...)...)
-			if err := os.WriteFile(m.base+"/camp/_tenter/packs/pack/b", []byte("b"), 0o644); err != nil {
-				t.Fatal(err)
+			for name, content := range map[string]string{
+				"packs/pack/b": "b", "files/key": "${false-key}", "files/url": "${via:GONE_URL}",
+			} {
+				if err := os.WriteFile(filepath.Join(m.base, "camp/_tenter", name), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			input := m.input(t, "path: ..\n"+tt.policy, "env: [A=2]\n"+tt.pack)
 			if tt.onlyWrite != "" {

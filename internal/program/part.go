@@ -11,17 +11,18 @@ import (
 
 // Part serves the tents of a camp in one way, such as by carrying their traffic.
 type Part interface {
-	// SocketName returns the name of the part's socket in the socket folder of each tent.
-	// No two parts have the same.
-	SocketName() string
+	// SocketNames returns the names of the part's sockets in the socket folder of the tent that list is the finished list of.
+	// No two sockets of a tent have the same, whichever parts they belong to.
+	SocketNames(list place.List) []string
 	// Start is called once, before any tent is served. After an error, the program does not serve.
 	Start(given Given) error
 	// Serve serves the tent that list is the finished list of, and has a goroutine of its own.
-	// Every connection to listener comes from that tent.
-	// When the tent ends, or the program is asked to end, ended is done and listener is closed.
-	// The same tent is served again, with another listener, by the camp's next program.
+	// There is a listener for each of the part's sockets, in the order of their names.
+	// Every connection to one comes from that tent.
+	// When the tent ends, or the program is asked to end, ended is done and the listeners are closed.
+	// The same tent is served again, with other listeners, by the camp's next program.
 	// It must return soon after ended is done.
-	Serve(ended context.Context, list place.List, listener net.Listener)
+	Serve(ended context.Context, list place.List, listeners []net.Listener)
 	// Stop is called once after a Start without error, when no tent is served any longer.
 	// It is called also when the program does not come to serve. The program waits for it before it ends.
 	Stop()

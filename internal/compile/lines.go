@@ -95,7 +95,18 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 	case err != nil:
 		return line.Refuse("the path cannot be looked up: " + err.Error())
 	}
+	if err == nil && line.Key != "exclude" && strings.Contains(text, "*") {
+		if err := c.keepStarredLine(from, line.Key == "scripts", start, namesOf(text)); err != nil {
+			return line.Refuse("the path cannot be looked up: " + err.Error())
+		}
+	}
+	return c.addHits(line, path.Folder, from, hits, reason)
+}
 
+// addHits adds the rules of line for the paths it covers, and holds back those whose rule depends on folders to make.
+// A line without a use for any path is recorded as skipped for unusedBecause.
+// namesFolder is true when the line ends in a slash.
+func (c *compiler) addHits(line policy.PathLine, namesFolder bool, from source, hits []hit, unusedBecause string) error {
 	isUsed := false
 	var missing []hit
 	for _, h := range hits {
@@ -118,11 +129,11 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 			continue
 		}
 		// Whether a missing path gets a rule is known only when every folder to make is.
-		if !h.Exists && (line.Key == "read" || line.Key == "exclude" && !path.Folder) {
+		if !h.Exists && (line.Key == "read" || line.Key == "exclude" && !namesFolder) {
 			missing = append(missing, h)
 			continue
 		}
-		covers, err := c.addHit(line, path.Folder, from, h)
+		covers, err := c.addHit(line, namesFolder, from, h)
 		if err != nil {
 			return err
 		}
@@ -131,8 +142,21 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 	if len(missing) > 0 {
 		c.held = append(c.held, heldLine{line: line, from: from, missing: missing, isUsed: isUsed})
 	} else if !isUsed {
-		c.skip(from, line.Key, line.Text, reason)
+		c.skip(from, line.Key, line.Text, unusedBecause)
 	}
+	return nil
+}
+
+// keepStarredLine records the line with a * that names lead along from the folder start.
+// onlyFolders is true for a line that opens no file.
+func (c *compiler) keepStarredLine(from source, onlyFolders bool, start string, names []string) error {
+	first := slices.IndexFunc(names, func(name string) bool { return strings.Contains(name, "*") })
+	folder, err := safepath.LookUp(filepath.Join(append([]string{start}, names[:first]...)...))
+	if err != nil {
+		return err
+	}
+	c.starredLines = append(c.starredLines, starredLine{from: from, folder: folder.Path,
+		names: namesOf(filepath.Join(names[first:]...)), onlyFolders: onlyFolders})
 	return nil
 }
 
@@ -145,6 +169,8 @@ func (c *compiler) addHit(line policy.PathLine, namesFolder bool, from source, h
 		c.missing = append(c.missing, missingFolder{path: h.Path, line: line, rule: added})
 		return true, nil
 	case !h.Exists && (line.Key != "write" || h.starred != ""):
+		c.missingHits = append(c.missingHits,
+			missingHit{path: h.Path, from: from, onlyFolders: line.Key == "scripts"})
 		return false, nil
 	case line.Key == "scripts" && !isFolder(h.Path):
 		return false, nil

@@ -32,6 +32,15 @@ func TestListIsTheSameWhenWrittenAndReadBack(t *testing.T) {
 		PolicyFolders:  []string{"/a\xff"},
 		Network:        []place.Address{{Host: "nrk.no", Port: 443, Decider: at}},
 		EveryAddress:   true,
+		Entries: []place.Entry{
+			{Host: "api.example.com", Port: 443, Decider: at, Variable: "API_URL", LocalPort: 28129,
+				Allow: []place.Request{{Method: "GET", Path: "/a/*"}},
+				Login: &place.Login{File: "/l\xff", Key: []string{"a", "b"}, Header: "Authorization",
+					Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"c"}}}}},
+			{Host: "open.example.com", Port: 8443, Decider: at, Variable: "OPEN_URL", LocalPort: 28130,
+				Allow: []place.Request{{Method: "GET", Path: "/"}}},
+		},
+		FalseKey: "FALSE",
 	}
 	content, err := list.Encode()
 	if err != nil {

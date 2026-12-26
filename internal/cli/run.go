@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -84,7 +85,7 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
 	input.SocketFolder = own.SocketFolder()
-	input.Relays = []inside.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
+	input.Relays = relaysFor(list)
 	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
@@ -109,6 +110,15 @@ func (p program) runProgram(arguments []string) (int, error) {
 	}
 	p.noteMade(list, signals)
 	return code, nil
+}
+
+// relaysFor returns the ports in the tent that lead to the proxy: one for ordinary requests, and one for each entry.
+func relaysFor(list place.List) []inside.Relay {
+	relays := []inside.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
+	for _, entry := range list.Entries {
+		relays = append(relays, inside.Relay{Port: entry.LocalPort, Socket: proxy.EntrySocketName(entry)})
+	}
+	return relays
 }
 
 // askToBeServed has the program of the camp of tenterFolder serve the tent, and returns when it does.
@@ -253,6 +263,8 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 		return preparedList{}, err
 	}
 	input.OnlyWrite = onlyWrite
+	// Its capital letters and digits can stand in every form of a key, and it is no secret.
+	input.FalseKey = rand.Text()
 	list, err := compile.Compile(input)
 	if err != nil {
 		return preparedList{}, err

@@ -24,6 +24,7 @@ The **policy** is written with the same lines, for what only this project needs,
 - A key tenter does not know, a key given twice, and an anchor or alias, YAML's `&` and `*`, stop the start.
 - Addresses and programs from all the files are added together, so several packs may name the same program, such as `jq`.
   Two different values for one variable, or two different sets of rules for one address, stop the start.
+  So does a plain line for an address that has rules.
   So does a line that sets a variable tenter sets itself.
 
 ## What belongs where
@@ -211,8 +212,12 @@ files:
 - A place in a folder that a line opens must already hold a file outside, which the copy then covers.
   Otherwise no tent is made, and the line is named, since the copy would leave an empty file in your real folder.
 - Two lines that put different files in one place stop the start.
-- Two words are filled in when the tent is made:
+- The real [login file](network.md#logins-the-agent-never-sees) can never be the file that is put in.
+- Three words are filled in when the tent is made. The first two work nowhere but in such files:
   - `${false-key}` is the tent's own [false key](network.md#logins-the-agent-never-sees).
+    In a tent without a `login` it stops the start.
+  - `${via:NAME}` is the address that the variable `NAME` gets, for a program that reads its address from a file.
+    When no entry in the tent has that name under `via`, it stops the start.
   - `${repository}` is the top folder of the repository `tenter run` is started in.
     In a worktree it is that of the repository's main checkout, or the bare repository's own folder.
     Outside a repository it is the folder itself.

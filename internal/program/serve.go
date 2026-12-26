@@ -1,4 +1,4 @@
-// serve.go serves the live tents of the camp: it gives each part a socket in each tent's folder, until the tent ends.
+// serve.go serves the live tents of the camp: it gives each part its sockets in each tent's folder, until the tent ends.
 
 package program
 
@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -78,7 +79,7 @@ func (all *served) serve(held *camp.HeldTent) error {
 		held.Release()
 		return err
 	}
-	listeners, err := all.listenFor(held.SocketFolder)
+	listeners, err := all.listenFor(list, held.SocketFolder)
 	if err != nil {
 		held.Release()
 		return err
@@ -86,7 +87,7 @@ func (all *served) serve(held *camp.HeldTent) error {
 	ended, end := context.WithCancel(context.Background())
 	all.tents[held.Name] = func() {
 		end()
-		closeAll(listeners)
+		closeAll(slices.Concat(listeners...))
 	}
 	for i, part := range all.parts {
 		all.serving.Go(func() { all.guard(func() { part.Serve(ended, list, listeners[i]) }) })
@@ -100,16 +101,19 @@ func (all *served) serve(held *camp.HeldTent) error {
 	return nil
 }
 
-// listenFor listens on a socket in folder for each part, in the order of the parts.
-func (all *served) listenFor(folder string) ([]net.Listener, error) {
-	var listeners []net.Listener
-	for _, part := range all.parts {
-		listener, err := listenAt(filepath.Join(folder, part.SocketName()))
-		if err != nil {
-			closeAll(listeners)
-			return nil, err
+// listenFor listens in folder on the sockets that each part has for the tent of list.
+// It returns the listeners of each part, in the order of the parts.
+func (all *served) listenFor(list place.List, folder string) ([][]net.Listener, error) {
+	listeners := make([][]net.Listener, len(all.parts))
+	for i, part := range all.parts {
+		for _, name := range part.SocketNames(list) {
+			listener, err := listenAt(filepath.Join(folder, name))
+			if err != nil {
+				closeAll(slices.Concat(listeners...))
+				return nil, err
+			}
+			listeners[i] = append(listeners[i], listener)
 		}
-		listeners = append(listeners, listener)
 	}
 	return listeners, nil
 }

@@ -12,7 +12,8 @@ Its tents work, with the folders, programs and network addresses you list.
 
 These do not work yet:
 
-- The proxy puts in no logins, so a policy or pack that has an address with `via`, `allow` or `login` is refused.
+- The proxy puts in a login that you keep up to date yourself, but renews none: `expires` and `renew` are refused.
+  `tenter up` does not ask about the logins that a pack uses, so read a pack with a `login` before you use it.
 - There is no log of the network, and no limit on how much of the proxy one tent can use.
 - `git add` and `git commit` do not work in a repository that was there when the tent started.
 

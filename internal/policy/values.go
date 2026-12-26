@@ -34,36 +34,38 @@ type Address struct {
 	Port int
 }
 
-// network returns the addresses under network, or the position of the word that opens all of them.
-func (r reader) network(value *yaml.Node) ([]Address, *Position, error) {
+// addNetwork adds the addresses under network to lines, or the position of the word that opens all of them.
+func (r reader) addNetwork(lines *Lines, value *yaml.Node) error {
 	if value.Kind == yaml.ScalarNode && value.Value == "all" {
 		if r.inPack {
-			return nil, nil, r.refuse(value, "only the policy can open every address, not a pack")
+			return r.refuse(value, "only the policy can open every address, not a pack")
 		}
 		position := r.at(value)
-		return nil, &position, nil
-	}
-	if value.Kind == yaml.MappingNode {
-		return nil, nil, r.refuse(value, "an address with rules cannot be used: %s", noLogins)
+		lines.EveryAddress = &position
+		return nil
 	}
 	if value.Kind != yaml.SequenceNode {
-		return nil, nil, r.refuse(value, "network takes a list of addresses, or the word all")
+		return r.refuse(value, "network takes a list of addresses, or the word all")
 	}
-	addresses := make([]Address, 0, len(value.Content))
-	for _, entry := range value.Content {
-		if entry.Kind == yaml.MappingNode {
-			return nil, nil, r.refuse(entry, "an address with rules cannot be used: %s", noLogins)
+	for _, node := range value.Content {
+		if node.Kind == yaml.MappingNode {
+			entry, err := r.entry(node)
+			if err != nil {
+				return err
+			}
+			lines.Entries = append(lines.Entries, entry)
+			continue
 		}
-		if err := r.checkText("network", entry); err != nil {
-			return nil, nil, err
+		if err := r.checkText("network", node); err != nil {
+			return err
 		}
-		address, err := r.address(entry)
+		address, err := r.address(node)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		addresses = append(addresses, address)
+		lines.Network = append(lines.Network, address)
 	}
-	return addresses, nil, nil
+	return nil
 }
 
 // address returns the address in node, on port 443 when it names none.
