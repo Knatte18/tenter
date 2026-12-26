@@ -57,7 +57,11 @@ func (decided decisions) policyWriteAround(path string) (source, bool) {
 
 // strongest returns the rule that wins for path, which must have one.
 func (c *compiler) strongest(path string) rule {
-	rules := c.rules[path]
+	return strongestOf(c.rules[path])
+}
+
+// strongestOf returns the rule of rules with the highest level, and the zero rule when there is none.
+func strongestOf(rules []rule) rule {
 	if len(rules) == 0 {
 		return rule{}
 	}
@@ -95,6 +99,9 @@ func (c *compiler) decide() (decisions, error) {
 			}
 			next.Kind = kind
 			next.isRedundant = !isReadable
+		case putIn:
+			next.Kind = place.PutIn
+			next.Content = wins.content
 		}
 		decided[path] = next
 	}

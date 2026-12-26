@@ -165,6 +165,7 @@ files:
 - The copy wins over every other line for that place, but cannot lie in a `_tenter` or `.tenter`.
 - A place in a folder that a line opens must already hold a file outside, which the copy then covers.
   Otherwise no tent is made, and the line is named, since the copy would leave an empty file in your real folder.
+- Two lines that put different files in one place stop the start.
 - Two words are filled in when the tent is made:
   - `${false-key}` is the tent's own [false key](network.md#logins-the-agent-never-sees).
   - `${repository}` is the top folder of the repository `tenter run` is started in.

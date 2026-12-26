@@ -108,6 +108,11 @@ Every other `.git` file is locked, but not followed.
 
 - When the repository lies outside the opened folders, the pack `git` opens its git folder for reading,
   and tenter names it in one line at the start.
+  Other worktrees that lie in that git folder stay closed.
+  Tenter does not follow the `.git` file when a line opens the folder in `worktrees/` for writing,
+  since an agent could then have made it.
 - When it lies in an opened folder, it is locked, also when it is called something else than `.git`.
+- When `exclude` closes the worktree's `.git`, a repository in an opened folder is still locked,
+  but the pack `git` opens none outside them.
 - An agent cannot make a worktree, since that changes the repository's `.git`.
 - When you make a worktree while a tent runs, the agent there cannot commit in it. The next tent can.

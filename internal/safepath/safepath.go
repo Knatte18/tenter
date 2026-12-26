@@ -35,6 +35,7 @@ type Found struct {
 // LookUp follows each link in path, which must be a full path.
 // A name that is missing is no error, unless a .. follows it, which is syscall.ENOENT.
 // A file in the place of a folder is syscall.ENOTDIR, and links that lead in a ring are syscall.ELOOP.
+// When a name cannot be looked at, the error comes with the Links that were followed before it.
 func LookUp(path string) (Found, error) {
 	found := Found{Path: "/"}
 	names := strings.Split(path, "/")
@@ -58,7 +59,7 @@ func LookUp(path string) (Found, error) {
 			found.Path = filepath.Join(append([]string{next}, names...)...)
 			return found, nil
 		} else if err != nil {
-			return Found{}, err
+			return Found{Links: found.Links}, err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			found.Path = next

@@ -146,8 +146,8 @@ No policy can turn these off:
 Tenter makes no tent, and says which file and line is wrong, when a line breaks a rule in these files, and also when:
 
 - the policy or a pack has a key it does not know, such as `exlude`, or a value of the wrong kind;
-- a protected name, `_tenter` or `.tenter` is itself a symbolic link, which the agent could replace;
-  no new tent starts until the link is gone;
+- a protected name, `_tenter` or `.tenter` that is itself a symbolic link lies in a folder open for writing,
+  where the agent could replace it; no new tent starts until the link is gone;
 - a closed file has a second name, a so-called hard link, since the agent could read it by that name;
 - a file in `_tenter` or under a protected name has a second name in a folder the agent can write in,
   and that name is not locked, since the agent could change the file by it;

@@ -14,7 +14,48 @@ import (
 )
 
 // search adds a rule for each name that is locked or closed in what the rules so far open.
+// It also closes what links under exclude lead to, and finds the repositories.
 func (c *compiler) search() error {
+	given := c.rules
+	// What a link closes, or a repository opens, changes which names count, so each such rule starts the search anew.
+	for c.hasNewRule = true; c.hasNewRule; {
+		c.hasNewRule = false
+		c.rules = map[string][]rule{}
+		for _, rules := range []map[string][]rule{given, c.found} {
+			for path, some := range rules {
+				c.rules[path] = slices.Concat(c.rules[path], some)
+			}
+		}
+		c.searched, c.gitPaths, c.linkedNames = map[string]bool{}, nil, nil
+		if err := c.searchOnce(); err != nil {
+			return err
+		}
+		if c.hasNewRule {
+			// A repository in a folder that a link has just closed must be neither locked nor opened.
+			continue
+		}
+		if err := c.findRepositories(); err != nil {
+			return err
+		}
+	}
+	for _, path := range mapKeys(c.rules) {
+		for _, r := range c.rules[path] {
+			c.addLinks(r.links, r.from)
+		}
+	}
+	return nil
+}
+
+// addFound adds a rule that holds from the next round of the search.
+func (c *compiler) addFound(path string, added rule) {
+	if !slices.ContainsFunc(c.found[path], func(r rule) bool { return r.level == added.level }) {
+		c.found[path] = append(c.found[path], added)
+		c.hasNewRule = true
+	}
+}
+
+// searchOnce goes through what the rules open, and adds the rules for the names in it.
+func (c *compiler) searchOnce() error {
 	// A folder sorts before what lies in it, so what closes a folder is known before the search comes to its inside.
 	paths := slices.Sorted(maps.Keys(c.rules))
 	// The targets of links that a * matched come last, when the folders that names close are known.
@@ -29,11 +70,6 @@ func (c *compiler) search() error {
 		}
 		if err := c.searchBelow(path, isFolder(path) || c.isToBeMade(path), false); err != nil {
 			return err
-		}
-	}
-	for _, path := range slices.Sorted(maps.Keys(c.rules)) {
-		for _, r := range c.rules[path] {
-			c.addLinks(r.links, r.from)
 		}
 	}
 	return nil
@@ -58,16 +94,23 @@ func (c *compiler) searchBelow(path string, isDir, inPolicyFolder bool) error {
 	byPolicy := inPolicyFolder || isOpenedByPolicy
 
 	name := filepath.Base(path)
+	// A git folder outside the open folders is only opened for reading: it is no checkout of the tent.
+	isOutside := c.outside[path]
 	switch {
 	case name == recordsName:
 		c.addRule(path, rule{level: closed})
-	case isAlwaysLocked(name), inPolicyFolder && policy.IsProtected(name) && !c.isOpened(name):
+	case isAlwaysLocked(name) && !isOutside, inPolicyFolder && policy.IsProtected(name) && !c.isOpened(name):
 		c.addRule(path, rule{level: locked})
 	}
 	if byPolicy {
 		c.matchBareNames(path, name, isDir)
 	}
-	if !isDir || name == gitName || c.strongest(path).level == closed && len(c.rules[path]) > 0 {
+	isClosed := len(c.rules[path]) > 0 && c.strongest(path).level == closed
+	// A closed .git counts too: the repository that its worktree belongs to must still be locked.
+	if name == gitName && !isOutside && !slices.Contains(c.gitPaths, path) {
+		c.gitPaths = append(c.gitPaths, path)
+	}
+	if !isDir || name == gitName || isClosed {
 		return nil
 	}
 
@@ -76,10 +119,14 @@ func (c *compiler) searchBelow(path string, isDir, inPolicyFolder bool) error {
 		return fmt.Errorf("tenter cannot look for names to lock and close: %w", err)
 	}
 	for _, entry := range entries {
+		inner := filepath.Join(path, entry.Name())
 		if entry.Type()&fs.ModeSymlink != 0 {
+			if err := c.matchLink(inner, byPolicy); err != nil {
+				return err
+			}
 			continue
 		}
-		if err := c.searchBelow(filepath.Join(path, entry.Name()), entry.IsDir(), byPolicy); err != nil {
+		if err := c.searchBelow(inner, entry.IsDir(), byPolicy); err != nil {
 			return err
 		}
 	}
@@ -97,7 +144,7 @@ func (c *compiler) matchBareNames(path, name string, isDir bool) {
 			continue
 		}
 		bare.matched = true
-		c.addRule(path, rule{level: bare.level, from: bare.from})
+		c.addRule(path, rule{level: bare.level, from: bare.from, starred: path, named: path})
 	}
 }
 

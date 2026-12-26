@@ -14,12 +14,13 @@ import (
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
+	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
 // kindNames holds a short name for each kind of place.
 var kindNames = map[place.Kind]string{
 	place.Read: "read", place.Write: "write", place.ClosedFolder: "closed-folder", place.ClosedFile: "closed-file",
-	place.Locked: "locked", place.Link: "link",
+	place.Locked: "locked", place.Link: "link", place.PutIn: "put-in",
 }
 
 // machine is a throwaway folder with a project, a home, a camp and folders of programs.
@@ -28,7 +29,7 @@ type machine struct {
 }
 
 // newMachine makes a machine with the files in tree.
-// A name that ends in a slash is a folder, and "a -> b" is a link.
+// A name that ends in a slash is a folder, "a -> b" is a link, and "a = b" is a second name of the file b.
 func newMachine(t *testing.T, tree ...string) machine {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -37,6 +38,7 @@ func newMachine(t *testing.T, tree ...string) machine {
 	}
 	for _, entry := range append([]string{"camp/_tenter/", "home/", "project/", "run/tenter/"}, tree...) {
 		name, target, isLink := strings.Cut(entry, " -> ")
+		name, sameFile, isSecondName := strings.Cut(name, " = ")
 		path := filepath.Join(base, name)
 		folder := filepath.Dir(path)
 		if strings.HasSuffix(name, "/") {
@@ -47,6 +49,8 @@ func newMachine(t *testing.T, tree ...string) machine {
 		}
 		if isLink {
 			err = os.Symlink(target, path)
+		} else if isSecondName {
+			err = os.Link(filepath.Join(base, sameFile), path)
 		} else if folder != path {
 			err = os.WriteFile(path, nil, 0o755)
 		}
@@ -100,6 +104,20 @@ func (m machine) describe(list place.List) []string {
 	return texts
 }
 
+// checkNotes checks that each note of list holds the part in want that has its place.
+func (m machine) checkNotes(t *testing.T, list place.List, want []string) {
+	t.Helper()
+	if len(list.Notes) != len(want) {
+		t.Errorf("notes =\n%q; want\n%q", list.Notes, want)
+		return
+	}
+	for i, part := range want {
+		if part = strings.ReplaceAll(part, "BASE", m.base); !strings.Contains(list.Notes[i], part) {
+			t.Errorf("note %d is %q; want it to hold %q", i, list.Notes[i], part)
+		}
+	}
+}
+
 func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -111,6 +129,8 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 		onlyWrite string
 		// want leaves out the camp's own _tenter, which is locked in every tent.
 		want []string
+		// notes holds a part of each note, in which BASE stands for the machine's folder.
+		notes []string
 	}{
 		{
 			name:   "nested folders",
@@ -198,6 +218,56 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			policy: "write: [.]\nexclude: [.env]",
 			want:   []string{"write project policy:2", "closed-file project/a\xff\n/.env policy:3", "locked project/s*[r/.git"},
 		},
+		{
+			name: "links under exclude",
+			tree: []string{"project/a.pem -> data/a", "project/data/a", "project/b.pem -> ../certs/b", "certs/b", "certs/c",
+				"project/c.pem -> /tmp", "project/d.pem -> gone", "project/e.pem -> kept", "project/kept/.git/", "project/kept/x/y",
+				"project/named -> ../certs/c", "project/both.pem -> own", "project/own", "project/f -> ../run",
+				// The link leads to where only another user can look.
+				"project/star/k.key", "project/star/z.key -> /proc/1/cwd"},
+			policy: "write: [.]\nread: ['./*/x']\nexclude: ['*.pem', ./named, ./own, './f/*', './star/*.key']",
+			pack:   "read: [BASE/certs]",
+			want: []string{"read certs pack:1", "closed-file certs/c policy:4", "write project policy:2",
+				"closed-file project/data/a policy:4", "closed-folder project/kept policy:4", "closed-file project/own policy:4",
+				"closed-file project/star/k.key policy:4"},
+			notes: []string{
+				"BASE/project/named to BASE/certs/c, which is closed only while",
+				"BASE/project/f to BASE/run/tenter, which tenter makes",
+				"BASE/project/a.pem to BASE/project/data/a, which is closed only while",
+				"BASE/project/b.pem to BASE/certs/b, which is left open",
+				"BASE/project/c.pem to /tmp, which tenter makes",
+				"BASE/project/e.pem to BASE/project/kept, which is closed only while",
+			},
+		},
+		{
+			name:   "protected name that is a link in a folder for reading",
+			tree:   []string{"project/.vscode -> ../editor", "editor/"},
+			policy: "read: [.]",
+			want:   []string{"read project policy:2"},
+		},
+		{
+			name: "second names that are closed or locked too, or not reached",
+			tree: []string{"project/.env", "project/a/.env = project/.env", "project/shut/s", "unseen = project/shut/s",
+				"project/.git/HEAD", "project/.git/refs/",
+				"project/.git/objects/ab/0123456789abcdef0123456789abcdef012345",
+				"project/copy = project/.git/objects/ab/0123456789abcdef0123456789abcdef012345",
+				"project/.git/objects/pack/multi-pack-index", "project/index = project/.git/objects/pack/multi-pack-index",
+				"project/.git/objects/info/packs", "project/packs = project/.git/objects/info/packs",
+				"project/.git/objects/pack/tmp_pack_x", "project/unfinished = project/.git/objects/pack/tmp_pack_x",
+				"project/.git/config", "project/b/.git/config = project/.git/config", "seen/config = project/.git/config"},
+			policy: "write: [.]\nread: [BASE/seen]\nexclude: [.env, ./shut]",
+			want: []string{"write project policy:2", "closed-file project/.env policy:4", "locked project/.git",
+				"closed-file project/a/.env policy:4", "locked project/b/.git", "closed-folder project/shut policy:4", "read seen policy:3"},
+		},
+		{
+			name: "files put in",
+			tree: []string{"home/.example -> dots", "home/dots/", "project/login.json", "project/shut/login.json",
+				"camp/_tenter/files/a", "camp/_tenter/packs/pack/b"},
+			policy: "write: [.]\nexclude: [./shut, login.json]\nfiles: {./login.json: a, ~/.example/new: a}",
+			pack:   "files: {BASE/project/shut/login.json: b}",
+			want: []string{"link home/.example policy:4", "put-in home/dots/new policy:4", "write project policy:2",
+				"put-in project/login.json policy:4", "closed-folder project/shut policy:3", "put-in project/shut/login.json pack:1"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,6 +285,7 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			if got := m.describe(list); !reflect.DeepEqual(got, want) {
 				t.Errorf("places =\n%q; want\n%q", got, want)
 			}
+			m.checkNotes(t, list, tt.notes)
 		})
 	}
 }
@@ -293,13 +364,132 @@ env: [EDITOR, NOT_SET, "A=~/x", "NAME=${folder-as-name}"]
 	}
 }
 
+func TestRepositoriesOfWorktreesAreLockedOrOpened(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, "project/main/", "project/false/", "project/made/", "far/main/", "camp/_tenter/files/start.json",
+		"project/fake/HEAD", "project/fake/objects/", "project/fake/refs/", "project/fake/.env", "project/fake/worktrees/w/")
+	git := func(folder string, arguments ...string) { tenttest.Git(t, filepath.Join(m.base, folder), arguments...) }
+	for _, folder := range []string{"project/main", "far/main"} {
+		git(folder, "init", "-q")
+		git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+	}
+	git("project/main", "submodule", "--quiet", "add", m.base+"/far/main", "lib")
+	git("project/main", "worktree", "add", "-q", m.base+"/project/tree")
+	// The object files of the clone are second names of those in main.
+	git("project", "clone", "-q", "--bare", "main", "shop.git")
+	git("project/shop.git", "worktree", "add", "-q", m.base+"/project/shop.git/inner", "-b", "inner")
+	git("far/main", "worktree", "add", "-q", m.base+"/project/far")
+	git("far", "clone", "-q", "--bare", "main", "bare")
+	git("far/bare", "worktree", "add", "-q", m.base+"/project/near", "-b", "near")
+	git("far/bare", "worktree", "add", "-q", m.base+"/far/bare/other", "-b", "other")
+	for name, content := range map[string]string{
+		"project/false/.git":                 "gitdir: " + m.base + "/far/main/.git/worktrees/far\n",
+		"project/made/.git":                  "gitdir: ../fake/worktrees/w\n",
+		"project/fake/worktrees/w/commondir": "../..\n",
+		"project/fake/worktrees/w/gitdir":    m.base + "/project/made/.git\n",
+		"project/shop.git/x.pem":             "",
+		"camp/_tenter/files/start.json":      `{"${repository}": 1}`,
+	} {
+		if err := os.WriteFile(filepath.Join(m.base, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	input := m.input(t, "path: ..\nwrite: [., ./shop.git/inner]\nexclude: [.env, '*.pem']\nfiles: {~/start.json: start.json}", "")
+	input.StartFolder = m.base + "/project/tree"
+	withoutPack, err := compile.Compile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, isOpen := withoutPack.Decide(m.base + "/far/main/.git"); isOpen || len(withoutPack.Notes) > 0 {
+		t.Errorf("a repository outside is open without the pack git, with the notes %q", withoutPack.Notes)
+	}
+	input.Packs[0].Name = "git"
+	list, err := compile.Compile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPlaces := []string{"locked camp/_tenter", "read far/bare", "closed-folder far/bare/other", "read far/main/.git",
+		"put-in home/start.json policy:4", "write project policy:2", "locked project/fake", "closed-file project/fake/.env policy:3",
+		"locked project/false/.git", "locked project/far/.git", "locked project/made/.git", "locked project/main/.git",
+		"locked project/main/lib/.git", "locked project/near/.git", "locked project/shop.git",
+		"write project/shop.git/inner policy:2", "locked project/shop.git/inner/.git", "closed-file project/shop.git/x.pem policy:3",
+		"locked project/tree/.git"}
+	if got := m.describe(list); !reflect.DeepEqual(got, wantPlaces) {
+		t.Errorf("places =\n%q; want\n%q", got, wantPlaces)
+	}
+	var repositories []string
+	for _, found := range list.Repositories {
+		repositories = append(repositories,
+			strings.ReplaceAll(found.Folder+" "+found.GitFolder+" "+found.CommonFolder, m.base+"/", ""))
+	}
+	wantRepositories := []string{
+		" project/fake project/fake",
+		" project/shop.git project/shop.git",
+		"project/far far/main/.git/worktrees/far far/main/.git",
+		"project/made project/fake/worktrees/w project/fake",
+		"project/main project/main/.git project/main/.git",
+		"project/main/lib project/main/.git/modules/lib project/main/.git/modules/lib",
+		"project/near far/bare/worktrees/near far/bare",
+		"project/shop.git/inner project/shop.git/worktrees/inner project/shop.git",
+		"project/tree project/main/.git/worktrees/tree project/main/.git",
+	}
+	if !reflect.DeepEqual(repositories, wantRepositories) {
+		t.Errorf("Repositories =\n%q; want\n%q", repositories, wantRepositories)
+	}
+	m.checkNotes(t, list, []string{"BASE/far/main/.git for reading", "BASE/far/bare for reading"})
+	putIn, _ := list.Decide(m.base + "/home/start.json")
+	if want := `{"` + m.base + `/project/main": 1}`; string(putIn.Content) != want {
+		t.Errorf("the file put in holds %q; want %q", putIn.Content, want)
+	}
+
+	input = m.input(t, "path: ..\nwrite: [., ./shop.git/hooks]", "")
+	var refusal *policy.LineError
+	if _, err := compile.Compile(input); !errors.As(err, &refusal) || refusal.Line != 2 {
+		t.Errorf("a line that opens the hooks of a locked repository gave %v; want line 2 refused", err)
+	}
+
+	// The .git of the worktree in the bare folder is not open, and the line opens only a part of that worktree.
+	if _, err := compile.Compile(m.input(t, "path: ..\nwrite: [., BASE/far/bare/other/src]", "")); err != nil {
+		t.Errorf("a line for a part of a worktree in a bare repository gave %v", err)
+	}
+
+	closedGit, err := compile.Compile(m.input(t, "path: ..\nwrite: [.]\nexclude: [.git]", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := closedGit.Decide(m.base + "/project/shop.git"); found.Kind != place.Locked {
+		t.Errorf("with .git closed, the repository of a worktree is %q; want it locked", kindNames[found.Kind])
+	}
+
+	if err := os.Link(m.base+"/far/main/.git/config", m.base+"/project/copy"); err != nil {
+		t.Fatal(err)
+	}
+	// A file put in over it leaves the file outside as it is.
+	for _, files := range []string{"", "\nfiles: {BASE/far/main/.git/config: start.json}"} {
+		input = m.input(t, "path: ..\nwrite: [.]"+files, "")
+		input.Packs[0].Name = "git"
+		if _, err := compile.Compile(input); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "project/copy") {
+			t.Errorf("a second name of a file that the pack git opens gave %v with %q; want it refused", err, files)
+		}
+	}
+}
+
 func TestLinesAreRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
+	const madeByAgent = "an agent could have made"
+	userFolder := fmt.Sprintf("/run/user/%d", os.Getuid())
 	tests := []struct {
-		name   string
+		name string
+		// tree is added to what every machine here has.
+		tree   []string
 		policy string
+		// pack is written after a line that sets A to 2.
+		pack string
 		// onlyWrite is a folder in the machine, and own is a program there that tenter itself starts.
 		onlyWrite, own string
+		// unsearchable is a folder in the machine that can be listed, and not searched.
+		unsearchable string
 		// line is 0 when the error names no line.
 		line   int
 		reason string
@@ -314,18 +504,94 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 		{name: "--write outside the policy", policy: "write: [.]", onlyWrite: "home", reason: "--write"},
 		{name: "--write in a locked folder", policy: "write: [.]", onlyWrite: "project/.git", reason: "--write"},
 		{name: "two values", policy: "env: [A=1]\nread: [.]", line: 1, reason: "line 2 of policy"},
+
+		{name: "link under write", policy: "write: [., ./way]", line: 2, reason: madeByAgent},
+		{name: "link under read", policy: "write: [.]\nread: [./way/in]", line: 3, reason: madeByAgent},
+		{name: "link that a * matches", policy: "write: [.]\nread: ['./w*']", line: 3, reason: madeByAgent},
+		{name: "link under scripts", policy: "write: [.]\nscripts: [./way]", line: 3, reason: madeByAgent},
+		{name: "link under commands", policy: "write: [BASE/bin2]\ncommands: [bwrap]", line: 3, reason: madeByAgent},
+		{name: "link under files", policy: "write: [.]\nfiles: {./way/file: a}", line: 3, reason: madeByAgent},
+		{name: "link in a folder that --write leaves out", policy: "write: [.]\nread: [./way]", onlyWrite: "project/real", line: 3, reason: madeByAgent},
+		{name: "protected name is a link", tree: []string{"project/.vscode -> real"}, policy: "write: [.]", line: 2, reason: ".vscode is a link"},
+		{name: "_tenter is a link", tree: []string{"cache/_tenter -> x"}, pack: "write: [BASE/cache]", line: 2, reason: "_tenter is a link"},
+		{name: ".tenter is a link", tree: []string{"cache/.tenter -> x"}, pack: "write: [BASE/cache]", line: 2, reason: ".tenter is a link"},
+
+		{name: "link in a folder that cannot be searched", tree: []string{"project/d/z.pem -> x"}, unsearchable: "project/d",
+			policy: "write: [.]\nexclude: ['*.pem']", line: 3, reason: "cannot be looked up"},
+
+		{name: "protected name by its full path", policy: "read: [.]\nwrite: [BASE/project/.idea/x]", line: 3, reason: ".idea"},
+		{name: "protected name through a link", tree: []string{"home/tasks -> ../project/.idea"}, policy: "read: [.]\nwrite: [~/tasks]", line: 3, reason: ".idea"},
+		{name: ".git through a link", tree: []string{"home/hooks -> ../project/.git"}, policy: "write: [~/hooks]", line: 2, reason: ".git"},
+
+		{name: "refused /", policy: "read: [/]", line: 2, reason: "no line can name it"},
+		{name: "refused /etc", policy: "write: [/etc]", line: 2, reason: "no line can name it"},
+		{name: "refused /etc/hosts", policy: "read: [/etc/hosts]", line: 2, reason: "no line can name it"},
+		{name: "refused /etc/tenter", policy: "read: [/etc/tenter]", line: 2, reason: "no line can name it"},
+		{name: "refused /run", policy: "scripts: [/run]", line: 2, reason: "no line can name it"},
+		{name: "refused /run/user", policy: "read: [/run/user]", line: 2, reason: "no line can name it"},
+		{name: "refused user folder", policy: "read: [" + userFolder + "]", line: 2, reason: "no line can name it"},
+		{name: "refused tenter in the user folder", policy: "read: [" + userFolder + "/tenter/x]", line: 2, reason: "no line can name it"},
+		{name: "refused folder of the camp", policy: "read: [BASE/run/tenter/x]", line: 2, reason: "no line can name it"},
+		{name: "refused in /run/tenter", policy: "read: [/run/tenter/x]", line: 2, reason: "no line can name it"},
+		{name: "refused in /proc", policy: "read: [/proc/version]", line: 2, reason: "no line can name it"},
+		{name: "refused /dev in a pack", pack: "write: [/dev]", policy: "read: [.]", line: 2, reason: "no line can name it"},
+		{name: "refused /tmp under exclude", policy: "exclude: [/tmp]", line: 2, reason: "no line can name it"},
+		{name: "refused by a *", policy: "read: ['/e*c']", line: 2, reason: "no line can name it"},
+		{name: "refused through a link", tree: []string{"home/out -> /tmp"}, policy: "read: [~/out]", line: 2, reason: "no line can name it"},
+		{name: "refused under files", policy: "files: {/etc/passwd: a}", line: 2, reason: "no line can name it"},
+
+		{name: "closed file open by another name", tree: []string{"project/.env", "project/copy = project/.env"},
+			policy: "write: [.]\nexclude: [.env]", line: 3, reason: "project/copy"},
+		{name: "closed file open in .git", tree: []string{"project/.env", "project/.git/copy = project/.env"},
+			policy: "read: [.]\nexclude: [.env]", line: 3, reason: ".git/copy"},
+		{name: "file in a closed folder open by another name", tree: []string{"project/shut/in/s", "cache/s = project/shut/in/s"},
+			policy: "write: [.]\nexclude: [./shut]", pack: "read: [BASE/cache]", line: 3, reason: "cache/s"},
+		{name: "locked file open by another name", tree: []string{"project/.git/config", "project/copy = project/.git/config"},
+			policy: "write: [.]", line: 2, reason: "project/copy"},
+		{name: "closed file under a file put in open by another name",
+			tree:   []string{"project/login.json", "project/copy = project/login.json"},
+			policy: "write: [.]\nexclude: [login.json]\nfiles: {./login.json: a}", line: 3, reason: "project/copy"},
+		{name: "file in a closed folder that only looks like git's objects",
+			tree:   []string{"project/HEAD", "project/refs/", "project/objects/s", "project/copy = project/objects/s"},
+			policy: "write: [.]\nexclude: [./objects]", line: 3, reason: "project/copy"},
+		{name: "file in _tenter open by another name", tree: []string{"cache/policy = camp/_tenter/files/a"},
+			policy: "read: [.]", pack: "write: [BASE/cache]", line: 2, reason: "cache/policy"},
+
+		{name: "file put in _tenter", policy: "files: {./_tenter/x: a}", line: 2, reason: "_tenter"},
+		{name: "file put in a .tenter", policy: "files: {./.tenter/log: a}", line: 2, reason: ".tenter"},
+		{name: "file put in an open folder without one", policy: "write: [.]\nfiles: {./real/new: a}", line: 3, reason: "there is no file"},
+		{name: "file put in the place of a folder", policy: "write: [.]\nfiles: {./real: a}", line: 3, reason: "not an ordinary file"},
+		{name: "file put in that is not there", policy: "files: {~/new: gone}", line: 2, reason: "cannot be read"},
+		{name: "two files for one place", policy: "files: {~/new: a}", pack: "files: {~/new: b}", line: 2, reason: "another file"},
+		{name: "link under an equal second files line", policy: "write: [.]\nfiles: {BASE/home/open/file: a, ./way/file: a}",
+			line: 3, reason: madeByAgent},
+		{name: "file put in inside another", policy: "files: {~/new: a, ~/new/b: a}", line: 2, reason: "puts a file in as"},
+		{name: "file put in where a folder is made", policy: "write: [~/made]\nfiles: {~/made: a}", line: 3, reason: "makes a folder"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			m := newMachine(t, "bin1/bwrap", "bin2/bwrap -> ../bin1/bwrap", "project/_tenter/packs/", "project/linked -> _tenter",
-				"project/.tenter/log", "project/.git/", "project/dead -> gone/../real", "project/real/")
-			input := m.input(t, "path: ..\n"+tt.policy, "env: [A=2]")
+			m := newMachine(t, append([]string{"bin1/bwrap", "bin2/bwrap -> ../bin1/bwrap", "project/_tenter/packs/",
+				"project/linked -> _tenter", "project/.tenter/log", "project/.git/", "project/dead -> gone/../real",
+				"project/real/", "project/way -> ../home/open", "home/open/in/", "home/open/file", "project/.idea/x",
+				"camp/_tenter/files/a", "camp/_tenter/packs/pack/b"}, tt.tree...)...)
+			if err := os.WriteFile(m.base+"/camp/_tenter/packs/pack/b", []byte("b"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			input := m.input(t, "path: ..\n"+tt.policy, "env: [A=2]\n"+tt.pack)
 			if tt.onlyWrite != "" {
 				input.OnlyWrite = []string{filepath.Join(m.base, tt.onlyWrite)}
 			}
 			if tt.own != "" {
 				input.OwnPrograms = []string{filepath.Join(m.base, tt.own)}
+			}
+			if tt.unsearchable != "" {
+				folder := filepath.Join(m.base, tt.unsearchable)
+				if err := os.Chmod(folder, 0o400); err != nil {
+					t.Fatal(err)
+				}
+				// The folder's removal at the end needs the right again.
+				t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
 			}
 			_, err := compile.Compile(input)
 			if err == nil || !strings.Contains(err.Error(), tt.reason) {

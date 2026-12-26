@@ -1,5 +1,6 @@
 // Package tenttest holds what tests share: a throwaway project with a home and a runtime folder of its own.
 // It runs tenter's commands on the project, each as a process.
+// It also runs the real git, without the settings of the user or the machine.
 package tenttest
 
 import (

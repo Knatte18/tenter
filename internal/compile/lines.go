@@ -22,8 +22,12 @@ const (
 	recordsName = ".tenter"
 )
 
-// unusedReason is why a line under a list of paths is skipped.
-const unusedReason = "nothing that the line can cover exists"
+// The reasons why a line under a list of paths is skipped.
+const (
+	unusedReason     = "nothing that the line can cover exists"
+	outOfReachReason = "the path lies in a folder of another user's that is closed to you, " +
+		"so no program in the tent can open it either"
+)
 
 // levels holds what a line under each key does with its path.
 var levels = map[string]level{"write": write, "read": read, "exclude": closed, "scripts": readUnlessOpen}
@@ -35,6 +39,30 @@ type hit struct {
 	starred string
 	// named is the path that the line led to before its last link was followed.
 	named string
+	// written is the path as the line names it, with no link followed and each * filled in.
+	written string
+	// shut is set for a path that cannot be looked up beyond its links, and then only shut says anything.
+	shut *shutPathError
+}
+
+// shutPathError is the error of a path that cannot be looked up beyond its links, because of the user's own rights.
+type shutPathError struct {
+	links []safepath.Link
+	err   error
+}
+
+// Error returns the message of the lookup that failed.
+func (shut *shutPathError) Error() string { return shut.err.Error() }
+
+// Unwrap returns the error of the lookup that failed.
+func (shut *shutPathError) Unwrap() error { return shut.err }
+
+// behindLinks marks err as a shutPathError when it is about rights that the user can change, met beyond links.
+func behindLinks(err error, links []safepath.Link) error {
+	if len(links) == 0 || !errors.Is(err, fs.ErrPermission) || isOutOfReach(err) {
+		return err
+	}
+	return &shutPathError{links: links, err: err}
 }
 
 // addPathLine adds the rules of a line under write, read, exclude or scripts.
@@ -54,16 +82,41 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 	if path.Form == policy.Relative {
 		start = c.input.ProjectFolder
 	}
-	hits, err := expand(hit{Found: safepath.Found{Path: start}}, namesOf(text))
-	if isDeadEnd(err) && line.Key != "write" {
+	hits, err := expand(hit{Found: safepath.Found{Path: start}, written: start}, namesOf(text))
+	reason := unusedReason
+	var shut *shutPathError
+	switch {
+	case isOutOfReach(err) && line.Key == "exclude":
+		hits, reason = nil, outOfReachReason
+	case isDeadEnd(err) && line.Key != "write":
 		hits = nil
-	} else if err != nil {
+	case errors.As(err, &shut):
+		hits = []hit{{shut: shut}}
+	case err != nil:
 		return line.Refuse("the path cannot be looked up: " + err.Error())
 	}
 
 	isUsed := false
 	var missing []hit
 	for _, h := range hits {
+		if h.shut != nil {
+			if line.Key != "exclude" {
+				return line.Refuse("the path cannot be looked up: " + h.shut.Error())
+			}
+			c.leaveShut(from, line.Text, h.shut.links)
+			isUsed = true
+			continue
+		}
+		if refused := c.refusedPlace(h.Path); refused != "" {
+			// An agent can make a link, and one that leads here must not stop every later tent.
+			if line.Key != "exclude" || c.refusedPlace(h.written) != "" {
+				return line.Refuse(refusedReason(h.Path, refused))
+			}
+			c.excludedLinks = append(c.excludedLinks,
+				excludedLink{from: from, text: line.Text, links: h.Links, target: h.Path, fate: refusedTarget})
+			isUsed = true
+			continue
+		}
 		// Whether a missing path gets a rule is known only when every folder to make is.
 		if !h.Exists && (line.Key == "read" || line.Key == "exclude" && !path.Folder) {
 			missing = append(missing, h)
@@ -78,7 +131,7 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 	if len(missing) > 0 {
 		c.held = append(c.held, heldLine{line: line, from: from, missing: missing, isUsed: isUsed})
 	} else if !isUsed {
-		c.skip(from, line.Key, line.Text, unusedReason)
+		c.skip(from, line.Key, line.Text, reason)
 	}
 	return nil
 }
@@ -86,10 +139,10 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 // addHit adds the rule of line for one path it covers, and reports whether the line has a use for the path.
 // namesFolder is true when the line ends in a slash.
 func (c *compiler) addHit(line policy.PathLine, namesFolder bool, from source, h hit) (bool, error) {
-	added := rule{level: levels[line.Key], from: from, starred: h.starred, named: h.named}
+	added := c.ruleFor(line, from, h)
 	switch {
 	case !h.Exists && line.Key == "exclude" && namesFolder:
-		c.missing = append(c.missing, missingFolder{path: h.Path, line: line, from: from})
+		c.missing = append(c.missing, missingFolder{path: h.Path, line: line, rule: added})
 		return true, nil
 	case !h.Exists && (line.Key != "write" || h.starred != ""):
 		return false, nil
@@ -112,11 +165,25 @@ func (c *compiler) addHit(line policy.PathLine, namesFolder bool, from source, h
 		}
 		c.scripts = append(c.scripts, h.Path)
 	}
+	if line.Key == "write" && h.starred == "" {
+		c.written = append(c.written, writtenPath{line: line, path: h.Path})
+	}
 	if !h.Exists {
 		c.makeFolder(h.Path, from)
 	}
 	c.addRule(h.Path, added)
 	return true, nil
+}
+
+// ruleFor returns the rule that line gives for h, and records the links that lead a line under exclude there.
+func (c *compiler) ruleFor(line policy.PathLine, from source, h hit) rule {
+	added := rule{level: levels[line.Key], from: from, starred: h.starred, named: h.named}
+	if line.Key == "exclude" && len(h.Links) > 0 {
+		added.throughLink = true
+		c.excludedLinks = append(c.excludedLinks,
+			excludedLink{from: from, text: line.Text, links: h.Links, target: h.Path, fate: closedTarget})
+	}
+	return added
 }
 
 // keepLinks puts the links that lead to h in the tent.
@@ -158,8 +225,8 @@ func (c *compiler) guardOwnNames(h hit, added *rule) (usable bool, reason string
 			return true, ""
 		}
 	}
-	if slices.Contains(names, tenterName) {
-		return false, h.Path + " lies in a " + tenterName + ", which nothing opens for writing"
+	if first := slices.IndexFunc(names, isAlwaysLocked); first >= 0 {
+		return false, h.Path + " lies in a " + names[first] + ", which nothing opens for writing"
 	}
 	return true, ""
 }
@@ -188,9 +255,10 @@ func expand(start hit, names []string) ([]hit, error) {
 	named := filepath.Join(append([]string{start.Path}, fixed...)...)
 	found, err := safepath.LookUp(named)
 	if err != nil {
-		return nil, err
+		return nil, behindLinks(err, slices.Concat(start.Links, found.Links))
 	}
 	reached := hit{Found: found, starred: start.starred, named: named}
+	reached.written = filepath.Join(append([]string{start.written}, fixed...)...)
 	reached.Links = slices.Concat(start.Links, found.Links)
 	if first < 0 {
 		return []hit{reached}, nil
@@ -201,7 +269,7 @@ func expand(start hit, names []string) ([]hit, error) {
 
 	entries, err := readFolder(found.Path)
 	if err != nil {
-		return nil, err
+		return nil, behindLinks(err, reached.Links)
 	}
 	pattern, rest := names[first], names[first+1:]
 	var hits []hit
@@ -211,13 +279,18 @@ func expand(start hit, names []string) ([]hit, error) {
 		}
 		next := reached
 		next.Path = filepath.Join(found.Path, entry.Name())
+		next.written = filepath.Join(reached.written, entry.Name())
 		if next.starred == "" {
 			next.starred = next.Path
 		}
 		below, err := expand(next, rest)
-		if isDeadEnd(err) || errors.Is(err, fs.ErrPermission) && !isOwn(next.Path) {
+		var shut *shutPathError
+		switch {
+		case isDeadEnd(err) || isOutOfReach(err) || errors.Is(err, fs.ErrPermission) && !isOwn(next.Path):
 			continue
-		} else if err != nil {
+		case errors.As(err, &shut):
+			below = []hit{{shut: shut}}
+		case err != nil:
 			return nil, err
 		}
 		hits = append(hits, below...)
@@ -275,5 +348,13 @@ func isFolder(path string) bool {
 
 // isDeadEnd reports whether err means that a path leads nowhere.
 func isDeadEnd(err error) bool {
-	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, syscall.ENAMETOOLONG)
+}
+
+// isOutOfReach reports whether err means that a folder of another user's is closed to this user,
+// so that no program in a tent can open what lies in it either.
+func isOutOfReach(err error) bool {
+	var failed *fs.PathError
+	return errors.Is(err, fs.ErrPermission) && errors.As(err, &failed) && !isOwn(filepath.Dir(failed.Path))
 }

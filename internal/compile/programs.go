@@ -101,6 +101,9 @@ func (c *compiler) addCommand(name policy.Name, inPolicy bool) error {
 		c.skip(from, commandsKey, name.Text, "no folder in PATH has this program")
 		return nil
 	}
+	if refused := c.refusedPlace(found.Path); refused != "" {
+		return name.Refuse(refusedReason(found.Path, refused))
+	}
 	// A program counts as opened by a pack, since a bare name reaches only what lies in the folders the policy opens.
 	added := rule{level: readUnlessOpen, from: source{Position: from.Position}}
 	if _, reason := c.guardOwnNames(hit{Found: found}, &added); reason != "" {

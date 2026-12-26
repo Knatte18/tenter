@@ -1,9 +1,11 @@
 // Package compile turns the lines of a policy and its packs into the finished list of one tent.
 // It weighs the lines against each other, looks up every path, and finds the names that are locked or closed.
+// It finds the repositories in the open folders, and refuses links and second names that would let an agent past a line.
 // It reads the disk and changes nothing on it.
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
+	"github.com/Knatte18/tenter/internal/repo"
 	"github.com/Knatte18/tenter/internal/safepath"
 )
 
@@ -62,18 +65,23 @@ const (
 	read
 	locked
 	closed
+	putIn
 )
 
 // rule is what one line, or tenter itself, says about one path.
 type rule struct {
 	level level
 	from  source
-	// starred is the path that the first * of the line matched, and empty for a line without one.
+	// starred is the path that the first * of the line, or its bare name, matched, and empty for any other line.
 	starred string
 	// named is the path that the line led to before its last link was followed.
 	named string
 	// links are the links of a line with a *, which are in the tent only when the rule stays.
 	links []safepath.Link
+	// throughLink is true when a line under exclude reaches the path only through a link.
+	throughLink bool
+	// content is what a file put in holds.
+	content []byte
 }
 
 // heldLine is a line under read or exclude with paths that are missing.
@@ -100,7 +108,7 @@ type bareName struct {
 type missingFolder struct {
 	path string
 	line policy.PathLine
-	from source
+	rule rule
 }
 
 // compiler gathers what the lines say on the way to the finished list.
@@ -109,18 +117,40 @@ type compiler struct {
 	startName string
 	// outsidePath holds the folders of PATH outside. Once addCommands has run, those with scripts stand last.
 	outsidePath []string
+	// runtimeFolder is the looked-up path of tenter's folder in /run/user/<number>.
+	runtimeFolder string
 
 	// rules holds the rules for each looked-up path.
 	rules         map[string][]rule
 	names         []bareName
 	links         map[string]place.Place
+	usedLinks     []usedLink
+	excludedLinks []excludedLink
+	written       []writtenPath
 	scripts       []string
 	held          []heldLine
 	missing       []missingFolder
 	foldersToMake []place.Folder
 	programs      map[string]foundProgram
-	searched      map[string]bool
 	list          place.List
+
+	// found holds the rules that the rounds of the search have added for links and repositories.
+	found map[string][]rule
+	// hasNewRule is true when the round of the search that goes on has added to found.
+	hasNewRule bool
+	// outside holds the git folders outside the open folders that the pack git opens.
+	outside map[string]bool
+
+	// These are filled in anew by each round of the search.
+
+	searched map[string]bool
+	// gitPaths holds each .git in the open folders.
+	gitPaths []string
+	// linkedNames holds each link that has the place of a protected name.
+	linkedNames []string
+	checkouts   []repo.Checkout
+	// commonFolders holds the git folder of each repository that a worktree among checkouts belongs to.
+	commonFolders []string
 }
 
 // Compile returns the finished list of a tent.
@@ -134,35 +164,23 @@ func Compile(input Input) (place.List, error) {
 		rules:       map[string][]rule{},
 		links:       map[string]place.Place{},
 		programs:    map[string]foundProgram{},
-		searched:    map[string]bool{},
+		found:       map[string][]rule{},
+		outside:     map[string]bool{},
 		list:        place.List{StartFolder: input.StartFolder},
 	}
-	if err := c.addOwnFolders(); err != nil {
+	if err := c.gatherRules(); err != nil {
 		return place.List{}, err
 	}
-	if err := c.addLines(input.Policy.Lines, true); err != nil {
-		return place.List{}, err
-	}
-	for _, pack := range input.Packs {
-		if err := c.addLines(pack.Lines, false); err != nil {
-			return place.List{}, err
-		}
-	}
-	c.settleHeldLines()
-	if err := c.addCommands(); err != nil {
-		return place.List{}, err
-	}
-	if err := c.search(); err != nil {
-		return place.List{}, err
-	}
-	c.skipUnmatchedNames()
 
 	widest, err := c.decide()
 	if err != nil {
 		return place.List{}, err
 	}
-	if err := c.checkOwnPrograms(widest); err != nil {
-		return place.List{}, err
+	checks := []func(decisions) error{c.checkOwnPrograms, c.checkLinks, c.checkSecondNames}
+	for _, check := range checks {
+		if err := check(widest); err != nil {
+			return place.List{}, err
+		}
 	}
 	c.settleMissingFolders(widest)
 	if err := c.narrow(widest); err != nil {
@@ -174,9 +192,34 @@ func Compile(input Input) (place.List, error) {
 	}
 	c.list.Places = c.places(final)
 	c.list.FoldersToMake = c.foldersToMake
+	c.listRepositories(final)
+	c.addLinkNotes(final)
 	c.settlePrograms()
 	c.list.Environment, err = c.environment()
 	return c.list, err
+}
+
+// gatherRules adds every rule but those for the missing folders under exclude.
+func (c *compiler) gatherRules() error {
+	if err := c.addOwnFolders(); err != nil {
+		return err
+	}
+	if err := c.addLines(c.input.Policy.Lines, true); err != nil {
+		return err
+	}
+	for _, pack := range c.input.Packs {
+		if err := c.addLines(pack.Lines, false); err != nil {
+			return err
+		}
+	}
+	c.settleHeldLines()
+	for _, step := range []func() error{c.addCommands, c.checkProtectedWrites, c.search, c.guardRepositories, c.addFiles} {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	c.skipUnmatchedNames()
+	return nil
 }
 
 // addOwnFolders adds the rules for the camp's own _tenter and for tenter's runtime folder.
@@ -187,22 +230,19 @@ func (c *compiler) addOwnFolders() error {
 	if err != nil {
 		return err
 	}
+	c.runtimeFolder = runtime.Path
 	if runtime.Exists {
 		c.addRule(runtime.Path, rule{level: closed})
 	}
 	return nil
 }
 
-// addLines adds the files and folders that one policy or pack lists.
+// addLines adds the files and folders that one policy or pack opens and closes.
 func (c *compiler) addLines(lines policy.Lines, inPolicy bool) error {
 	for _, line := range slices.Concat(lines.Write, lines.Read, lines.Exclude, lines.Scripts) {
 		if err := c.addPathLine(line, inPolicy); err != nil {
 			return err
 		}
-	}
-	for _, file := range lines.Files {
-		c.skip(source{place.Position(file.Place.Position), inPolicy}, "files", file.Place.Text,
-			"this version of tenter puts no files in a tent")
 	}
 	return nil
 }
@@ -215,6 +255,7 @@ func (c *compiler) addRule(path string, added rule) {
 // addLinks puts the links that a line led through in the tent.
 func (c *compiler) addLinks(links []safepath.Link, from source) {
 	for _, link := range links {
+		c.usedLinks = append(c.usedLinks, usedLink{link: link, from: from})
 		if _, known := c.links[link.Path]; !known {
 			c.links[link.Path] = place.Place{Path: link.Path, Kind: place.Link, Decider: from.Position, Target: link.Target}
 		}
@@ -245,7 +286,7 @@ func (c *compiler) settleHeldLines() {
 			if !c.isToBeMade(h.Path) {
 				continue
 			}
-			added := rule{level: levels[held.line.Key], from: held.from, starred: h.starred, named: h.named}
+			added := c.ruleFor(held.line, held.from, h)
 			if held.line.Key != "exclude" {
 				c.keepLinks(h, &added)
 			}
@@ -268,11 +309,11 @@ func (c *compiler) isToBeMade(path string) bool {
 func (c *compiler) settleMissingFolders(decided decisions) {
 	for _, folder := range c.missing {
 		if around, found := decided.nearest(folder.path); !found || around.Kind != place.Write {
-			c.skip(folder.from, folder.line.Key, folder.line.Text, folder.path+" does not exist")
+			c.skip(folder.rule.from, folder.line.Key, folder.line.Text, folder.path+" does not exist")
 			continue
 		}
-		c.addRule(folder.path, rule{level: closed, from: folder.from})
-		c.makeFolder(folder.path, folder.from)
+		c.addRule(folder.path, folder.rule)
+		c.makeFolder(folder.path, folder.rule.from)
 	}
 }
 
@@ -347,6 +388,22 @@ func (c *compiler) makeFolder(path string, from source) {
 	if !slices.ContainsFunc(c.foldersToMake, func(folder place.Folder) bool { return folder.Path == path }) {
 		c.foldersToMake = append(c.foldersToMake, place.Folder{Path: path, Decider: from.Position})
 	}
+}
+
+// positionText names the line at position, or tenter itself for a rule of its own.
+func positionText(position place.Position) string {
+	if position == (place.Position{}) {
+		return "a rule of tenter's own"
+	}
+	return fmt.Sprintf("%s:%d", position.File, position.Line)
+}
+
+// refuseAt refuses the line at position, or gives the reason alone for a rule of tenter's own.
+func refuseAt(position place.Position, reason string) error {
+	if position == (place.Position{}) {
+		return errors.New(reason)
+	}
+	return policy.Position(position).Refuse(reason)
 }
 
 // namesOf returns the names that a path consists of.

@@ -81,6 +81,8 @@ Lines from the policy and from its packs are weighed together.
   it is made, empty, so that there is something to close.
   With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.
   A bare name, such as `private/`, makes nothing.
+- A line under `exclude` whose path lies in a folder of another user's that is closed to you is skipped:
+  no program in the tent can open it either.
 
 ## Links
 
@@ -91,8 +93,25 @@ A symbolic link is a file that points to another place.
   and names the line and the link.
   An agent could have made it, to open something else.
   This holds also when `--write` leaves that folder out, since an agent in another tent may have made the link.
+- A link under `exclude` never stops the start, whether a line names it or a bare name matches it.
+  What it leads to is closed when it is open in the tent, and tenter names the link and what it closed.
+  List that place itself too: an agent that can remove the link opens the place in the next tent.
+- Three kinds of target are left as they are, and tenter says so:
+  one of [the places no line can name](#places-no-line-can-name),
+  one outside the folders the policy itself opens, when a bare name matched the link,
+  and one that cannot be looked up, such as a file in a folder of yours that you have no right to search.
 - A link put into the path while tenter makes the tent is not followed.
   Before the program starts, tenter checks that every folder and lock landed where it should, and stops when one did not.
+
+## Places no line can name
+
+Tenter makes some places for every tent. A line in any list that leads to one of them is refused, also through a link or a `*`:
+
+- `/`, `/etc`, `/run`, `/run/user`, `/run/user/<number>` and `/tmp`. Folders below them can be opened.
+- `/proc`, `/dev`, `/run/tenter` and `/run/user/<number>/tenter`, with all that is in them.
+- `/etc/passwd`, `/etc/group`, `/etc/hosts` and `/etc/tenter`.
+
+The exception is a line under `exclude` that reaches such a place only through [a link](#links).
 
 ## Names tenter protects
 
@@ -110,6 +129,7 @@ so that the agent can read them but not change them:
   such as `./.vscode/tasks.json`, is refused.
 - **A repository that a worktree in the project belongs to is locked too**, whatever its folder is called,
   such as `webshop.git` beside the worktrees. [git.md](git.md#worktrees) says how tenter knows it.
+  A line under `write` that points into it is refused, but one that names a worktree lying in it is not.
 - The same name outside these folders, such as `~/.claude` in your home folder, is not protected.
   A line can open it, or something in it.
   `.git` is the exception: a line under `write` that names one, or points into one, is refused wherever it lies.

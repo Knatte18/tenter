@@ -21,6 +21,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **A closed file, such as `.env`, that is made or replaced while a tent runs can be read.**
   Many editors replace the file when they save.
   Keep secrets outside the folders a policy opens; there they do not exist for the agent.
+- **What is closed only through a link is not closed for good.**
+  An agent that can remove the link can read the target in the next tent. Tenter names the link at the start.
 - **What the agent can read, it can send** to any open address.
 - **A tent with Claude in it cannot keep a secret the agent can read.**
   A request to Claude can make Anthropic's servers fetch any address, such as `https://example.com/?d=<a file>`,
