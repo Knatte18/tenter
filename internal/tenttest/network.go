@@ -1,5 +1,6 @@
 // network.go gives the camps of a project a network of the test's own, where names lead to servers that the test runs.
 // Only the lookup, the connecting and the trusted certificates are replaced, and the proxy judges as it always does.
+// A project can ask for the real network instead.
 
 package tenttest
 
@@ -34,6 +35,18 @@ const namesFile = "names.json"
 
 // rootFile is the file in the folder Machine that holds the certificate of a server for a host.
 const rootFile = "root.pem"
+
+// realNetworkFile is the file in the folder Machine that is there when the project's camps use the real network.
+const realNetworkFile = "real-network"
+
+// UseRealNetwork gives the camps that the project starts from now on the internet.
+// It takes the place of the test's own network.
+func (project *Project) UseRealNetwork(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Machine, realNetworkFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // destination is where a name leads in the test's network.
 type destination struct {
@@ -114,10 +127,14 @@ func testRoots(machine string) *x509.CertPool {
 }
 
 // outside returns the test's network for the program of a camp, when arguments are those that such a program has.
+// It returns the real one for a project that uses it.
 func outside(arguments []string) proxy.Outside {
 	real := proxy.Real()
 	machine, isKnown := machineOf(arguments)
 	if !isKnown {
+		return real
+	}
+	if _, err := os.Stat(filepath.Join(machine, realNetworkFile)); err == nil {
 		return real
 	}
 	return proxy.Outside{

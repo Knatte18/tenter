@@ -2,7 +2,8 @@
 // It runs tenter's commands on the project, each as a process.
 // It also runs the real git, without the settings of the user or the machine.
 // It also holds the attacking program, which tries one thing that a tent must stop.
-// A test gets a network whose names lead to its own servers, and a terminal that it types in and reads.
+// A test gets a network whose names lead to its own servers, or asks for the real network,
+// and a terminal that it types in and reads.
 package tenttest
 
 import (

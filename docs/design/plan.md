@@ -88,7 +88,7 @@ Tenter is written in Go.
    a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
    Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
-   Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
+   Done, and [tried with the real Claude](tests.md#with-the-real-claude). [To try](#to-try) says what is left.
 4. **The git door**, with the stand-in for git in the tent and `/etc/gitconfig`.
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
@@ -112,7 +112,6 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 **Claude:**
 
-- The shipped pack with the real Claude, by [the list in tests.md](tests.md#with-the-real-claude).
 - `renew` as the pack has it, with `--no-session-persistence`: that it renews the file and leaves no conversation.
 - A setup with real hooks, plugins and skills.
 - `CLAUDE_CODE_PROJECT_DIR_NAME` with the name Claude itself would use:

@@ -10,7 +10,7 @@ It is for running code you do not fully trust, such as a coding agent or the tes
 This is a new tenter, written from scratch.
 Its tents work, with the folders, programs and network addresses you list.
 Your real logins stay outside them, and are renewed there.
-[The pack `claude`](docs/design/claude.md) runs Claude Code this way, but has so far been tried only with a stand-in for it.
+[The pack `claude`](docs/design/claude.md) runs Claude Code this way.
 
 `git add` and `git commit -m` work in the tent, also where tenter locks `.git`.
 There, they leave out closed files, files that need a filter and other repositories, and name each one.

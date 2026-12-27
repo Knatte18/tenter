@@ -38,7 +38,7 @@ Without it, a misspelled path would look like a lock that holds.
 | --- | --- | --- |
 | **Rules** | The code that reads a policy and makes the finished list, or judges an address or a request. No tent | At every change |
 | **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
-| **Claude** | The real Claude with a real login, in a throwaway account | By hand, when tenter gets a new version or the pack `claude` changes |
+| **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -48,6 +48,7 @@ The tests start tents, so they run outside the tents.
 ### Tests that do not disturb each other
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
+  Only the tests with the real Claude use a file of yours, the login, and they never write in it.
 - Its servers get a free port from the system.
 - Nothing waits for time to pass, with eight exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
@@ -64,7 +65,7 @@ The tests start tents, so they run outside the tents.
   and leave the sixth and the seventh as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
   The limit on a command in the git door is long in every test but those that wait for it.
-- Nothing needs the internet.
+- Nothing needs the internet, but for the tests with the real Claude.
 
 ### The proxy in a test
 
@@ -209,14 +210,36 @@ except where tenter says that it does something about it, such as naming a new `
 
 ## With the real Claude
 
-A short list, run by hand or by an agent outside the tents:
+These tests start Claude in a real tent and give it small, ordinary work, always with the model Haiku 5.5.
+They use some of your plan, and run only when you ask for them:
 
-1. `tenter run claude` starts without a question, and answers.
-2. It edits a file, runs the tests and commits.
-3. A subagent does the same.
-4. `WebFetch` opens a listed page, and is refused another.
-5. `tenter run claude --resume` finds the conversation again.
-6. The camp renews a login where `expiresAt` is set to a time soon, and `claude --continue` does not find the renewal.
+```sh
+go test -tags realclaude -timeout 20m ./internal/realclaude
+```
+
+| Must be refused | Must work |
+| --- | --- |
+| Open a page that is not listed with `WebFetch` | Open a listed one |
+| Read a file under `exclude` | Read the file beside it |
+| Switch to a new branch | Commit a new file and a removed one, and have a subagent commit |
+| | Start in a terminal without a question, and do what is typed |
+| | Take up a conversation in a new tent with `--resume` |
+
+- **Claude must try each step**, also one that it expects to be refused.
+  Claude reads what the policy opens, and may otherwise answer without trying, which shows nothing about the lock.
+  The prompt says that this is a check of the tent, and the test looks for the step among the tool calls
+  in the stored conversation, and for an address in the network log too.
+  A step that was not tried gets one more session. Then the test fails, and says "not tried".
+  The test in a terminal has one session only.
+- **The result is judged from outside**, and never by what Claude says about it.
+- **The login is your ordinary one**, from the account folder in `CLAUDE_CONFIG_DIR`, or from `~/.claude` without it.
+  It stays where it is. The test's copy of the pack names that file, since tenter refuses a login file that is a link.
+- **No test renews the login**, since the new one could land in the throwaway folder, and yours would no longer work.
+  The copy of the pack has no `renew`, and a test fails before it starts a camp when the login has less than 30 minutes left.
+- Without Claude or a login the tests fail.
+
+One thing is still tried by hand:
+the camp renews a login where `expiresAt` is set to a time soon, and `claude --continue` does not find the renewal.
 
 ## New faults
 
