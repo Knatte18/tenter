@@ -84,6 +84,10 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 
 	const own = "Authorization: Bearer " + falseKey
 	const notListed, noFalseKey, wrongHeader = "under allow", "needs the login that this tent was given", "may stand only in"
+	const tooLarge = "can take at most 4096 to an address with a login"
+	// With own, the request to / then takes 4096 bytes:
+	// 16 for each of the first two lines, 38 for own, and 9 around the padding.
+	largest := "X-Pad: " + strings.Repeat("a", 4017)
 	tests := []struct {
 		name string
 		// login is nil for an entry without one.
@@ -111,6 +115,13 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			"Proxy-Authorization: mine", "X-Other: kept", "Connection: X-Account, Authorization"}, 302,
 			"body \"\" Connection=close X-Account=acc 1 X-Other=kept trailers", "Bearer " + realKey},
 		{"without a login", nil, "", "GET /", []string{"Authorization: mine", "Cookie: mine"}, 302, "Cookie=mine", "mine"},
+		{"largest headers", ordinary, "", "GET /", []string{own, largest}, 302, "X-Pad=aaa", "Bearer " + realKey},
+		{"larger headers without a login", nil, "", "GET /", []string{"Authorization: mine", largest + largest}, 302, "X-Pad=aaa", "mine"},
+
+		{"too large headers", ordinary, "", "GET /", []string{own, largest + "a"}, 431, tooLarge, ""},
+		{"too large with what follows ?", ordinary, "", "GET /?", []string{own, largest}, 431, tooLarge, ""},
+		{"too large headers and no login file", &place.Login{File: loginFile + ".gone", Key: access, Header: "Authorization"}, "",
+			"GET /", []string{own, largest + "a"}, 431, tooLarge, ""},
 
 		{"star for nothing", ordinary, "", "GET /v1/items//content", []string{own}, 403, notListed, ""},
 		{"star for no part", ordinary, "", "GET /v1/items/content", []string{own}, 403, notListed, ""},

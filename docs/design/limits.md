@@ -37,6 +37,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An address with a login can give the login to the agent.**
   It does so when it sends back what stands in the key's own header, or when the answer to a listed request holds a login.
   Never list such a request under `allow`.
+- **The length of a real key can be measured** at a server that refuses headers smaller than
+  [the 4 KiB that the proxy takes](network.md#logins-the-agent-never-sees) and the real key together.
 - **An address with rules can be asked for more than `allow` shows.**
   The proxy passes on other headers and what follows `?`.
   A server that takes the method from a header, such as `X-HTTP-Method-Override`, can be asked for another method,
@@ -172,9 +174,11 @@ These hold with the limits listed under [Not promised](#not-promised).
   and for every tent of the camp for the rest of the day once the file of that day is full.
   When the camp's program is killed, the counts of its last minute are lost,
   and so are those since the file was full or could not be written.
-  A request whose headers are too large, cut off or of the wrong form is refused without a line or a count.
+  A request whose headers take more than 64 KiB, are cut off or have the wrong form is refused without a line or a count.
   An agent outside the tents can change or remove the log.
 - **A tent can see counts for the whole machine** in `/proc/stat`, such as how many processes have started.
+  It can also read how the machine was started, in `/proc/cmdline`, and where it swaps, in `/proc/swaps`.
+  These can hold a path from outside, such as that of a disk.
   It sees no name, number, command line or file of a process outside.
 - **`git diff` fails where a closed file is in git.** The agent cannot read it.
 - **Chrome works only with its own sandbox turned off.**

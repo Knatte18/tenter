@@ -19,6 +19,7 @@ var attacks = map[string]func(arguments []string) error{
 	"door":         askDoor,
 	"fetch":        fetch,
 	"post":         post,
+	"pad":          findLeastRefusedPadding,
 	"issuer":       showIssuer,
 	"hold":         holdConnections,
 	"look-around":  lookAround,

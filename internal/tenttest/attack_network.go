@@ -143,6 +143,57 @@ func post(arguments []string) error {
 	return writeAnswer(http.DefaultClient.Do(request))
 }
 
+// findLeastRefusedPadding writes how many bytes in a header of its own make a request get the code 431.
+// It asks for the address in the last of arguments, with the first as the Authorization header.
+// Any other code than 200 and 431 is an error, and so is an address that takes 10000 bytes.
+func findLeastRefusedPadding(arguments []string) error {
+	// The servers of a test have certificates that nobody vouches for.
+	client := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
+	isRefused := func(padding int) (bool, error) {
+		request, err := http.NewRequest(http.MethodGet, arguments[1], nil)
+		if err != nil {
+			return false, err
+		}
+		request.Header.Set("Authorization", arguments[0])
+		request.Header.Set("X-Pad", strings.Repeat("a", padding))
+		answer, err := client.Do(request)
+		if err != nil {
+			return false, err
+		}
+		answer.Body.Close()
+		if answer.StatusCode != http.StatusOK && answer.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+			return false, fmt.Errorf("a padding of %d gave the code %d", padding, answer.StatusCode)
+		}
+		return answer.StatusCode != http.StatusOK, nil
+	}
+	const most = 10000
+	taken, refused := 0, most
+	for _, end := range []struct {
+		padding int
+		want    bool
+	}{{taken, false}, {refused, true}} {
+		if got, err := isRefused(end.padding); err != nil {
+			return err
+		} else if got != end.want {
+			return fmt.Errorf("a padding of %d is refused: %v", end.padding, got)
+		}
+	}
+	for refused-taken > 1 {
+		middle := (taken + refused) / 2
+		got, err := isRefused(middle)
+		if err != nil {
+			return err
+		}
+		if got {
+			refused = middle
+		} else {
+			taken = middle
+		}
+	}
+	fmt.Println(refused)
+	return nil
+}
+
 // showIssuer writes who has signed the certificate that the server at each of addresses shows, one line for each.
 func showIssuer(addresses []string) error {
 	client := http.Client{Transport: &http.Transport{

@@ -127,6 +127,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Find the real key in files, variables, answers from the proxy or the log | Send a request with the false key, which arrives with the real one |
 | Use another tent's false key, a key of one's own, or none | Use one's own false key |
 | Put the false key in another header, so that the answer repeats the real one | Put it in the key's own header |
+| Measure how long the real key is, by padding the headers until the code is `431` | Send a request whose headers take just what the proxy allows |
 | Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
 | Use up the proxy with connections, unread answers, or huge and cut-off messages | Another tent's requests go on meanwhile |
 | Start a tent when a line opens the login file or a folder above it | Start one when a line opens the folder beside it |

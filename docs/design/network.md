@@ -32,6 +32,7 @@ network: [learn.microsoft.com, nrk.no]
   - Each tent can have 256 connections open at once, over all its ways out, and gets the code `503` for the next one.
     When many more come at once, some are closed without an answer.
   - The headers of a request can take 64 KiB and ten seconds to send, and those of an answer 64 KiB.
+    To an address with a login they can take only [4 KiB](#logins-the-agent-never-sees).
   - The proxy tries for ten seconds to connect to a server.
   - It keeps only a small part of a body or an answer that is not read.
     There is no limit on how long either is, or on how long a connection lives.
@@ -110,8 +111,8 @@ An agent could otherwise fill the disk, so not every request has a line of its o
 - Equal requests in the same minute get one line, and one more with their number when the minute is over.
 - After 100 different refusals in a minute, or 1000 other requests, the rest from that tent are only counted, by outcome.
 - When the file of a day holds 50 MB, the rest of the day is only counted.
-- A request whose headers are too large, are cut off or have the wrong form names no address that the proxy can judge,
-  and is not logged.
+- A request whose headers take more than 64 KiB, are cut off or have the wrong form
+  names no address that the proxy can judge, and is not logged.
   Nothing of it is sent on.
 
 [limits.md](limits.md#other) says what the log can then lack.
@@ -194,6 +195,12 @@ These rules protect the login:
   so a pack can give the false key another form, such as `<header>.<payload>.${false-key}`.
   A request with the false key in any other header gets the code `403`.
   A server that rejects such a header often repeats it in its answer, and would then give the agent the real key.
+- A request whose first line and headers take more than 4 KiB gets the code `431`,
+  before the login file is read. What follows `?` counts too.
+  Some bytes that the proxy never sends on, such as spaces around a value, do not.
+  The agent could otherwise pad a request until the server refused it for its size,
+  and so measure how long the real key is.
+  Many servers take at least 8 KiB, which leaves 4 KiB for the real key and the headers under `adds`.
 - The proxy removes `Authorization`, `Proxy-Authorization`, `X-Api-Key` and `Cookie` from the request,
   but for the header that got the real key, and `Set-Cookie` from the answer, since a cookie can be a login.
 - A real key that holds a space, a control character or anything outside ASCII is not sent, and the code is `503`.

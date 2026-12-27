@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,16 @@ func startAsker(t *testing.T, project *tenttest.Project, script, name string) (t
 	}
 }
 
+// readNumber returns the whole number that a program wrote as its only line.
+func readNumber(t *testing.T, written string) int {
+	t.Helper()
+	number, err := strconv.Atoi(strings.TrimSpace(written))
+	if err != nil {
+		t.Fatalf("the program wrote %q; want a number", written)
+	}
+	return number
+}
+
 func TestRealLoginIsUsedAndNeverSeen(t *testing.T) {
 	t.Parallel()
 	project := newCamp(t, `write: [.]
@@ -86,6 +97,7 @@ network:
     allow: [POST /v1/run, POST /v1/items/*/content]
     login: {file: ~/.example/login.json, key: token}
   - {address: other.example.com, via: OTHER_URL, allow: [POST /]}
+  - {address: small.example.com, via: SMALL_URL, allow: [GET /], login: {file: ~/.example/login.json, key: token}}
 files: {~/.example/login.json: login}`)
 	project.Write(t, "_tenter/files/login", "${false-key} ${via:EXAMPLE_URL}\n")
 	arrived := make(chan string, 1)
@@ -96,6 +108,12 @@ files: {~/.example/login.json: login}`)
 	t.Cleanup(server.Close)
 	project.Route(t, "api.example.com", "23.1.2.3", server.Listener.Addr().String())
 	project.Route(t, "other.example.com", "23.1.2.4", server.Listener.Addr().String())
+	small := httptest.NewUnstartedServer(serveText)
+	// The library takes 4 KiB more than it is told to, so this server takes 8 KiB of headers.
+	small.Config.MaxHeaderBytes = 4 << 10
+	small.StartTLS()
+	t.Cleanup(small.Close)
+	project.Route(t, "small.example.com", "23.1.2.5", small.Listener.Addr().String())
 
 	loginFile := filepath.Join(project.Home, ".example", "login.json")
 	const isMissing = "the login file %s is missing"
@@ -108,6 +126,7 @@ while read -r asked; do
 	case $asked in
 	look) printf '%s ' $(env; cat ~/.example/* /etc/tenter); echo;;
 	other) "$@" mine "$OTHER_URL/" sent;;
+	measure) "$1" "$2" pad "Bearer $key" "$SMALL_URL/" 2>&1;;
 	*) "$@" "Bearer $key" "$address$asked" sent;;
 	esac
 done`
@@ -118,7 +137,10 @@ done`
 	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	first, second := rand.Text(), rand.Text()
+	// The second key is 26 characters longer than the first.
+	first, second := rand.Text(), rand.Text()+rand.Text()
+	// paddings holds how much padding is refused with each key: from the tent, and with the key straight to the server.
+	var paddings, straight []int
 	for _, secret := range []string{first, second} {
 		if err := os.WriteFile(loginFile, []byte(`{"token": "`+secret+`"}`), 0o600); err != nil {
 			t.Fatal(err)
@@ -129,8 +151,19 @@ done`
 		if got, want := <-arrived, "api.example.com/v1/run Bearer "+secret; got != want {
 			t.Errorf("the server got %q; want %q", got, want)
 		}
+		pad := tenttest.Attack(t, "pad", "Bearer "+secret, small.URL+"/")
+		outside := run(t, exec.Command(pad[0], pad[1:]...))
+		paddings = append(paddings, readNumber(t, ask("measure")))
+		straight = append(straight, readNumber(t, outside.output+outside.errors))
 		// The tent keeps its false key when the camp gets another program.
 		mustRun(t, project, "up")
+	}
+	if paddings[0] != paddings[1] || straight[0]-straight[1] != 26 {
+		t.Errorf("with a key of 26 and one of 52 characters, the least refused padding is %v from the tent and %v straight to the server; "+
+			"want no difference and one of 26", paddings, straight)
+	}
+	if shown, code := project.Tenter(t, "log"); code != 0 || !strings.Contains(shown, "refused, too large headers for an address with a login (GET /)") {
+		t.Errorf("tenter log ended with %d and printed\n%s; want the refusal of too large headers", code, shown)
 	}
 	if got := ask("/v1/other"); !strings.HasPrefix(got, "403 ") {
 		t.Errorf("a request that is not listed gave %s; want 403", got)

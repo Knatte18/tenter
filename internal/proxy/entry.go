@@ -20,6 +20,12 @@ import (
 // loginHeaders holds the headers that often hold a login, and that a request with a real key never brings from the tent.
 var loginHeaders = []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "Cookie"}
 
+// longestHeadersWithLogin is how many bytes the request line and headers from a tent can take to an address with a login.
+// Many servers take 8 KiB.
+// Such a server refuses no request for its size while the real key and the added headers fit in the rest.
+// The size at which a server refuses a request would tell how long the key is.
+const longestHeadersWithLogin = 4 << 10
+
 // entryHandler answers the requests of one tent to one address with rules.
 type entryHandler struct {
 	proxy *Proxy
@@ -96,6 +102,10 @@ func (handler *entryHandler) judge(request *http.Request) (change func(*http.Req
 	}
 	if handler.entry.Login == nil {
 		return func(*http.Request) {}, nil
+	}
+	// This must come before the login file is read, so that neither the answer nor its time depends on the key.
+	if err := checkHeaderSize(request); err != nil {
+		return nil, err
 	}
 	wordBefore, err := handler.checkFalseKey(request.Header)
 	if err != nil {
@@ -203,6 +213,37 @@ func (handler *entryHandler) checkAllowed(request *http.Request) error {
 			request.Method, path, handler.entry.Host)
 	}
 	return nil
+}
+
+// checkHeaderSize gives a notPassedOn when the request line and headers are too large for an address with a login.
+func checkHeaderSize(request *http.Request) error {
+	if size := headerSize(request); size > longestHeadersWithLogin {
+		return notPassed(http.StatusRequestHeaderFieldsTooLarge, netlog.RefusedLargeHeaders,
+			"its first line and headers take %d bytes, and can take at most %d to an address with a login, "+
+				"since a server that refused them for their size would show how long the real key is", size, longestHeadersWithLogin)
+	}
+	return nil
+}
+
+// headerSize returns how many bytes the request line and headers of a request from a tent take, with their line ends.
+// Some bytes that are never sent on, such as spaces around the value of a header, do not count.
+func headerSize(request *http.Request) int {
+	lineSize := func(name, value string) int { return len(name) + len(": ") + len(value) + len("\r\n") }
+	size := len(request.Method) + len(" ") + len(request.RequestURI) + len(" ") + len(request.Proto) + len("\r\n")
+	// The library takes these three out of the other headers.
+	size += lineSize("Host", request.Host)
+	for _, encoding := range request.TransferEncoding {
+		size += lineSize("Transfer-Encoding", encoding)
+	}
+	for name := range request.Trailer {
+		size += lineSize("Trailer", name)
+	}
+	for name, values := range request.Header {
+		for _, value := range values {
+			size += lineSize(name, value)
+		}
+	}
+	return size
 }
 
 // lets reports whether a line under allow lets a request through with the method and path given.
