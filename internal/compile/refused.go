@@ -18,9 +18,10 @@ var refusedPaths = []string{"/", "/etc", "/run", "/run/user", "/tmp", "/etc/pass
 // refusedTrees holds the places that no line can name, nor anything in them.
 var refusedTrees = []string{"/proc", "/dev", "/run/tenter", "/etc/tenter"}
 
-// writtenPath is a path that a line under write opens without a *.
+// writtenPath is where the names that a line under write writes out lead.
 type writtenPath struct {
 	line policy.PathLine
+	// path is looked up. For a line with a * it is the folder that the names before the first * lead to.
 	path string
 }
 
@@ -55,9 +56,13 @@ func refusedReason(path, refused string) string {
 	return path + " lies in " + refused + ", which tenter makes for every tent, so no line can name it"
 }
 
-// checkProtectedWrites refuses a line under write that leads to a protected name in a folder the policy opens.
+// checkProtectedWrites refuses a line under write that leads into a .git, wherever that lies.
+// It also refuses one that leads to a protected name in a folder the policy opens.
 func (c *compiler) checkProtectedWrites() error {
 	for _, written := range c.written {
+		if slices.Contains(namesOf(written.path), gitName) {
+			return written.line.Refuse(written.path + " lies in a " + gitName + ", which nothing opens for writing")
+		}
 		folder := "/"
 		for _, name := range namesOf(written.path) {
 			if policy.IsProtected(name) && !c.isOpened(name) && c.isOpenedByPolicy(folder) {

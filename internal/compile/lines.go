@@ -106,7 +106,7 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 		reason = socketReason
 	}
 	if err == nil && line.Key != "exclude" && strings.Contains(text, "*") {
-		if err := c.keepStarredLine(from, opensOnlyFolders(line.Key), start, namesOf(text)); err != nil {
+		if err := c.keepStarredLine(line, from, start, namesOf(text)); err != nil {
 			return line.Refuse("the path cannot be looked up: " + err.Error())
 		}
 	}
@@ -157,16 +157,19 @@ func (c *compiler) addHits(line policy.PathLine, namesFolder bool, from source, 
 	return nil
 }
 
-// keepStarredLine records the line with a * that names lead along from the folder start.
-// onlyFolders is true for a line that opens no file.
-func (c *compiler) keepStarredLine(from source, onlyFolders bool, start string, names []string) error {
+// keepStarredLine records line, whose names lead from the folder start and hold a *.
+// For a line under write, the folder that the names before the first * lead to counts as written, whatever the * matches.
+func (c *compiler) keepStarredLine(line policy.PathLine, from source, start string, names []string) error {
 	first := slices.IndexFunc(names, func(name string) bool { return strings.Contains(name, "*") })
 	folder, err := safepath.LookUp(filepath.Join(append([]string{start}, names[:first]...)...))
 	if err != nil {
 		return err
 	}
 	c.starredLines = append(c.starredLines, starredLine{from: from, folder: folder.Path,
-		names: namesOf(filepath.Join(names[first:]...)), onlyFolders: onlyFolders})
+		names: namesOf(filepath.Join(names[first:]...)), onlyFolders: opensOnlyFolders(line.Key)})
+	if line.Key == "write" {
+		c.written = append(c.written, writtenPath{line: line, path: folder.Path})
+	}
 	return nil
 }
 

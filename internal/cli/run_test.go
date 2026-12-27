@@ -159,7 +159,7 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 	tests := []struct {
 		name string
 		// policy gives the row a camp of its own, whose policy is replaced by this one before the run.
-		// The project then has the files .env, .vscode/tasks.json and docs/file.
+		// The project then has the files .env, .vscode/tasks.json and docs/file, and PROJECT stands for its folder.
 		policy string
 		// prepare is a shell script that runs in the project of such a row.
 		prepare string
@@ -209,6 +209,11 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 		{name: "file put in without a real one", policy: "write: [.]\nfiles: {./new.json: ready}",
 			prepare: "mkdir _tenter/files && touch _tenter/files/ready", arguments: []string{"true"},
 			code: 125, reason: "policy.yaml:3: there is no file"},
+		{name: "* in .vscode by its full path", policy: "write: [., 'PROJECT/.vscode/*']",
+			arguments: []string{"sh", "-c", "echo x > .vscode/tasks.json"}, code: 125, reason: "/.vscode leads to .vscode"},
+		{name: "* in .claude by its full path", policy: "write: [., 'PROJECT/.claude/*']",
+			prepare:   "mkdir .claude && touch .claude/settings.local.json",
+			arguments: []string{"sh", "-c", "echo x > .claude/settings.local.json"}, code: 125, reason: "/.claude leads to .claude"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -219,7 +224,7 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 				for _, name := range []string{".env", ".vscode/tasks.json", "docs/file"} {
 					project.Write(t, name, "")
 				}
-				project.Write(t, "_tenter/policy.yaml", "path: ..\n"+tt.policy)
+				project.Write(t, "_tenter/policy.yaml", "path: ..\n"+strings.ReplaceAll(tt.policy, "PROJECT", project.Folder))
 				project.WhenOpened = tt.whenOpened
 				prepare := exec.Command("sh", "-ec", tt.prepare)
 				prepare.Dir = project.Folder

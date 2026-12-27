@@ -201,6 +201,13 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			want:   []string{"read project policy:3", "write project/a/x policy:2"},
 		},
 		{
+			name:   "star in protected names that are listed, or outside the policy's folders",
+			tree:   []string{"project/.vscode/x", "home/.claude/x", "certs/.vscode/x"},
+			policy: "write: [., .vscode, 'BASE/project/.vscode/*', '~/.claude/*']",
+			pack:   "write: [BASE/certs, 'BASE/certs/.vscode/*']",
+			want:   []string{"write certs pack:1", "write home/.claude/x policy:2", "write project policy:2"},
+		},
+		{
 			name:   "open folder in a closed one",
 			tree:   []string{"project/shut/open/"},
 			policy: "write: [., ./shut/open]\nexclude: [./shut]",
@@ -817,7 +824,16 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 
 		{name: "protected name by its full path", policy: "read: [.]\nwrite: [BASE/project/.idea/x]", line: 3, reason: ".idea"},
 		{name: "protected name through a link", tree: []string{"home/tasks -> ../project/.idea"}, policy: "read: [.]\nwrite: [~/tasks]", line: 3, reason: ".idea"},
+		{name: "* in a protected name by its full path", policy: "read: [.]\nwrite: ['BASE/project/.idea/*']", line: 3, reason: "leads to .idea"},
+		{name: "* in a protected name in the home folder", tree: []string{"home/open/.vscode/x"},
+			policy: "read: [~/open]\nwrite: ['~/open/.vscode/*']", line: 3, reason: "leads to .vscode"},
+		{name: "* that matches nothing in a missing protected name", policy: "read: [.]\nwrite: ['BASE/project/.husky/*']",
+			line: 3, reason: "leads to .husky"},
+		{name: "* in a protected name through a link", tree: []string{"home/tasks -> ../project/.idea"},
+			policy: "read: [.]\nwrite: ['~/tasks/*']", line: 3, reason: "leads to .idea"},
 		{name: ".git through a link", tree: []string{"home/hooks -> ../project/.git"}, policy: "write: [~/hooks]", line: 2, reason: ".git"},
+		{name: "* that matches nothing in .git through a link", tree: []string{"home/hooks -> ../project/.git"},
+			policy: "write: ['~/hooks/*']", line: 2, reason: "lies in a .git"},
 
 		{name: "refused /", policy: "read: [/]", line: 2, reason: "no line can name it"},
 		{name: "refused /etc", policy: "write: [/etc]", line: 2, reason: "no line can name it"},
