@@ -1,4 +1,4 @@
-// program_test.go tests the program that each camp has in the background: how up, run and down use it, and how it ends.
+// program_test.go tests the camp daemon: how up, run and down use it, and how it ends.
 
 package cli_test
 
@@ -21,7 +21,7 @@ import (
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
-// killProgram kills the program of the project's one camp, and returns when it is gone.
+// killProgram kills the daemon of the project's one camp, and returns when it is gone.
 func killProgram(t *testing.T, project *tenttest.Project) {
 	t.Helper()
 	if err := syscall.Kill(project.ProgramID(t), syscall.SIGKILL); err != nil {
@@ -50,7 +50,7 @@ func waitForBlockedProcess(t *testing.T, number int) {
 	}
 }
 
-func TestCampNeedsItsProgram(t *testing.T) {
+func TestCampNeedsItsDaemon(t *testing.T) {
 	t.Parallel()
 	project := newCamp(t, "write: [.]")
 	campFolder, first := project.CampFolder(t), project.ProgramID(t)
@@ -58,15 +58,15 @@ func TestCampNeedsItsProgram(t *testing.T) {
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 
 	if session, err := unix.Getsid(first); err != nil || session != first {
-		t.Errorf("the program is in the session %d, %v; want one of its own, %d", session, err, first)
+		t.Errorf("the daemon is in the session %d, %v; want one of its own, %d", session, err, first)
 	}
 	limits, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", first))
 	if err != nil || !strings.Contains(strings.Join(strings.Fields(string(limits)), " "), "Max core file size 0 0 ") {
-		t.Errorf("the program has the limits\n%s, %v; want no core dumps", limits, err)
+		t.Errorf("the daemon has the limits\n%s, %v; want no core dumps", limits, err)
 	}
 	// The kernel closes this file for others when the process gives no core dump, whatever takes the dumps.
 	if _, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", first)); !errors.Is(err, fs.ErrPermission) {
-		t.Errorf("reading the program's variables gives %v; want them closed", err)
+		t.Errorf("reading the daemon's variables gives %v; want them closed", err)
 	}
 
 	tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
@@ -78,13 +78,13 @@ func TestCampNeedsItsProgram(t *testing.T) {
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrote: [.]")
 	mustRefuse(t, project, policyFile+":2: ", "up")
 	if after := project.ProgramID(t); after != first || isFree(t, filepath.Join(campFolder, "program.lock")) {
-		t.Errorf("a refused tenter up left the program %d; want %d live", after, first)
+		t.Errorf("a refused tenter up left the daemon %d; want %d live", after, first)
 	}
 	project.Write(t, "_tenter/policy.yaml", string(policy))
 
 	mustRun(t, project, "up")
 	if project.ProgramID(t) == first {
-		t.Error("tenter up left the old program")
+		t.Error("tenter up left the old daemon")
 	}
 
 	// The test marks the camp as being replaced itself, so that the run surely meets the mark.
@@ -111,12 +111,12 @@ func TestCampNeedsItsProgram(t *testing.T) {
 	if said, code := project.Tenter(t, "show"); code != 0 {
 		t.Errorf("tenter show in a crashed camp ended with %d: %s", code, said)
 	}
-	// The program cannot write its process id in such a folder.
+	// The daemon cannot write its process id in such a folder.
 	if err := os.Chmod(campFolder, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(campFolder, 0o700) })
-	mustRefuse(t, project, "the camp has crashed, since its new program did not start: ", "up")
+	mustRefuse(t, project, "the camp has crashed, since its new daemon did not start: ", "up")
 	if err := os.Chmod(campFolder, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -139,21 +139,21 @@ func TestCampNeedsItsProgram(t *testing.T) {
 	defer last.Close()
 	mustRun(t, project, "down")
 	if err := syscall.Flock(int(last.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Errorf("the program lives after tenter down: %v", err)
+		t.Errorf("the daemon lives after tenter down: %v", err)
 	}
 	if left, err := os.ReadDir(filepath.Dir(campFolder)); err != nil || len(left) != 1 || left[0].Name() != "lock" {
 		t.Errorf("tenter down left %v, %v; want only the lock", left, err)
 	}
 }
 
-func TestProgramEndsWithTheFolderOfItsCamp(t *testing.T) {
+func TestDaemonEndsWithTheFolderOfItsCamp(t *testing.T) {
 	t.Parallel()
 	const remove, replace = `rm -r "$CAMP"`, `mv "$CAMP" "$CAMP.gone" && mkdir "$CAMP"`
 	tests := []struct {
 		name string
 		// script runs in the project's folder, and has the camp's folder in CAMP.
 		script string
-		// fault is part of what the file of faults must hold, and empty when the program can write none.
+		// fault is part of what the file of faults must hold, and empty when the daemon can write none.
 		fault string
 	}{
 		{"removed", remove, " is gone\n"},
@@ -182,7 +182,7 @@ func TestProgramEndsWithTheFolderOfItsCamp(t *testing.T) {
 			}
 			if tt.fault == "" {
 				if target, err := os.ReadFile(filepath.Join(project.Folder, "target")); len(target) > 0 {
-					t.Errorf("the program wrote %q, %v through the link", target, err)
+					t.Errorf("the daemon wrote %q, %v through the link", target, err)
 				}
 				return
 			}

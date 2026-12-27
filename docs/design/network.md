@@ -3,8 +3,9 @@
 Part of [the design](README.md).
 
 A tent has a network of its own that leads nowhere.
-The only way out is the proxy, a program of tenter's that runs outside the tent.
-It lets traffic through to the addresses that are opened, and refuses the rest.
+The only way out is the proxy, a part of [the camp daemon](camp.md#the-camp-daemon).
+It runs outside the tent.
+The proxy lets traffic through to the addresses that are opened, and refuses the rest.
 
 ## Which addresses are open
 
@@ -75,8 +76,8 @@ An IPv6 number that holds an IPv4 number is judged by that one.
 Tenter's own first program in the tent listens on localhost, the tent's address for itself,
 and carries the traffic to the proxy through [the tent's own socket](camp.md#what-every-tent-has).
 Its port is fixed, and lies below those that Linux gives out by itself.
-When the camp's program does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
-When it cannot reach the program for another reason, such as a lack of open files,
+When the camp daemon does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
+When it cannot reach the daemon for another reason, such as a lack of open files,
 the code is `503` too, and the text says that the tent has too many connections open.
 
 Tenter sets `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms to that local address,
@@ -256,7 +257,7 @@ The proxy keeps no idle connection to a server, so none is left over from before
 
 **A small process of tenter's own runs the command**, in a session of its own.
 
-- It lives on when the camp's program ends or is replaced, and when the camp is stopped.
+- It lives on when the camp daemon ends or is replaced, and when the camp is stopped.
   A command that is killed between fetching a new login and writing it loses the login.
 - It holds a lock for each login file, which all your camps share, and reads the file again once it has the lock.
   Two camps therefore never renew one file at once.

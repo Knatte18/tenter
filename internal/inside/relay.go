@@ -29,7 +29,7 @@ const relayFiles = 2*MostConnections + 64
 
 const (
 	// notServedText is what a program in the tent gets when nothing answers at the socket.
-	notServedText = "tenter's program outside this tent does not answer, so the tent has no network. " +
+	notServedText = "tenter's camp daemon outside this tent does not answer, so the tent has no network. " +
 		"Someone outside the tent must run tenter up.\n"
 	// tooManyText is what it gets when the socket cannot be reached for another reason.
 	tooManyText = "tenter cannot carry this connection, since this tent has too many open at once. " +

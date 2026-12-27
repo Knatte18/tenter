@@ -60,10 +60,10 @@ done`
 		}
 		return lines
 	}
-	withStandIn := each("")
+	withShim := each("")
 	withRealGit := each("mkdir /tmp/real && ln -s /run/tenter/git /tmp/real/git && export PATH=/tmp/real:$PATH\n")
 	for i, tt := range tests {
-		code, said, _ := strings.Cut(withStandIn[i], " ")
+		code, said, _ := strings.Cut(withShim[i], " ")
 		if want := strings.TrimSpace(withRealGit[i]); code != want {
 			t.Errorf("%s ended with %s; want %s as the real git", tt.command, code, want)
 		}

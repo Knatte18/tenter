@@ -1,6 +1,6 @@
 // Package login reads the files that programs keep their real logins in, and has them renewed before their keys expire.
 // It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
-// A process of its own runs the command that renews a file, so that the command lives on when a camp's program ends.
+// A process of its own runs the command that renews a file, so that the command lives on when a camp daemon ends.
 package login
 
 import (

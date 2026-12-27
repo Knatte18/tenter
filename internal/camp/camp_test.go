@@ -93,7 +93,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := camp.LockProgram(replacement.Folder); err == nil {
-		t.Error("the camp took a second program")
+		t.Error("the camp took a second daemon")
 	}
 	replacement.Release()
 	if err := <-added; err != nil {
@@ -150,7 +150,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if all, err := camps.LiveTents(tenterFolder); err != nil || !slices.Equal(all, live) {
 		t.Errorf("LiveTents = %+v, %v; want %+v", all, err, live)
 	}
-	// The processes of the tent and the program are those of this test, which a camp that is not stopping must leave alone.
+	// The processes of the tent and the daemon are those of this test, which a camp that is not stopping must leave alone.
 	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0)); err != nil {
 		t.Errorf("stopping what a started camp has: %v", err)
 	}

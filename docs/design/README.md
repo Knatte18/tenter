@@ -58,10 +58,11 @@ tenter down                         # stops every tent, and the camp
 Tenter makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
-The agent has two ways out, and both are tenter's own programs, which run outside the tent:
+The agent has two ways out, and both lead to the camp daemon, a program of tenter's that runs outside the tent:
 
 1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
-2. **The git door** runs `git add` and `git commit`, since the agent itself cannot write in `.git`.
+2. **The git door** takes `git add` and `git commit` to the git guard outside, which runs them,
+   since the agent itself cannot write in `.git`.
 
 ## What the machine needs
 

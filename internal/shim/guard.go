@@ -1,6 +1,6 @@
-// door.go sends an add or a commit in a locked repository to the git door, with the text of the files that it names.
+// guard.go sends an add or a commit in a locked repository to the git guard, with the text of the files that it names.
 
-package standin
+package shim
 
 import (
 	"errors"
@@ -16,13 +16,13 @@ import (
 	"github.com/Knatte18/tenter/internal/escape"
 )
 
-// exitRefused is the exit code of a command that is not sent to the door. Git itself ends with it when it gives up.
+// exitRefused is the exit code of a command that is not sent to the guard. Git itself ends with it when it gives up.
 const exitRefused = 128
 
 // standardInput is the name of a file that means what this process reads.
 const standardInput = "-"
 
-// longestFile is the most bytes that are read of a file with a message or with paths, and is more than the door takes.
+// longestFile is the most bytes that are read of a file with a message or with paths, and is more than the guard takes.
 const longestFile = 4 << 20
 
 // pathVariables holds the variables that give paths on git's command line another meaning.
@@ -37,8 +37,8 @@ func (asked command) asksForHelp() bool {
 	return len(asked.words) == 1 && slices.Contains([]string{"-h", "--help"}, asked.words[0])
 }
 
-// sendToDoor has the git door do the command, writes what git wrote, and returns the exit code.
-func (asked command) sendToDoor() int {
+// sendToGuard has the git guard do the command, writes what git wrote, and returns the exit code.
+func (asked command) sendToGuard() int {
 	request, err := asked.request()
 	var answer door.Answer
 	if err == nil {
@@ -54,7 +54,7 @@ func (asked command) sendToDoor() int {
 	return answer.Code
 }
 
-// request returns the command as a request to the door. It moves this process to the folder that the command works in.
+// request returns the command as a request to the guard. It moves this process to the folder that the command works in.
 func (asked command) request() (door.Request, error) {
 	if set := setAmong(pathVariables); len(set) > 0 {
 		return door.Request{}, fmt.Errorf("the git door cannot follow %s: run the command without it, as with env -u %s",

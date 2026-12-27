@@ -17,10 +17,10 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-// errEnding means that the program serves no new tent, since it is about to end.
-var errEnding = errors.New("the program is ending")
+// errEnding means that the daemon serves no new tent, since it is about to end.
+var errEnding = errors.New("the daemon is ending")
 
-// served holds the tents that the program serves. It is safe for use by several goroutines at once.
+// served holds the tents that the daemon serves. It is safe for use by several goroutines at once.
 type served struct {
 	camps      camp.Camps
 	campFolder string
@@ -31,7 +31,7 @@ type served struct {
 	requests net.Listener
 
 	mutex sync.Mutex
-	// tents holds what ends the serving of each tent, by the tent's name, and is nil when the program is ending.
+	// tents holds what ends the serving of each tent, by the tent's name, and is nil when the daemon is ending.
 	tents map[string]func()
 	// serving counts the calls of Serve that have not returned. It grows only while mutex is held and tents is not nil.
 	serving sync.WaitGroup
@@ -171,7 +171,7 @@ func stopParts(parts []Part) {
 	}
 }
 
-// guard calls work, and ends the program with a line in the file of faults when work panics.
+// guard calls work, and ends the daemon with a line in the file of faults when work panics.
 func (all *served) guard(work func()) {
 	defer func() {
 		if caught := recover(); caught != nil {

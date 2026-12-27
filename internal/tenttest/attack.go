@@ -16,7 +16,7 @@ var attacks = map[string]func(arguments []string) error{
 	"calls":        tryCalls,
 	"i386-call":    tryOldCall,
 	"connect":      tryToConnect,
-	"door":         askDoor,
+	"guard":        askGuard,
 	"fetch":        fetch,
 	"post":         post,
 	"pad":          findLeastRefusedPadding,

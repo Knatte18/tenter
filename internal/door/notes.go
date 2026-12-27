@@ -1,5 +1,5 @@
 // notes.go writes down each command that may write in a git folder, for as long as it runs.
-// What a door that was killed left behind can then be cleared up.
+// What a guard that was killed left behind can then be cleared up.
 
 package door
 
@@ -31,7 +31,7 @@ const (
 	longestEnding = 5 * time.Second
 )
 
-// notes is where a door notes its commands.
+// notes is where a guard notes its commands.
 type notes struct {
 	folder string
 	// longest is the most time that a command has from its note until it is killed.
@@ -48,7 +48,7 @@ type note struct {
 	// Began and Latest bound when the command can have made a file, in nanoseconds since 1970.
 	Began  int64 `json:"began"`
 	Latest int64 `json:"latest"`
-	// FirstProcess is the number outside of the first process of the small tent, and 0 until git is about to be started.
+	// FirstProcess is the number outside of the first process of the room, and 0 until git is about to be started.
 	FirstProcess      int    `json:"first_process"`
 	FirstProcessStart uint64 `json:"first_process_start"`
 }
@@ -77,7 +77,7 @@ func (all notes) begin(checkout repo.Checkout) (*ownNote, error) {
 	return own, own.write()
 }
 
-// addFirstProcess notes the first process of the command's small tent, which must be running.
+// addFirstProcess notes the first process of the command's room, which must be running.
 func (own *ownNote) addFirstProcess(number int) error {
 	started, err := camp.StartTime(number)
 	if err != nil {
@@ -100,11 +100,11 @@ func (own *ownNote) write() error {
 }
 
 // end removes the note when the command is over, and reports what could not be cleared up.
-// When git was cut off, it first ends what is left of the small tent, and removes the locks that git left.
+// When git was cut off, it first ends what is left of the room, and removes the locks that git left.
 // While that cannot be ended, the locks and the note stay.
 func (own *ownNote) end(isCutOff bool) {
 	if err := own.clearUp(isCutOff); err != nil {
-		own.report("the git door could not clear up after a command: " + err.Error())
+		own.report("the git guard could not clear up after a command: " + err.Error())
 	}
 }
 
@@ -127,13 +127,13 @@ func (own *ownNote) clearUp(isCutOff bool) error {
 	return errors.Join(locksErr, err)
 }
 
-// endFirstProcess kills the first process of the small tent when it still lives, and returns when it is gone.
+// endFirstProcess kills the first process of the room when it still lives, and returns when it is gone.
 func (one note) endFirstProcess() error {
 	return camp.KillStarted(one.FirstProcess, one.FirstProcessStart, longestEnding)
 }
 
-// ClearKilled ends the commands that a killed program of the camp left running, and removes their locks and notes.
-// campFolder is the camp's folder. The camp must have no other program meanwhile.
+// ClearKilled ends the commands that a killed camp daemon left running, and removes their locks and notes.
+// campFolder is the camp's folder. The camp must have no other daemon meanwhile.
 // It clears up all it can, and the error says what is left for the user to look at.
 // While one of the commands cannot be ended, it removes no lock and no note.
 func ClearKilled(campFolder string) error {

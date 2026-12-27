@@ -51,7 +51,7 @@ func faultText(fault error) string {
 	return fmt.Sprintf("not all is known about a camp: %v", fault)
 }
 
-// stateText returns the word for a state of a camp. A camp that is getting a new program counts as running.
+// stateText returns the word for a state of a camp. A camp that is getting a new daemon counts as running.
 func stateText(state camp.State) string {
 	switch state {
 	case camp.Stopping, camp.Crashed:

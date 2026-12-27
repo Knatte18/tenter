@@ -1,4 +1,4 @@
-// Package proxy is the part of the camp's program that carries the network traffic of the tents.
+// Package proxy is the part of the camp daemon that carries the network traffic of the tents.
 // It judges each request by the finished list of the tent it comes from, and lets it through or refuses it.
 // It puts the real key in the requests to an address with a login, and never gives the key to a tent.
 // It never connects to this machine or the local network, and it logs what each tent asks for.

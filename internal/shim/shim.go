@@ -1,10 +1,10 @@
-// Package standin is what an agent gets when it starts git in a tent.
+// Package shim is the git shim, which an agent gets when it starts git in a tent.
 // It becomes the real git for a command that only asks.
-// An add or a commit it sends to the git door when the git folder is locked, and otherwise becomes the real git too.
+// An add or a commit it sends to the git guard when the git folder is locked, and otherwise becomes the real git too.
 // Any other command it starts and waits for.
 // When such a one fails and the git folder is locked, it says so and what to do instead.
-// It protects nothing: the lock and the door do.
-package standin
+// It protects nothing: the lock and the guard do.
+package shim
 
 import (
 	"fmt"
@@ -52,7 +52,7 @@ func run(arguments []string) int {
 		return notStarted(syscall.Exec(tent.RealGit, arguments, os.Environ()))
 	}
 	if asked.isForCommit() {
-		return asked.sendToDoor()
+		return asked.sendToGuard()
 	}
 	status, err := runGit(arguments)
 	if err != nil {

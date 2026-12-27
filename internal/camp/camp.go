@@ -1,9 +1,9 @@
-// Package camp keeps track of the camps of one user, and stops their tents and their programs.
+// Package camp keeps track of the camps of one user, and stops their tents and their daemons.
 // It holds the locks that guard what is written about them.
 // It also keeps a copy of the policy and packs of a project's last tent.
 // Each camp has a folder in the user's runtime folder.
 // A file in it says which _tenter the camp belongs to, which path it covers, and whether it is started or stopping.
-// Beside that file lie the lock and the process id of the camp's program, and a folder for each live tent.
+// Beside that file lie the lock and the process id of the camp daemon, and a folder for each live tent.
 // The logins that the user has settled lie there too.
 // The folder of a tent holds the sockets that lead out of it, and the package holds on to the tents that are served.
 package camp
@@ -42,9 +42,9 @@ type State string
 const (
 	Started  State = "started"
 	Stopping State = "stopping"
-	// Crashed means that the camp was started, and has no program. It is never written in a record.
+	// Crashed means that the camp was started, and has no daemon. It is never written in a record.
 	Crashed State = "crashed"
-	// Replacing means that the camp is getting a new program. It is never written in a record.
+	// Replacing means that the camp is getting a new daemon. It is never written in a record.
 	Replacing State = "replacing"
 )
 

@@ -23,7 +23,7 @@ import (
 	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
-	"github.com/Knatte18/tenter/internal/standin"
+	"github.com/Knatte18/tenter/internal/shim"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
@@ -37,7 +37,7 @@ const sessionPathVariable = "TENTTEST_SESSION_PATH"
 // tenter itself, what tenter starts itself as in a tent or for a camp, git in a tent, or the attacking program.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
-	standin.RunWhenAsked(os.Args)
+	shim.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(gitLimits(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
@@ -90,7 +90,7 @@ type Project struct {
 	WhenOpened string
 }
 
-// NewProject returns an empty project that is gone when the test ends, with the programs of its camps.
+// NewProject returns an empty project that is gone when the test ends, with the daemons of its camps.
 func NewProject(t *testing.T) *Project {
 	t.Helper()
 	// The folder that the test framework makes has the test's name in its path, and the path of a socket must be short.
@@ -118,7 +118,7 @@ func NewProject(t *testing.T) *Project {
 			t.Fatal(err)
 		}
 	}
-	// A program that finds its camp gone writes in the project, which could then not be removed.
+	// A daemon that finds its camp gone writes in the project, which could then not be removed.
 	t.Cleanup(func() { project.endPrograms(t) })
 	return project
 }

@@ -1,4 +1,4 @@
-// attack_door.go sends the git door what the git in a tent never would.
+// attack_guard.go sends the git guard what the git in a tent never would.
 
 package tenttest
 
@@ -14,10 +14,10 @@ import (
 	"github.com/Knatte18/tenter/internal/tent"
 )
 
-// askDoor sends each request to the git door on a connection of its own.
+// askGuard sends each request to the git guard on a connection of its own.
 // It writes the exit code and the errors that come back.
 // Every two arguments are a request: a text, and how many spaces follow it.
-func askDoor(arguments []string) error {
+func askGuard(arguments []string) error {
 	for ; len(arguments) > 1; arguments = arguments[2:] {
 		spaces, err := strconv.Atoi(arguments[1])
 		if err != nil {
@@ -27,7 +27,7 @@ func askDoor(arguments []string) error {
 		if err != nil {
 			return err
 		}
-		// The door can answer before it has read all.
+		// The guard can answer before it has read all.
 		if _, err := connection.Write([]byte(arguments[0] + strings.Repeat(" ", spaces))); err != nil && !isClosedByPeer(err) {
 			return err
 		}

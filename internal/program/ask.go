@@ -1,4 +1,4 @@
-// ask.go holds the camp's socket, where a tenter run asks the program to serve its tent.
+// ask.go holds the camp's socket, where a tenter run asks the camp daemon to serve its tent.
 // The socket is never mounted in a tent.
 
 package program
@@ -24,26 +24,26 @@ const (
 	longestAsk = 30 * time.Second
 )
 
-// request asks the program to serve a tent.
+// request asks the daemon to serve a tent.
 type request struct {
 	Version int `json:"version"`
 	// Tent is the name that the tent has in its camp.
 	Tent string `json:"tent"`
 }
 
-// NotServedError means that the program of the camp refuses to serve the tent.
+// NotServedError means that the camp daemon refuses to serve the tent.
 type NotServedError struct {
 	Reason string
 }
 
 // Error implements error.
 func (e *NotServedError) Error() string {
-	return "the camp's program does not serve the tent: " + e.Reason
+	return "the camp daemon does not serve the tent: " + e.Reason
 }
 
-// AskToServe asks the program of the camp in campFolder to serve the tent called name, and returns when it does.
+// AskToServe asks the daemon of the camp in campFolder to serve the tent called name, and returns when it does.
 // A tent that is served already stays so.
-// Any error but a NotServedError means that the program gave no answer, as when it is being replaced.
+// Any error but a NotServedError means that the daemon gave no answer, as when it is being replaced.
 func AskToServe(campFolder, name string) error {
 	connection, err := net.DialTimeout("unix", filepath.Join(campFolder, campSocket), longestAsk)
 	if err != nil {
@@ -74,7 +74,7 @@ func (all *served) answerRequests(listener net.Listener) {
 		if errors.Is(err, net.ErrClosed) {
 			return
 		} else if err != nil {
-			// The program can be short of open files for a while.
+			// The daemon can be short of open files for a while.
 			time.Sleep(pause)
 			continue
 		}
@@ -94,7 +94,7 @@ func (all *served) answerRequest(connection net.Conn) {
 	}
 	said := answer{Serves: true}
 	if err := all.serveAsked(asked); errors.Is(err, errEnding) {
-		// No answer means that this program cannot tell, since another one may take its place.
+		// No answer means that this daemon cannot tell, since another one may take its place.
 		return
 	} else if err != nil {
 		said = answer{Reason: err.Error()}
@@ -114,7 +114,7 @@ func (all *served) serveAsked(asked request) error {
 	return all.camps.HoldTent(all.campFolder, asked.Tent, all.serve)
 }
 
-// listenAt listens on a socket at path, in the place of one that an earlier program left there.
+// listenAt listens on a socket at path, in the place of one that an earlier daemon left there.
 func listenAt(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -123,7 +123,7 @@ func listenAt(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Another program can have taken the path over by the time this one closes its socket.
+	// Another daemon can have taken the path over by the time this one closes its socket.
 	listener.SetUnlinkOnClose(false)
 	return listener, nil
 }

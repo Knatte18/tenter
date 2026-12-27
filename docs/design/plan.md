@@ -14,7 +14,7 @@ Tenter itself adds:
 
 1. **One finished list** of what is open, made from the policy, its packs and `--write`, with every path looked up.
    `bwrap` gets its mounts, the folders it puts into the tent, from it.
-   The git door judges by it and makes its small tent from it,
+   The git guard judges by it and makes its rooms from it,
    and `tenter show` prints what it would be without `--write`.
    Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
    A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
@@ -44,7 +44,7 @@ Tenter itself adds:
   Tenter sends it only when each mount is right, and without it nothing of the agent's runs.
 - **As few places as possible**, since the start time grows with the square of their number.
   A protected name in a folder that is only open for reading needs no lock of its own.
-- **The socket folders are kept** when the camp's program starts again. Tents lose the way out when they are made anew.
+- **The socket folders are kept** when the camp daemon starts again. Tents lose the way out when they are made anew.
 
 [The trial of Claude in a tent](../research/trial-claude-in-tent.md) adds this for the relays,
 which carry traffic in the tent to the sockets:
@@ -60,7 +60,7 @@ For the git door, [the trial](../research/trial-git-door.md) holds what the code
   since turning them off by name can be escaped.
 - `GIT_NO_LAZY_FETCH=1` is set, and `--trailer` is refused.
 - A `.git` that is a file is covered with an empty file.
-- The door checks whether the commit was made, since git can make it and then end with an error.
+- The guard checks whether the commit was made, since git can make it and then end with an error.
 
 ### Landlock, for sockets
 
@@ -87,15 +87,15 @@ Tenter is written in Go.
 2. **Tents**: paths, packs, programs, scripts, `tenter init`, `tenter run` and `tenter show`,
    a first `tenter up` that updates the packs and marks the camp as started, and `tenter down`.
    Done.
-3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
+3. **The camp daemon**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, and [tried with the real Claude](tests.md#with-the-real-claude). [To try](#to-try) says what is left.
-4. **The git door**, with the stand-in for git in the tent and `/etc/gitconfig`.
+4. **The git door**: the git shim in the tent and the git guard outside, with `/etc/gitconfig`.
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
 
-Left for later: `push` and `fetch` through the door, a tent without a camp,
+Left for later: `push` and `fetch` through the git door, a tent without a camp,
 and a command that lets you open a web page served in a tent.
 
 ### Tests

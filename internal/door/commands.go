@@ -1,4 +1,4 @@
-// commands.go runs the agent's own add or commit, with only the files that the door can take.
+// commands.go runs the agent's own add or commit, with only the files that the guard can take.
 
 package door
 
@@ -22,12 +22,12 @@ const autostash = "MERGE_AUTOSTASH"
 const exitAllLeftOut = 1
 
 // commit makes the commit that request asks for.
-func (small *smallTent) commit(ctx context.Context, reader gitsettings.Reader, request Request) (outcome, error) {
-	if _, err := os.Lstat(filepath.Join(small.checkout.GitFolder, autostash)); !errors.Is(err, fs.ErrNotExist) {
+func (room *room) commit(ctx context.Context, reader gitsettings.Reader, request Request) (outcome, error) {
+	if _, err := os.Lstat(filepath.Join(room.checkout.GitFolder, autostash)); !errors.Is(err, fs.ErrNotExist) {
 		// Git would start another program to bring the changes back, and lose them when it cannot.
 		return outcome{}, errors.New("a merge with changes set aside is under way: someone must conclude it outside the tent")
 	}
-	variables, err := small.identity(reader)
+	variables, err := room.identity(reader)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -45,10 +45,10 @@ func (small *smallTent) commit(ctx context.Context, reader gitsettings.Reader, r
 		for _, path := range request.Paths[:min(1, len(request.Paths))] {
 			paths = []string{"--", string(path)}
 		}
-	case isAll && len(small.known) == 0:
+	case isAll && len(room.known) == 0:
 		without("--all")
 	case isAll || len(request.Paths) > 0:
-		if chosen, err = small.choose(ctx, request); err != nil {
+		if chosen, err = room.choose(ctx, request); err != nil {
 			return ownAnswer(err)
 		}
 		if isAll {
@@ -69,7 +69,7 @@ func (small *smallTent) commit(ctx context.Context, reader gitsettings.Reader, r
 		one.arguments = append(one.arguments, "--file="+messageFile)
 	}
 	one.arguments = append(one.arguments, paths...)
-	did, err := small.do(ctx, request, one, chosen.left)
+	did, err := room.do(ctx, request, one, chosen.left)
 	if did.code == 0 && chosen.isEmptied && request.has("--dry-run") {
 		did.code = exitAllLeftOut
 	}
@@ -77,18 +77,18 @@ func (small *smallTent) commit(ctx context.Context, reader gitsettings.Reader, r
 }
 
 // add adds the files that request asks for.
-func (small *smallTent) add(ctx context.Context, request Request) (outcome, error) {
+func (room *room) add(ctx context.Context, request Request) (outcome, error) {
 	one := run{arguments: append([]string{addCommand}, request.Options...), changes: true}
 	if len(request.Paths) == 0 && !request.has("--all") {
 		if !request.has("--update") {
 			// Git says itself that nothing was named.
-			return small.do(ctx, request, one, nil)
+			return room.do(ctx, request, one, nil)
 		}
-		if len(small.known) == 0 {
+		if len(room.known) == 0 {
 			return outcome{}, nil
 		}
 	}
-	chosen, err := small.choose(ctx, request)
+	chosen, err := room.choose(ctx, request)
 	if err != nil {
 		return ownAnswer(err)
 	}
@@ -96,39 +96,39 @@ func (small *smallTent) add(ctx context.Context, request Request) (outcome, erro
 		return outcome{errors: chosen.left.text(), code: exitAllLeftOut}, nil
 	}
 	one.arguments = append(one.arguments, one.takePaths(chosen.paths)...)
-	return small.do(ctx, request, one, chosen.left)
+	return room.do(ctx, request, one, chosen.left)
 }
 
 // do runs the agent's own command, which request asks for.
 // It adds to what git wrote which hooks were skipped, the files in left, and whether a commit was made after all.
-func (small *smallTent) do(ctx context.Context, request Request, one run, left leftOut) (outcome, error) {
+func (room *room) do(ctx context.Context, request Request, one run, left leftOut) (outcome, error) {
 	one.most = mostPassedOn
 	isCommit := one.changes && request.Command == commitCommand && !request.has("--dry-run")
 	var hooked []string
 	var before string
 	var err error
 	if one.changes {
-		if hooked, err = small.hookedEvents(ctx, request); err != nil {
+		if hooked, err = room.hookedEvents(ctx, request); err != nil {
 			return outcome{}, err
 		}
 	}
 	if isCommit {
-		if before, err = small.head(ctx); err != nil {
+		if before, err = room.head(ctx); err != nil {
 			return outcome{}, err
 		}
 	}
-	index := small.indexFile()
-	did, err := small.run(ctx, one)
+	index := room.indexFile()
+	did, err := room.run(ctx, one)
 	if err != nil {
 		return outcome{}, err
 	}
-	did.errors = small.withoutClosedFolders(did.errors)
-	if isCommit && did.code != 0 && small.hasCommitted(ctx, before, request.Message) {
+	did.errors = room.withoutClosedFolders(did.errors)
+	if isCommit && did.code != 0 && room.hasCommitted(ctx, before, request.Message) {
 		did.errors = fmt.Appendf(did.errors, "tenter: the commit was made, though git ended with %d\n", did.code)
 		did.code = 0
 	}
 	did.errors = append(did.errors, left.text()...)
-	did.errors = append(did.errors, skippedHooks(hooked, request, did.code, small.hasNewIndex(index))...)
+	did.errors = append(did.errors, skippedHooks(hooked, request, did.code, room.hasNewIndex(index))...)
 	return did, nil
 }
 
@@ -138,7 +138,7 @@ func (one *run) takePaths(paths []string) []string {
 	return []string{"--pathspec-from-file=-", "--pathspec-file-nul"}
 }
 
-// ownAnswer returns what git said when it could not answer the door.
+// ownAnswer returns what git said when it could not answer the guard.
 // The agent's own command would fail the same way.
 // Any other error comes back as it is.
 func ownAnswer(err error) (outcome, error) {

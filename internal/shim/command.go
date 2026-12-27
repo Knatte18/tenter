@@ -1,6 +1,6 @@
 // command.go reads what git was asked for, and finds out whether the lock can be why it failed.
 
-package standin
+package shim
 
 import (
 	"os"

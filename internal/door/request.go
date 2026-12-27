@@ -1,4 +1,4 @@
-// request.go holds the form of a request to the door and of its answer, and sends the one and waits for the other.
+// request.go holds the form of a request to the guard and of its answer, and sends the one and waits for the other.
 
 package door
 
@@ -28,13 +28,13 @@ const (
 	longestExcluding = 1 << 19
 )
 
-// The commands that the door runs. The command stage is another name for add.
+// The commands that the guard runs. The command stage is another name for add.
 const (
 	addCommand    = "add"
 	commitCommand = "commit"
 )
 
-// Request asks the door for one command of git. Names are bytes, since they need not be valid text.
+// Request asks the guard for one command of git. Names are bytes, since they need not be valid text.
 type Request struct {
 	// Version is filled in when the request is sent.
 	Version int `json:"version"`
@@ -60,7 +60,7 @@ type Answer struct {
 	Code int `json:"code"`
 }
 
-// Ask sends request from inside a tent to the door of its camp, and returns the answer.
+// Ask sends request from inside a tent to the guard of its camp, and returns the answer.
 // The error says what the one in the tent can do about it.
 func Ask(request Request) (Answer, error) {
 	request.Version = formVersion
@@ -69,22 +69,22 @@ func Ask(request Request) (Answer, error) {
 		return Answer{}, err
 	}
 	if len(content) > longestRequest {
-		return Answer{}, fmt.Errorf("the command holds more than the %d bytes that the git door takes: name fewer paths, "+
+		return Answer{}, fmt.Errorf("the command holds more than the %d bytes that the git guard takes: name fewer paths, "+
 			"or write a shorter message", longestRequest)
 	}
 	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(tent.SocketFolder, socketName), Net: "unix"})
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
-		return Answer{}, errors.New("nothing answers at the git door: someone outside the tent must run tenter up")
+		return Answer{}, errors.New("the git guard does not answer: someone outside the tent must run tenter up")
 	} else if err != nil {
 		return Answer{}, err
 	}
 	defer connection.Close()
-	// The door can refuse before it has read all, and what it says then tells more than this error.
+	// The guard can refuse before it has read all, and what it says then tells more than this error.
 	_, _ = connection.Write(content)
 	_ = connection.CloseWrite()
 	var answer Answer
 	if err := json.NewDecoder(connection).Decode(&answer); err != nil {
-		return Answer{}, errors.New("the git door gave no answer: look with git status and git log at whether the command was done, " +
+		return Answer{}, errors.New("the git guard gave no answer: look with git status and git log at whether the command was done, " +
 			"and when it was not, try again")
 	}
 	if answer.Version != formVersion {
@@ -93,8 +93,8 @@ func Ask(request Request) (Answer, error) {
 	return answer, nil
 }
 
-// errVersion means that the tent and the camp's program were started by different versions of tenter.
-var errVersion = errors.New("the git door is of another version of tenter than this tent: " +
+// errVersion means that the tent and the camp daemon were started by different versions of tenter.
+var errVersion = errors.New("the git guard is of another version of tenter than this tent: " +
 	"someone outside must run tenter up and start a new tent")
 
 // readRequest reads the one request that comes from a tent.
@@ -130,11 +130,11 @@ func (answer Answer) write(to io.Writer) error {
 	return json.NewEncoder(to).Encode(answer)
 }
 
-// check refuses a request for a command, an option or a combination that the door does not take.
+// check refuses a request for a command, an option or a combination that the guard does not take.
 func (request Request) check() error {
 	taken, isKnown := takenOptions[request.Command]
 	if !isKnown {
-		return fmt.Errorf("the git door takes no command %s", request.Command)
+		return fmt.Errorf("the git guard takes no command %s", request.Command)
 	}
 	for _, option := range request.Options {
 		if !slices.ContainsFunc(taken, func(one takenOption) bool { return one.isPassedOnAs(option) }) {

@@ -1,5 +1,5 @@
-// program.go keeps track of the program that a camp has in the background, and stops it.
-// The program holds a lock in the camp's folder for as long as it lives, and its process id lies beside the lock.
+// program.go keeps track of the camp daemon, which a camp has in the background, and stops it.
+// The daemon holds a lock in the camp's folder for as long as it lives, and its process id lies beside the lock.
 
 package camp
 
@@ -17,11 +17,11 @@ import (
 const (
 	programLockFile = "program.lock"
 	programFile     = "program.json"
-	// programVersion is the form of the record of a camp's program.
+	// programVersion is the form of the record of a camp daemon.
 	programVersion = 1
 )
 
-// CrashedError means that the camp is started and has no program.
+// CrashedError means that the camp is started and has no daemon.
 type CrashedError struct {
 	Camp Camp
 }
@@ -31,7 +31,7 @@ func (e *CrashedError) Error() string {
 	return fmt.Sprintf("the camp of %s has crashed", e.Camp.TenterFolder)
 }
 
-// programRecord is the form of a camp's program in its file.
+// programRecord is the form of a camp daemon in its file.
 type programRecord struct {
 	Version   int `json:"version"`
 	ProcessID int `json:"process_id"`
@@ -39,15 +39,15 @@ type programRecord struct {
 	ProcessStart uint64 `json:"process_start"`
 }
 
-// LockProgram makes this process the program of the camp whose folder is given.
-// It is that until the lock is released or the process ends. A camp has only one program.
+// LockProgram makes this process the daemon of the camp whose folder is given.
+// It is that until the lock is released or the process ends. A camp has only one daemon.
 func LockProgram(folder string) (*Lock, error) {
 	lock, err := takeLock(filepath.Join(folder, programLockFile))
 	if err != nil {
 		return nil, err
 	}
 	if lock == nil {
-		return nil, errors.New("the camp has another program already")
+		return nil, errors.New("the camp has another daemon already")
 	}
 	if err := writeProgram(folder); err != nil {
 		lock.Release()
@@ -56,7 +56,7 @@ func LockProgram(folder string) (*Lock, error) {
 	return lock, nil
 }
 
-// writeProgram writes in folder that this process is the camp's program.
+// writeProgram writes in folder that this process is the camp daemon.
 func writeProgram(folder string) error {
 	started, err := StartTime(os.Getpid())
 	if err != nil {
@@ -69,9 +69,9 @@ func writeProgram(folder string) error {
 	return replaceFile(filepath.Join(folder, programFile), content)
 }
 
-// StopProgram ends the program of the camp of tenterFolder, and returns when it is gone.
+// StopProgram ends the daemon of the camp of tenterFolder, and returns when it is gone.
 // It does nothing for a camp that is not stopping.
-// The program is asked to end, has the time askedWait for it, and is then killed.
+// The daemon is asked to end, has the time askedWait for it, and is then killed.
 func (camps Camps) StopProgram(tenterFolder string, askedWait time.Duration) error {
 	held, err := camps.holdStoppingProgram(tenterFolder, askedWait)
 	if err != nil {
@@ -80,9 +80,9 @@ func (camps Camps) StopProgram(tenterFolder string, askedWait time.Duration) err
 	return held.end(askedWait)
 }
 
-// holdStoppingProgram holds the program of the camp of tenterFolder, and returns nil when there is none to stop.
+// holdStoppingProgram holds the daemon of the camp of tenterFolder, and returns nil when there is none to stop.
 func (camps Camps) holdStoppingProgram(tenterFolder string, wait time.Duration) (*process, error) {
-	// A camp that is started anew meanwhile would have a program that must live on.
+	// A camp that is started anew meanwhile would have a daemon that must live on.
 	lock, err := camps.lock()
 	if err != nil {
 		return nil, err
@@ -98,8 +98,8 @@ func (camps Camps) holdStoppingProgram(tenterFolder string, wait time.Duration) 
 	return holdProgram(folder, wait)
 }
 
-// holdProgram holds the program of the camp in folder, and returns nil when the camp has none.
-// It waits at most wait for a program that has the lock and has not written its process id yet.
+// holdProgram holds the daemon of the camp in folder, and returns nil when the camp has none.
+// It waits at most wait for a daemon that has the lock and has not written its process id yet.
 func holdProgram(folder string, wait time.Duration) (*process, error) {
 	const pause = 10 * time.Millisecond
 	for deadline := time.Now().Add(wait); ; time.Sleep(pause) {
@@ -120,13 +120,13 @@ func holdProgram(folder string, wait time.Duration) (*process, error) {
 			return nil, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the camp has a program, and %s does not say which process it is",
+			return nil, fmt.Errorf("the camp has a daemon, and %s does not say which process it is",
 				filepath.Join(folder, programFile))
 		}
 	}
 }
 
-// readProgram returns what is written in folder about the camp's program, which may have ended.
+// readProgram returns what is written in folder about the camp daemon, which may have ended.
 func readProgram(folder string) (programRecord, error) {
 	file := filepath.Join(folder, programFile)
 	content, err := os.ReadFile(file)

@@ -1,4 +1,4 @@
-// judge.go finds the checkout that a command works in, and judges by the tent's list whether the door may change it.
+// judge.go finds the checkout that a command works in, and judges by the tent's list whether the guard may change it.
 
 package door
 
@@ -69,7 +69,7 @@ func judgePlaces(list place.List, listed place.Repository) error {
 		return fmt.Errorf("%s is not open for writing in this tent: %s", listed.Folder, reason)
 	}
 	if gitFile, _ := list.Decide(filepath.Join(listed.Folder, gitFileName)); gitFile.Kind != place.Locked {
-		return fmt.Errorf("%s is not locked in this tent, so the git door does not use it", gitFile.Path)
+		return fmt.Errorf("%s is not locked in this tent, so the git guard does not use it", gitFile.Path)
 	}
 	for _, folder := range []string{listed.GitFolder, listed.CommonFolder} {
 		around, isDecided := list.Decide(folder)
@@ -79,7 +79,7 @@ func judgePlaces(list place.List, listed place.Repository) error {
 		case !around.Kind.IsReadable():
 			return fmt.Errorf("the git folder %s is not open in this tent: %s decides", folder, deciderText(around))
 		case around.Kind == place.Write:
-			return fmt.Errorf("the git folder %s is open for writing in this tent, so the git door does not use it: %s decides",
+			return fmt.Errorf("the git folder %s is open for writing in this tent, so the git guard does not use it: %s decides",
 				folder, deciderText(around))
 		}
 	}

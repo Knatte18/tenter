@@ -55,8 +55,8 @@ The tests start tents, so they run outside the tents.
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
-  the time that a command gets in the git door before it is stopped,
-  the camp's program, which looks once a second whether its camp's folder is still there,
+  the time that a command gets from the git guard before it is stopped,
+  the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   and the short pauses of programs in the terminal tests,
   such as the one in which a tent that dies of a hangup would take its program along.
@@ -64,7 +64,7 @@ The tests start tents, so they run outside the tents.
   The tests shorten the first five,
   and leave the sixth and the seventh as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
-  The limit on a command in the git door is long in every test but those that wait for it.
+  The git guard's limit on a command is long in every test but those that wait for it.
 - Nothing needs the internet, but for the tests with the real Claude.
 
 ### The proxy in a test
@@ -154,18 +154,18 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
 | Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
 | Have git read a closed settings file that the repository includes | Commit with an included settings file that is open, and with objects that another repository lends |
-| Swap files for links or pipes while the door works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
+| Swap files for links or pipes while the guard works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
-| Leave a lock, a note or a small tent behind when a command is stopped | Commit again right after |
+| Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
 
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
-by `tenter up`, and by killing the camp's program, with a `tenter up` or a `tenter down` after it.
-The door must take the next commit after each.
+by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.
+The guard must take the next commit after each.
 
 ### Asking for more, step 5
 
@@ -192,19 +192,19 @@ From step 2:
 
 From step 3:
 
-- A camp whose program was killed takes no tent until `tenter up`, and `tenter down` still removes all of it.
-- `tenter up` leaves the old program running when a check fails, and otherwise replaces it while the tents live on.
+- A camp whose daemon was killed takes no tent until `tenter up`, and `tenter down` still removes all of it.
+- `tenter up` leaves the old daemon running when a check fails, and otherwise replaces it while the tents live on.
   A `tenter run` started meanwhile waits.
-- The camp's program ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
+- The camp daemon ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
   but never through a link or in a pipe.
 - 120 tents at once start, reach the proxy, and end.
-- When the camp's program is killed, no tent gets out. After `tenter up` the same tents reach the network again,
+- When the camp daemon is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 - `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
-- `tenter camps` lists the camps from a folder that none of them covers, and shows one whose program was killed as crashed.
+- `tenter camps` lists the camps from a folder that none of them covers, and shows one whose daemon was killed as crashed.
   With `--json` it prints the same camps, and `null` for what a broken record does not tell.
 
 ### Limits

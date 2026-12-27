@@ -1,4 +1,4 @@
-// serve.go holds the live tents that the program of a camp serves, and tells one such program from another.
+// serve.go holds the live tents that a camp daemon serves, and tells one such daemon from another.
 
 package camp
 
@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 )
 
-// Program tells one program of a camp from another. The zero value stands for none.
+// Program tells one daemon of a camp from another. The zero value stands for none.
 type Program struct {
 	ProcessID int
 	// Start is when the process started, in the kernel's clock ticks since the machine did.
 	Start uint64
 }
 
-// ProgramOf returns the last program that the camp of tenterFolder has had, which may have ended.
+// ProgramOf returns the last daemon that the camp of tenterFolder has had, which may have ended.
 func (camps Camps) ProgramOf(tenterFolder string) (Program, error) {
 	read, err := readProgram(camps.folderOf(tenterFolder))
 	if errors.Is(err, fs.ErrNotExist) {

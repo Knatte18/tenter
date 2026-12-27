@@ -443,6 +443,11 @@ func waitForLock(t *testing.T, file string) {
 	if err := syscall.Flock(int(opened.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
+	// A process that another test is starting can hold a copy of the open file for a moment.
+	// Closing the file alone would then leave it locked.
+	if err := syscall.Flock(int(opened.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestNothingLivesLongerThanTheTent(t *testing.T) {

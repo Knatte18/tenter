@@ -45,10 +45,10 @@ Its 125 means that the program never started, but [a program can end with 125 to
 
 ## The camp
 
-![A camp with three tents, which share the policy, the proxy and the git door](figures/camp.svg)
+![A camp with three tents, which share the policy, the proxy and the git guard](figures/camp.svg)
 
 There is one camp for each `_tenter` folder, and it has one policy.
-The camp runs the proxy and the git door, one of each, however many tents there are.
+The camp runs the proxy and the git guard, one of each, however many tents there are.
 
 - `tenter up` takes a `_tenter` folder, or a folder that holds one. It uses the first of these:
   1. the folder given as an argument
@@ -69,10 +69,10 @@ The camp runs the proxy and the git door, one of each, however many tents there 
 - The camp runs in the background, and lives on when the terminal is closed.
 - After a reboot there is no camp until `tenter up` is run.
 
-### The camp's program
+### The camp daemon
 
-Each camp has one program in the background, which is tenter's own file.
-`tenter up` starts it, and ends only when the program says that it serves, or says why it does not.
+Each camp has one program in the background, the camp daemon, which is tenter's own file.
+`tenter up` starts it, and ends only when the daemon says that it serves, or says why it does not.
 
 - **It takes nothing with it from where `tenter up` was run.**
   It has a session of its own, starts in `/`, and gets no open files and an empty environment.
@@ -89,25 +89,25 @@ Each camp has one program in the background, which is tenter's own file.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
   That file never holds a key, a header or what a program wrote.
-  When a link, a pipe or anything else than an ordinary file has the name, the program goes on, and writes nothing there.
+  When a link, a pipe or anything else than an ordinary file has the name, the daemon goes on, and writes nothing there.
 
-**When the camp's program crashes**, every tent is without network and commits until you run `tenter up`.
+**When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
-`tenter list` and `tenter log` work, and `tenter list` says that the program has crashed.
-Such a crash is a fault in tenter, to be fixed there, and nothing starts the program again by itself.
+`tenter list` and `tenter log` work, and `tenter list` says that the daemon has crashed.
+Such a crash is a fault in tenter, to be fixed there, and nothing starts the daemon again by itself.
 A git command that was under way is cut off,
 and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-that-is-stopped).
 
-**`tenter up` for a camp that has crashed or still runs** starts its program again, and the tents live on.
+**`tenter up` for a camp that has crashed or still runs** starts its daemon again, and the tents live on.
 It makes every check and asks about logins first.
 Before it asks, it names the live tents with an old login,
 and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
-A policy with a fault, or a no, leaves the old program running and the settled logins as they were.
+A policy with a fault, or a no, leaves the old daemon running and the settled logins as they were.
 The packs may have been updated by then.
-The old program is asked to end, and is killed after ten seconds.
+The old daemon is asked to end, and is killed after ten seconds.
 A login that is being renewed is no part of it, and goes on.
-A `tenter run` started meanwhile waits for the new program.
-When the new program does not start, the camp has crashed, and `tenter up` says so.
+A `tenter run` started meanwhile waits for the new daemon.
+When the new daemon does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
 So is a git command, and the agent must first look at whether it was done.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
@@ -118,7 +118,7 @@ When a live tent was made by a version that does not fit together with the new o
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
 A `tenter run` that has not ended ten seconds after that is killed too, and `reset` then sets its terminal right.
-The camp's program is stopped after the tents, in the same way as by `tenter up`.
+The camp daemon is stopped after the tents, in the same way as by `tenter up`.
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows:
@@ -141,7 +141,7 @@ PATH                   STATE    TENTS  STARTED              POLICY
 ```
 
 - The state is `running`, `stopping` or `crashed`.
-- The time is when `tenter up` made the camp, which a new program for it does not change.
+- The time is when `tenter up` made the camp, which a new daemon for it does not change.
 - The policy is the `_tenter` folder.
 
 A camp whose record cannot be read, such as one of another version, is listed with what is known about it.
@@ -170,7 +170,7 @@ A camp whose record cannot be read, such as one of another version, is listed wi
 
 A program that starts tents can use it to learn when to run `tenter up`:
 when the state of its camp is `crashed`, or when its camp is not in the list.
-On a camp that is `running`, `tenter up` would start the camp's program again and cut off requests.
+On a camp that is `running`, `tenter up` would start the camp daemon again and cut off requests.
 `tenter up` refuses a camp that is `stopping`, and `tenter down` finishes the stopping.
 While the record of any camp cannot be read, `tenter up` refuses,
 so an entry with `fault` is one for a person to look at.
@@ -206,7 +206,7 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
 | --- | --- |
 | The policy | Processes: an agent cannot see or stop another's |
 | The real folders the policy opens | `/tmp`, and a home folder that is empty but for what is opened |
-| The proxy and the git door | The network: two agents can use the same port, and do not meet there |
+| The proxy and the git guard | The network: two agents can use the same port, and do not meet there |
 | | Environment variables, and so the [Claude account](claude.md#the-login) |
 
 - **The program starts in the folder you stand in.**
@@ -250,7 +250,7 @@ tenter run --write ./fix-cart claude
   Each is relative to the folder you stand in, must exist, and must lie in something the policy opens for writing.
 - It only takes away: what the policy has under `read`, `sockets` or `exclude` stays so.
 - The folders the packs open, such as the package folders, stay as they are.
-- The git door follows it: it takes commits in `fix-cart` when that is a whole repository or worktree, and nowhere else.
+- The git guard follows it: it takes commits in `fix-cart` when that is a whole repository or worktree, and nowhere else.
 
 A running agent cannot get more folders. It must be started again.
 
@@ -269,7 +269,7 @@ No policy can turn these off:
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
-- **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
+- **Sockets of its own** to the proxy, the git guard and the camp, so that each knows which tent asks.
   The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees).
   A socket is a file two programs talk through.
 - **No socket of another program outside**, unless [a line under `sockets`](packs.md#a-program-outside-the-tent) opens it.
@@ -314,8 +314,8 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp's program, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, and a lock for each login file that is renewed | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

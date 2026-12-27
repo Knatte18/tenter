@@ -23,7 +23,7 @@ const (
 // noFilters is the line that turns every filter off, when it stands last.
 const noFilters = "\n* -filter\n"
 
-// mostSettings is the most bytes that the door reads of one file with settings.
+// mostSettings is the most bytes that the guard reads of one file with settings.
 const mostSettings = 1 << 20
 
 // takeAttributes returns the content of the info/attributes in the git folder common, with a line that turns filters off.
@@ -31,14 +31,14 @@ const mostSettings = 1 << 20
 func takeAttributes(common string) ([]byte, error) {
 	path := filepath.Join(common, infoFolder, attributesFile)
 	if err := makeAttributes(common); err != nil {
-		return nil, fmt.Errorf("the git door cannot use %s: %w", path, err)
+		return nil, fmt.Errorf("the git guard cannot use %s: %w", path, err)
 	}
 	content, isOrdinary, err := readOrdinaryFile(path)
 	if err == nil && !isOrdinary {
 		err = errors.New("it must be an ordinary file")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the git door cannot use %s: %w", path, err)
+		return nil, fmt.Errorf("the git guard cannot use %s: %w", path, err)
 	}
 	return append(content, noFilters...), nil
 }

@@ -1,4 +1,4 @@
-// up.go holds tenter up, which checks the policy, updates its packs, tries a tent and gives the camp a new program.
+// up.go holds tenter up, which checks the policy, updates its packs, tries a tent and gives the camp a new daemon.
 // It settles the logins before that.
 
 package cli
@@ -31,7 +31,7 @@ const configVariable = "TENTER_CONFIG_DIR"
 
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
 // Without either, the variable for it names the folder, and else the current one holds it.
-// A camp that is already started gets a new program, and an error in a check leaves the old one running.
+// A camp that is already started gets a new daemon, and an error in a check leaves the old one running.
 // It asks before it lets the tents use a login that is new or changed, unless it gets --yes.
 func (p program) up(arguments []string) error {
 	isSure := slices.Contains(arguments, sureOption)
@@ -123,7 +123,7 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 		logins: logins, settled: settled, changed: logins.NotIn(settled)}, nil
 }
 
-// startCamp settles the logins of the camp, gives it a new program and tells the user about it.
+// startCamp settles the logins of the camp, gives it a new daemon and tells the user about it.
 func (p program) startCamp(ready preparedCamp) error {
 	replacement, err := p.camps.Replace(ready.tenterFolder, ready.path)
 	if err != nil {
@@ -135,7 +135,7 @@ func (p program) startCamp(ready preparedCamp) error {
 	}
 	switch replacement.Before {
 	case camp.Started:
-		p.tell("the camp of %s was already started, has a new program, and covers %s", ready.tenterFolder, ready.path)
+		p.tell("the camp of %s was already started, has a new camp daemon, and covers %s", ready.tenterFolder, ready.path)
 	case camp.Crashed:
 		p.warn("the camp of %s had crashed, is started again, and covers %s", ready.tenterFolder, ready.path)
 	default:
@@ -149,10 +149,10 @@ func (p program) startCamp(ready preparedCamp) error {
 	return p.noteOpenFiles()
 }
 
-// replaceProgram stops the old program of a camp when it has one, settles the logins, and starts a new program.
+// replaceProgram stops the old daemon of a camp when it has one, settles the logins, and starts a new daemon.
 func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCamp) error {
 	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
-		return fmt.Errorf("the camp's old program cannot be stopped: %w", err)
+		return fmt.Errorf("the old camp daemon cannot be stopped: %w", err)
 	}
 	// A new camp has none settled, also when the camp that they were read from was stopped since then.
 	if replacement.Before == "" || len(ready.changed) > 0 || len(ready.settled.NotIn(ready.logins)) > 0 {
@@ -166,7 +166,7 @@ func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCam
 	}
 	folders := campprogram.Place{CampFolder: replacement.Folder, Records: ready.records.Folder}
 	if err := campprogram.Start(folders, os.Environ()); err != nil {
-		return fmt.Errorf("the camp has crashed, since its new program did not start: %w", err)
+		return fmt.Errorf("the camp has crashed, since its new daemon did not start: %w", err)
 	}
 	return nil
 }
@@ -276,7 +276,7 @@ func (p program) explain(err error, pathLine policy.PathLine) error {
 	return explainState(err)
 }
 
-// noteOpenFiles says so when the camp's program cannot have the open files that several busy tents take.
+// noteOpenFiles says so when the camp daemon cannot have the open files that several busy tents take.
 func (p program) noteOpenFiles() error {
 	// Each connection of a tent takes one open file towards the tent and one towards the server.
 	const tents, filesOfProgram = 8, 64

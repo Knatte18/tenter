@@ -12,7 +12,7 @@ import (
 	"github.com/Knatte18/tenter/internal/door"
 )
 
-// down stops the camp that covers the current folder, with its live tents and its program.
+// down stops the camp that covers the current folder, with its live tents and its daemon.
 // It asks before it stops a tent, unless it gets --yes.
 func (p program) down(arguments []string) error {
 	isSure := slices.Equal(arguments, []string{sureOption})

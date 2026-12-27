@@ -1,4 +1,4 @@
-// faults.go writes the file in .tenter that says what went wrong in the program of a camp.
+// faults.go writes the file in .tenter that says what went wrong in a camp daemon.
 
 package program
 
@@ -21,7 +21,7 @@ type faultFile struct {
 func (faults faultFile) write(text string) {
 	file, err := faults.records.OpenToAdd(faultsName)
 	if err != nil {
-		// There is no other place to say it, and the program goes on without the file.
+		// There is no other place to say it, and the daemon goes on without the file.
 		return
 	}
 	defer file.Close()

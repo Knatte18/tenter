@@ -1,5 +1,5 @@
 // authority.go holds the certificate authority of a camp, which vouches for the proxy in the tents of that camp alone.
-// Its private key never leaves the camp's folder and the program of the camp.
+// Its private key never leaves the camp's folder and the camp daemon.
 
 package proxy
 
@@ -92,7 +92,7 @@ func makeAuthority(path string) ([]byte, error) {
 
 // CampCertificate returns the certificate of the authority of the camp in campFolder, as text.
 // It leaves out the private key.
-// The program of the camp must have been started.
+// The camp daemon must have been started.
 func CampCertificate(campFolder string) ([]byte, error) {
 	path := filepath.Join(campFolder, authorityFile)
 	content, err := os.ReadFile(path)

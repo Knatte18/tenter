@@ -9,31 +9,31 @@ The policy must list the pack `git`.
 
 ## What happens to a command
 
-In the tent, `git` is a small program of tenter's, a stand-in for the real one:
+In the tent, `git` is a small program of tenter's, the git shim, in place of the real one:
 
 | The agent runs | What happens |
 | --- | --- |
-| `git add`, `git commit` where `.git` is locked | The stand-in sends it to the git door |
-| `git add`, `git commit` where the agent can write in `.git`, such as in a repository it has just made | The stand-in becomes the real git, in the tent |
-| What only asks, such as `git status`, `git diff` and `git log` | The stand-in becomes the real git, in the tent |
-| Everything else, such as `git merge`, `git switch` or an alias | The stand-in starts the real git, in the tent, and waits for it |
+| `git add`, `git commit` where `.git` is locked | The shim sends it out to the git guard |
+| `git add`, `git commit` where the agent can write in `.git`, such as in a repository it has just made | The shim becomes the real git, in the tent |
+| What only asks, such as `git status`, `git diff` and `git log` | The shim becomes the real git, in the tent |
+| Everything else, such as `git merge`, `git switch` or an alias | The shim starts the real git, in the tent, and waits for it |
 
 A command that must change a locked `.git`, such as `git merge` or `git switch`, fails in the tent.
 This lock is what protects the repository.
-The stand-in is tenter's own file, mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
+The shim is tenter's own file, mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
 The real git lies at `/run/tenter/git`, and an agent that starts it there gains nothing, since the lock is the same.
 
-When a command that the stand-in waited for fails and `.git` is locked,
-the stand-in adds one line that says so, and what to do instead.
+When a command that the shim waited for fails and `.git` is locked,
+the shim adds one line that says so, and what to do instead.
 It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
-- An alias for `add` or `commit` does not reach the door. The line then says to write the command out.
-- With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the stand-in always becomes the real git.
-- The door gets none of the agent's variables.
-  With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the stand-in refuses the command.
+- An alias for `add` or `commit` does not reach the guard. The line then says to write the command out.
+- With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the shim always becomes the real git.
+- The guard gets none of the agent's variables.
+  With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit is not used.
-- When nothing answers at the door, the stand-in says that someone outside must run `tenter up`.
+- When nothing answers at the guard, the shim says that someone outside must run `tenter up`.
 
 The [text for the agent](camp.md#what-every-tent-has) names what it can do itself:
 
@@ -44,12 +44,17 @@ You make the branch before the agent starts.
 
 ## The git door
 
-The door is a program of tenter's that runs outside the tent and does two things: `add` and `commit`.
+The git door is the whole way out of the tent for `git add` and `git commit`, and has three parts:
 
-**It runs each git in a small tent of its own**, which is gone when that git ends.
-A command takes several, one after the other: git first answers what the door asks about the repository,
+- **The git shim** stands where `git` is in the tent, and sends the two commands out.
+- **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
+  It judges each command and carries it out.
+- **A git room** is a small tent that the guard runs one git in.
+
+**The guard runs each git in a room of its own**, which is gone when that git ends.
+A command takes several, one after the other: git first answers what the guard asks about the repository,
 and then does the command itself.
-A small tent is not one of the camp's tents, and no agent runs in it.
+A room is not one of the camp's tents, and no agent runs in it.
 It has the files of the tent that asks, only for reading and with the same files closed,
 but without the listed programs and the links that lead to them.
 Git can start none of them, and each would take time to mount.
@@ -60,11 +65,11 @@ Only the repository's git folder can be written there, and only by the git that 
 Git can start programs that a repository's settings name,
 and an agent may have written those settings in an earlier tent.
 Such a program would be shut in, but could still write in the repository's git folder.
-The filter on system calls in the small tent therefore refuses to start a new process.
+The filter on system calls in the room therefore refuses to start a new process.
 Git can then start no program, whatever the agent changes in the project while git works.
 This filter is the lock. [The trial](../research/trial-git-door.md) tried it, and no program got past it.
 
-The door also takes away what would make git try, so that an ordinary commit does not fail:
+The guard also takes away what would make git try, so that an ordinary commit does not fail:
 
 - It turns off the settings that start a program, such as `core.fsmonitor` and the filters that files are sent through,
   and git's own clean-up, which is left to the git commands you run yourself.
@@ -75,12 +80,12 @@ The door also takes away what would make git try, so that an ordinary commit doe
   A commit therefore does not notice changes inside a submodule.
 - Git hooks are skipped. The answer names those that git would have run, by the repository's own `core.hooksPath`,
   and says nothing of hooks when there are none, or when the tent cannot read them.
-  Git 2.54 also runs hooks that the settings name, and the door turns each of them off by its name.
-- A file that needs a filter, as with Git LFS, is left out. The door asks git which files do before it takes any.
+  Git 2.54 also runs hooks that the settings name, and the guard turns each of them off by its name.
+- A file that needs a filter, as with Git LFS, is left out. The guard asks git which files do before it takes any.
 
-To turn the filters off, the door lays a copy of the repository's `info/attributes` over the file in the small tent.
+To turn the filters off, the guard lays a copy of the repository's `info/attributes` over the file in the room.
 The copy needs a file to lie on,
-so the door makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
+so the guard makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
 
 The rest of its rules:
 
@@ -88,7 +93,7 @@ The rest of its rules:
   That tent must be able to write in the top folder of the repository or worktree,
   since a commit takes all that is staged there.
 - **It judges by the list the tent was started with.** A policy that has changed since counts from the next tent.
-  When the repository or a closed place is no longer as that list says, the door refuses, and says to start a new tent.
+  When the repository or a closed place is no longer as that list says, the guard refuses, and says to start a new tent.
 - **It works only where `.git` is locked** for the tent that asks.
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
 - **It never adds a closed file or a new repository.** It leaves it out, adds the rest, and names it.
@@ -97,8 +102,8 @@ The rest of its rules:
 - **It refuses a commit when a merge has set changes aside**, since git would start a program to bring them back.
   Someone must conclude such a merge outside the tent.
 - **It starts no editor and asks no questions.** A commit without a message is refused, and the answer says to use `-m`.
-  With `-F <file>`, the stand-in reads the file in the tent and sends the text.
-- **A commit gets your own name and address**, and your own ignore file counts. The door reads both outside the tent.
+  With `-F <file>`, the shim reads the file in the tent and sends the text.
+- **A commit gets your own name and address**, and your own ignore file counts. The guard reads both outside the tent.
   A name, an address or an ignore file that the repository itself sets goes before yours.
 - **It never signs a commit** with your key.
 - **It takes one command at a time in each worktree**, and the next one waits. Different worktrees do not wait for each other.
@@ -114,26 +119,26 @@ You push from an ordinary terminal, after looking at what was committed.
 ### A command that is stopped
 
 Git makes lock files while it works, such as `index.lock`, and a lock that is left makes every later commit fail.
-The door stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
-and when the tent or the camp's program ends. The time that a command waits for its turn does not count.
+The guard stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
+and when the tent or the camp daemon ends. The time that a command waits for its turn does not count.
 
 1. It asks git to end, with the signal `TERM`. Git then removes its own locks.
-2. A git that is left after two seconds is killed, with its small tent.
-3. After a kill, or when git itself crashes, the door removes the locks that an `add` or a `commit` takes,
+2. A git that is left after two seconds is killed, with its room.
+3. After a kill, or when git itself crashes, the guard removes the locks that an `add` or a `commit` takes,
    but only those that were made while the command ran, and none that a link leads to.
    They are the locks of the worktree's own git folder, on the checked-out branch, on `packed-refs` and in `reftable`.
 
-The camp's program can be killed too, and a small tent ends with it.
-The door therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
+The camp daemon can be killed too, and a room ends with it.
+The guard therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
 The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
 
 A process that was killed can still take long to end, as on a network disk that is gone.
-When it is not gone after five seconds, the door removes no lock of its command, and tenter says so.
+When it is not gone after five seconds, the guard removes no lock of its command, and tenter says so.
 A `tenter up` or `tenter down` that meets such a process removes no lock of any noted command,
 since two commands can share a folder.
 The notes stay for a later `tenter up` to try again, but `tenter down` removes them with the camp's folder.
 
-### What the door leaves out
+### What the guard leaves out
 
 `git add`, and `git commit` with `-a`, `-i`, `-o` or paths, leave out closed files, files that need a filter and other repositories.
 The rest is taken, and the answer names what is left out, with the line that closes it or the name of the filter.
@@ -160,7 +165,7 @@ The rest is taken, and the answer names what is left out, with the line that clo
 - `--amend` is refused, since it takes away a commit that may be yours or already pushed.
   The agent makes a new commit instead.
 - `--author` is refused, since it puts another name on the commit.
-- The door writes git's command line itself, and passes on no word of the agent's as an option.
+- The guard writes git's command line itself, and passes on no word of the agent's as an option.
 
 ## New repositories
 
@@ -181,7 +186,7 @@ so that these commits have a name:
   `tenter run` therefore first checks that the files git reads there are ordinary ones, and ends git after five seconds.
   When either stops it, the tent is started without `/etc/gitconfig`, and `tenter run` says why.
 
-The next tent finds the new `.git` in the project and locks it, and commits there then go through the door.
+The next tent finds the new `.git` in the project and locks it, and commits there then go through the git door.
 
 Be careful with a repository an agent has made: git can start a script that lies in it, also from `git status`.
 Tenter names the new ones [when the tent ends](camp.md#a-tent).

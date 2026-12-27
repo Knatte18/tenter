@@ -58,8 +58,8 @@ func openPlace(path string) (*os.File, error) {
 }
 
 // planPlaces returns the arguments that open and close the places of the list, and adds the checks of them to checked.
-// It puts standIn in the place of git when the tent holds that.
-func planPlaces(input Input, standIn *source, checked *checks) ([]argument, error) {
+// It puts shim in the place of git when the tent holds that.
+func planPlaces(input Input, shim *source, checked *checks) ([]argument, error) {
 	list := input.List
 	places := slices.Clone(list.Places)
 	isGit := func(one place.Place) bool { return one.Path == input.Git }
@@ -79,8 +79,8 @@ func planPlaces(input Input, standIn *source, checked *checks) ([]argument, erro
 	var made, sealed []argument
 	for _, one := range places {
 		if isGit(one) {
-			made = append(made, mount("--ro-bind-fd", standIn, one.Path)...)
-			checked.addMount(standIn, one.Path, true)
+			made = append(made, mount("--ro-bind-fd", shim, one.Path)...)
+			checked.addMount(shim, one.Path, true)
 			continue
 		}
 		switch one.Kind {

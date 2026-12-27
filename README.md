@@ -150,11 +150,11 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   Some names that can start programs outside, such as `.git` and `.vscode`,
   are locked when they are there at the start: the agent can read them, but not change them.
   So is `_tenter`, so the agent cannot change its own policy.
-- **The network goes through the proxy**, a program of tenter's outside the tent.
+- **The network goes through the proxy**, which runs outside the tent.
   It lets through the addresses you list, and refuses the rest, also servers on your own machine and local network.
 - **Logins stay outside.** When a pack handles a login, as `claude` does, the agent has only a false one.
   The proxy puts the real one in the requests that the pack allows.
-- **Commits go through the git door**, another program of tenter's outside the tent.
+- **Commits go through the git door.** Its part outside the tent, the git guard, checks each command and carries it out.
   `git add` and `git commit -m` work as usual, but skip git hooks.
   `git add` leaves out closed files, other repositories, and files that need a filter, as with Git LFS.
   Commands that only look, such as `git status` and `git log`, work too.

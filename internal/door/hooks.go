@@ -65,10 +65,10 @@ func eventsOf(request Request) []string {
 }
 
 // hookedEvents returns those of the events of request that the repository has a hook for.
-func (small *smallTent) hookedEvents(ctx context.Context, request Request) ([]string, error) {
+func (room *room) hookedEvents(ctx context.Context, request Request) ([]string, error) {
 	events := eventsOf(request)
 	hasNamed := func(event string) bool {
-		for _, hook := range small.hooks {
+		for _, hook := range room.hooks {
 			if hook.hasCommand && !hook.isOff && slices.Contains(hook.events, event) {
 				return true
 			}
@@ -78,22 +78,22 @@ func (small *smallTent) hookedEvents(ctx context.Context, request Request) ([]st
 	runsNamed := false
 	if slices.ContainsFunc(events, hasNamed) {
 		var err error
-		if runsNamed, err = small.runsNamedHooks(ctx); err != nil {
+		if runsNamed, err = room.runsNamedHooks(ctx); err != nil {
 			return nil, err
 		}
 	}
-	folder, err := small.hookFolder()
+	folder, err := room.hookFolder()
 	if err != nil {
 		return nil, err
 	}
 	return slices.DeleteFunc(events, func(event string) bool {
-		return !(runsNamed && hasNamed(event)) && !small.isHook(filepath.Join(folder, event))
+		return !(runsNamed && hasNamed(event)) && !room.isHook(filepath.Join(folder, event))
 	}), nil
 }
 
 // runsNamedHooks reports whether git is of a version that runs hooks which the settings name.
-func (small *smallTent) runsNamedHooks(ctx context.Context) (bool, error) {
-	did, err := small.ask(ctx, run{arguments: []string{"version"}})
+func (room *room) runsNamedHooks(ctx context.Context) (bool, error) {
+	did, err := room.ask(ctx, run{arguments: []string{"version"}})
 	if err != nil {
 		return false, err
 	}
@@ -105,30 +105,30 @@ func (small *smallTent) runsNamedHooks(ctx context.Context) (bool, error) {
 }
 
 // hookFolder returns the path of the folder where the repository has its hooks, by its own settings.
-func (small *smallTent) hookFolder() (string, error) {
-	path, isSet := small.own[hooksSetting]
+func (room *room) hookFolder() (string, error) {
+	path, isSet := room.own[hooksSetting]
 	if !isSet {
-		return filepath.Join(small.checkout.CommonFolder, hooksFolder), nil
+		return filepath.Join(room.checkout.CommonFolder, hooksFolder), nil
 	}
 	// Git looks in the root for an empty path.
 	if path == "" {
 		return "/", nil
 	}
 	if afterTilde, isInHome := strings.CutPrefix(path, "~"); isInHome {
-		return small.folderInHome(afterTilde)
+		return room.folderInHome(afterTilde)
 	}
 	if !filepath.IsAbs(path) {
-		return filepath.Join(small.checkout.Folder, path), nil
+		return filepath.Join(room.checkout.Folder, path), nil
 	}
 	return path, nil
 }
 
 // folderInHome returns the folder that a path names by what follows its ~.
 // For a user that the machine does not list, it returns a path that nothing can lie below.
-func (small *smallTent) folderInHome(afterTilde string) (string, error) {
+func (room *room) folderInHome(afterTilde string) (string, error) {
 	name, below, _ := strings.Cut(afterTilde, "/")
 	if name == "" {
-		return filepath.Join(small.asking.Home, below), nil
+		return filepath.Join(room.asking.Home, below), nil
 	}
 	home, err := homeOfUser(name)
 	if err != nil || home == "" {
@@ -156,12 +156,12 @@ func homeOfUser(name string) (string, error) {
 
 // isHook reports whether path leads to a file that git would run and that the tent can read.
 // The agent can have chosen the path, so it is told nothing about a file that it cannot read.
-func (small *smallTent) isHook(path string) bool {
+func (room *room) isHook(path string) bool {
 	found, err := safepath.LookUp(path)
 	if err != nil || !found.Exists {
 		return false
 	}
-	if around, _ := small.asking.Decide(found.Path); !around.Kind.IsReadable() {
+	if around, _ := room.asking.Decide(found.Path); !around.Kind.IsReadable() {
 		return false
 	}
 	const executable = 1
@@ -198,8 +198,8 @@ func (request Request) writesPassingIndex() bool {
 }
 
 // indexFile returns what is known about the index of the checkout, and nil when there is none.
-func (small *smallTent) indexFile() os.FileInfo {
-	info, err := os.Lstat(filepath.Join(small.checkout.GitFolder, "index"))
+func (room *room) indexFile() os.FileInfo {
+	info, err := os.Lstat(filepath.Join(room.checkout.GitFolder, "index"))
 	if err != nil {
 		return nil
 	}
@@ -208,7 +208,7 @@ func (small *smallTent) indexFile() os.FileInfo {
 
 // hasNewIndex reports whether git has written the index since it was as before says.
 // Git puts a new file in its place then.
-func (small *smallTent) hasNewIndex(before os.FileInfo) bool {
-	now := small.indexFile()
+func (room *room) hasNewIndex(before os.FileInfo) bool {
+	now := room.indexFile()
 	return now != nil && (before == nil || !os.SameFile(before, now))
 }

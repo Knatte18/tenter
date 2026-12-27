@@ -42,7 +42,7 @@ A folder that already has a _tenter is left as it is.
 		summary: "Starts the camp of the project in the folder",
 		details: `The folder is a _tenter folder, or one that holds a _tenter folder.
 Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
-A camp that is already started gets a new program, and its tents live on.
+A camp that is already started gets a new camp daemon, and its tents live on.
 It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
 tenter up asks before it lets the tents use a login that is new or changed.
 

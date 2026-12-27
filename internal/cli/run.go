@@ -129,10 +129,10 @@ func relaysFor(list place.List) []inside.Relay {
 	return relays
 }
 
-// askToBeServed has the program of the camp of tenterFolder serve the tent, and returns when it does.
-// It asks again when the camp may have got another program meanwhile.
+// askToBeServed has the daemon of the camp of tenterFolder serve the tent, and returns when it does.
+// It asks again when the camp may have got another daemon meanwhile.
 func (p program) askToBeServed(own *camp.OwnTent, tenterFolder string) error {
-	// asked is the program that the camp had before the last ask, and none before the first.
+	// asked is the daemon that the camp had before the last ask, and none before the first.
 	var asked camp.Program
 	for {
 		failed := campprogram.AskToServe(own.CampFolder(), own.Name())
@@ -150,9 +150,9 @@ func (p program) askToBeServed(own *camp.OwnTent, tenterFolder string) error {
 		if err != nil {
 			return err
 		}
-		// A program that is replaced closes the connection, so one that let the time run out is not asked again.
+		// A daemon that is replaced closes the connection, so one that let the time run out is not asked again.
 		if now == asked || errors.Is(failed, os.ErrDeadlineExceeded) {
-			return fmt.Errorf("the camp's program does not answer, so run tenter up to replace it: %w", failed)
+			return fmt.Errorf("the camp daemon does not answer, so run tenter up to replace it: %w", failed)
 		}
 		asked = now
 	}

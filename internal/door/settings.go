@@ -23,7 +23,7 @@ const (
 	ignoreSetting = "core.excludesfile"
 	// hookPrefix is what the settings of a hook begin with.
 	hookPrefix = "hook."
-	// askedSettings matches the settings that the door asks the repository for.
+	// askedSettings matches the settings that the guard asks the repository for.
 	askedSettings = `^(hook\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$`
 )
 
@@ -46,16 +46,16 @@ var fixedSettings = []setting{
 }
 
 // takeSettings learns what the repository sets, and reads the user's own ignore file when the repository has none.
-func (small *smallTent) takeSettings(ctx context.Context, reader gitsettings.Reader) error {
+func (room *room) takeSettings(ctx context.Context, reader gitsettings.Reader) error {
 	const noneFound = 1
-	did, err := small.ask(ctx, run{arguments: []string{"config", "--null", "--show-scope", "--get-regexp", askedSettings}}, noneFound)
+	did, err := room.ask(ctx, run{arguments: []string{"config", "--null", "--show-scope", "--get-regexp", askedSettings}}, noneFound)
 	if err != nil {
 		return err
 	}
-	small.own, small.hooks = map[string]string{}, map[string]*namedHook{}
+	room.own, room.hooks = map[string]string{}, map[string]*namedHook{}
 	// Each setting has two texts: its scope, and its name with the value.
 	for one := range slices.Chunk(splitZero(string(did.output)), 2) {
-		// The settings that the door itself gives git have this scope.
+		// The settings that the guard itself gives git have this scope.
 		if one[0] == "command" {
 			continue
 		}
@@ -64,29 +64,29 @@ func (small *smallTent) takeSettings(ctx context.Context, reader gitsettings.Rea
 			// A setting such as hook.enabled has no name of a hook in it.
 			if end := strings.LastIndexByte(rest, '.'); end >= 0 {
 				hook := rest[:end]
-				if small.hooks[hook] == nil {
-					small.hooks[hook] = &namedHook{}
+				if room.hooks[hook] == nil {
+					room.hooks[hook] = &namedHook{}
 				}
-				small.hooks[hook].take(rest[end+1:], value, isSet)
+				room.hooks[hook].take(rest[end+1:], value, isSet)
 			}
 			continue
 		}
-		small.own[name] = value
+		room.own[name] = value
 	}
-	if _, isSet := small.own[ignoreSetting]; isSet {
+	if _, isSet := room.own[ignoreSetting]; isSet {
 		return nil
 	}
-	path, err := reader.IgnoreFile(small.folder)
+	path, err := reader.IgnoreFile(room.folder)
 	if err != nil {
 		return err
 	}
-	small.ignored, err = small.readIgnoreFile(path)
+	room.ignored, err = room.readIgnoreFile(path)
 	return err
 }
 
 // readIgnoreFile returns the content of the user's ignore file at path, and nil when none counts.
 // It refuses a path that leads through a link which an agent could have made.
-func (small *smallTent) readIgnoreFile(path string) ([]byte, error) {
+func (room *room) readIgnoreFile(path string) ([]byte, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -95,7 +95,7 @@ func (small *smallTent) readIgnoreFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	for _, link := range found.Links {
-		if _, isWritable := small.asking.OpenForWriting(link.Path); isWritable {
+		if _, isWritable := room.asking.OpenForWriting(link.Path); isWritable {
 			return nil, fmt.Errorf("your ignore file %s is reached through the link %s, which an agent can change", path, link.Path)
 		}
 	}
@@ -111,13 +111,13 @@ func (small *smallTent) readIgnoreFile(path string) ([]byte, error) {
 
 // identity returns the variables that give a commit its author and committer.
 // For each setting, the value of the repository counts when it has one, and else that of the user.
-func (small *smallTent) identity(reader gitsettings.Reader) ([]place.Variable, error) {
-	yours, err := reader.Read(small.folder)
+func (room *room) identity(reader gitsettings.Reader) ([]place.Variable, error) {
+	yours, err := reader.Read(room.folder)
 	if err != nil {
 		return nil, err
 	}
 	valueOf := func(name string) string {
-		if value := small.own[name]; value != "" {
+		if value := room.own[name]; value != "" {
 			return value
 		}
 		return yours[name]
@@ -139,23 +139,23 @@ func (small *smallTent) identity(reader gitsettings.Reader) ([]place.Variable, e
 	return variables, nil
 }
 
-// environment returns the variables that every git of the door gets, with the settings that win over the repository's.
-func (small *smallTent) environment(one run) []place.Variable {
+// environment returns the variables that every git in a room gets, with the settings that win over the repository's.
+func (room *room) environment(one run) []place.Variable {
 	settings := append([]setting{}, fixedSettings...)
 	if !one.hasFilters {
 		settings = append(settings, setting{"core.attributesFile", os.DevNull})
 	}
-	if small.ignored != nil {
+	if room.ignored != nil {
 		settings = append(settings, setting{ignoreSetting, ignoreFile})
 	}
-	for hook := range small.hooks {
+	for hook := range room.hooks {
 		settings = append(settings, setting{hookPrefix + hook + ".enabled", "false"})
 	}
 	variables := []place.Variable{
-		{Name: "HOME", Value: small.asking.Home},
-		{Name: "GIT_DIR", Value: small.checkout.GitFolder},
-		{Name: "GIT_WORK_TREE", Value: small.checkout.Folder},
-		{Name: "GIT_COMMON_DIR", Value: small.checkout.CommonFolder},
+		{Name: "HOME", Value: room.asking.Home},
+		{Name: "GIT_DIR", Value: room.checkout.GitFolder},
+		{Name: "GIT_WORK_TREE", Value: room.checkout.Folder},
+		{Name: "GIT_COMMON_DIR", Value: room.checkout.CommonFolder},
 		{Name: "GIT_NO_LAZY_FETCH", Value: "1"},
 		{Name: "GIT_CONFIG_NOSYSTEM", Value: "1"},
 		{Name: "GIT_CONFIG_GLOBAL", Value: os.DevNull},

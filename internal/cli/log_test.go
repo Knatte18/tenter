@@ -73,7 +73,7 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	mustServe("with a link for .tenter")
 	shows("with a link for .tenter", log, "must be a folder, and not a link or a file: remove it")
 	if left, err := os.ReadDir(filepath.Join(project.Folder, "target")); err != nil || len(left) > 0 {
-		t.Errorf("the program wrote %v, %v through the link", left, err)
+		t.Errorf("the camp daemon wrote %v, %v through the link", left, err)
 	}
 	inProject("rm .tenter")
 	fetch("https://fourth.test/")
@@ -101,18 +101,18 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	wantList := "PROGRAM  FOLDER       STARTED              PROCESS\n" +
 		fmt.Sprintf("sh       project      %s  %d\n", sameTime, tent.Process.Pid) +
 		fmt.Sprintf("sh       project/src  %s  %d\n", sameTime, other.Process.Pid)
-	if printed := shows("with a program", []string{"list"}); printed != wantList {
+	if printed := shows("with a camp daemon", []string{"list"}); printed != wantList {
 		t.Errorf("tenter list printed\n%s; want the oldest tent first, and no crash:\n%s", printed, wantList)
 	}
 	killProgram(t, project)
-	if printed := shows("without a program", []string{"list"}, "has crashed"); !strings.HasSuffix(printed, "\n"+wantList) {
-		t.Errorf("without a program, tenter list printed\n%s; want it to end with\n%s", printed, wantList)
+	if printed := shows("without a camp daemon", []string{"list"}, "has crashed"); !strings.HasSuffix(printed, "\n"+wantList) {
+		t.Errorf("without a camp daemon, tenter list printed\n%s; want it to end with\n%s", printed, wantList)
 	}
-	shows("without a program", log, "  project      sixth.test    refused, not listed\n", "seventh.test",
+	shows("without a camp daemon", log, "  project      sixth.test    refused, not listed\n", "seventh.test",
 		"  project/src  open.test:80  let through\n")
 	const want = "ADDRESS       RESULT\nsixth.test    refused, not listed\nseventh.test  refused, not listed\n" +
 		"-             1 more refusals have no address in the log\n"
-	if printed := shows("without a program", refused); printed != want {
+	if printed := shows("without a camp daemon", refused); printed != want {
 		t.Errorf("tenter log --refused printed %q; want %q", printed, want)
 	}
 }

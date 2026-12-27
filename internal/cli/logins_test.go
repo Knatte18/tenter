@@ -50,7 +50,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
 	mustRefuse(t, project, notSettled, "run", "true")
 	if project.ProgramID(t) != first {
-		t.Error("a refused tenter up replaced the program")
+		t.Error("a refused tenter up replaced the camp daemon")
 	}
 	change(entry, "")
 	mustRun(t, project, "run", "true")
@@ -79,7 +79,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	terminal.WaitFor(t, "[y/N]")
 	mustRefuse(t, project, notSettled, "run", "true")
 	terminal.Type(t, "y\r")
-	terminal.WaitFor(t, "has a new program")
+	terminal.WaitFor(t, "has a new camp daemon")
 	mustRun(t, project, "run", "true")
 
 	change("MODE=a", "MODE=b")

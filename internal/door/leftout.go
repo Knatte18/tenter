@@ -57,5 +57,5 @@ func closedBy(closed place.Place) string {
 
 // needsFilter says that a file needs the filter called name.
 func needsFilter(name string) string {
-	return "in need of the filter " + name + ", a program that the git door does not start"
+	return "in need of the filter " + name + ", a program that the git guard does not start"
 }

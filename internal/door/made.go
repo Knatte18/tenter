@@ -17,22 +17,22 @@ const longestCheck = 5 * time.Second
 const signedOff = "Signed-off-by:"
 
 // head returns the name of the last commit, and nothing when there is none yet.
-func (small *smallTent) head(ctx context.Context) (string, error) {
+func (room *room) head(ctx context.Context) (string, error) {
 	const noneFound = 1
-	did, err := small.ask(ctx, run{arguments: []string{"rev-parse", "--verify", "--quiet", "HEAD"}}, noneFound)
+	did, err := room.ask(ctx, run{arguments: []string{"rev-parse", "--verify", "--quiet", "HEAD"}}, noneFound)
 	return strings.TrimSpace(string(did.output)), err
 }
 
 // hasCommitted reports whether the last commit is one with message, made right after the commit before.
 // before is empty when there was none. It reports false when nobody waits for the answer any longer.
-func (small *smallTent) hasCommitted(ctx context.Context, before string, message []byte) bool {
+func (room *room) hasCommitted(ctx context.Context, before string, message []byte) bool {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return false
 	}
 	// The time of the command itself may be over.
 	limited, cancel := context.WithTimeout(context.WithoutCancel(ctx), longestCheck)
 	defer cancel()
-	did, err := small.ask(limited, run{arguments: []string{"cat-file", "commit", "HEAD"}})
+	did, err := room.ask(limited, run{arguments: []string{"cat-file", "commit", "HEAD"}})
 	if err != nil {
 		return false
 	}

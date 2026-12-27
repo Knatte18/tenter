@@ -77,7 +77,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
 - **It can change a build script** that you run yourself.
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
-- **A commit can hold something the git door would have left out**, such as a new repository or a link,
+- **A commit can hold something the git guard would have left out**, such as a new repository or a link,
   when the agent changes files while git works. You see it in the commit before you push.
   It can also hold a file with a closed name that was made while the tent ran,
   and what an agent staged itself in a repository that it made in an earlier tent.
@@ -88,8 +88,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 - **A new file in an open folder inside a closed one can be missed** by `git add`.
   Git finds it only when the command names that file and no other.
-- **The git door can remove a lock that is not its own**, after it has killed a git, when git itself crashes,
-  or when the camp's program was killed.
+- **The git guard can remove a lock that is not its own**, after it has killed a git, when git itself crashes,
+  or when the camp daemon was killed.
   It is a lock that another git made while the command ran and still holds:
   one of your own git in the same worktree, or one in the folder that the worktrees share.
 - **You must remove a lock yourself** when the machine stops during a commit,
@@ -125,7 +125,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   Piped to a program that also reads the terminal, such as `less`, it shares the keys with it.
   `</dev/null` on `tenter run` avoids both.
 - **Without `enable-linger`, a tent that outlives your last login is known to no command.**
-  Linux then removes the folder where the camp is marked, and the camp's program ends.
+  Linux then removes the folder where the camp is marked, and the camp daemon ends.
   Such a tent ends only with its own `tenter run`.
 - **Two commands can renew one login at the same time**, and one can then lose what the other fetched.
   It happens when the small process that runs the first is killed:
@@ -172,7 +172,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **The network log can lack names, and some requests are not even counted.**
   This happens for a tent that floods [the log](network.md#the-log),
   and for every tent of the camp for the rest of the day once the file of that day is full.
-  When the camp's program is killed, the counts of its last minute are lost,
+  When the camp daemon is killed, the counts of its last minute are lost,
   and so are those since the file was full or could not be written.
   A request whose headers take more than 64 KiB, are cut off or have the wrong form is refused without a line or a count.
   An agent outside the tents can change or remove the log.

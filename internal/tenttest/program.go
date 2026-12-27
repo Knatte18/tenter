@@ -1,5 +1,5 @@
-// program.go finds the programs that the camps of a project have in the background, and ends them.
-// It also says how long such a program lets a login be renewed and git run.
+// program.go finds the camp daemons of a project, and ends them.
+// It also says how long such a daemon lets a login be renewed and git run.
 
 package tenttest
 
@@ -34,7 +34,7 @@ func renewLimits(arguments []string) login.Limits {
 	return login.Limits{AskedAfter: waitIn(arguments, renewWaitFile, time.Minute), KilledAfter: time.Second}
 }
 
-// StopGitAfter gives each command of git, in the programs that the project's camps start from now on, only the time wait.
+// StopGitAfter gives each command of git, in the daemons that the project's camps start from now on, only the time wait.
 func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(project.Machine, gitWaitFile), []byte(wait.String()), 0o600); err != nil {
@@ -42,7 +42,7 @@ func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	}
 }
 
-// gitLimits returns how long the program of a camp waits for git, when arguments are those of that program.
+// gitLimits returns how long a camp daemon waits for git, when arguments are those of that daemon.
 func gitLimits(arguments []string) door.Limits {
 	return door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}
 }
@@ -80,18 +80,18 @@ func (project *Project) CampFolder(t *testing.T) string {
 	t.Helper()
 	records := project.programRecords(t)
 	if len(records) != 1 {
-		t.Fatalf("the project has the programs %v; want one", records)
+		t.Fatalf("the project has the daemons %v; want one", records)
 	}
 	return filepath.Dir(records[0])
 }
 
-// ProgramID returns the process id that is written for the program of the project's one camp.
+// ProgramID returns the process id that is written for the daemon of the project's one camp.
 func (project *Project) ProgramID(t *testing.T) int {
 	t.Helper()
 	return readProgramID(t, project.CampFolder(t))
 }
 
-// programRecords returns the file about the program of each camp.
+// programRecords returns the file about the daemon of each camp.
 func (project *Project) programRecords(t *testing.T) []string {
 	t.Helper()
 	records, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "program.json"))
@@ -117,7 +117,7 @@ func readProgramID(t *testing.T, campFolder string) int {
 	return read.ProcessID
 }
 
-// endPrograms kills every program that a camp of the project still has.
+// endPrograms kills every daemon that a camp of the project still has.
 // It returns when they are gone, and when no login is being renewed.
 func (project *Project) endPrograms(t *testing.T) {
 	t.Helper()

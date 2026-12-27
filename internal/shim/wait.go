@@ -1,6 +1,6 @@
 // wait.go runs the real git beside this process, so that signals reach both.
 
-package standin
+package shim
 
 import (
 	"os"
