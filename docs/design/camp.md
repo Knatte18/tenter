@@ -22,6 +22,10 @@ Part of [the design](README.md).
 
 Everything after the program's name belongs to the program, as in `tenter run dotnet test`.
 
+`tenter --help` lists the commands that are built, and `tenter <command> --help` explains one of them.
+Both work everywhere, also as root and in a tent, since they change nothing and start nothing.
+For `tenter run`, only a `--help` before the program's name is tenter's own.
+
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 
 What tenter itself says goes to standard error, so it does not mix with what a program prints.

@@ -175,6 +175,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter down` | Stops the camp and its tents. `--yes` skips the question about running tents |
 
 Without a folder, `init` and `up` use the one you stand in.
+`tenter --help` lists the commands, and `tenter <command> --help` says more about one, with its options.
 
 ## What it does not protect against
 

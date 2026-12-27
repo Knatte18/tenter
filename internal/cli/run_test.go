@@ -176,6 +176,7 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 		{name: "same code as tenter's", arguments: []string{"sh", "-c", "exit 125"}, code: 125},
 		{name: "signal", arguments: []string{"sh", "-c", "kill -TERM $$"}, code: 143},
 		{name: "option of the program", arguments: []string{"sh", "--write", "-c", "exit 0"}, code: 2},
+		{name: "--help of the program", arguments: []string{"sh", "-c", `test "$1" = --help && exit 9`, "sh", "--help"}, code: 9},
 		{name: "not listed", arguments: []string{"bwrap"}, code: 125, reason: "on this machine, but no line under commands lists it"},
 		{name: "listed but missing", arguments: []string{"no-such-tool"}, code: 125, reason: "but it was skipped"},
 		{name: "unknown", arguments: []string{"no-such-program"}, code: 125, reason: "neither listed"},

@@ -216,9 +216,23 @@ func (w *outsideWriter) Write(data []byte) (count int, err error) {
 	return count, err
 }
 
+// writeOption is the option of tenter run that names a folder the program can change.
+const writeOption = "--write"
+
+// beforeProgram returns those among the arguments of tenter run that stand before the program's name.
+func beforeProgram(arguments []string) []string {
+	end := 0
+	for end < len(arguments) && strings.HasPrefix(arguments[end], "-") {
+		if arguments[end] == writeOption {
+			end++
+		}
+		end++
+	}
+	return arguments[:min(end, len(arguments))]
+}
+
 // readRunArguments takes the options of tenter run apart from the program and what belongs to it.
 func readRunArguments(arguments []string) (runArguments, error) {
-	const writeOption = "--write"
 	var asked runArguments
 	for len(arguments) > 0 && strings.HasPrefix(arguments[0], "-") {
 		folder, isGiven := strings.CutPrefix(arguments[0], writeOption+"=")

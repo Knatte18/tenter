@@ -115,7 +115,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent | Run it outside |
+| Run a command of tenter in a tent | Run it outside, and print its `--help` in both places |
 
 ### Network and logins, step 3
 
@@ -169,7 +169,7 @@ The door must take the next commit after each.
 
 | Must fail | Must work |
 | --- | --- |
-| Run `up`, `down`, `approve`, `learn` or `run` in a tent, or send the same to the camp's socket | Run `tenter ask` in a tent, and `tenter approve` outside |
+| Run `up`, `down`, `approve`, `learn` or `run` in a tent for more than its `--help`, or send the same to the camp's socket | Run `tenter ask` in a tent, and `tenter approve` outside |
 | Ask for a refused path, or for a text with line breaks, control characters or more than 200 characters | Ask for an address, a program and a folder |
 | Change a proposal after it is made | Ask again, and get a new number |
 

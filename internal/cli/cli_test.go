@@ -287,6 +287,58 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	}
 }
 
+func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	project.UserNumber = 0
+	if err := os.WriteFile(filepath.Join(project.Machine, "tent-mark"), nil, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// sameHelp returns the help that each of asked prints, which must be the same.
+	sameHelp := func(asked ...[]string) string {
+		t.Helper()
+		var first string
+		for i, arguments := range asked {
+			got := run(t, project.Command(arguments...))
+			if got.code != 0 || got.output == "" || got.errors != "" {
+				t.Errorf("tenter %q ended with %d, printed %q and said %q; want 0 and only a printed help",
+					arguments, got.code, got.output, got.errors)
+			}
+			if i == 0 {
+				first = got.output
+			} else if got.output != first {
+				t.Errorf("tenter %q printed\n%s; want\n%s", arguments, got.output, first)
+			}
+		}
+		return first
+	}
+
+	var names []string
+	for line := range strings.Lines(sameHelp([]string{"--help"}, []string{"-h"}, []string{"help"})) {
+		described, isCommand := strings.CutPrefix(line, "  tenter ")
+		if !isCommand {
+			continue
+		}
+		name, summary, _ := strings.Cut(described, " ")
+		if strings.TrimSpace(summary) == "" {
+			t.Errorf("tenter --help says nothing about %q", name)
+		}
+		names = append(names, name)
+	}
+	if !slices.Contains(names, "run") {
+		t.Fatalf("tenter --help names the commands %q; want run among them", names)
+	}
+	for _, name := range names {
+		form, about, _ := strings.Cut(sameHelp([]string{name, "--help"}, []string{name, "-h"}), "\n\n")
+		_, details, _ := strings.Cut(about, "\n")
+		if !strings.HasPrefix(form, "tenter "+name) || strings.TrimSpace(details) == "" {
+			t.Errorf("tenter %s --help printed the form %q and the text %q; want the command and what it does", name, form, about)
+		}
+	}
+	sameHelp([]string{"run", "--help"}, []string{"run", "--write", "docs", "-h", "claude"})
+	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"})
+}
+
 func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -314,7 +366,15 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			arguments: []string{"init"},
 			reason:    "this is a tent",
 		},
-		{name: "unknown command", arguments: []string{"upp"}, reason: "unknown command upp"},
+		{
+			name:   "no command",
+			reason: "name a command: the commands are init, up, run, show, list, camps, log and down: see tenter --help",
+		},
+		{
+			name:      "unknown command",
+			arguments: []string{"upp"},
+			reason:    "unknown command upp: the commands are init, up, run, show, list, camps, log and down: see tenter --help",
+		},
 		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime=/tmp"},
 		{
 			name: "no runtime folder",

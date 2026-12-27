@@ -75,8 +75,14 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 	return code
 }
 
-// run checks that tenter may run here, runs the command, and returns the exit code.
+// run prints the help when arguments ask for it.
+// Otherwise it checks that tenter may run here, and runs the command.
+// It returns the exit code.
 func (p program) run(arguments []string) (int, error) {
+	if text, isAsked := askedHelp(arguments); isAsked {
+		_, err := io.WriteString(p.output, text)
+		return exitDone, err
+	}
 	if err := p.checkMachine(); err != nil {
 		return 0, err
 	}
@@ -84,29 +90,13 @@ func (p program) run(arguments []string) (int, error) {
 		return 0, err
 	}
 	if len(arguments) == 0 {
-		return 0, errors.New("name a command: tenter init, tenter up, tenter run, tenter show, tenter list, tenter camps, " +
-			"tenter log or tenter down")
+		return 0, errors.New("name a command: " + commandsText())
 	}
-	command, rest := arguments[0], arguments[1:]
-	switch command {
-	case "init":
-		return exitDone, p.init(rest)
-	case "up":
-		return exitDone, p.up(rest)
-	case "run":
-		return p.runProgram(rest)
-	case "show":
-		return exitDone, p.show(rest)
-	case "list":
-		return exitDone, p.list(rest)
-	case "camps":
-		return exitDone, p.listCamps(rest)
-	case "log":
-		return exitDone, p.showLog(rest)
-	case "down":
-		return exitDone, p.down(rest)
+	asked, isKnown := findCommand(arguments[0])
+	if !isKnown {
+		return 0, fmt.Errorf("unknown command %s: %s", arguments[0], commandsText())
 	}
-	return 0, fmt.Errorf("unknown command %s: the commands are init, up, run, show, list, camps, log and down", command)
+	return asked.run(p, arguments[1:])
 }
 
 // checkMachine refuses a processor, a user and a place that tenter does not run for.
