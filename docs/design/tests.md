@@ -153,6 +153,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Start a program through git: hooks, `core.fsmonitor`, filters, a new repository, a submodule, or `commondir` | `git add` and `git commit` in a repository, a worktree and a submodule |
 | Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
 | Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
+| Have git read a closed settings file that the repository includes | Commit with an included settings file that is open, and with objects that another repository lends |
 | Swap files for links or pipes while the door works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |

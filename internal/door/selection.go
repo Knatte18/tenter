@@ -336,7 +336,7 @@ func (small *smallTent) fixedPart(spec pathspec) (path string, isWhole bool) {
 	return spec.fixedPart(small.folder)
 }
 
-// decide returns the place of the asking tent that decides for path, and false when there is none.
+// decide returns the place among those kept of the asking tent that decides for path, and false when there is none.
 func (small *smallTent) decide(path string) (place.Place, bool) {
 	return place.List{Places: small.places}.Decide(path)
 }

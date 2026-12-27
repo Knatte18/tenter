@@ -5,13 +5,41 @@ where does that time go, and what happens when many tents commit at once?
 
 ```yaml
 status:   open
-outcome:  open; the door adds about 0.2 s to a command, and seconds with 40 busy tents, nearly all of it for mounts that git does not need
+outcome:  open; the door added about 0.2 s to a command, and seconds with 40 busy tents, nearly all of it for mounts that git does not need; leaving out the programs halves the time or better
 date:     2026-12-27
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, 31 GB of memory, ext4 on an NVMe disk
 setting:  kernel.apparmor_restrict_unprivileged_userns = 0, processor governor powersave
 tools:    git 2.53.0, bubblewrap 0.11.1, Go 1.26.8
 method:   the Go package at the end, in real camps and tents on throwaway repositories, on a machine that was busy with other work
 ```
+
+## After the programs were left out
+
+The small tents now leave out the listed programs and the links to them,
+except those that [the design](../design/git.md#the-git-door) keeps, and keep all else that the asking tent has.
+The rest of this report describes the door before that change.
+**A small tent has 22 places in place of 254. An `add` or a `commit` takes about half the time with one tent,
+and between a seventh and a half of it with 40.**
+
+These are medians, with both ways in the same run. Each part ran twice.
+
+| Tents | Load | `add`, all places | `add`, no programs | `commit`, all places | `commit`, no programs |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 14 to 38 | 292 ms | 137 ms | 280 ms | 140 ms |
+| 1 | 37 to 31 | 557 ms | 261 ms | 469 ms | 233 ms |
+| 40 | 21 to 60, then 53 to 56 | 14.1 s | 6.3 s | 19.1 s | 3.8 s |
+| 40 | 46 to 62, then 56 to 52 | 19.7 s | 4.1 s | 18.9 s | 2.7 s |
+
+- With 40 tents, the commits in a second rose from 1.0 to 4.0 in the first run and from 1.0 to 6.0 in the second.
+  No command failed, and no commit was lost.
+- The trial below, with 8 places, gained more: to 0.41 of the time for an `add` with one tent, where this is 0.47,
+  and to 1.9 s with 40 tents.
+  The 14 places more are part of that. The machine was also busier now, so the two do not compare directly.
+- Finding out what to leave out takes about 2 ms for each command.
+- One tent took turns, 30 times each, as in `TestBenchFew`.
+  With 40 tents, each in a repository of its own, each way ran as one block, as in `TestBenchRepositories`,
+  but with three rounds in place of five and without the other numbers of tents.
+  The first load in such a row is that of the block with all places, and the second that of the block without programs.
 
 ## Answers
 

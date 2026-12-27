@@ -1,4 +1,5 @@
-// smalltent.go makes the small tent that one git runs in: the asking tent's list, only for reading, and the git folder.
+// smalltent.go makes the small tent that one git runs in:
+// the asking tent's list without its programs, only for reading, and the git folder.
 
 package door
 
@@ -50,7 +51,7 @@ type smallTent struct {
 	checkout repo.Checkout
 	// folder is the looked-up path of the working folder.
 	folder string
-	// places are those of the asking tent, without anything open for writing.
+	// places are those of the asking tent, without its programs and without anything open for writing.
 	places []place.Place
 	// covers hide the other repositories in the checkout. None lies in another.
 	covers []place.Place
@@ -104,7 +105,7 @@ func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string, no
 	if err != nil {
 		return nil, err
 	}
-	places, err := onlyForReading(asking.List)
+	places, err := onlyForReading(withoutPrograms(asking.List, git.Path, checkout.Folder))
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +115,33 @@ func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string, no
 	}
 	return &smallTent{bwrap: asking.Bwrap, git: git.Path, asking: asking.List, checkout: checkout, folder: folder,
 		places: places, attributes: attributes, notes: notes}, nil
+}
+
+// withoutPrograms returns list without the places of its listed programs, and without the links that lead to them.
+// It keeps the looked-up path git, what lies in checkout, and what the policy opens by its path.
+// Everything that list closes stays closed.
+func withoutPrograms(list place.List, git, checkout string) place.List {
+	programs := map[string]bool{}
+	for _, program := range list.Programs {
+		found, err := safepath.LookUp(program.Path)
+		if err == nil && found.Path != git && !slices.Contains(list.PolicyFolders, found.Path) {
+			programs[found.Path] = true
+		}
+	}
+	list.Places = slices.DeleteFunc(slices.Clone(list.Places), func(one place.Place) bool {
+		if place.Covers(checkout, one.Path) {
+			return false
+		}
+		switch one.Kind {
+		case place.Read:
+			return programs[one.Path]
+		case place.Link:
+			found, err := safepath.LookUp(one.Path)
+			return err == nil && programs[found.Path]
+		}
+		return false
+	})
+	return list
 }
 
 // onlyForReading returns the places of list that are still there, with those open for writing open for reading.

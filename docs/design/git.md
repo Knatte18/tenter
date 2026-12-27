@@ -46,10 +46,16 @@ You make the branch before the agent starts.
 
 The door is a program of tenter's that runs outside the tent and does two things: `add` and `commit`.
 
-**It runs git in a small tent of its own**, made for that one command and gone when it ends.
-It is not one of the camp's tents, and no agent runs in it.
-It has the files of the tent that asks, only for reading and with the same files closed.
-Only the repository's git folder can be written there, and there is no network.
+**It runs each git in a small tent of its own**, which is gone when that git ends.
+A command takes several, one after the other: git first answers what the door asks about the repository,
+and then does the command itself.
+A small tent is not one of the camp's tents, and no agent runs in it.
+It has the files of the tent that asks, only for reading and with the same files closed,
+but without the listed programs and the links that lead to them.
+Git can start none of them, and each would take time to mount.
+A program stays when it lies in a folder that the tent opens or in the repository's checkout,
+or when the policy opens it by its path. Git itself stays too.
+Only the repository's git folder can be written there, and only by the git that does the command. There is no network.
 
 Git can start programs that a repository's settings name,
 and an agent may have written those settings in an earlier tent.

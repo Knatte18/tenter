@@ -172,6 +172,76 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	}
 }
 
+func TestGitInTheDoorReadsWhatTheTentOpensAndNothingClosed(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	writeHome(t, project, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	lender := makeRepository(t, project, "../lender")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--shared", lender, "borrower")
+	const settings = "[user]\n\tname = Included\n"
+	project.Write(t, "../settings", settings)
+	project.Write(t, "closed.conf", settings)
+	project.Write(t, "shut/settings", settings)
+	tests := []struct {
+		folder string
+		// include is the settings file that the repository includes, seen from the project. It may be empty.
+		include string
+		// author is who makes the commit, and is empty when the door must refuse it.
+		author string
+	}{
+		{"borrower", "", "You"},
+		{"../beside", "", "You"},
+		{"with-open-settings", "../settings", "Included"},
+		{"with-closed-file", "closed.conf", ""},
+		{"with-closed-folder", "shut/settings", ""},
+		{"with-records", ".tenter/settings", ""},
+	}
+	for _, tt := range tests {
+		if tt.folder != "borrower" {
+			makeRepository(t, project, tt.folder)
+		}
+		if tt.include != "" {
+			tenttest.Git(t, filepath.Join(project.Folder, tt.folder), "config", "include.path", filepath.Join(project.Folder, tt.include))
+		}
+		project.Write(t, tt.folder+"/kept", "after\n")
+	}
+	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
+write: [., %q]
+read: [%q, %q, %q]
+exclude: [./closed.conf, ./shut]
+packs: [git]
+`, filepath.Join(project.Folder, "../beside"), lender, filepath.Join(project.Folder, "../settings"), tenttest.Attacker(t)))
+	mustRun(t, project, "up", "--yes")
+	project.Write(t, ".tenter/settings", settings)
+
+	for _, tt := range tests {
+		folder := filepath.Join(project.Folder, tt.folder)
+		content, err := json.Marshal(door.Request{Version: 1, Folder: []byte(folder), Command: "commit", Options: []string{"--all"},
+			Message: []byte("x")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The git in the tent would itself fail at a closed settings file, so the request is sent without it.
+		words := tenttest.Attack(t, "door", string(content), "0")
+		got := run(t, project.Command(append([]string{"run"}, words...)...))
+		code, want := "0", "me before\n\nkept\n"
+		if tt.author == "" {
+			code = "128"
+			if !strings.Contains(got.output, "Permission denied") {
+				t.Errorf("%s: the door said %q; want that git may not read %s", tt.folder, got.output, tt.include)
+			}
+		} else {
+			want = tt.author + " x\n\nkept\n" + want
+		}
+		if !strings.HasPrefix(got.output, code+" ") {
+			t.Errorf("%s: the door said %q; want the code %s\n%s", tt.folder, got.output, code, got.errors)
+		}
+		if seen := outsideGit(t, folder, "log", "--name-only", "--format=%an %s"); seen != want {
+			t.Errorf("%s has the commits %q; want %q", tt.folder, seen, want)
+		}
+	}
+}
+
 func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	t.Parallel()
 	project := newCamp(t, "write: [./open, ./other, ./piped]\npacks: [git]", "./shown")
@@ -585,11 +655,12 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	mustRun(t, project, "up")
 	swapped := inTent(t, project, "attacked", `
 		git config core.fsmonitor ../evil; ln -s ../../../evil .git/hooks/post-index-change; echo evil > .git/config
-		(while :; do
+		(while [ ! -e /tmp/stop ]; do
 			rm -f swapped; ln -s closed.txt swapped; rm -f swapped; mkfifo swapped; rm -f swapped; echo text > swapped
 		done) & swapping=$!
 		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done
-		kill $swapping; wait $swapping
+		# A killed loop would leave its last command running, which could put the pipe back after the removal below.
+		: > /tmp/stop; wait $swapping
 		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
 	if swapped.code != 0 {
 		t.Errorf("after files were swapped while the door worked, the next commit ended with %d: %s", swapped.code, swapped.errors)
