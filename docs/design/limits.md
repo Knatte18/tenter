@@ -41,6 +41,9 @@ These hold with the limits listed under [Not promised](#not-promised).
   The proxy passes on other headers and what follows `?`.
   A server that takes the method from a header, such as `X-HTTP-Method-Override`, can be asked for another method,
   and one that takes a login from another header or from what follows `?` can be given another account's.
+- **With `network: all`, an address with rules can be reached past its rules**, by its number,
+  or by another name that leads to the same server.
+  Your login is not sent that way, but the agent can bring another one.
 - **A login no pack in the tent names is an ordinary file.**
   A line that opens the folder around it, such as that of another Claude account, lets the agent read it.
 - **Claude's transcripts of `webshop/hub` and `webshop-hub` lie in one folder**, so a tent in one can read both.
@@ -171,6 +174,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   and so are those since the file was full or could not be written.
   A request whose headers are too large, cut off or of the wrong form is refused without a line or a count.
   An agent outside the tents can change or remove the log.
+- **A tent can see counts for the whole machine** in `/proc/stat`, such as how many processes have started.
+  It sees no name, number, command line or file of a process outside.
 - **`git diff` fails where a closed file is in git.** The agent cannot read it.
 - **Chrome works only with its own sandbox turned off.**
 - **A fault in the kernel can open a tent.** Only a virtual machine protects against that.

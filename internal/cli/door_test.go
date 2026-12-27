@@ -630,7 +630,15 @@ func commitUntilHeld(t *testing.T, project *tenttest.Project) (tent *exec.Cmd, e
 			_ = tent.Wait()
 		}
 	})
-	waitUntil(t, "git holds its lock", func() bool { return len(locksIn(t, gitFolder)) > 0 })
+	for deadline := time.Now().Add(30 * time.Second); len(locksIn(t, gitFolder)) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			// The command writes to errors until it has ended.
+			_ = tent.Process.Kill()
+			_ = tent.Wait()
+			t.Fatalf("waited in vain until git holds its lock: the commit ended with %v and wrote %q",
+				tent.ProcessState, errors.String())
+		}
+	}
 	written, err := filepath.Glob(filepath.Join(project.CampFolder(t), "commands", "*"))
 	if err != nil || len(written) != 1 {
 		t.Fatalf("the notes of commands are %q, %v; want one", written, err)

@@ -46,7 +46,7 @@ network: all
 - Tenter says at the start of each tent that every address is open.
 - Numbers are open too, in their ordinary form: `93.184.216.34`, but not `0x5db8d822`.
 - The rules for [this machine](#this-machine-and-the-local-network)
-  and for [logins](#logins-the-agent-never-sees) still hold.
+  still hold, and those for [an address with rules](#logins-the-agent-never-sees) hold for requests by its name.
 
 The agent can then send what it has read anywhere, and the log shows it only afterwards.
 
@@ -136,7 +136,9 @@ network:
 ```
 
 - **An entry covers its exact address and port**, and not the names below it.
-  It goes before every other line, also `network: all` and a line that names an address above it.
+  For its name it goes before every other line, also `network: all` and a line that names an address above it.
+  With `network: all`, the same server can be reached [past the entry](limits.md#secrets),
+  by its number or by another name that leads to it.
   A plain line for the same address and port, or an entry for it that differs, stops the start. Equal entries count as one.
 - **`via`** names a variable. Tenter sets it so that the program talks to the proxy, and the proxy to the address.
   The proxy always encrypts what it sends there, and checks the server's certificate against those of your machine.
@@ -145,7 +147,11 @@ network:
 - **`trust`** stands in place of `via`, for [a program that takes only an `https` address](#a-program-that-takes-only-https).
 - **`allow`** lists requests, each as a method and a path.
   - `*` stands for exactly one whole part of the path, of at least one character, as in `GET /v1/items/*/content`.
+    It takes a part such as `a;v=1`, but none that is `.` or `..`, or that has `.`, `..` or nothing before its first `;`.
   - The path is compared as it was sent. One with `%`, `//`, `\`, or a part that is `.` or `..`, matches no line.
+    The same goes for a part with `.`, `..` or nothing before its first `;`, such as `..;`, `.;a=b` or `;x`,
+    since some servers drop the `;` and what follows it, and then read another path.
+    A line under `allow` with `//` or such a part is refused when the policy is read.
     What follows `?` is not compared, and is sent on.
   - `CONNECT` and `TRACE` cannot be listed. A request that is not listed gets the code `403`.
   - A request that asks for another protocol, such as a websocket, gets the code `426`, whatever its path.
@@ -179,7 +185,8 @@ These rules protect the login:
   Only a file under `files` may stand there.
 - The real file must be your own, and be neither a link nor a file with a second name.
   Links in the folders above it are followed when the tent is made, and the proxy reads the path they led to.
-- Only the tent's own false key is accepted, and a request without it, or with its header given twice, gets the code `401`.
+- In requests by the entry's name, only the tent's own false key is accepted.
+  One without it, or with its header given twice, gets the code `401`.
   The agent could otherwise bring a stranger's login, and store what it has read in the stranger's account.
 - The real key goes into one header: `Authorization`, or the one that `header` names.
   The header holds one word, with at most one word before it, such as `Bearer`.
@@ -191,7 +198,7 @@ These rules protect the login:
   but for the header that got the real key, and `Set-Cookie` from the answer, since a cookie can be a login.
 - A real key that holds a space, a control character or anything outside ASCII is not sent, and the code is `503`.
 - The real login goes only to the address in the same entry, and only with a request that `allow` lists.
-- An encrypted connection to that address would go past `allow`.
+- An encrypted connection to the entry's name would go past `allow`.
   The proxy refuses it for an entry with `via`, and ends the encryption itself for one with `trust`.
 
 **Never list a request under `allow` whose answer holds a login**, such as one that fetches a new key: the agent reads the answer.

@@ -83,14 +83,14 @@ func TestRealLoginIsUsedAndNeverSeen(t *testing.T) {
 network:
   - address: api.example.com
     via: EXAMPLE_URL
-    allow: [POST /v1/run]
+    allow: [POST /v1/run, POST /v1/items/*/content]
     login: {file: ~/.example/login.json, key: token}
   - {address: other.example.com, via: OTHER_URL, allow: [POST /]}
 files: {~/.example/login.json: login}`)
 	project.Write(t, "_tenter/files/login", "${false-key} ${via:EXAMPLE_URL}\n")
 	arrived := make(chan string, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
-		arrived <- request.Host + " " + request.Header.Get("Authorization")
+		arrived <- request.Host + request.RequestURI + " " + request.Header.Get("Authorization")
 		_, _ = io.Copy(to, request.Body)
 	}))
 	t.Cleanup(server.Close)
@@ -126,7 +126,7 @@ done`
 		if got := ask("/v1/run"); got != "200 \"sent\"\n" {
 			t.Fatalf("a listed request gave %s; want the answer of the server", got)
 		}
-		if got, want := <-arrived, "api.example.com Bearer "+secret; got != want {
+		if got, want := <-arrived, "api.example.com/v1/run Bearer "+secret; got != want {
 			t.Errorf("the server got %q; want %q", got, want)
 		}
 		// The tent keeps its false key when the camp gets another program.
@@ -135,13 +135,30 @@ done`
 	if got := ask("/v1/other"); !strings.HasPrefix(got, "403 ") {
 		t.Errorf("a request that is not listed gave %s; want 403", got)
 	}
+	if got := ask("/v1/items/a;v=1/content"); got != "200 \"sent\"\n" {
+		t.Fatalf("a listed request with a parameter in its path gave %s; want the answer of the server", got)
+	}
+	if got, want := <-arrived, "api.example.com/v1/items/a;v=1/content Bearer "+second; got != want {
+		t.Errorf("the server got %q; want %q", got, want)
+	}
+	for _, part := range []string{"..;", ".;", "..;a=b", ";x"} {
+		got := ask("/v1/items/" + part + "/content")
+		if !strings.HasPrefix(got, "403 ") {
+			t.Errorf("a request with the part %s gave %s; want 403", part, got)
+		}
+		select {
+		case request := <-arrived:
+			t.Errorf("a request with the part %s came to the server as %q; want none", part, request)
+		default:
+		}
+	}
 	if got := ask("look"); strings.Contains(got, first) || strings.Contains(got, second) || !strings.Contains(got, "Logins here are false") {
 		t.Errorf("the tent sees %s; want no real key, and the text about the false logins", got)
 	}
 	if got := ask("other"); got != "200 \"sent\"\n" {
 		t.Fatalf("a request to the address without a login gave %s; want the answer of the server", got)
 	}
-	if got, want := <-arrived, "other.example.com mine"; got != want {
+	if got, want := <-arrived, "other.example.com/ mine"; got != want {
 		t.Errorf("the server got %q; want %q", got, want)
 	}
 	shown, code := project.Tenter(t, "show")

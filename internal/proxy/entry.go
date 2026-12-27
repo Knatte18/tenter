@@ -194,7 +194,7 @@ func (handler *entryHandler) checkAllowed(request *http.Request) error {
 	if !strings.HasPrefix(path, "/") {
 		return notPassed(http.StatusForbidden, netlog.RefusedNotAllowed, "it must ask for a path, such as /v1/run, and not for a full address")
 	}
-	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !policy.HasDotPart(path) &&
+	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !policy.HasAmbiguousPart(path) &&
 		// Any other path would be sent on in another form than the one that is judged here.
 		request.URL.EscapedPath() == path &&
 		slices.ContainsFunc(handler.entry.Allow, func(line place.Request) bool { return lets(line, request.Method, path) })

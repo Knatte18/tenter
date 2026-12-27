@@ -164,18 +164,22 @@ func (r reader) requests(value *yaml.Node) ([]Request, error) {
 		case !requestPathForm.MatchString(path):
 			return nil, r.refuse(entry, "%s must have a path after one space, as in GET /v1/items/*/content: "+
 				"a * stands for one whole part, and none of %%, ?, # and \\ can stand there", entry.Value)
-		case strings.Contains(path, "//") || HasDotPart(path):
-			return nil, r.refuse(entry, "%s has a //, or a part that is . or .., and a request with such a path is never let through",
-				entry.Value)
+		case strings.Contains(path, "//") || HasAmbiguousPart(path):
+			return nil, r.refuse(entry, "%s has a //, or a part that is . or .., or that has ., .. or nothing before a ;, "+
+				"and a request with such a path is never let through", entry.Value)
 		}
 		requests = append(requests, Request{Method: method, Path: path})
 	}
 	return requests, nil
 }
 
-// HasDotPart reports whether a part of path is . or .., which some servers take for another path.
-func HasDotPart(path string) bool {
-	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
+// HasAmbiguousPart reports whether a part of path is . or .., or has one of these or nothing before its first ;.
+// Some servers drop a ; and what follows it in a part, and then take such a path for another.
+func HasAmbiguousPart(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+		name, _, hasParameters := strings.Cut(part, ";")
+		return name == "." || name == ".." || name == "" && hasParameters
+	})
 }
 
 // login returns the login that a map under login describes.
