@@ -1,4 +1,4 @@
-// lines.go turns the lines under write, read, exclude and scripts into rules for looked-up paths.
+// lines.go turns the lines under write, read, sockets, exclude and scripts into rules for looked-up paths.
 
 package compile
 
@@ -27,10 +27,18 @@ const (
 	unusedReason     = "nothing that the line can cover exists"
 	outOfReachReason = "the path lies in a folder of another user's that is closed to you, " +
 		"so no program in the tent can open it either"
+	socketReason = "it is a socket, which only a line under sockets opens, with the folder it lies in"
 )
 
 // levels holds what a line under each key does with its path.
-var levels = map[string]level{"write": write, "read": read, "exclude": closed, "scripts": readUnlessOpen}
+var levels = map[string]level{
+	"write": write, "read": read, "sockets": sockets, "exclude": closed, "scripts": readUnlessOpen,
+}
+
+// opensOnlyFolders reports whether a line under key opens no file by itself.
+func opensOnlyFolders(key string) bool {
+	return key == "scripts" || key == "sockets"
+}
 
 // hit is a path that a line covers.
 type hit struct {
@@ -65,7 +73,7 @@ func behindLinks(err error, links []safepath.Link) error {
 	return &shutPathError{links: links, err: err}
 }
 
-// addPathLine adds the rules of a line under write, read, exclude or scripts.
+// addPathLine adds the rules of a line under write, read, sockets, exclude or scripts.
 func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 	path, err := line.Resolve(policy.Environment{Home: c.input.Home, Variable: c.input.Variable})
 	if err != nil {
@@ -94,9 +102,11 @@ func (c *compiler) addPathLine(line policy.PathLine, inPolicy bool) error {
 		hits = []hit{{shut: shut}}
 	case err != nil:
 		return line.Refuse("the path cannot be looked up: " + err.Error())
+	case slices.ContainsFunc(hits, func(h hit) bool { return isSocketFor(line, h) }):
+		reason = socketReason
 	}
 	if err == nil && line.Key != "exclude" && strings.Contains(text, "*") {
-		if err := c.keepStarredLine(from, line.Key == "scripts", start, namesOf(text)); err != nil {
+		if err := c.keepStarredLine(from, opensOnlyFolders(line.Key), start, namesOf(text)); err != nil {
 			return line.Refuse("the path cannot be looked up: " + err.Error())
 		}
 	}
@@ -129,7 +139,7 @@ func (c *compiler) addHits(line policy.PathLine, namesFolder bool, from source, 
 			continue
 		}
 		// Whether a missing path gets a rule is known only when every folder to make is.
-		if !h.Exists && (line.Key == "read" || line.Key == "exclude" && !namesFolder) {
+		if !h.Exists && (line.Key == "read" || line.Key == "sockets" || line.Key == "exclude" && !namesFolder) {
 			missing = append(missing, h)
 			continue
 		}
@@ -170,9 +180,11 @@ func (c *compiler) addHit(line policy.PathLine, namesFolder bool, from source, h
 		return true, nil
 	case !h.Exists && (line.Key != "write" || h.starred != ""):
 		c.missingHits = append(c.missingHits,
-			missingHit{path: h.Path, from: from, onlyFolders: line.Key == "scripts"})
+			missingHit{path: h.Path, from: from, onlyFolders: opensOnlyFolders(line.Key)})
 		return false, nil
-	case line.Key == "scripts" && !isFolder(h.Path):
+	case line.Key == "sockets" && h.starred == "" && !isFolder(h.Path):
+		return false, line.Refuse(h.Path + " is no folder: sockets takes the folder that the sockets lie in")
+	case opensOnlyFolders(line.Key) && !isFolder(h.Path), isSocketFor(line, h):
 		return false, nil
 	}
 	if line.Key != "exclude" {
@@ -199,6 +211,15 @@ func (c *compiler) addHit(line policy.PathLine, namesFolder bool, from source, h
 	}
 	c.addRule(h.Path, added)
 	return true, nil
+}
+
+// isSocketFor reports whether h is a socket itself, and line one under write or read, which open none.
+func isSocketFor(line policy.PathLine, h hit) bool {
+	if line.Key != "write" && line.Key != "read" || !h.Exists {
+		return false
+	}
+	info, err := os.Lstat(h.Path)
+	return err == nil && info.Mode()&fs.ModeSocket != 0
 }
 
 // ruleFor returns the rule that line gives for h, and records the links that lead a line under exclude there.

@@ -117,6 +117,7 @@ func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string, no
 }
 
 // onlyForReading returns the places of list that are still there, with those open for writing open for reading.
+// No socket is open in them.
 // A file that the tent has a copy of its own of is closed.
 func onlyForReading(list place.List) ([]place.Place, error) {
 	var places []place.Place
@@ -125,7 +126,7 @@ func onlyForReading(list place.List) ([]place.Place, error) {
 		case place.Link:
 			places = append(places, one)
 			continue
-		case place.Write:
+		case place.Write, place.Sockets:
 			one.Kind = place.Read
 		case place.PutIn:
 			if around, _ := list.Decide(filepath.Dir(one.Path)); !around.Kind.IsReadable() {

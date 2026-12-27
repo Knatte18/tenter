@@ -1,5 +1,6 @@
 // Package tent makes a tent from a finished list, and runs one program in it.
 // It checks from outside that each mount landed where it should before the program is started.
+// It covers the sockets of programs outside that lie in what the list opens, but for those the list opens too.
 // The tent is gone when the program ends, with every process in it.
 package tent
 
@@ -72,6 +73,7 @@ type Input struct {
 	Output io.Writer
 	Errors io.Writer
 	// Opened is called when what the tent mounts is opened, and before any of it is mounted. It must be set.
+	// It can be called several times, once for each time that the tent is made anew.
 	Opened func()
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
@@ -151,6 +153,17 @@ func Run(input Input) (code int, err error) {
 	// The kernel ends bwrap with the thread that started it, not with the process.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	for {
+		code, err = makeAndRun(input)
+		if !errors.Is(err, errSocketGone) {
+			return code, err
+		}
+	}
+}
+
+// makeAndRun makes one try at the tent, runs the program in it, and returns the program's exit code.
+// The calling goroutine must be locked to its thread.
+func makeAndRun(input Input) (code int, err error) {
 	made, err := begin(input)
 	if err != nil {
 		return 0, err
@@ -198,6 +211,16 @@ func Run(input Input) (code int, err error) {
 func Try(input Input) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	for {
+		if err := makeOnly(input); !errors.Is(err, errSocketGone) {
+			return err
+		}
+	}
+}
+
+// makeOnly makes one try at the tent, and ends it again.
+// The calling goroutine must be locked to its thread.
+func makeOnly(input Input) error {
 	made, err := begin(input)
 	if err != nil {
 		return err
@@ -221,7 +244,7 @@ type tent struct {
 }
 
 // begin starts bwrap and gives it what it needs to make the tent.
-func begin(input Input) (*tent, error) {
+func begin(input Input) (made *tent, err error) {
 	if len(input.Filter) == 0 {
 		return nil, errors.New("tenter makes no tent without a system call filter")
 	}
@@ -229,6 +252,11 @@ func begin(input Input) (*tent, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			checked.release()
+		}
+	}()
 	if err := checkOpenFiles(planned); err != nil {
 		return nil, err
 	}
@@ -248,7 +276,7 @@ func begin(input Input) (*tent, error) {
 		return nil, err
 	}
 
-	made := &tent{streams: ends.streams, socket: ends.socket, info: ends.info, checks: checked}
+	made = &tent{streams: ends.streams, socket: ends.socket, info: ends.info, checks: checked}
 	made.bwrap = exec.Command(input.Bwrap, "--args", given.add(ends.theirArguments), "--", ownFile, inside.Argument)
 	made.bwrap.Dir = "/"
 	made.bwrap.Env = []string{}
@@ -310,10 +338,14 @@ func (made *tent) finish(input Input, waitForTent func()) int {
 }
 
 // refusal waits until bwrap has ended by itself, and returns a BwrapError with what it said.
+// It returns errSocketGone when a socket to cover is gone, since bwrap finds nothing to cover then.
 func (made *tent) refusal() error {
 	said, err := made.lastWords()
 	if err != nil {
 		return err
+	}
+	if made.checks.hasLostSocket() {
+		return errSocketGone
 	}
 	return &BwrapError{Said: said}
 }

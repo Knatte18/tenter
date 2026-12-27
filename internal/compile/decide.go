@@ -89,6 +89,9 @@ func (c *compiler) decide() (decisions, error) {
 		case read:
 			next.Kind = place.Read
 			next.isRedundant = isReadable && around.Kind != place.Write
+		case sockets:
+			next.Kind = place.Sockets
+			next.isRedundant = isCovered && around.Kind == place.Sockets
 		case locked:
 			next.Kind = place.Locked
 			next.isRedundant = isReadable && around.Kind != place.Write

@@ -12,7 +12,7 @@ Part of [the design](README.md).
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
 | `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
-| `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from |
+| `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
 | `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
 | `tenter ask` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
@@ -213,7 +213,7 @@ tenter run --write ./fix-cart claude
 - The agent can change `fix-cart`, and only read the rest of what the policy has under `write`.
 - `--write` can be given several times.
   Each is relative to the folder you stand in, must exist, and must lie in something the policy opens for writing.
-- It only takes away: what the policy has under `read` or `exclude` stays so.
+- It only takes away: what the policy has under `read`, `sockets` or `exclude` stays so.
 - The folders the packs open, such as the package folders, stay as they are.
 - The git door follows it: it takes commits in `fix-cart` when that is a whole repository or worktree, and nowhere else.
 
@@ -237,6 +237,8 @@ No policy can turn these off:
 - **Sockets of its own** to the proxy, the git door and the camp, so that each knows which tent asks.
   The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees).
   A socket is a file two programs talk through.
+- **No socket of another program outside**, unless [a line under `sockets`](packs.md#a-program-outside-the-tent) opens it.
+  [limits.md](limits.md#other) names those that an older Linux leaves open.
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
@@ -246,6 +248,7 @@ No policy can turn these off:
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that what is missing or denied may be closed on purpose,
   and that the agent shall not look for a way round a closed door.
+  It says that a socket of a program outside needs a line under `sockets`.
   It says what git can do here, where the policy lies, and how to ask for a change.
   It also says that a `403` from the proxy means a refusal, and that the answer says why.
   A `503` means to try again, or to do what the answer says.
@@ -306,4 +309,5 @@ scripts: [./_bolt/scripts]
 A program that starts agents uses the same commands:
 `tenter up` once, and `tenter run` for each agent and each test run.
 It runs outside the tents.
-When the agents must reach it, a pack opens [the folder with its socket](packs.md#a-program-outside-the-tent).
+When the agents must reach it, a pack lists [the folder with its socket](packs.md#a-program-outside-the-tent)
+under `sockets`.

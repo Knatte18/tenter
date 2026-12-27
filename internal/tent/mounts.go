@@ -67,6 +67,12 @@ func planPlaces(input Input, standIn *source, checked *checks) ([]argument, erro
 		// Git then lies in a folder that is open.
 		places = append(places, place.Place{Path: input.Git, Kind: place.Read})
 	}
+	covers, covered, err := planCovers(list, checked)
+	if err != nil {
+		return nil, err
+	}
+	// A line can name a socket by itself, as when it has a protected name.
+	places = slices.DeleteFunc(places, func(one place.Place) bool { return slices.Contains(covered, one.Path) })
 	slices.SortFunc(places, func(a, b place.Place) int { return comparePaths(a.Path, b.Path) })
 	held := foldersToHold(places)
 
@@ -78,7 +84,7 @@ func planPlaces(input Input, standIn *source, checked *checks) ([]argument, erro
 			continue
 		}
 		switch one.Kind {
-		case place.Read, place.Locked:
+		case place.Read, place.Sockets, place.Locked:
 			from := lookedUp(one.Path)
 			made = append(made, mount("--ro-bind-fd", from, one.Path)...)
 			checked.addMount(from, one.Path, true)
@@ -117,7 +123,7 @@ func planPlaces(input Input, standIn *source, checked *checks) ([]argument, erro
 			panic(fmt.Sprintf("%s has the unknown kind %d", one.Path, one.Kind))
 		}
 	}
-	return append(made, sealed...), nil
+	return slices.Concat(made, covers, sealed), nil
 }
 
 // planCopy returns the arguments that put a ready-made file in the tent, and adds the check of the copy to checked.

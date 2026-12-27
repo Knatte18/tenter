@@ -18,6 +18,7 @@ import (
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
+	"github.com/Knatte18/tenter/internal/sockets"
 	"github.com/Knatte18/tenter/internal/tent"
 )
 
@@ -30,6 +31,7 @@ var kindTexts = map[place.Kind]string{
 	place.Locked:       "locked, read only",
 	place.Link:         "link",
 	place.PutIn:        "file put in",
+	place.Sockets:      "read, and sockets",
 }
 
 // show prints the finished list, or what it says about the one path given.
@@ -75,13 +77,17 @@ func (p program) show(arguments []string) error {
 	if err := tent.CheckOwnPlaces(list); err != nil {
 		return err
 	}
+	covered, err := sockets.Covered(list)
+	if err != nil {
+		return err
+	}
 	if len(arguments) == 0 {
 		if err := p.printPacks(used, found.TenterFolder); err != nil {
 			return err
 		}
-		return p.printList(list)
+		return p.printList(list, covered)
 	}
-	answer, err := explainPath(list, path)
+	answer, err := explainPath(list, covered, path)
 	if err != nil {
 		return err
 	}
@@ -146,8 +152,8 @@ func (p program) printPacks(used *sources, tenterFolder string) error {
 	return err
 }
 
-// printList prints all that the finished list holds.
-func (p program) printList(list place.List) error {
+// printList prints all that the finished list holds, and the sockets in covered, which a tent with the list would cover.
+func (p program) printList(list place.List, covered []string) error {
 	output := bufio.NewWriter(p.output)
 	line := func(format string, arguments ...any) {
 		fmt.Fprintln(output, escape.Text(fmt.Sprintf(format, arguments...)))
@@ -190,6 +196,10 @@ func (p program) printList(list place.List) error {
 			text += " -> " + shown.Target
 		}
 		line("  %-17s  %s  (%s)", kindTexts[shown.Kind], text, deciderText(shown.Decider))
+	}
+	line("covered sockets:")
+	for _, path := range covered {
+		line("  %s  (%s)", path, opensSocket(list, path))
 	}
 	line("folders to make before the tent:")
 	for _, folder := range list.FoldersToMake {
@@ -253,8 +263,29 @@ func deciderText(position place.Position) string {
 	return fmt.Sprintf("%s:%d", position.File, position.Line)
 }
 
+// opensSocket says which line would open the socket at path in the tent of list, or that no line would.
+func opensSocket(list place.List, path string) string {
+	folder := filepath.Dir(path)
+	if isLockedFolder(list, folder) {
+		return "no line that names its folder opens it, since tenter locks the folder"
+	}
+	return "sockets: [" + folder + "] would open it"
+}
+
+// isLockedFolder reports whether list locks folder by a protected name, or as the git folder that worktrees belong to.
+func isLockedFolder(list place.List, folder string) bool {
+	if around, _ := list.Decide(folder); around.Kind != place.Write && slices.Contains(list.ProtectedNames, folder) {
+		return true
+	}
+	// A repository of its own, or a submodule, has its files checked out and is its own common folder.
+	return slices.ContainsFunc(list.Repositories, func(one place.Repository) bool {
+		return one.CommonFolder == folder && (one.GitFolder != folder || one.Folder == "")
+	})
+}
+
 // explainPath says in one line whether path is open in the tent of list, and what decides it.
-func explainPath(list place.List, path string) (string, error) {
+// covered holds the sockets that the tent covers.
+func explainPath(list place.List, covered []string, path string) (string, error) {
 	found, err := safepath.LookUp(path)
 	if err != nil {
 		return "", err
@@ -278,6 +309,8 @@ func explainPath(list place.List, path string) (string, error) {
 	}
 	decider, isDecided := list.Decide(found.Path)
 	switch {
+	case slices.Contains(covered, found.Path):
+		return name + " is a covered socket: " + opensSocket(list, found.Path), nil
 	case isDecided:
 		return decidedAnswer(name, decider), nil
 	case list.HasOpenPlaceBelow(found.Path):
@@ -300,4 +333,5 @@ var answerTexts = map[place.Kind]string{
 	place.ClosedFile:   "closed",
 	place.Locked:       "open for reading and locked against changes",
 	place.PutIn:        "a file that each tent has a copy of",
+	place.Sockets:      "open for reading, and so are its sockets for use",
 }

@@ -171,7 +171,9 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 		{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
 			"first\n", "", true},
 		{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
-		{"pgrep", "sleep 60 & pgrep -x sleep > found && [ $(cat found) = $! ] && echo found", "found\n", "", true},
+		// The shell's child has the name sleep only once it has started that program.
+		{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +
+			"[ \"$(cat found)\" = $! ] && echo found", "found\n", "", true},
 		{"which", "which sh", "/bin/sh\n", "", true},
 		{"file", "file -b latin.pdf", "PDF document", "", true},
 		{"less", "echo shown | less", "shown\n", "", true},

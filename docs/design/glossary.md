@@ -15,6 +15,6 @@ Part of [the design](README.md).
 | **False login** | What the agent has in place of a real login, such as Claude's | [network.md](network.md#logins-the-agent-never-sees) |
 | **Filter** | The list of system calls every tent refuses | [camp.md](camp.md#what-every-tent-has) |
 | **Script** | An executable file of your own that `tenter run` starts by name | [packs.md](packs.md#scripts) |
-| **Socket** | A file two programs on the same machine talk through | [packs.md](packs.md#a-program-outside-the-tent) |
+| **Socket** | A file two programs on the same machine talk through. One of a program outside is open only under `sockets` | [packs.md](packs.md#a-program-outside-the-tent) |
 | **`_tenter`** | The folder with the policy and the packs | [packs.md](packs.md#where-the-files-lie) |
 | **`.tenter`** | The folder with what tenter writes for itself, such as the log | [camp.md](camp.md#where-things-lie) |

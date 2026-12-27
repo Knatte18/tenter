@@ -48,6 +48,7 @@ type Policy struct {
 type Lines struct {
 	Write    []PathLine
 	Read     []PathLine
+	Sockets  []PathLine
 	Exclude  []PathLine
 	Scripts  []PathLine
 	Commands []Name
@@ -142,6 +143,8 @@ func (r reader) addLine(lines *Lines, pair pair) error {
 		lines.Write, err = r.pathLines("write", pair.value)
 	case "read":
 		lines.Read, err = r.pathLines("read", pair.value)
+	case "sockets":
+		lines.Sockets, err = r.pathLines("sockets", pair.value)
 	case "exclude":
 		lines.Exclude, err = r.pathLines("exclude", pair.value)
 	case "scripts":

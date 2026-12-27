@@ -72,6 +72,8 @@ const (
 	readUnlessOpen level = iota
 	write
 	read
+	// sockets wins over read, which says nothing about sockets.
+	sockets
 	locked
 	closed
 	putIn
@@ -93,7 +95,7 @@ type rule struct {
 	content []byte
 }
 
-// heldLine is a line under read or exclude with paths that are missing.
+// heldLine is a line under read, sockets or exclude with paths that are missing.
 type heldLine struct {
 	line policy.PathLine
 	from source
@@ -214,6 +216,7 @@ func Compile(input Input) (place.List, error) {
 		return place.List{}, err
 	}
 	c.list.Places = c.places(final)
+	c.skipSocketsOfLockedFolders()
 	c.list.FoldersToMake = c.foldersToMake
 	c.listRepositories(final, widest)
 	c.addLinkWarnings(final)
@@ -261,6 +264,21 @@ func (c *compiler) gatherRules() error {
 	return nil
 }
 
+// skipSocketsOfLockedFolders records the lines under sockets that a lock leaves with no socket to open.
+// The places of the list must be set. A rule that a * matched is not recorded.
+func (c *compiler) skipSocketsOfLockedFolders() {
+	for _, path := range mapKeys(c.rules) {
+		if c.strongest(path).level != locked || c.list.OpensSockets(path) {
+			continue
+		}
+		for _, r := range c.rules[path] {
+			if r.level == sockets && r.starred == "" {
+				c.skip(r.from, "sockets", path, "tenter locks this folder, so the line opens no socket in it")
+			}
+		}
+	}
+}
+
 // addOwnFolders adds the rules for the camp's own _tenter and for tenter's runtime folder.
 func (c *compiler) addOwnFolders() error {
 	// It counts as opened by the policy, so that a bare name under exclude can close it wherever it lies.
@@ -278,7 +296,7 @@ func (c *compiler) addOwnFolders() error {
 
 // addLines adds the files and folders that one policy or pack opens and closes.
 func (c *compiler) addLines(lines policy.Lines, inPolicy bool) error {
-	for _, line := range slices.Concat(lines.Write, lines.Read, lines.Exclude, lines.Scripts) {
+	for _, line := range slices.Concat(lines.Write, lines.Read, lines.Sockets, lines.Exclude, lines.Scripts) {
 		if err := c.addPathLine(line, inPolicy); err != nil {
 			return err
 		}

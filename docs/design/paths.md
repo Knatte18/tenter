@@ -2,10 +2,12 @@
 
 Part of [the design](README.md).
 
-A file or folder that no line opens does not exist in the tent. Three lists say what is opened:
+A file or folder that no line opens does not exist in the tent. Four lists say what is opened:
 
 - `write`: the agent can read it and change it.
 - `read`: the agent can read it, but not change it.
+- `sockets`: a folder that the agent can read, and where it can use [the sockets](packs.md#a-program-outside-the-tent)
+  of programs outside. The other lists open no socket.
 - `exclude`: closed, though it lies in an opened folder.
   The agent sees the name, and gets "Permission denied" when it opens it.
 
@@ -27,7 +29,7 @@ and what was committed can be read from the history anyway.
 It does reach into a git folder of any other name, such as `webshop.git`, since an agent can make a folder look like one.
 A bare name does not reach the folders only a pack opens, since `*.pem` would close the certificates of the system.
 To close something there, write its full path.
-To open the folder `docs`, write `./docs`. A bare `docs` under `write` or `read` is refused.
+To open the folder `docs`, write `./docs`. A bare `docs` under `write`, `read` or `sockets` is refused.
 The one exception is a [protected name](#names-tenter-protects), which the policy opens by its bare name.
 
 `path` is where relative lines start, and is itself a full path or relative to the `_tenter` folder.
@@ -72,6 +74,11 @@ exclude: [./webshop/private]  # closed
 A bare name, or a line with `*`, is as precise as the file it matches,
 so `.env` under `exclude` wins over the folder around it.
 Between two equally precise lines, the strictest wins.
+`sockets` wins over an equally precise `write` or `read`, and `exclude` over all three.
+A `read` line inside a folder under `sockets` changes nothing: the sockets there stay open.
+A `write` line there covers the sockets that lie in it at the start.
+A `sockets` line that names a [folder tenter locks](#names-tenter-protects) is skipped,
+unless a `sockets` folder around that one opens it.
 A folder that a line opens inside a closed one is therefore open.
 The closed folder around it still cannot be listed, but another name in it then gives "No such file".
 A folder under `scripts` or `commands` is opened for reading, but such a line never takes away what `write` opens.
@@ -80,7 +87,7 @@ Lines from the policy and from its packs are weighed together.
 ## Folders that are missing
 
 - A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.
-- A missing path under `read` or `exclude` is skipped, unless a `write` line makes a folder there or below it.
+- A missing path under `read`, `sockets` or `exclude` is skipped, unless a `write` line makes a folder there or below it.
   The line then holds for it.
 - A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,
   it is made, empty, so that there is something to close.

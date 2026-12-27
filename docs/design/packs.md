@@ -10,6 +10,7 @@ The **policy** is written with the same lines, for what only this project needs,
 | `path` | Nothing. Says where relative paths start | Yes | |
 | `packs` | What the packs named there open | Yes | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
+| `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
 | `commands` | [Programs](#programs) | Yes | Yes |
 | `scripts` | [Folders with scripts of your own](#scripts) | Yes | Yes |
 | `network` | [Addresses](network.md), and [logins](network.md#logins-the-agent-never-sees) for them | Yes | Yes, but not `all` |
@@ -230,16 +231,29 @@ files:
 ## A program outside the tent
 
 Some programs that run on your machine take requests through a [socket](glossary.md).
-A pack lets the agent reach one by opening the folder the socket lies in:
+A pack lets the agent reach one by listing the folder the socket lies in under `sockets`:
 
 ```yaml
 # my-service.yaml
-read: ["${env:MY_SERVICE_DIR}"]
+sockets: ["${env:MY_SERVICE_DIR}"]
 ```
 
-- `read` is enough to use a socket.
-  Never put the folder under `write`: the agent could then replace the socket with its own.
-- Open the folder and not the file, since a program that starts again makes a new file.
+- The line opens the folder for reading, and every socket in it and below it for use.
+  The agent cannot write there, also when `write` opens the folder around it, so it cannot replace a socket with its own.
+  A `write` line inside the folder is the exception: the agent can write there.
+  The sockets that lie there at the start are covered, but [one made there later is open](limits.md#other).
+- A line under `write` or `read` that names a socket file itself is skipped,
+  and `tenter run` warns about it when it stands in the policy, as for every skipped line.
+- `write` and `read` open no socket. One that lies in such a folder when the tent starts is covered,
+  and a program that connects to it gets "Connection refused".
+- `tenter run` says nothing about the covered sockets.
+  `tenter show` lists each, with the line that would open it,
+  or says that its folder is one [tenter locks](paths.md#names-tenter-protects).
+- One that is made after the start gives "Permission denied",
+  [where Linux can refuse it](limits.md#other).
+- List the folder and not the file, since a program that starts again makes a new file. A line that names a file is refused.
+- `exclude` wins over `sockets`.
+- The sockets that programs in the tent make themselves work without a line.
 - The program behind the socket must itself check what it agrees to. Tenter does not see what is said.
 
 Such a pack comes from the program or from you, and lies in `packs/`.

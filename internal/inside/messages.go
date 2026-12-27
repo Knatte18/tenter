@@ -71,6 +71,9 @@ type Start struct {
 	OpenFiles uint64
 	// Relays lead out of the tent, and listen before the program starts. No two have the same port.
 	Relays []Relay
+	// SocketFolders hold the only sockets from outside the tent that a program can use, where the kernel can limit that.
+	// A socket can come and go in each, and a folder that is gone is passed over.
+	SocketFolders []string
 	// Becomes makes the first program become the program at Path, which must be set, and not start it beside itself.
 	// Relays is then ignored, and the only message that can follow is NotStarted.
 	Becomes bool

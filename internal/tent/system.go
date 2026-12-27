@@ -73,11 +73,13 @@ func planArguments(input Input) ([]argument, *checks, error) {
 	}
 	places, err := planPlaces(input, own, checked)
 	if err != nil {
+		checked.release()
 		return nil, nil, err
 	}
 	planned = append(planned, places...)
 	planned = append(planned, texts("--remount-ro", "/")...)
 	if count := len(planned) + argumentsBeside; count >= mostArguments {
+		checked.release()
 		return nil, nil, fmt.Errorf("the tent has %d places, which takes %d arguments, and bwrap takes fewer than %d: "+
 			"open fewer places, such as with --write", len(input.List.Places), count, mostArguments)
 	}

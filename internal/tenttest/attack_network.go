@@ -73,16 +73,7 @@ func (server *Server) Reached(t *testing.T) int {
 	t.Helper()
 	reached := 0
 	for _, socket := range server.sockets {
-		for {
-			connection, _, err := syscall.Accept4(socket, syscall.SOCK_CLOEXEC)
-			if errors.Is(err, syscall.EAGAIN) {
-				break
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			syscall.Close(connection)
-			reached++
-		}
+		reached += acceptAll(t, socket)
 	}
 	for {
 		_, _, err := syscall.Recvfrom(server.messages, make([]byte, 1), 0)

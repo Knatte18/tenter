@@ -127,6 +127,7 @@ func readFacts(file *os.File) (facts, error) {
 type checks struct {
 	visible []visibleCheck
 	hidden  []hiddenCheck
+	covers  []cover
 }
 
 // visibleCheck is about what a program in the tent finds at path.
@@ -194,7 +195,7 @@ func (all *checks) run(process int) error {
 			return &MisplacedError{Path: one.path, Err: err}
 		}
 	}
-	return nil
+	return all.runCovers(root)
 }
 
 // factsIn returns the facts about what lies at path when root is the top folder.

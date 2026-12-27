@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/gob"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -14,10 +15,11 @@ import (
 const (
 	// fileVersion is the one that is written.
 	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
-	fileVersion = 5
+	fileVersion = 6
 	// oldestVersion is the oldest one that can still be read.
 	// Form 1 had no Entries, and form 2 had no Trust, no Expires and no Logins.
 	// Form 3 had no Renew, no Home, no OutsidePath and no Widest, and form 4 had no NarrowedByWrite.
+	// Form 5 had no Sockets.
 	oldestVersion = 1
 )
 
@@ -40,11 +42,13 @@ const (
 	PutIn
 	// EmptyFolder is an empty folder that can be read, in the place of the real one. No line gives this kind.
 	EmptyFolder
+	// Sockets is a folder that can be read, and whose sockets can be used.
+	Sockets
 )
 
 // IsReadable reports whether what lies in a place of the kind can be read.
 func (kind Kind) IsReadable() bool {
-	return kind == Read || kind == Write || kind == Locked || kind == PutIn || kind == EmptyFolder
+	return kind == Read || kind == Write || kind == Locked || kind == PutIn || kind == EmptyFolder || kind == Sockets
 }
 
 // Position is a line of a policy or a pack.
@@ -271,6 +275,23 @@ func nearestOf(places []Place, path string) (Place, bool) {
 		}
 	}
 	return nearest, nearest.Path != ""
+}
+
+// OpensSockets reports whether path lies in a Sockets place, with nothing closed and nothing open for writing on the way.
+// The path must be looked up.
+func (list List) OpensSockets(path string) bool {
+	for {
+		around, isDecided := list.Decide(path)
+		switch {
+		case !isDecided || !around.Kind.IsReadable() || around.Kind == Write:
+			return false
+		case around.Kind == Sockets:
+			return true
+		case around.Path == "/":
+			return false
+		}
+		path = filepath.Dir(around.Path)
+	}
 }
 
 // HasLink reports whether the link at path is there in the tent.

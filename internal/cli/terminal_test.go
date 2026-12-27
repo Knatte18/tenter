@@ -23,6 +23,7 @@ func TestRunFromATerminal(t *testing.T) {
 	routeToServer(t, project, "open.test", "23.1.2.3")
 	project.Write(t, "editor.sh", `#!/bin/sh
 		trap 'echo interrupted $((1+1)); exit 0' INT
+		trap 'echo continued $((1+1))' CONT
 		echo ready $((1+1))
 		while :; do sleep 0.01; done`)
 	if err := os.Chmod(filepath.Join(project.Folder, "editor.sh"), 0o755); err != nil {
@@ -110,7 +111,8 @@ func TestRunFromATerminal(t *testing.T) {
 	terminal.WaitFor(t, "Stopped")
 	terminal.WaitFor(t, "$ ")
 	terminal.Type(t, "fg\r")
-	terminal.WaitFor(t, "fg\r\nGIT_EDITOR=")
+	// The shell prints the job before it gives it the terminal, so Ctrl-C waits until the editor goes on.
+	terminal.WaitFor(t, "continued 2")
 	terminal.Type(t, "\x03")
 	terminal.WaitFor(t, "interrupted 2")
 	terminal.WaitFor(t, "$ ")

@@ -109,6 +109,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   by swapping a folder for a link while a tent is made.
   It can be an empty file or folder, or a link the tent was to hold, in any place you can write.
   Nothing already there is changed.
+- **A socket that goes away while a tent is made can leave an empty file in its place**, in a folder under `write`.
+  A program that wants to make its socket there again may have to remove the file first.
 - **An agent can make its own run look refused.**
   A program can end with 125 and write `tenter: error: ` itself.
   Whoever started the run cannot tell that from a real refusal.
@@ -127,13 +129,31 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **You cannot open a web page that a program in a tent serves**, such as with `dotnet run`,
   since the tent's network leads nowhere.
 - **The agent cannot reach a server on your machine**, such as a database for tests.
-  One that has a socket file can be reached, through [a pack that opens its folder](packs.md#a-program-outside-the-tent).
+  One that has a socket file can be reached,
+  through [a pack that lists its folder under `sockets`](packs.md#a-program-outside-the-tent).
 - **Agents in different tents can overwrite each other's files**, in folders both can write in.
-  They can also talk there, reach each other's servers, and lend each other what their tents have, such as an open address.
+  They can also talk there, through files and pipes, and lend each other what their tents have, such as an open address.
+  Through a socket they can do so only where Linux cannot refuse a socket made after the start.
   This holds also when `--write` or another account gives them different rights.
 - **`dotnet restore` outside the tents can collide with one inside** that fetches the same new package.
   Set `NUGET_SCRATCH` outside too, as [the pack](packs.md#examples) does, and they wait for each other.
-- **`read` stops changes to files, not talk.** The agent can use a socket or a pipe that lies in a folder under `read`.
+- **`read` stops changes to files, not talk through a pipe.**
+  The agent can use a named pipe that lies in any folder the tent opens, and so reach the program at its other end.
+- **An older Linux leaves some sockets outside open** in the folders under `write` and `read`.
+  Tenter always covers those it finds at the start.
+  The rest are refused only by a Linux with version 9 or later of [Landlock](plan.md#landlock-for-sockets).
+  Without it, the agent can use:
+  - a socket that is made after the start, also by a program that starts again;
+  - one that Linux lists by a wrong name, since its folder was renamed or the program gave a relative path;
+  - one whose program has a network of its own, such as in a container or another tent, since Linux does not list it.
+- **A line inside a folder under `sockets` does not close the sockets below it.**
+  Only `exclude` does.
+  Under a `write` line there, and in a folder that is opened again inside an excluded one,
+  the sockets that lie there at the start are covered, but one that is made there later is open.
+  `exclude` too holds for what lies there at the start:
+  when a program outside removes an excluded socket file or folder and makes it anew, the new one is open.
+  When a socket lies in a folder of its own below the `sockets` folder, exclude that folder and not the socket file,
+  since the folder usually stays.
 - **A change outside can remove a lock.**
   When a program outside replaces or deletes a locked file, the new one is not locked until the next tent.
   With `_tenter`, the agent could then change the policy for the next tent,

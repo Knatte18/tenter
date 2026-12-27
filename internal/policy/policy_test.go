@@ -29,6 +29,7 @@ func pathLines(lines policy.Lines) []policy.PathLine {
 	all = append(all, lines.Read...)
 	all = append(all, lines.Exclude...)
 	all = append(all, lines.Scripts...)
+	all = append(all, lines.Sockets...)
 	for _, file := range lines.Files {
 		all = append(all, file.Place)
 	}
@@ -205,6 +206,7 @@ network: [NRK.no, "example.com:8443"]
 env: [EDITOR, "A=b=${folder-as-name}"]
 files:
   ~/.example/login.json: login/a.json
+sockets: ["${env:SHARED}/service"]
 `
 	const rules = `path: /a
 network:
@@ -250,12 +252,13 @@ network:
 		{Form: policy.Bare, Text: "private", Folder: true},
 		{Form: policy.Relative, Text: "a/b", Folder: true},
 		{Form: policy.Relative, Text: "scripts"},
+		{Form: policy.Full, Text: "/data/service"},
 		{Form: policy.Full, Text: "/home/me/.example/login.json"},
 	}
 	if !reflect.DeepEqual(paths, wantPaths) {
 		t.Errorf("paths = %+v; want %+v", paths, wantPaths)
 	}
-	wantPositions := []policy.Position{at(1), at(3), at(3), at(3), at(5), at(6), at(7), at(7), at(7), at(7), at(8), at(13)}
+	wantPositions := []policy.Position{at(1), at(3), at(3), at(3), at(5), at(6), at(7), at(7), at(7), at(7), at(8), at(14), at(13)}
 	if !reflect.DeepEqual(pathPositions, wantPositions) {
 		t.Errorf("positions = %v; want %v", pathPositions, wantPositions)
 	}

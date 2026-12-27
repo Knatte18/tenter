@@ -1,6 +1,7 @@
 // Package inside is tenter's own first program in a tent.
 // It starts the user's program when it is told to, and tells the one who made the tent how that went.
 // Later it tells when the program stops, goes on and ends.
+// Where the kernel can, it keeps the program from the sockets outside that the start message does not open.
 // When the start message asks for it, the first program becomes the program instead, and then tells nothing more.
 // When its input is a terminal, the program has that terminal, and starts in the foreground there.
 // It also passes on the signals it is sent, and carries connections from ports in the tent to the sockets that lead out.
@@ -76,6 +77,10 @@ func run(ownFile string) int {
 	orders := bufio.NewReader(socket)
 	start, err := readStart(orders)
 	if err != nil {
+		return exitFailed
+	}
+	if err := limitSockets(start.SocketFolders); err != nil {
+		_ = notStarted(err).send(socket)
 		return exitFailed
 	}
 	if start.Becomes {

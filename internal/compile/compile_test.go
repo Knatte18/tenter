@@ -23,7 +23,7 @@ import (
 // kindNames holds a short name for each kind of place.
 var kindNames = map[place.Kind]string{
 	place.Read: "read", place.Write: "write", place.ClosedFolder: "closed-folder", place.ClosedFile: "closed-file",
-	place.Locked: "locked", place.Link: "link", place.PutIn: "put-in",
+	place.Locked: "locked", place.Link: "link", place.PutIn: "put-in", place.Sockets: "sockets",
 }
 
 // machine is a throwaway folder with a project, a home, a camp and folders of programs.
@@ -174,6 +174,13 @@ func TestMostPreciseAndThenStrictestLineWins(t *testing.T) {
 			want:   []string{"write project policy:2", "read tools policy:3"},
 		},
 		{
+			name:   "sockets",
+			tree:   []string{"project/work/service/sub/", "project/both/", "project/shut/"},
+			policy: "write: [., ./both, ./new]\nread: [./both, ./work/service/sub]\nexclude: [./shut]\nsockets: [./work/service, ./both, ./shut, ./new, ./gone]",
+			want: []string{"write project policy:2", "sockets project/both policy:5", "sockets project/new policy:5",
+				"closed-folder project/shut policy:4", "sockets project/work/service policy:5"},
+		},
+		{
 			name: "protected names",
 			tree: []string{"project/.git/", "project/.idea/", "project/.vscode/", "project/sub/.vscode/", "project/sub/.git",
 				"project/_tenter/.vscode/", "project/.tenter/", "home/.claude/"},
@@ -300,6 +307,7 @@ func TestMissingFoldersAreMadeOrSkipped(t *testing.T) {
 write: [., ./new/deep, ~/cache]
 read: [./absent, BASE/seen]
 exclude: ["./*/private/", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache]
+sockets: [./.git]
 `, "write: [~/shut-cache]"))
 	if err != nil {
 		t.Fatal(err)
@@ -320,7 +328,7 @@ exclude: ["./*/private/", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-
 	if !reflect.DeepEqual(toMake, want) {
 		t.Errorf("folders to make = %q; want %q", toMake, want)
 	}
-	if want := []string{"./absent", "./gone", "nothing/", "seen/private/"}; !reflect.DeepEqual(skipped, want) {
+	if want := []string{"./absent", "./gone", "nothing/", "seen/private/", "project/.git"}; !reflect.DeepEqual(skipped, want) {
 		t.Errorf("skipped lines = %q; want %q", skipped, want)
 	}
 }
@@ -768,6 +776,7 @@ func TestLinesAreRefusedWithTheReason(t *testing.T) {
 		line   int
 		reason string
 	}{
+		{name: "file under sockets", policy: "sockets: [~/open/file]", line: 2, reason: "sockets takes the folder"},
 		{name: "own program", policy: "write: [., BASE/bin1]", own: "bin1/bwrap", line: 2, reason: "bwrap"},
 		{name: "own program left out by --write", policy: "write: [., BASE/bin1]", onlyWrite: "project", own: "bin1/bwrap", line: 2, reason: "bwrap"},
 		{name: "own program behind a link", policy: "write: [., BASE/bin2]", own: "bin2/bwrap", line: 2, reason: "bwrap"},

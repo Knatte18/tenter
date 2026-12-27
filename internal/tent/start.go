@@ -12,11 +12,13 @@ import (
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/inside"
+	"github.com/Knatte18/tenter/internal/place"
 )
 
 // waitUntilReady waits until the tent is made, and returns the number that its first process has outside.
 // It gives an error when a mount of the tent did not land where it should.
 func (made *tent) waitUntilReady() (int, error) {
+	defer made.checks.release()
 	message, err := inside.ReadMessage(made.socket)
 	if err != nil {
 		return 0, made.refusal()
@@ -44,15 +46,25 @@ func (made *tent) startProgram(input Input) error {
 	for i, relay := range input.Relays {
 		relays[i] = inside.Relay{Port: relay.Port, Socket: filepath.Join(SocketFolder, relay.Socket)}
 	}
+	var socketFolders []string
+	if input.SocketFolder != "" {
+		socketFolders = append(socketFolders, SocketFolder)
+	}
+	for _, one := range input.List.Places {
+		if one.Kind == place.Sockets {
+			socketFolders = append(socketFolders, one.Path)
+		}
+	}
 	start := inside.Start{
-		Path:        program.Path,
-		SearchPath:  input.List.SearchPath,
-		Arguments:   append([]string{program.Name}, program.Arguments...),
-		Environment: environment,
-		Folder:      input.List.StartFolder,
-		OpenFiles:   made.openFiles,
-		Relays:      relays,
-		Becomes:     program.ReplacesFirst,
+		Path:          program.Path,
+		SearchPath:    input.List.SearchPath,
+		Arguments:     append([]string{program.Name}, program.Arguments...),
+		Environment:   environment,
+		Folder:        input.List.StartFolder,
+		OpenFiles:     made.openFiles,
+		Relays:        relays,
+		SocketFolders: socketFolders,
+		Becomes:       program.ReplacesFirst,
 	}
 	if err := start.Send(made.socket); err != nil {
 		return fmt.Errorf("the first program in the tent takes no start message: %w", err)

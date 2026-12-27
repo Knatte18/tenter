@@ -35,6 +35,10 @@ Tenter itself adds:
   The folders above a lock then stay in place, and files still move freely.
 - **A closed folder** is covered with an empty one of mode `0000`, which gives "Permission denied".
   With an open folder inside it, the mode is `0111`, so that the path to the open one works.
+- **A socket outside** that no line opens is covered with `/dev/null`, only for reading.
+  Git passes over a device as it does over a socket, but would take an empty file for one of the project's.
+  Tenter finds the sockets in `/proc/net/unix`, since a search through every open folder would take too long.
+  When one goes away while the tent is made, `bwrap` can fail, and tenter then makes the tent again without that cover.
 - **Before the program starts**, tenter compares the mounts in the tent with the finished list.
   Tenter's own first program says that it is ready when every mount is made, and then waits for a start message.
   Tenter sends it only when each mount is right, and without it nothing of the agent's runs.
@@ -58,15 +62,21 @@ For the git door, [the trial](../research/trial-git-door.md) holds what the code
 - A `.git` that is a file is covered with an empty file.
 - The door checks whether the commit was made, since git can make it and then end with an error.
 
-### Landlock, a possible second lock
+### Landlock, for sockets
 
 Landlock is a part of Linux where a program gives up rights to files, for itself and all it starts.
-It is not used now, and can be added later as an extra precaution:
+Tenter uses it for sockets alone.
+A mount cannot close a socket that is made after the start, and Landlock can, from its version 9.
 
-- It takes its rules from the finished list, so it cannot disagree with `bwrap`, and no policy changes.
-- It is turned on inside the tent, after `bwrap` is done, since a program under it may not mount folders.
-- It gives a second refusal if a mount were wrong.
-- It cannot lock `.git` inside a folder that is open for writing, so it replaces nothing.
+- Tenter's own first program turns it on, after `bwrap` is done and before anything of the agent's runs,
+  since a program under it may not mount folders.
+- Its rules come from the finished list: the folders under `sockets`, and the tent's own sockets, are open.
+- Linux always lets a program use a socket that was made under the same rules, so programs in one tent can talk.
+- Landlock refuses to move files between folders unless a rule allows it, so one rule allows it everywhere.
+- On a machine without that version the tent starts all the same, and only [the covers](#how-a-tent-is-made) hold.
+
+It could also give a second refusal if a mount were wrong, but does not do so now.
+It cannot lock `.git` inside a folder that is open for writing, so it replaces no mount.
 
 ## Built in this order
 
