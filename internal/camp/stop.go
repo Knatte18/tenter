@@ -162,6 +162,25 @@ func (tent *endingTent) waitUntilGone() error {
 	return err
 }
 
+// KillStarted kills the process with the number given that started at the time given, and returns when it is gone.
+// wait is the longest that it waits for that.
+// It does nothing when that process has ended, also when another one has got its number, and nothing for the number 0.
+func KillStarted(number int, start uint64, wait time.Duration) error {
+	held, err := holdStarted(number, start)
+	if err != nil {
+		return err
+	}
+	defer held.release()
+	if err := held.signal(syscall.SIGKILL); err != nil {
+		return err
+	}
+	hasEnded, err := held.waitForEnd(wait)
+	if err == nil && !hasEnded {
+		err = fmt.Errorf("process %d was killed, and has not ended after %s", number, wait)
+	}
+	return err
+}
+
 // process is a hold on a process, which never leads to another one that gets the same number.
 // A nil process is one that has ended.
 type process struct {
@@ -191,7 +210,7 @@ func holdStarted(number int, start uint64) (*process, error) {
 		return nil, err
 	}
 	// Another process can have got the number, and it then has another start time.
-	started, err := startTime(number)
+	started, err := StartTime(number)
 	if err == nil && started == start {
 		return held, nil
 	}

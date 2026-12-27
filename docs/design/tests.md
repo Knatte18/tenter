@@ -49,20 +49,21 @@ The tests start tents, so they run outside the tents.
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
 - Its servers get a free port from the system.
-- Nothing waits for time to pass, with seven exceptions:
+- Nothing waits for time to pass, with eight exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
+  the time that a command gets in the git door before it is stopped,
   the camp's program, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   and the short pauses of programs in the terminal tests,
   such as the one in which a tent that dies of a hangup would take its program along.
-  All seven are real, since they wait for real processes, folders and connections.
-  The tests shorten the first four,
-  and leave the fifth and the sixth as they are, since those times are constants.
+  All eight are real, since they wait for real processes, folders and connections.
+  The tests shorten the first five,
+  and leave the sixth and the seventh as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
-  The limits of the git door are parameters, which the tests make so long that no test reaches them.
+  The limit on a command in the git door is long in every test but those that wait for it.
 - Nothing needs the internet.
 
 ### The proxy in a test
@@ -152,9 +153,13 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
+| Leave a lock, a note or a small tent behind when a command is stopped | Commit again right after |
+| Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
 
-After each attack the test runs `git status` outside, and nothing the attacker planted may start.
-The door must take the next commit after one it stopped for time.
+After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
+A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
+by `tenter up`, and by killing the camp's program, with a `tenter up` or a `tenter down` after it.
+The door must take the next commit after each.
 
 ### Asking for more, step 5
 

@@ -79,6 +79,26 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **What it commits can run on a build server** once it is pushed, such as a file in `.github/workflows`.
 - **The protected names are the common ones, not all.** A `*.code-workspace` file can also start something in an editor.
 
+### Commits
+
+- **A new file in an open folder inside a closed one can be missed** by `git add`.
+  Git finds it only when the command names that file and no other.
+- **The git door can remove a lock that is not its own**, after it has killed a git, when git itself crashes,
+  or when the camp's program was killed.
+  It is a lock that another git made while the command ran and still holds:
+  one of your own git in the same worktree, or one in the folder that the worktrees share.
+- **You must remove a lock yourself** when the machine stops during a commit,
+  or when `/run/user` is emptied, as after a logout without `enable-linger`.
+  The same holds after `tenter down` when a killed git [could not be ended](git.md#a-command-that-is-stopped),
+  for the locks of every command that was cut off.
+- **Your own commit can be taken for the agent's**, when you make it with the same message while the agent's commit fails.
+  The agent is then told that its commit was made.
+- **An agent can choose the name on its commits** in a repository that it made in an earlier tent,
+  since the settings of the repository go before yours.
+- **An `includeIf` line with `hasconfig` in your settings does not count**, so a commit can get another address than outside.
+- **An ignore file that the repository names itself does not count** when the tent does not open it, and git says nothing of it.
+- **A skipped hook that the tent cannot read is not named**, since the answer would tell the agent that it is there.
+
 ### Other
 
 - **An agent outside the tents can change the policy**, and do all else you can.

@@ -91,6 +91,8 @@ Each camp has one program in the background, which is tenter's own file.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
 `tenter list` and `tenter log` work, and `tenter list` says that the program has crashed.
 Such a crash is a fault in tenter, to be fixed there, and nothing starts the program again by itself.
+A git command that was under way is cut off,
+and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-that-is-stopped).
 
 **`tenter up` for a camp that has crashed or still runs** starts its program again, and the tents live on.
 It makes every check and asks about logins first.
@@ -103,6 +105,7 @@ A login that is being renewed is no part of it, and goes on.
 A `tenter run` started meanwhile waits for the new program.
 When the new program does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
+So is a git command, and the agent must first look at whether it was done.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
 Run it after an update of tenter too.
 When a live tent was made by a version that does not fit together with the new one, it goes on without network.
@@ -274,7 +277,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp's program, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, and a lock for each login file that is renewed | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp's program, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

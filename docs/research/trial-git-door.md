@@ -141,8 +141,10 @@ The six in 2.12 were `core.fsmonitor`, both filters, `core.hooksPath`, `gpg.prog
 
 Git 2.54 adds [hooks that are named in the settings](https://github.blog/open-source/git/highlights-from-git-2-54/),
 as `hook.<name>.command`. The version tried here does not have them.
-Whether `core.hooksPath=/dev/null` turns them off must be checked before the door runs on that version.
-The filter on system calls refuses to start them like any other program.
+By its source (`list_hooks` in `hook.c` at v2.54.0), git runs them whatever `core.hooksPath` says,
+and turns one off only by its name, with `hook.<name>.enabled=false`.
+The filter on system calls refuses to start them like any other program,
+but a `pre-commit` hook that cannot start makes the commit fail. This was read and not run.
 
 ## 3. Does the cover over submodules hold?
 
@@ -270,6 +272,99 @@ It only printed what it would send to the door.
 The real git also lies at `/usr/lib/git-core/git`, a file of its own on this machine.
 Options such as `-C` can stand before the command, so the stand-in must read past them to find `add` or `commit`.
 
+## Later tries, by hand
+
+These were made on 2026-12-26 with git 2.53.0 and `bwrap` 0.11.1, while the door was designed. The script does not hold them.
+
+### Worktrees and the lock
+
+- After `git worktree remove a/wt` and `git worktree add b/wt`, both worktrees had got the record `worktrees/wt`.
+  A commit for the first would then land on the branch of the second.
+  The door therefore checks that a worktree and its git folder still name each other.
+- With the repository mounted for reading, `stash` and `branch -D` ended with 1, `config` with 255 and `switch` with 128.
+  The exit code alone does not show that the lock was the reason.
+- `add -n -A` and `commit --dry-run`, the latter also with `-a` and with `-o`, ended there with 128
+  and `Unable to create '.../index.lock': Read-only file system`. A dry run needs the git folder for writing too.
+
+### Settings
+
+- `GIT_CONFIG_COUNT` reached a setting whose name holds `=`, which `-c` does not.
+- With `status.submoduleSummary=true` in the repository and nothing staged, `git commit -m x` started `git submodule summary`, by `strace`.
+  With the setting turned off through `GIT_CONFIG_COUNT`, it started nothing.
+
+### Closed files
+
+| What was tried | What happened |
+| --- | --- |
+| `add -A` with a closed file in git | `fatal: updating files failed`, exit 128, nothing added |
+| `add -A` with the closed places excluded | Exit 0, the rest added, no closed file counted as deleted |
+| `commit -a` with a closed file in git | Exit 128, no commit |
+| `commit -i` with `:/` and the closed places excluded | Commit made, with the changed, the deleted and the staged file, and no closed one |
+| The same while a merge is concluded | Commit made, with both parents |
+| `ls-files` for a closed folder with an open one in it | The closed file counts as deleted, and the changed open one as changed |
+| `add -A` there, with the closed file excluded | The changed open file added, and nothing deleted |
+| `add` of a new file in the open folder | Added when it is the only path; not found by its folder or beside another path |
+| `add` with only an excluded path | Everything else was added |
+| `add` of `a` and an untracked `shut/new` in a closed, excluded folder | `pathspec 'shut/new' did not match any files`, exit 128, nothing added |
+| `add` with only `:(top,exclude)b` or `:/!b` | Everything but `b` was added |
+| `add` of `a` and `*.bin`, whose only match is excluded | The same as for `shut/new` |
+| `add` of `b` and `cov/f` below an empty cover | The same as for `shut/new` |
+| `add` of `a` and a file in the closed folder that git knows | Exit 0, `a` added |
+| `commit -i` of an excluded file while another file is staged | Exit 0, a commit of the staged file |
+| `add -u` with `:/` where git knows no file | Exit 128; plain `add -u` ends with 0 |
+
+### Stopping git
+
+| What was stopped | Signal | Tries | `index.lock` left |
+| --- | --- | --- | --- |
+| `add` | `TERM` | 10 | 0 |
+| `add` | `KILL` | 10 | 10 |
+| `commit -i` with `:/` and 10 000 files, after 10 to 29 ms | `TERM` | 20 | 0 |
+| The same | `KILL` | 20 | 11 |
+
+- No other lock was left. An `add` that waited on a pipe ended at once on `TERM`.
+- By `strace`, these are the locks that a commit takes, in a repository, in a worktree and in a worktree with `reftable`,
+  and when it concludes a merge, a cherry-pick or a revert:
+  - in the git folder `index.lock`, `HEAD.lock`, `next-index-*.lock`, `AUTO_MERGE.lock`, `CHERRY_PICK_HEAD.lock` and `REVERT_HEAD.lock`
+  - in the folder that the worktrees share `packed-refs.lock` and the lock on the branch
+  - in `reftable`, of that folder and of the worktree's own, `tables.list.lock` and `*.ref.lock`
+
+### Messages
+
+- With `commit.cleanup=whitespace`, git keeps lines that begin with `#`, as it does by itself when no editor is used.
+  A repository that sets `strip` would lose them.
+- `-s` can put its line before the last lines of the message, and not only after them.
+  The door leaves such lines out when it compares the message of a commit with the one it gave.
+
+### Your name and address
+
+- `git config --global --includes` with `GIT_DIR` set started none of the programs that the repository's settings named.
+- It passed by the second file when `~/.gitconfig` was there:
+  with the name only in `~/.config/git/config`, git used it, and the command gave nothing and ended with 1.
+- `git config --file ~/.gitconfig --includes` with `GIT_DIR` set followed `includeIf` lines with `gitdir` and `onbranch`.
+- With `includeIf "hasconfig:..."` and a remote that matched, git used the work address, and `--global --includes` gave the private one.
+- With `author.email` in your settings and `user.email` in the repository's, git gave the author yours and the committer the repository's.
+- With a pipe as `config`, `HEAD`, `commondir`, `config.worktree` or `packed-refs`, or as a file that the `config` includes,
+  the command with `--file` had not ended after three seconds. `packed-refs` is read for an `onbranch` line.
+- A `core.excludesFile` from `GIT_CONFIG_COUNT` won over the repository's.
+
+## What the finished door costs
+
+Measured on 2026-12-27 with git 2.53.0, in a camp and a tent of tenter's own.
+Medians of ten in milliseconds, with the least and the most. The load was 0.86 on 12 processors.
+
+| What | 4 files | 20 000 files |
+| --- | --- | --- |
+| `git commit -am`, outside | 4.3 (4.0 to 4.9) | 21.4 (17.4 to 23.0) |
+| `git commit -am`, in the tent through the door | 180.0 (166.8 to 201.9) | 242.6 (232.6 to 257.5) |
+| `git status`, in the tent through the stand-in at `/usr/bin/git` | 5.5 (4.9 to 6.2) | 21.1 (18.7 to 22.6) |
+| `git status`, in the tent with the real git at `/run/tenter/git` | 4.0 (3.1 to 4.9) | 19.6 (18.7 to 22.9) |
+
+- Each `git commit` made a new commit, which the count of commits showed.
+- A commit costs more than the figures in question 6 since the door asks git several questions first,
+  each in a small tent of its own: which settings, files, filters and last commit there are.
+- The times hold the start of the `date` that took them, about a millisecond.
+
 ## Limits of this trial
 
 - One machine, one kernel and one version of git. At most two of the trial's tents ran at a time.
@@ -281,8 +376,9 @@ Options such as `-C` can stand before the command, so the stand-in must read pas
   The two races of 200 tries therefore ran three times each, more than the 200 tries of each kind that were planned.
   In the first the restoring between tries was wrong.
   In the second the program ran in 38 of 200 without the filter and in none with it.
-- The door here is a shell script. It has no socket, does not know who asks, and does not refuse options.
-- No file was closed with `exclude`, so the rule that a closed file is left out was not tried.
+- The door in questions 1 to 8 is a shell script. It has no socket, does not know who asks, and does not refuse options.
+- No file was closed with `exclude` in those questions, so they did not try the rule that a closed file is left out.
+  [Closed files](#closed-files), under the later tries, holds what was tried since.
 - The agent's side of 5.1 to 5.4 was played by the script outside a tent.
 - That the filter allows threads is shown by one command that needs them, without a partner that refuses them.
 - No shell guard refused a step of the trial itself.

@@ -3,13 +3,19 @@
 package cli_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -86,12 +92,75 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	for _, tt := range tests {
 		got := inTent(t, project, ".", strings.Replace(script, `"$1"`, tt.folder, 1))
 		want := tt.who + " last\n\ndeep/new\nkept\n"
-		if got.output != want || got.code != 0 {
-			t.Errorf("in %s the tent wrote %q and ended with %d; want %q\n%s", tt.folder, got.output, got.code, want, got.errors)
+		if got.output != want || strings.Contains(got.errors, "hooks") || got.code != 0 {
+			t.Errorf("in %s the tent wrote %q and ended with %d; want %q, and nothing about hooks\n%s",
+				tt.folder, got.output, got.code, want, got.errors)
 		}
 		folder := filepath.Join(project.Folder, tt.folder)
 		if seen := outsideGit(t, folder, "log", "-1", "--name-only", "--format=%an %ae %cn %ce %s"); seen != want {
 			t.Errorf("in %s the last commit is %q outside; want %q", tt.folder, seen, want)
+		}
+	}
+
+	const each = `for i in 1 2 3 4; do echo x > "$0-$i"; git add "$0-$i" && git commit -q --allow-empty -m "$0-$i" || exit 1; done`
+	agents, wrote := make([]*exec.Cmd, 3), make([]bytes.Buffer, 3)
+	var wanted []string
+	for i, folder := range []string{"main", "main", "tree"} {
+		name := "agent" + strconv.Itoa(i)
+		agents[i] = project.Command("run", "sh", "-c", each, name)
+		agents[i].Dir, agents[i].Stderr = filepath.Join(project.Folder, folder), &wrote[i]
+		if err := agents[i].Start(); err != nil {
+			t.Fatal(err)
+		}
+		for number := 1; number <= 4; number++ {
+			wanted = append(wanted, name+"-"+strconv.Itoa(number))
+		}
+	}
+	for i, agent := range agents {
+		if err := agent.Wait(); err != nil {
+			t.Errorf("agent %d, which committed beside others, ended with %v: %s", i, err, wrote[i].String())
+		}
+	}
+	committed := slices.DeleteFunc(strings.Fields(outsideGit(t, main, "log", "--branches", "--format=%s")),
+		func(subject string) bool { return !strings.HasPrefix(subject, "agent") })
+	if slices.Sort(committed); !slices.Equal(committed, wanted) {
+		t.Errorf("the agents that committed at once made %q; want %q", committed, wanted)
+	}
+
+	// Git makes the commit, and then cannot read the file that lacks its object to say what changed.
+	for _, isFirst := range []bool{true, false} {
+		name := "lacking-" + strconv.FormatBool(isFirst)
+		lacking := filepath.Join(project.Folder, name)
+		project.Write(t, name+"/lost", "lost\n")
+		tenttest.Git(t, lacking, "init", "--quiet")
+		tenttest.Git(t, lacking, "add", "lost")
+		object := strings.TrimSpace(outsideGit(t, lacking, "rev-parse", ":lost"))
+		want := "x\n"
+		if isFirst {
+			// Git looks for the object when it makes the folder of a commit, but not when that is made already.
+			tenttest.Git(t, lacking, "write-tree")
+		} else {
+			tenttest.Git(t, lacking, "commit", "--quiet", "--message", "before")
+			want = "x\nbefore\n"
+		}
+		// Git would otherwise read the file in place of its object.
+		project.Write(t, name+"/lost", "found\n")
+		if !isFirst {
+			tenttest.Git(t, lacking, "add", "lost")
+		}
+		for setting, value := range map[string]string{"core.repositoryFormatVersion": "1", "extensions.partialClone": "far",
+			"remote.far.promisor": "true", "remote.far.url": main} {
+			tenttest.Git(t, lacking, "config", setting, value)
+		}
+		if err := os.Remove(filepath.Join(lacking, ".git", "objects", object[:2], object[2:])); err != nil {
+			t.Fatal(err)
+		}
+		got := inTent(t, project, name, "git commit -s -m 'x  '")
+		if got.code != 0 || !strings.Contains(got.errors, "tenter: the commit was made, though git ended with 128\n") {
+			t.Errorf("in %s, the commit ended with %d and wrote %q; want 0, and that it was made", name, got.code, got.errors)
+		}
+		if seen := outsideGit(t, lacking, "log", "--format=%s"); seen != want {
+			t.Errorf("%s has the commits %q; want %q", name, seen, want)
 		}
 	}
 
@@ -105,11 +174,13 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 
 func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [./open, ./other]\npacks: [git]", "./shown")
+	project := newCamp(t, "write: [./open, ./other, ./piped]\npacks: [git]", "./shown")
 	writeHome(t, project, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	open := makeRepository(t, project, "open")
 	makeRepository(t, project, "other")
 	makeRepository(t, project, "shown")
+	piped := makeRepository(t, project, "piped")
+	pipe := filepath.Join(piped, ".git", "config")
 	project.Write(t, "open/file", "text\n")
 	autostash := filepath.Join(open, ".git", "MERGE_AUTOSTASH")
 	request := func(change func(*door.Request)) string {
@@ -160,6 +231,10 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		{name: "too large", folder: "open", script: send(good, largest), want: "more than 4194304 bytes"},
 		{name: "changes set aside", folder: "open", script: commit, want: "conclude it outside",
 			before: func() error { return os.WriteFile(autostash, []byte("0000\n"), 0o644) }},
+		// The git in the tent would wait for the pipe itself, so the request is sent without it.
+		{name: "a pipe with the settings", folder: "piped",
+			script: send(request(func(asked *door.Request) { asked.Folder = []byte(piped) }), 0), want: "must be an ordinary file",
+			before: func() error { return errors.Join(os.Remove(pipe), syscall.Mkfifo(pipe, 0o644)) }},
 	}
 	for _, tt := range tests {
 		if tt.before != nil {
@@ -271,6 +346,10 @@ packs: [git]
 		{"git add new && git commit -qim x closed.txt put", 0, "A\tnew\n", 1, []string{policy + ":3: closed.txt", policy + ":4: put"}},
 		{"git commit -qm x -o closed.txt", 1, "", 0, []string{policy + ":3: closed.txt"}},
 		{"git commit -qam x kept", 128, "", 0, nil},
+		// Git does not list the file as changed until its content is added too.
+		{"git add -N new shut/new && git ls-files | grep -qx new", 0, "", 0, []string{policy + ":3: shut/new"}},
+		{"git add --chmod=+x kept closed.txt && git ls-files --stage kept | grep -q ^100755", 0, "M\tkept\n", 0,
+			[]string{policy + ":3: closed.txt"}},
 	}
 	for _, tt := range tests {
 		got := inTent(t, project, "main", tt.script)
@@ -293,6 +372,26 @@ packs: [git]
 		}
 		tenttest.Git(t, main, "reset", "--quiet", "first")
 	}
+
+	tenttest.Git(t, main, "worktree", "add", "--quiet", "-b", "side", "../side", "first")
+	project.Write(t, "side/sided", "text\n")
+	tenttest.Git(t, filepath.Join(project.Folder, "side"), "add", "sided")
+	tenttest.Git(t, filepath.Join(project.Folder, "side"), "commit", "--quiet", "--message", "sided")
+	// Git stores what has changed in the checkout when it merges, so the closed files are unchanged meanwhile.
+	write("before\n", "closed.txt", "part/known")
+	tenttest.Git(t, main, "merge", "--quiet", "--no-commit", "--no-ff", "side")
+	write(secret, "closed.txt", "part/known")
+	merged := inTent(t, project, "main", "git commit -qam merged")
+	if merged.code != 0 || strings.Count(merged.errors, "tenter: left out, ") != len(leftOfKnown) {
+		t.Errorf("the commit that concludes a merge ended with %d and wrote %q; want 0 and the left out files", merged.code, merged.errors)
+	}
+	if parents := strings.Fields(outsideGit(t, main, "log", "-1", "--format=%P")); len(parents) != 2 {
+		t.Errorf("the commit that concludes a merge has the parents %q; want two", parents)
+	}
+	if changed := outsideGit(t, main, "diff", "--name-status", "--no-renames", "first", "HEAD"); changed != known+"A\tsided\n" {
+		t.Errorf("the commit that concludes a merge has the changes %q; want %q and the merged file", changed, known)
+	}
+	tenttest.Git(t, main, "reset", "--quiet", "first")
 
 	// A file is staged through its filter outside the tent, and is older than the index, so that git takes it as unchanged.
 	write("before\n", "c.filtered")
@@ -397,8 +496,8 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := inTent(t, project, "main", "git add gone.filtered plain .gitattributes && git commit --quiet -am good")
-	if done.code != 0 {
-		t.Errorf("the good commit ended with %d: %s", done.code, done.errors)
+	if done.code != 0 || !strings.Contains(done.errors, "tenter: git hooks were skipped: commit-msg, post-commit, pre-commit\n") {
+		t.Errorf("the good commit ended with %d and wrote %q; want 0, and the skipped hooks named", done.code, done.errors)
 	}
 	if _, err := os.Lstat(started); err == nil {
 		t.Error("something that was planted has started")
@@ -406,7 +505,8 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	if objects := outsideGit(t, main, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
 		t.Error("an object holds what a closed file does")
 	}
-	if seen := outsideGit(t, main, "log", "--name-only", "--format=%s"); seen != "good\n\n.gitattributes\ngone.filtered\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
+	// This git would itself start the planted monitor, which the last check of the test would take for the door's work.
+	if seen := outsideGit(t, main, "-c", "core.fsmonitor=false", "log", "--name-only", "--format=%s"); seen != "good\n\n.gitattributes\ngone.filtered\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
 		t.Errorf("the commits are %q; want the good one after the first", seen)
 	}
 	refs := outsideGit(t, main, "for-each-ref", "--format=%(refname) %(subject)")
@@ -415,6 +515,18 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	}
 	if now, err := os.ReadFile(filepath.Join(main, ".git", "config")); err != nil || string(now) != string(settings) {
 		t.Errorf("the settings are %q, %v; want them as before", now, err)
+	}
+	if err := os.Mkdir(filepath.Join(main, "own-hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(evil, filepath.Join(main, "own-hooks", "post-commit")); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, main, "config", "--unset", "hook.a=b.c.event")
+	tenttest.Git(t, main, "config", "core.hooksPath", "own-hooks")
+	got := inTent(t, project, "main", "git commit --quiet --allow-empty -m x")
+	if !strings.Contains(got.errors, "tenter: git hooks were skipped: post-commit\n") {
+		t.Errorf("with a folder of its own for hooks, the commit wrote %q; want only the hook there named", got.errors)
 	}
 
 	for _, name := range []string{"index", "COMMIT_EDITMSG"} {
@@ -431,5 +543,198 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		if after := stateOf(t, target); after != before {
 			t.Errorf("through the link %s, the door changed %q to %q", name, before, after)
 		}
+	}
+
+	attacked := makeRepository(t, project, "attacked")
+	project.Write(t, "attacked/closed.txt", secret)
+	project.StopGitAfter(t, 10*time.Second)
+	mustRun(t, project, "up")
+	swapped := inTent(t, project, "attacked", `
+		git config core.fsmonitor ../evil; ln -s ../../../evil .git/hooks/post-index-change; echo evil > .git/config
+		(while :; do
+			rm -f swapped; ln -s closed.txt swapped; rm -f swapped; mkfifo swapped; rm -f swapped; echo text > swapped
+		done) & swapping=$!
+		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done
+		kill $swapping; wait $swapping
+		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
+	if swapped.code != 0 {
+		t.Errorf("after files were swapped while the door worked, the next commit ended with %d: %s", swapped.code, swapped.errors)
+	}
+	if seen := outsideGit(t, attacked, "show", "--format=%s", "HEAD:swapped"); seen != "last\n" {
+		t.Errorf("after files were swapped while the door worked, the last commit holds %q; want the last text", seen)
+	}
+	if objects := outsideGit(t, attacked, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
+		t.Error("a swapped file put what a closed file holds in an object")
+	}
+	outsideGit(t, attacked, "status")
+	if _, err := os.Lstat(started); err == nil {
+		t.Error("something that was planted has started, in the door or by git status outside")
+	}
+}
+
+// commitUntilHeld starts a tent that commits in the repository main of project, and returns when git holds its lock.
+// Git then waits for a reader of a pipe, for as long as it may.
+// It returns the tent, what the tent writes as errors, and the number of the first process of git's own small tent.
+func commitUntilHeld(t *testing.T, project *tenttest.Project) (tent *exec.Cmd, errors *bytes.Buffer, firstProcess int) {
+	t.Helper()
+	gitFolder := filepath.Join(project.Folder, "main", ".git")
+	pipe := filepath.Join(gitFolder, "COMMIT_EDITMSG")
+	if err := os.Remove(pipe); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tent, errors = project.Command("run", "sh", "-c", "git commit --quiet -am held"), &bytes.Buffer{}
+	tent.Dir, tent.Stderr = filepath.Join(project.Folder, "main"), errors
+	if err := tent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if tent.ProcessState == nil {
+			_ = tent.Process.Kill()
+			_ = tent.Wait()
+		}
+	})
+	waitUntil(t, "git holds its lock", func() bool { return len(locksIn(t, gitFolder)) > 0 })
+	written, err := filepath.Glob(filepath.Join(project.CampFolder(t), "commands", "*"))
+	if err != nil || len(written) != 1 {
+		t.Fatalf("the notes of commands are %q, %v; want one", written, err)
+	}
+	content, err := os.ReadFile(written[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var noted struct {
+		FirstProcess int `json:"first_process"`
+	}
+	if err := json.Unmarshal(content, &noted); err != nil || noted.FirstProcess == 0 {
+		t.Fatalf("the note of the command is %s, %v; want a process in it", content, err)
+	}
+	return tent, errors, noted.FirstProcess
+}
+
+// waitUntil returns when isSo reports true, and fails the test when it does not come to that.
+func waitUntil(t *testing.T, what string, isSo func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !isSo(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited in vain until %s", what)
+		}
+	}
+}
+
+// locksIn returns the lock files below gitFolder.
+func locksIn(t *testing.T, gitFolder string) []string {
+	t.Helper()
+	var locks []string
+	err := filepath.WalkDir(gitFolder, func(path string, _ fs.DirEntry, err error) error {
+		if strings.HasSuffix(path, ".lock") {
+			locks = append(locks, path)
+		}
+		// Git removes files meanwhile.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return locks
+}
+
+func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
+	t.Parallel()
+	project := newCamp(t, "write: [.]\npacks: [git]")
+	writeHome(t, project, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	main := makeRepository(t, project, "main")
+	gitFolder, campFolder := filepath.Join(main, ".git"), project.CampFolder(t)
+	const limit = 8 * time.Second
+	project.StopGitAfter(t, limit)
+	mustRun(t, project, "up")
+
+	killBeside := func() {
+		killProgram(t, project)
+		if locks := locksIn(t, gitFolder); len(locks) == 0 {
+			t.Error("git left no lock when the camp's program was killed, so the test shows nothing")
+		}
+	}
+	// The git that waits is the only child of the first process of its small tent.
+	var held int
+	crashGit := func(*exec.Cmd) {
+		content, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", held, held))
+		if err != nil {
+			t.Fatal(err)
+		}
+		git, err := strconv.Atoi(strings.TrimSpace(string(content)))
+		if err != nil {
+			t.Fatalf("the processes of the small tent are %q; want git alone", content)
+		}
+		// Git removes no lock at this signal.
+		if err := syscall.Kill(git, syscall.SIGBUS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		stop func(tent *exec.Cmd)
+		// said is part of what the agent is told.
+		said string
+	}{
+		{"the time limit", func(*exec.Cmd) {}, "git had not ended after 8s and was stopped"},
+		{"a crash of git", crashGit, ""},
+		// The new program has a limit that no command below reaches.
+		{"tenter up", func(*exec.Cmd) {
+			project.StopGitAfter(t, 10*time.Minute)
+			mustRun(t, project, "up")
+		}, "the git door gave no answer"},
+		{"the end of the tent", func(tent *exec.Cmd) { _ = tent.Process.Kill() }, ""},
+		{"a killed program and tenter up", func(*exec.Cmd) {
+			killBeside()
+			mustRun(t, project, "up")
+		}, "the git door gave no answer"},
+		{"a killed program and tenter down", func(*exec.Cmd) {
+			killBeside()
+			mustRun(t, project, "down", "--yes")
+			if _, err := os.Lstat(campFolder); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("after tenter down, the folder of the camp gives %v; want none", err)
+			}
+		}, ""},
+	}
+	want := ""
+	for _, tt := range tests {
+		project.Write(t, "main/kept", tt.name)
+		tent, written, firstProcess := commitUntilHeld(t, project)
+		held = firstProcess
+		tt.stop(tent)
+		_ = tent.Wait()
+		if !strings.Contains(written.String(), tt.said) || tent.ProcessState.ExitCode() == 0 {
+			t.Errorf("%s: the commit ended with %v and wrote %q; want it to fail with %q", tt.name, tent.ProcessState, written.String(), tt.said)
+		}
+		isCleared := func() bool {
+			notes, err := filepath.Glob(filepath.Join(campFolder, "commands", "*"))
+			return err == nil && len(notes) == 0 && len(locksIn(t, gitFolder)) == 0
+		}
+		// Only the end of the tent is something that nobody waits for the door to act on.
+		if tent.ProcessState.ExitCode() != -1 && !isCleared() {
+			t.Errorf("%s left the locks %q or a note", tt.name, locksIn(t, gitFolder))
+		}
+		// A process that has ended keeps its number for a moment.
+		waitUntil(t, "nothing is left after "+tt.name,
+			func() bool { return isCleared() && errors.Is(syscall.Kill(firstProcess, 0), syscall.ESRCH) })
+		if err := os.Remove(filepath.Join(gitFolder, "COMMIT_EDITMSG")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(campFolder); errors.Is(err, fs.ErrNotExist) {
+			mustRun(t, project, "up")
+		}
+		if got := inTent(t, project, "main", "git commit --quiet -am '"+tt.name+"'"); got.code != 0 {
+			t.Errorf("%s: the next commit ended with %d: %s", tt.name, got.code, got.errors)
+		}
+		want = tt.name + "\n" + want
+	}
+	if seen := outsideGit(t, main, "log", "--format=%s"); seen != want+"before\n" {
+		t.Errorf("the commits are %q; want %q and the first", seen, want)
 	}
 }

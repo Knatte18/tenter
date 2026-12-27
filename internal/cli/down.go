@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/camp"
+	"github.com/Knatte18/tenter/internal/door"
 )
 
 // down stops the camp that covers the current folder, with its live tents and its program.
@@ -31,7 +32,12 @@ func (p program) down(arguments []string) error {
 	if err := p.camps.StopProgram(found.TenterFolder, p.settings.AskedWait); err != nil {
 		return fmt.Errorf("%w: run tenter down again to finish", err)
 	}
-	if err := p.camps.RemoveStopped(found.TenterFolder); err != nil {
+	clear := func(campFolder string) {
+		if err := door.ClearKilled(campFolder); err != nil {
+			p.warn("a git command that was cut off left something behind: %v", err)
+		}
+	}
+	if err := p.camps.RemoveStopped(found.TenterFolder, clear); err != nil {
 		return err
 	}
 	p.tell("the camp that covered %s is stopped", found.Path)

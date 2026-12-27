@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/filter"
@@ -36,6 +37,9 @@ const (
 	mostAnswered = 32 << 20
 )
 
+// graceAfterAsking is how long a git that may write has to end by itself after it was asked to.
+const graceAfterAsking = 2 * time.Second
+
 // smallTent holds what the small tents for one command have in common.
 type smallTent struct {
 	bwrap string
@@ -58,8 +62,10 @@ type smallTent struct {
 	ignored []byte
 	// own holds what the repository itself sets, by the names that takeSettings asks for.
 	own map[string]string
-	// hooks holds the name of each hook that the repository's settings have.
-	hooks []string
+	// hooks holds each hook that the repository's settings name, by its name.
+	hooks map[string]*namedHook
+	// notes is where a command that may write is noted.
+	notes notes
 }
 
 // run is one git to run.
@@ -93,7 +99,7 @@ type outcome struct {
 
 // newSmallTent returns what the small tents for a command in folder have in common.
 // It makes the info/attributes of the repository when there is none.
-func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string) (*smallTent, error) {
+func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string, notes notes) (*smallTent, error) {
 	git, err := safepath.LookUp(asking.Git)
 	if err != nil {
 		return nil, err
@@ -107,7 +113,7 @@ func newSmallTent(asking program.Tent, checkout repo.Checkout, folder string) (*
 		return nil, err
 	}
 	return &smallTent{bwrap: asking.Bwrap, git: git.Path, asking: asking.List, checkout: checkout, folder: folder,
-		places: places, attributes: attributes}, nil
+		places: places, attributes: attributes, notes: notes}, nil
 }
 
 // onlyForReading returns the places of list that are still there, with those open for writing open for reading.
@@ -203,8 +209,68 @@ func (small *smallTent) placesFor(one run) []place.Place {
 	return places
 }
 
-// run runs git in a small tent of its own.
+// ending says how a small tent is ended before git has ended by itself, and what is done before git is started.
+type ending struct {
+	// asked asks git to end when it is closed, and may be nil.
+	asked <-chan struct{}
+	// killed kills the small tent when it is closed.
+	killed <-chan struct{}
+	// made gets the number that the first process has outside. It may be nil.
+	made func(firstProcess int) error
+}
+
+// run runs git in a small tent of its own, and ends it when ctx is done.
 func (small *smallTent) run(ctx context.Context, one run) (outcome, error) {
+	if !one.changes {
+		return small.start(one, ending{killed: ctx.Done()})
+	}
+	noted, err := small.notes.begin(small.checkout)
+	if err != nil {
+		return outcome{}, err
+	}
+	// After a fault below, git counts as cut off.
+	isCutOff := true
+	defer func() { noted.end(isCutOff) }()
+	killed, stop := doneAfter(ctx, graceAfterAsking)
+	defer stop()
+	did, err := small.start(one, ending{asked: ctx.Done(), killed: killed, made: func(firstProcess int) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return noted.addFirstProcess(firstProcess)
+	}})
+	// After an error, git was never started.
+	isCutOff = err == nil && leftItsLocks(did.code)
+	return did, err
+}
+
+// leftItsLocks reports whether git's exit code says that it was ended by a signal at which it keeps its lock files.
+func leftItsLocks(code int) bool {
+	// Linux has no signal with a higher number, and git can end with 255 by itself.
+	const highestSignal = 64
+	signal := syscall.Signal(code - 128)
+	removedAt := []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGPIPE, syscall.SIGTERM}
+	return signal > 0 && signal <= highestSignal && !slices.Contains(removedAt, signal)
+}
+
+// doneAfter returns a channel that is closed when ctx has been done for as long as wait. stop must be called.
+func doneAfter(ctx context.Context, wait time.Duration) (late <-chan struct{}, stop func()) {
+	waited, end := context.WithCancel(context.Background())
+	stopWaiting := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(wait):
+			end()
+		case <-waited.Done():
+		}
+	})
+	return waited.Done(), func() {
+		stopWaiting()
+		end()
+	}
+}
+
+// start starts git in a small tent of its own, and returns when that is gone.
+func (small *smallTent) start(one run, ending ending) (outcome, error) {
 	folder := one.folder
 	if folder == "" {
 		folder = small.folder
@@ -222,7 +288,9 @@ func (small *smallTent) run(ctx context.Context, one run) (outcome, error) {
 		Output:      output,
 		Errors:      errorsOutput,
 		Opened:      func() {},
-		Ended:       ctx.Done(),
+		Made:        ending.made,
+		Asked:       ending.asked,
+		Ended:       ending.killed,
 	})
 	if replaced := (*tent.ReplacedError)(nil); errors.As(err, &replaced) {
 		// The camp's program lives on, so running the command again would fail the same way.

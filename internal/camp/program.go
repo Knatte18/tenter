@@ -58,7 +58,7 @@ func LockProgram(folder string) (*Lock, error) {
 
 // writeProgram writes in folder that this process is the camp's program.
 func writeProgram(folder string) error {
-	started, err := startTime(os.Getpid())
+	started, err := StartTime(os.Getpid())
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ package door
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func (small *smallTent) commit(ctx context.Context, reader gitsettings.Reader, r
 		one.arguments = append(one.arguments, "--file="+messageFile)
 	}
 	one.arguments = append(one.arguments, paths...)
-	did, err := small.do(ctx, one, chosen.left)
+	did, err := small.do(ctx, request, one, chosen.left)
 	if did.code == 0 && chosen.isEmptied && request.has("--dry-run") {
 		did.code = exitAllLeftOut
 	}
@@ -81,7 +82,7 @@ func (small *smallTent) add(ctx context.Context, request Request) (outcome, erro
 	if len(request.Paths) == 0 && !request.has("--all") {
 		if !request.has("--update") {
 			// Git says itself that nothing was named.
-			return small.do(ctx, one, nil)
+			return small.do(ctx, request, one, nil)
 		}
 		if len(small.known) == 0 {
 			return outcome{}, nil
@@ -95,17 +96,39 @@ func (small *smallTent) add(ctx context.Context, request Request) (outcome, erro
 		return outcome{errors: chosen.left.text(), code: exitAllLeftOut}, nil
 	}
 	one.arguments = append(one.arguments, one.takePaths(chosen.paths)...)
-	return small.do(ctx, one, chosen.left)
+	return small.do(ctx, request, one, chosen.left)
 }
 
-// do runs the agent's own command, and adds the files in left to what git wrote.
-func (small *smallTent) do(ctx context.Context, one run, left leftOut) (outcome, error) {
+// do runs the agent's own command, which request asks for.
+// It adds to what git wrote which hooks were skipped, the files in left, and whether a commit was made after all.
+func (small *smallTent) do(ctx context.Context, request Request, one run, left leftOut) (outcome, error) {
 	one.most = mostPassedOn
+	isCommit := one.changes && request.Command == commitCommand && !request.has("--dry-run")
+	var hooked []string
+	var before string
+	var err error
+	if one.changes {
+		if hooked, err = small.hookedEvents(ctx, request); err != nil {
+			return outcome{}, err
+		}
+	}
+	if isCommit {
+		if before, err = small.head(ctx); err != nil {
+			return outcome{}, err
+		}
+	}
+	index := small.indexFile()
 	did, err := small.run(ctx, one)
 	if err != nil {
 		return outcome{}, err
 	}
-	did.errors = append(small.withoutClosedFolders(did.errors), left.text()...)
+	did.errors = small.withoutClosedFolders(did.errors)
+	if isCommit && did.code != 0 && small.hasCommitted(ctx, before, request.Message) {
+		did.errors = fmt.Appendf(did.errors, "tenter: the commit was made, though git ended with %d\n", did.code)
+		did.code = 0
+	}
+	did.errors = append(did.errors, left.text()...)
+	did.errors = append(did.errors, skippedHooks(hooked, request, did.code, small.hasNewIndex(index))...)
 	return did, nil
 }
 

@@ -70,6 +70,7 @@ The agent has two ways out, and both are tenter's own programs, which run outsid
   Ubuntu 24.04 has it in its updated `bwrap` 0.9.0, but not in the one it was first released with.
 - Leave for `bwrap` to make tents without `sudo`.
   Ubuntu gives it from version 25.04.
+  On 2026-12-26, a tent of `bwrap` alone started without `sudo` on Ubuntu 26.04, with Ubuntu's limit on such tents turned on.
   On 24.04 an administrator turns on Ubuntu's own profile for `bwrap`, once per machine.
 
 `tenter up` makes a small tent first, and says what is missing when that fails.

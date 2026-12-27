@@ -2,7 +2,7 @@
 
 Part of [the design](README.md).
 
-The first three steps under [Built in this order](#built-in-this-order) are done.
+The first four steps under [Built in this order](#built-in-this-order) are done.
 The other files state the rules for all steps, and do not say which are built.
 What is not tried is gathered here.
 
@@ -79,11 +79,8 @@ Tenter is written in Go.
    Done.
 3. **The camp's program**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
-4. **The git door.**
-   The stand-in for git in the tent, `/etc/gitconfig` and the door are done, but for this:
-   - Commands in one worktree do not wait for each other, and git's own lock stops the second.
-   - A command that is stopped after 60 seconds can leave its `index.lock`, and the next one then names it.
-   - The answer does not say that hooks were skipped.
+4. **The git door**, with the stand-in for git in the tent and `/etc/gitconfig`.
+   Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
@@ -130,16 +127,14 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 - `dotnet restore` without your own `NuGet.Config`, which can hold passwords.
 - `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
 
-**Camp and git:**
+**Camp:**
 
 - The proxy after the machine has slept.
-- The git door with files left out, for `git add` with `-N` and with `--chmod`, and for a commit that concludes a merge.
-- The git door with git 2.54, which lets the settings name hooks: that a commit works when the door turns each off by its name.
 
 **Other:**
 
 - `strace` in the tent of `tenter learn`.
-- Ubuntu 25.04 or newer with its limit on making tents turned on, and 24.04 with Ubuntu's profile for `bwrap`.
+- Ubuntu 24.04 with Ubuntu's profile for `bwrap`.
 
 ## Not settled
 

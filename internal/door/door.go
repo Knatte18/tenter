@@ -3,6 +3,8 @@
 // The door judges it by the tent's list.
 // The door then runs git in a small tent, made for that one command, where git can start no other program.
 // It leaves out closed files, files that need a filter and other repositories, and names them in its answer.
+// Commands in one git folder wait for each other, and one that takes too long is stopped.
+// The package clears up after a git that was cut off, also when the program itself was killed.
 // The package also holds the form of a request, and how the words of a command line become one.
 package door
 
@@ -11,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +42,8 @@ const exitRefused = 128
 
 // Limits says how long the door waits for git. Each must be above zero.
 type Limits struct {
-	// Command is the longest that one command may run, with all that the door asks git first.
+	// Command is the longest that one command may run before it is asked to end, with all that the door asks git first.
+	// The time that it waits for other commands does not count.
 	Command time.Duration
 	// Settings is the longest that git may take to read the user's settings.
 	Settings time.Duration
@@ -51,11 +55,12 @@ type Door struct {
 	given  program.Given
 	// running holds an element for each command that runs.
 	running chan struct{}
+	turns   turns
 }
 
 // New returns a door that waits for git as long as limits says.
 func New(limits Limits) *Door {
-	return &Door{limits: limits, running: make(chan struct{}, mostRunning)}
+	return &Door{limits: limits, running: make(chan struct{}, mostRunning), turns: turns{byFolder: map[string]*turn{}}}
 }
 
 // SocketNames implements program.Part.
@@ -66,13 +71,16 @@ func (*Door) SocketNames(list place.List) []string {
 	return nil
 }
 
-// Start implements program.Part.
+// Start implements program.Part. It clears up after the camp's last program when that was killed.
 func (door *Door) Start(given program.Given) error {
 	door.given = given
+	if err := ClearKilled(given.CampFolder); err != nil {
+		given.Report("the git door could not clear up after the last program: " + err.Error())
+	}
 	return nil
 }
 
-// Stop implements program.Part.
+// Stop implements program.Part. When no tent is served, every command is over, and cleared up after or still noted.
 func (*Door) Stop() {}
 
 // Serve implements program.Part.
@@ -135,26 +143,39 @@ func (door *Door) serveOne(ended context.Context, tent program.Tent, connection 
 		reply(connection, refusalOf(err))
 		return
 	}
-	select {
-	case door.running <- struct{}{}:
-	case <-ended.Done():
-		connection.Close()
-		return
-	}
-	answer := door.answer(ended, tent, request)
-	<-door.running
-	reply(connection, answer)
+	asked, stopWatching := whileAsked(ended, connection)
+	defer stopWatching()
+	reply(connection, door.answer(asked, tent, request))
 }
 
 // answer does what request asks for in the name of tent, and returns what the agent is told.
-func (door *Door) answer(ended context.Context, tent program.Tent, request Request) (answer Answer) {
+// It waits until no other command works in the same git folder. When asked is done, it stops the command.
+func (door *Door) answer(asked context.Context, tent program.Tent, request Request) (answer Answer) {
 	defer func() {
 		if caught := recover(); caught != nil {
 			door.reportFault(caught)
 			answer = refusalOf(errors.New("the git door has a fault, which .tenter outside the tent tells about"))
 		}
 	}()
-	limited, cancel := context.WithTimeout(ended, door.limits.Command)
+	if err := request.check(); err != nil {
+		return refusalOf(err)
+	}
+	checkout, _, err := findCheckout(tent.List, string(request.Folder))
+	if err != nil {
+		return refusalOf(err)
+	}
+	endTurn, err := door.turns.take(asked, checkout.GitFolder)
+	if err != nil {
+		return refusalOf(err)
+	}
+	defer endTurn()
+	select {
+	case door.running <- struct{}{}:
+		defer func() { <-door.running }()
+	case <-asked.Done():
+		return refusalOf(asked.Err())
+	}
+	limited, cancel := context.WithTimeout(asked, door.limits.Command)
 	defer cancel()
 	did, err := door.do(limited, tent, request)
 	if limited.Err() != nil && (err != nil || did.code != 0) {
@@ -171,11 +192,9 @@ func (door *Door) answer(ended context.Context, tent program.Tent, request Reque
 	return answer
 }
 
-// do judges request, and runs git for it.
+// do judges the folder of request, and runs git for it. The request must have been checked.
 func (door *Door) do(ctx context.Context, tent program.Tent, request Request) (outcome, error) {
-	if err := request.check(); err != nil {
-		return outcome{}, err
-	}
+	// What was there before the command waited for its turn can have changed since.
 	checkout, folder, err := findCheckout(tent.List, string(request.Folder))
 	if err != nil {
 		return outcome{}, err
@@ -185,7 +204,8 @@ func (door *Door) do(ctx context.Context, tent program.Tent, request Request) (o
 		return outcome{}, fmt.Errorf("%w: someone must look at the git folder outside the tent", err)
 	}
 	reader := gitsettings.Reader{Git: tent.Git, Home: tent.List.Home, Variable: door.variable, Limit: door.limits.Settings}
-	small, err := newSmallTent(tent, checkout, folder)
+	small, err := newSmallTent(tent, checkout, folder, notes{folder: filepath.Join(door.given.CampFolder, notesFolder),
+		longest: door.limits.Command + graceAfterAsking, report: door.given.Report})
 	if err != nil {
 		return outcome{}, err
 	}

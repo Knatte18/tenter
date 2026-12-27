@@ -27,7 +27,7 @@ type Program struct {
 	// Arguments do not hold the name.
 	Arguments []string
 	// ReplacesFirst makes the tent's first program become this one, so that no process is made for it.
-	// Path must then be a full path, and the program gets no relays and no signals.
+	// Path must then be a full path, and the program gets no relays, and no signal but the SIGTERM that Asked leads to.
 	ReplacesFirst bool
 }
 
@@ -76,6 +76,9 @@ type Input struct {
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
 	Made func(firstProcess int) error
+	// Asked sends SIGTERM to the program when it is closed, and does nothing before the program is started.
+	// It may be nil, and counts only for a program that replaces the first one.
+	Asked <-chan struct{}
 	// Ended kills the tent when it is closed. It may be nil.
 	Ended <-chan struct{}
 
@@ -171,6 +174,11 @@ func Run(input Input) (code int, err error) {
 	if err != nil {
 		return 0, err
 	}
+	asker, err := holdAsker(firstProcess)
+	if err != nil {
+		return 0, err
+	}
+	defer asker.release()
 	if input.Made != nil {
 		if err := input.Made(firstProcess); err != nil {
 			return 0, err
@@ -182,6 +190,7 @@ func Run(input Input) (code int, err error) {
 	if err := made.startProgram(input); err != nil {
 		return 0, err
 	}
+	defer asker.askWhen(input.Asked)()
 	return made.finish(input, waitForTent), nil
 }
 

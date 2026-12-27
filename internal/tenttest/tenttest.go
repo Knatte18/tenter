@@ -33,8 +33,7 @@ const tenterWord = "run-as-tenter"
 func Main(m *testing.M) {
 	standin.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)),
-		door.New(door.Limits{Command: 10 * time.Minute, Settings: time.Minute}))
+	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(gitLimits(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}

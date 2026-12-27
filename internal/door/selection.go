@@ -152,13 +152,12 @@ func (small *smallTent) askTaken(ctx context.Context, request Request, asked, ex
 // askStaged returns the files that are staged for the paths asked, as seen from the top folder.
 // Before the first commit, those are all that the index holds.
 func (small *smallTent) askStaged(ctx context.Context, asked, excluding []pathspec) ([]string, error) {
-	// Git ends with 1 when there is no commit.
-	head, err := small.ask(ctx, run{arguments: []string{"rev-parse", "--verify", "--quiet", "HEAD"}}, 1)
+	head, err := small.head(ctx)
 	if err != nil {
 		return nil, err
 	}
 	question := []string{"diff-index", "--cached", "--name-only", "--no-relative", "--no-renames", "-z", "HEAD", "--"}
-	if head.code != 0 {
+	if head == "" {
 		question = []string{"ls-files", "-z", "--full-name", "--cached", "--"}
 	}
 	var files []string

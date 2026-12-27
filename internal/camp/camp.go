@@ -174,7 +174,8 @@ func (camps Camps) tryToMarkStopping(tenterFolder string, isAgreed func(Tent) bo
 // RemoveStopped removes what is written about the camp of tenterFolder when it is stopping.
 // A camp that is started, or already gone, stays as it is.
 // So does one with live tents, which gives an error that names them.
-func (camps Camps) RemoveStopped(tenterFolder string) error {
+// clear gets the camp's folder right before it is removed. No camp can start or stop meanwhile, so it must not take long.
+func (camps Camps) RemoveStopped(tenterFolder string, clear func(campFolder string)) error {
 	lock, err := camps.lock()
 	if err != nil {
 		return err
@@ -199,6 +200,7 @@ func (camps Camps) RemoveStopped(tenterFolder string) error {
 	if len(live) > 0 {
 		return &LiveTentsError{Camp: camp, Tents: live}
 	}
+	clear(folder)
 	return os.RemoveAll(folder)
 }
 

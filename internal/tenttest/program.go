@@ -1,5 +1,5 @@
 // program.go finds the programs that the camps of a project have in the background, and ends them.
-// It also says how long such a program lets a login be renewed.
+// It also says how long such a program lets a login be renewed and git run.
 
 package tenttest
 
@@ -11,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/login"
 )
 
-// renewWaitFile is the file in the folder Machine that holds how long a renew command may take.
-const renewWaitFile = "renew-wait"
+// The files in the folder Machine that hold how long something may take.
+const (
+	renewWaitFile = "renew-wait"
+	gitWaitFile   = "git-wait"
+)
 
 // EndRenewsAfter gives each renew command that the project's camps start from now on only the time wait.
 func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
@@ -27,16 +31,38 @@ func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
 
 // renewLimits returns how long a renew command may take, when arguments are those of the process that runs it.
 func renewLimits(arguments []string) login.Limits {
-	limits := login.Limits{AskedAfter: time.Minute, KilledAfter: time.Second}
-	if machine, isKnown := machineOf(arguments); isKnown {
-		// Without the file, the test has asked for no other time.
-		if content, err := os.ReadFile(filepath.Join(machine, renewWaitFile)); err == nil {
-			if limits.AskedAfter, err = time.ParseDuration(string(content)); err != nil {
-				panic(err)
-			}
-		}
+	return login.Limits{AskedAfter: waitIn(arguments, renewWaitFile, time.Minute), KilledAfter: time.Second}
+}
+
+// StopGitAfter gives each command of git, in the programs that the project's camps start from now on, only the time wait.
+func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Machine, gitWaitFile), []byte(wait.String()), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	return limits
+}
+
+// gitLimits returns how long the program of a camp waits for git, when arguments are those of that program.
+func gitLimits(arguments []string) door.Limits {
+	return door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}
+}
+
+// waitIn returns the time in the file name of the folder Machine, and usual when the test has written none.
+// arguments are those of a process that works for a camp of the project.
+func waitIn(arguments []string, name string, usual time.Duration) time.Duration {
+	machine, isKnown := machineOf(arguments)
+	if !isKnown {
+		return usual
+	}
+	content, err := os.ReadFile(filepath.Join(machine, name))
+	if err != nil {
+		return usual
+	}
+	wait, err := time.ParseDuration(string(content))
+	if err != nil {
+		panic(err)
+	}
+	return wait
 }
 
 // machineOf returns the folder Machine of the project whose camp a process works for, given all its arguments.

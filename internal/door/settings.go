@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,7 @@ const (
 	// hookPrefix is what the settings of a hook begin with.
 	hookPrefix = "hook."
 	// askedSettings matches the settings that the door asks the repository for.
-	askedSettings = `^(hook\..*|(user|author|committer)\.(name|email)|core\.excludesfile)$`
+	askedSettings = `^(hook\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$`
 )
 
 // setting is a setting of git and its value.
@@ -47,17 +48,26 @@ var fixedSettings = []setting{
 // takeSettings learns what the repository sets, and reads the user's own ignore file when the repository has none.
 func (small *smallTent) takeSettings(ctx context.Context, reader gitsettings.Reader) error {
 	const noneFound = 1
-	did, err := small.ask(ctx, run{arguments: []string{"config", "--null", "--get-regexp", askedSettings}}, noneFound)
+	did, err := small.ask(ctx, run{arguments: []string{"config", "--null", "--show-scope", "--get-regexp", askedSettings}}, noneFound)
 	if err != nil {
 		return err
 	}
-	small.own = map[string]string{}
-	for _, one := range splitZero(string(did.output)) {
-		name, value, _ := strings.Cut(one, "\n")
+	small.own, small.hooks = map[string]string{}, map[string]*namedHook{}
+	// Each setting has two texts: its scope, and its name with the value.
+	for one := range slices.Chunk(splitZero(string(did.output)), 2) {
+		// The settings that the door itself gives git have this scope.
+		if one[0] == "command" {
+			continue
+		}
+		name, value, isSet := strings.Cut(one[1], "\n")
 		if rest, isHook := strings.CutPrefix(name, hookPrefix); isHook {
 			// A setting such as hook.enabled has no name of a hook in it.
 			if end := strings.LastIndexByte(rest, '.'); end >= 0 {
-				small.hooks = append(small.hooks, rest[:end])
+				hook := rest[:end]
+				if small.hooks[hook] == nil {
+					small.hooks[hook] = &namedHook{}
+				}
+				small.hooks[hook].take(rest[end+1:], value, isSet)
 			}
 			continue
 		}
@@ -138,7 +148,7 @@ func (small *smallTent) environment(one run) []place.Variable {
 	if small.ignored != nil {
 		settings = append(settings, setting{ignoreSetting, ignoreFile})
 	}
-	for _, hook := range small.hooks {
+	for hook := range small.hooks {
 		settings = append(settings, setting{hookPrefix + hook + ".enabled", "false"})
 	}
 	variables := []place.Variable{

@@ -105,7 +105,9 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Replace(tenterFolder, "/code"); !errors.As(err, &moved) {
 		t.Errorf("Replace with another path: error = %v; want a MovedError", err)
 	}
-	if err := camps.RemoveStopped(tenterFolder); err != nil {
+	var cleared []string
+	clear := func(campFolder string) { cleared = append(cleared, campFolder) }
+	if err := camps.RemoveStopped(tenterFolder, clear); err != nil {
 		t.Errorf("RemoveStopped of a started camp: %v", err)
 	}
 	if _, err := camps.Find(path + "-other"); !errors.Is(err, camp.ErrNoCamp) {
@@ -156,8 +158,11 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if err := camps.RemoveStopped(tenterFolder); !errors.As(err, new(*camp.LiveTentsError)) {
+	if err := camps.RemoveStopped(tenterFolder, clear); !errors.As(err, new(*camp.LiveTentsError)) {
 		t.Errorf("RemoveStopped with a live tent: error = %v; want a LiveTentsError", err)
+	}
+	if len(cleared) > 0 {
+		t.Errorf("RemoveStopped cleared %q of a camp that stays", cleared)
 	}
 	if err := own.Remove(); err != nil {
 		t.Fatal(err)
@@ -173,8 +178,11 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Replace("/code/_tenter", "/code"); !errors.As(err, &overlap) {
 		t.Errorf("Replace around a stopping camp: error = %v; want an OverlapError", err)
 	}
-	if err := camps.RemoveStopped(tenterFolder); err != nil {
+	if err := camps.RemoveStopped(tenterFolder, clear); err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(cleared, []string{replacement.Folder}) {
+		t.Errorf("RemoveStopped cleared %q; want the camp's folder once", cleared)
 	}
 	entries, err := os.ReadDir(camps.Folder)
 	if err != nil {

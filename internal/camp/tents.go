@@ -216,7 +216,7 @@ func (own *OwnTent) CampFolder() string {
 
 // SetFirstProcess records which process is the tent's first. It must be running.
 func (own *OwnTent) SetFirstProcess(process int) error {
-	started, err := startTime(process)
+	started, err := StartTime(process)
 	if err != nil {
 		return err
 	}
@@ -351,8 +351,9 @@ func readTent(file string) (Tent, error) {
 	}, nil
 }
 
-// startTime returns when the process started, in clock ticks since the machine did.
-func startTime(process int) (uint64, error) {
+// StartTime returns when the process with the number given started, in the kernel's clock ticks since the machine did.
+// The number and the time together stand for one process, also when another gets the number later.
+func StartTime(process int) (uint64, error) {
 	_, started, err := readStat(process)
 	return started, err
 }

@@ -67,7 +67,9 @@ The door also takes away what would make git try, so that an ordinary commit doe
   When a folder with a `.git` also holds files of the project, only the `.git` is covered,
   since the files would otherwise count as deleted.
   A commit therefore does not notice changes inside a submodule.
-- Git hooks are skipped, and the answer says so.
+- Git hooks are skipped. The answer names those that git would have run, by the repository's own `core.hooksPath`,
+  and says nothing of hooks when there are none, or when the tent cannot read them.
+  Git 2.54 also runs hooks that the settings name, and the door turns each of them off by its name.
 - A file that needs a filter, as with Git LFS, is left out. The door asks git which files do before it takes any.
 
 To turn the filters off, the door lays a copy of the repository's `info/attributes` over the file in the small tent.
@@ -79,23 +81,51 @@ The rest of its rules:
 - **It knows [which tent asks](camp.md#what-every-tent-has).**
   That tent must be able to write in the top folder of the repository or worktree,
   since a commit takes all that is staged there.
+- **It judges by the list the tent was started with.** A policy that has changed since counts from the next tent.
+  When the repository or a closed place is no longer as that list says, the door refuses, and says to start a new tent.
 - **It works only where `.git` is locked** for the tent that asks.
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
 - **It never adds a closed file or a new repository.** It leaves it out, adds the rest, and names it.
   A file that `files` puts in the checkout counts as closed there.
 - **It refuses an option it does not know**, and [a list](#options-the-door-takes) holds those it knows.
 - **It refuses a commit when a merge has set changes aside**, since git would start a program to bring them back.
+  Someone must conclude such a merge outside the tent.
 - **It starts no editor and asks no questions.** A commit without a message is refused, and the answer says to use `-m`.
   With `-F <file>`, the stand-in reads the file in the tent and sends the text.
 - **A commit gets your own name and address**, and your own ignore file counts. The door reads both outside the tent.
   A name, an address or an ignore file that the repository itself sets goes before yours.
 - **It never signs a commit** with your key.
 - **It takes one command at a time in each worktree**, and the next one waits. Different worktrees do not wait for each other.
-- **It stops a command after 60 seconds**, and removes the `index.lock` that command left,
-  since every later commit would otherwise fail.
+  Your own git and other camps do not wait with them: when one of those holds a lock, the agent gets git's own message.
+- **It stops a command after 60 seconds**, and [leaves no lock behind](#a-command-that-is-stopped).
+- **It looks at whether a commit was made**, and not only at how git ended.
+  Git can make the commit and then fail, as in a repository that lacks an object.
+  The answer then has the exit code 0, git's errors and a line that says the commit was made.
 - **Its answer says which line of the policy refused**, when one did.
 
 You push from an ordinary terminal, after looking at what was committed.
+
+### A command that is stopped
+
+Git makes lock files while it works, such as `index.lock`, and a lock that is left makes every later commit fail.
+The door stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
+and when the tent or the camp's program ends. The time that a command waits for its turn does not count.
+
+1. It asks git to end, with the signal `TERM`. Git then removes its own locks.
+2. A git that is left after two seconds is killed, with its small tent.
+3. After a kill, or when git itself crashes, the door removes the locks that an `add` or a `commit` takes,
+   but only those that were made while the command ran, and none that a link leads to.
+   They are the locks of the worktree's own git folder, on the checked-out branch, on `packed-refs` and in `reftable`.
+
+The camp's program can be killed too, and a small tent ends with it.
+The door therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
+The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
+
+A process that was killed can still take long to end, as on a network disk that is gone.
+When it is not gone after five seconds, the door removes no lock of its command, and tenter says so.
+A `tenter up` or `tenter down` that meets such a process removes no lock of any noted command,
+since two commands can share a folder.
+The notes stay for a later `tenter up` to try again, but `tenter down` removes them with the camp's folder.
 
 ### What the door leaves out
 
@@ -122,6 +152,7 @@ The rest is taken, and the answer names what is left out, with the line that clo
 
 - A long option must be written out. Git itself also takes a shortened one.
 - `--amend` is refused, since it takes away a commit that may be yours or already pushed.
+  The agent makes a new commit instead.
 - `--author` is refused, since it puts another name on the commit.
 - The door writes git's command line itself, and passes on no word of the agent's as an option.
 
