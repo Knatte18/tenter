@@ -48,6 +48,10 @@ type smallTent struct {
 	folder string
 	// places are those of the asking tent, without anything open for writing.
 	places []place.Place
+	// covers hide the other repositories in the checkout. None lies in another.
+	covers []place.Place
+	// known holds the files that git knows, sorted and as seen from the top folder.
+	known []string
 	// attributes is what the info/attributes of the repository holds, with every filter turned off after it.
 	attributes []byte
 	// ignored is the content of the user's own ignore file, and is nil when it does not count.
@@ -72,6 +76,9 @@ type run struct {
 	changes bool
 	// hasFilters keeps the attributes that name a filter.
 	hasFilters bool
+	// isUncovered lets git see the other repositories in the checkout.
+	// It is only for a question for which git looks at no more of them than their HEAD.
+	isUncovered bool
 	// most is how many bytes are kept of each output.
 	most int
 }
@@ -163,6 +170,10 @@ func (small *smallTent) placesFor(one run) []place.Place {
 		kind = place.Write
 	}
 	places := slices.Clone(small.places)
+	if !one.isUncovered {
+		places = slices.DeleteFunc(places, func(other place.Place) bool { _, isCovered := small.coverAround(other.Path); return isCovered })
+		places = append(places, small.covers...)
+	}
 	put := func(added place.Place) {
 		places = slices.DeleteFunc(places, func(other place.Place) bool { return other.Path == added.Path })
 		places = append(places, added)
@@ -224,20 +235,21 @@ func (small *smallTent) run(ctx context.Context, one run) (outcome, error) {
 
 // ask runs a git that changes nothing, and returns what it wrote.
 // An exit code that is neither 0 nor accepted is an error with what git said.
-func (small *smallTent) ask(ctx context.Context, one run, accepted ...int) (string, error) {
+func (small *smallTent) ask(ctx context.Context, one run, accepted ...int) (outcome, error) {
 	one.most = mostAnswered
 	did, err := small.run(ctx, one)
 	switch {
 	case err != nil:
-		return "", err
+		return outcome{}, err
 	case ctx.Err() != nil:
-		return "", ctx.Err()
+		return outcome{}, ctx.Err()
 	case did.isCut:
-		return "", errors.New("the command is about more files than the git door can look through: name fewer paths")
+		return outcome{}, errors.New("the command or the repository is about more files than the git door can look through: " +
+			"name fewer paths, or have the command run outside the tent")
 	case did.code != 0 && !slices.Contains(accepted, did.code):
-		return "", &questionError{code: did.code, said: strings.TrimSpace(string(did.errors))}
+		return outcome{}, &questionError{code: did.code, said: strings.TrimSpace(string(did.errors))}
 	}
-	return string(did.output), nil
+	return did, nil
 }
 
 // questionError means that git could not answer the door.

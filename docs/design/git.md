@@ -68,7 +68,7 @@ The door also takes away what would make git try, so that an ordinary commit doe
   since the files would otherwise count as deleted.
   A commit therefore does not notice changes inside a submodule.
 - Git hooks are skipped, and the answer says so.
-- A file that needs a filter, as with Git LFS, is refused. The door asks git which files do before it adds any.
+- A file that needs a filter, as with Git LFS, is left out. The door asks git which files do before it takes any.
 
 To turn the filters off, the door lays a copy of the repository's `info/attributes` over the file in the small tent.
 The copy needs a file to lie on,
@@ -96,6 +96,20 @@ The rest of its rules:
 - **Its answer says which line of the policy refused**, when one did.
 
 You push from an ordinary terminal, after looking at what was committed.
+
+### What the door leaves out
+
+`git add`, and `git commit` with `-a`, `-i`, `-o` or paths, leave out closed files, files that need a filter and other repositories.
+The rest is taken, and the answer names what is left out, with the line that closes it or the name of the filter.
+
+- What tenter closes by a rule of its own, such as `.tenter`, is named only when the command names it.
+- The answer names at most 50 files for each reason, and then how many more there are.
+- When all that the command names is left out, nothing is added or committed, and the exit code is 1.
+  `git commit -i` then still commits what is staged.
+- What is staged already is committed as it is.
+  With paths and without `-i`, git reads the named files again,
+  so a staged file that would be left out is not committed, and stays staged.
+- In an open folder inside a closed one, git finds a new file only when the command names that file and no other.
 
 ### Options the door takes
 

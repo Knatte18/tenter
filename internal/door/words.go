@@ -48,16 +48,11 @@ var takenOptions = map[string][]takenOption{
 	}, pathOptions...),
 	commitCommand: append([]takenOption{
 		{short: 'm', long: "--message", use: takesMessage}, {short: 'F', long: "--file", use: takesMessageFile},
+		{short: 'a', long: "--all"}, {short: 'i', long: "--include"}, {short: 'o', long: "--only"},
 		{short: 'q', long: "--quiet"}, {short: 's', long: "--signoff"}, {short: 'n', long: "--no-verify"},
 		{long: "--no-gpg-sign"}, {long: "--allow-empty"}, {long: "--dry-run"},
 	}, pathOptions...),
 }
-
-// stagedAdvice says how files get into a commit.
-const stagedAdvice = "add the files with git add first, and commit what is staged"
-
-// errCommitPaths means that a commit names paths.
-var errCommitPaths = errors.New("the git door takes no paths for git commit yet: " + stagedAdvice)
 
 // insteadOf says what to do instead of some options that the door does not take, by command and option.
 var insteadOf = map[string]map[string]string{
@@ -66,8 +61,7 @@ var insteadOf = map[string]map[string]string{
 		"-i": "name the files", "--interactive": "name the files",
 	},
 	commitCommand: {
-		"-a": stagedAdvice, "--all": stagedAdvice, "-i": stagedAdvice, "--include": stagedAdvice, "-o": stagedAdvice, "--only": stagedAdvice,
-		"-p": stagedAdvice, "--patch": stagedAdvice,
+		"-p": "commit whole files", "--patch": "commit whole files",
 		"--amend":   "make a new commit, since the door changes none that is there",
 		"--no-edit": "leave it out, and give the message with -m",
 		"-e":        "give the whole message with -m", "--edit": "give the whole message with -m",
@@ -200,11 +194,9 @@ func (read *Words) take(taken takenOption, value string) error {
 	return nil
 }
 
-// check refuses options that git does not take together, and paths for a commit.
+// check refuses options that git does not take together.
 func (read *Words) check() error {
 	switch {
-	case read.Command == commitCommand && (len(read.Paths) > 0 || read.PathFile != ""):
-		return errCommitPaths
 	case len(read.Messages) > 0 && read.MessageFile != "":
 		return errors.New("the options -m and -F cannot be used together")
 	case len(read.Paths) > 0 && read.PathFile != "":

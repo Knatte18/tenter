@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/tenttest"
@@ -73,7 +74,8 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	tenttest.Git(t, around, "submodule", "--quiet", "add", main, "library")
 
 	const script = `cd "$1" && mkdir -p deep && echo text > deep/new && echo noise > a.noise && echo after > kept &&
-		cd deep && git add .. && printf 'last' > /tmp/message && git -C .. commit --quiet -F /tmp/message &&
+		cd deep && git add .. && printf 'last' > /tmp/message &&
+		git --no-pager -P -c commit.gpgsign=false -C .. commit --quiet -F /tmp/message &&
 		cd .. && git status --short -- deep kept && git diff && git log -1 --name-only --format='%an %ae %cn %ce %s'`
 	tests := []struct{ folder, who string }{
 		{"main", "You work@example.com You work@example.com"},
@@ -143,7 +145,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 			script: `mkdir fake && echo "gitdir: $PWD/.git" > fake/.git && cd fake && ` + commit, want: "open/fake/.git was not known"},
 		{name: "a variable about paths", folder: "open", script: "GIT_GLOB_PATHSPECS=1 git add file", want: "env -u GIT_GLOB_PATHSPECS"},
 		{name: "no message", folder: "open", script: "git commit --allow-empty", want: "give it with -m"},
-		{name: "a setting", folder: "open", script: "git -c a.b=c commit -m x", want: "a.b=c"},
+		{name: "a setting", folder: "open", script: "git -c core.editor=x commit -m x", want: "core.editor=x"},
 		{name: "another version", folder: "open", script: send(request(func(asked *door.Request) { asked.Version = 2 }), 0),
 			want: "another version"},
 		{name: "a folder outside", folder: "open",
@@ -194,6 +196,129 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	}
 }
 
+func TestTheDoorLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	writeHome(t, project, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	secret := rand.Text()
+	write := func(content string, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			project.Write(t, "main/"+name, content)
+		}
+	}
+	main := makeRepository(t, project, "main")
+	write("*.filtered filter=planted\n", ".gitattributes")
+	write("before\n", "gone", "closed.txt", "put", "mix/file", "part/known", "part/open/known")
+	tenttest.Git(t, main, "add", "--all")
+	tenttest.Git(t, main, "submodule", "--quiet", "add", makeRepository(t, project, "origin"), "library")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "first")
+	tenttest.Git(t, main, "tag", "first")
+
+	write("after\n", "kept", "new", "mix/file", "mix/new", "part/open/known", "part/open/new", "b.filtered", "linked/file")
+	write(secret, "closed.txt", "part/known", "shut/new")
+	write("gitdir: /nowhere\n", "linked/.git")
+	tenttest.Git(t, filepath.Join(main, "mix"), "init", "--quiet")
+	tenttest.Git(t, filepath.Join(main, "library"), "commit", "--quiet", "--allow-empty", "--message", "later")
+	makeRepository(t, project, "main/inner")
+	if err := os.Remove(filepath.Join(main, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("main", filepath.Join(project.Folder, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, "_tenter/files/ready", "ready\n")
+	project.Write(t, "_tenter/policy.yaml", `path: ..
+write: [., ./main/part/open]
+exclude: ['./**/closed.txt', ./main/part, ./main/shut]
+files: {./main/put: ready}
+packs: [git]
+`)
+	mustRun(t, project, "up", "--yes")
+
+	policy := "closed in this tent by " + filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	const filtered = "in need of the filter planted, a program that the git door does not start: b.filtered"
+	const known = "D\tgone\nM\tkept\nM\tmix/file\nM\tpart/open/known\n"
+	leftOfKnown := []string{policy + ":3: closed.txt, part/known", policy + ":4: put", "in another repository: library"}
+	const all = "D\tgone\nM\tkept\nM\tmix/file\nA\tmix/new\nA\tnew\nM\tpart/open/known\n"
+	leftOfAll := []string{policy + ":3: closed.txt, part/, part/known, shut/", policy + ":4: put", filtered,
+		"in another repository: fresh, inner, library, linked"}
+	tests := []struct {
+		script string
+		code   int
+		// changed is what the index holds beyond the first commit, and commits is how many commits follow that one.
+		changed string
+		commits int
+		// left holds the end of each line about what is left out.
+		left []string
+	}{
+		{"git init --quiet fresh && touch fresh/file && git add fresh", 1, "", 0, []string{"in another repository: fresh"}},
+		{"mkdir deep && cd deep && git add -A", 0, all, 0, leftOfAll},
+		// The path leads through a link to the checkout.
+		{`git add "${PWD%/main}/alias"`, 0, all, 0, leftOfAll},
+		{"git add -u 2>/dev/null && git commit -qm x .", 0, known, 1, leftOfKnown},
+		{"git add -u", 0, known, 0, leftOfKnown},
+		{"git add kept shut/new '*.filtered' inner/kept put", 0, "M\tkept\n", 0,
+			[]string{policy + ":3: part/, shut/, shut/new", policy + ":4: put", filtered, "in another repository: inner/kept"}},
+		{"git add shut/new inner put", 1, "", 0, []string{policy + ":3: shut/new", policy + ":4: put", "in another repository: inner"}},
+		{"git add", 0, "", 0, nil},
+		{"git add part/open/new", 0, "A\tpart/open/new\n", 0, nil},
+		{`printf 'new\0gone\0closed.txt\0' | git add --pathspec-from-file=- --pathspec-file-nul`, 0, "D\tgone\nA\tnew\n", 0,
+			[]string{policy + ":3: closed.txt"}},
+		{"git commit -qam x", 0, known, 1, leftOfKnown},
+		{"git commit -qm x ':!kept'", 0, strings.Replace(known, "M\tkept\n", "", 1), 1, leftOfKnown},
+		{"git commit -qm x kept closed.txt", 0, "M\tkept\n", 1, []string{policy + ":3: closed.txt"}},
+		{"git add new && git commit -qim x closed.txt put", 0, "A\tnew\n", 1, []string{policy + ":3: closed.txt", policy + ":4: put"}},
+		{"git commit -qm x -o closed.txt", 1, "", 0, []string{policy + ":3: closed.txt"}},
+		{"git commit -qam x kept", 128, "", 0, nil},
+	}
+	for _, tt := range tests {
+		got := inTent(t, project, "main", tt.script)
+		if got.code != tt.code {
+			t.Errorf("%s ended with %d; want %d\n%s", tt.script, got.code, tt.code, got.errors)
+		}
+		if count := strings.Count(got.errors, "tenter: left out, "); count != len(tt.left) {
+			t.Errorf("%s wrote %q; want %d lines about what is left out", tt.script, got.errors, len(tt.left))
+		}
+		for _, line := range tt.left {
+			if !strings.Contains(got.errors, "tenter: left out, "+line+"\n") {
+				t.Errorf("%s wrote %q; want it to say %q", tt.script, got.errors, line)
+			}
+		}
+		if changed := outsideGit(t, main, "diff", "--cached", "--name-status", "--no-renames", "first"); changed != tt.changed {
+			t.Errorf("after %s the index has the changes %q; want %q", tt.script, changed, tt.changed)
+		}
+		if commits := outsideGit(t, main, "rev-list", "--count", "first..HEAD"); commits != strconv.Itoa(tt.commits)+"\n" {
+			t.Errorf("%s made %q commits; want %d", tt.script, commits, tt.commits)
+		}
+		tenttest.Git(t, main, "reset", "--quiet", "first")
+	}
+
+	// A file is staged through its filter outside the tent, and is older than the index, so that git takes it as unchanged.
+	write("before\n", "c.filtered")
+	tenttest.Git(t, main, "add", "c.filtered")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "filtered")
+	write("after\n", "c.filtered")
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(main, "c.filtered"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	outsideGit(t, main, "-c", "filter.planted.clean=tr a-z A-Z", "add", "c.filtered")
+	got := inTent(t, project, "main", "git commit -qm x .")
+	if got.code != 0 || !strings.Contains(got.errors, "a program that the git door does not start: c.filtered\n") {
+		t.Errorf("a commit beside a staged filtered file ended with %d and wrote %q; want 0 and c.filtered named", got.code, got.errors)
+	}
+	if committed := outsideGit(t, main, "show", "HEAD:c.filtered"); committed != "before\n" {
+		t.Errorf("the commit holds %q of the staged filtered file; want it as before", committed)
+	}
+	if staged := outsideGit(t, main, "show", ":c.filtered"); staged != "AFTER\n" {
+		t.Errorf("the index holds %q of the staged filtered file; want it still staged", staged)
+	}
+	if objects := outsideGit(t, main, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
+		t.Error("an object holds what a closed file does")
+	}
+}
+
 func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	t.Parallel()
 	project := newCamp(t, "write: [.]\nexclude: ['./**/closed.txt', ./tree/file]\npacks: [git]")
@@ -203,6 +328,10 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	// The content is its own, so that git does not report the removal as a rename.
 	project.Write(t, "main/gone.filtered", "gone\n")
 	tenttest.Git(t, main, "add", "gone.filtered")
+	// The project names a submodule that is not fetched, and an agent has put a repository of its own there.
+	filled := makeRepository(t, project, "main/zsub")
+	at := strings.TrimSpace(outsideGit(t, filled, "rev-parse", "HEAD"))
+	tenttest.Git(t, main, "update-index", "--add", "--cacheinfo", "160000,"+at+",zsub")
 	tenttest.Git(t, main, "commit", "--quiet", "--message", "filtered")
 	tenttest.Git(t, main, "worktree", "add", "--quiet", "../tree")
 	tenttest.Git(t, main, "tag", "first")
@@ -223,6 +352,8 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	} {
 		tenttest.Git(t, main, "config", name, value)
 	}
+	project.Write(t, "main/zsub/kept", "after\n")
+	tenttest.Git(t, filled, "config", "core.fsmonitor", evil)
 	if err := os.RemoveAll(filepath.Join(main, ".git", "info")); err != nil {
 		t.Fatal(err)
 	}
@@ -239,18 +370,19 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 
 	tests := []struct {
 		command string
+		code    int
 		want    []string
 	}{
-		{"git add .", []string{"closed in this tent: closed.txt", "filter", "a.filtered", "another repository: inner/"}},
-		{"git add -f closed.txt", []string{"closed in this tent: closed.txt"}},
-		{"git add -N a.filtered", []string{"a.filtered"}},
-		{"mkdir -p deep && cd deep && git add ':!x'", []string{"a.filtered", "another repository: inner/"}},
-		{"git add ../tree/file", []string{"outside repository"}},
+		{"git add .", 0, []string{"the filter planted", "a.filtered", "another repository: inner\n"}},
+		{"git add -f closed.txt", 1, []string{"closed in this tent by ", "_tenter/policy.yaml:3: closed.txt\n"}},
+		{"git add -N a.filtered", 1, []string{"a.filtered"}},
+		{"mkdir -p deep && cd deep && git add ':!x'", 0, []string{"a.filtered", "another repository: inner\n"}},
+		{"git add ../tree/file", 128, []string{"outside repository"}},
 	}
 	for _, tt := range tests {
 		got := inTent(t, project, "main", tt.command)
-		if got.code != 128 {
-			t.Errorf("%s ended with %d; want 128", tt.command, got.code)
+		if got.code != tt.code {
+			t.Errorf("%s ended with %d; want %d", tt.command, got.code, tt.code)
 		}
 		for _, want := range tt.want {
 			if !strings.Contains(got.errors, want) {
@@ -264,7 +396,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	if err := os.Remove(filepath.Join(main, "gone.filtered")); err != nil {
 		t.Fatal(err)
 	}
-	done := inTent(t, project, "main", "git add gone.filtered plain .gitattributes && git commit --quiet -m good")
+	done := inTent(t, project, "main", "git add gone.filtered plain .gitattributes && git commit --quiet -am good")
 	if done.code != 0 {
 		t.Errorf("the good commit ended with %d: %s", done.code, done.errors)
 	}
@@ -274,7 +406,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	if objects := outsideGit(t, main, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
 		t.Error("an object holds what a closed file does")
 	}
-	if seen := outsideGit(t, main, "log", "--name-only", "--format=%s"); seen != "good\n\n.gitattributes\ngone.filtered\nplain\nfiltered\n\ngone.filtered\nbefore\n\nkept\n" {
+	if seen := outsideGit(t, main, "log", "--name-only", "--format=%s"); seen != "good\n\n.gitattributes\ngone.filtered\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
 		t.Errorf("the commits are %q; want the good one after the first", seen)
 	}
 	refs := outsideGit(t, main, "for-each-ref", "--format=%(refname) %(subject)")

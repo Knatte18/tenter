@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/tent"
@@ -23,8 +22,10 @@ const formVersion = 1
 const (
 	// longestRequest is the most bytes of a request.
 	longestRequest = 4 << 20
-	// longestPaths is the most bytes of the paths in a request, since Linux bounds the arguments of a program.
-	longestPaths = 1 << 20
+	// longestPath is the most bytes of one path, and longestExcluding of all that exclude.
+	// Linux bounds each argument of a program, and all of them together.
+	longestPath      = 1 << 16
+	longestExcluding = 1 << 19
 )
 
 // The commands that the door runs. The command stage is another name for add.
@@ -45,7 +46,7 @@ type Request struct {
 	Options []string `json:"options"`
 	// Message is the message of a commit, and nil when none is given.
 	Message []byte `json:"message"`
-	// Paths holds what add is to add, as git takes it on its command line, seen from Folder.
+	// Paths holds what the command is about, as git takes it on its command line, seen from Folder.
 	Paths [][]byte `json:"paths"`
 }
 
@@ -140,19 +141,22 @@ func (request Request) check() error {
 			return refuseOption(request.Command, option)
 		}
 	}
-	size := 0
+	excluding := 0
 	for _, path := range request.Paths {
 		if slices.Contains(path, 0) {
 			return errors.New("a path holds a zero byte")
 		}
-		size += len(path)
+		if len(path) > longestPath {
+			return fmt.Errorf("a path holds more than %d bytes", longestPath)
+		}
+		if readPathspec(string(path)).excludes {
+			excluding += len(path) + perArgument
+		}
 	}
-	switch {
-	case size > longestPaths:
-		return fmt.Errorf("the paths take more than %d bytes: add the files in several commands", longestPaths)
-	case request.Command == commitCommand && len(request.Paths) > 0:
-		return errCommitPaths
-	case request.Command == commitCommand && request.Message == nil && !request.has("--dry-run"):
+	if excluding > longestExcluding {
+		return fmt.Errorf("the paths that exclude take more than %d bytes: name the files to take instead", longestExcluding)
+	}
+	if request.Command == commitCommand && request.Message == nil && !request.has("--dry-run") {
 		return errors.New("a commit through the git door needs its message on the command line: give it with -m")
 	}
 	return nil
@@ -163,29 +167,28 @@ func (request Request) has(option string) bool {
 	return slices.Contains(request.Options, option)
 }
 
-// paths returns the paths of the request as text.
-// When there are paths and all of them exclude, a path for the whole checkout stands first.
-func (request Request) paths() []string {
-	paths := make([]string, len(request.Paths))
-	for i, path := range request.Paths {
-		paths[i] = string(path)
-	}
-	if len(paths) > 0 && !slices.ContainsFunc(paths, func(path string) bool { return !excludes(path) }) {
-		return slices.Insert(paths, 0, ":/")
-	}
-	return paths
+// takesNewFiles reports whether the command takes files that git does not know yet.
+func (request Request) takesNewFiles() bool {
+	return request.Command == addCommand && !request.has("--update")
 }
 
-// excludes reports whether git reads path as one that leaves out what it matches.
-func excludes(path string) bool {
-	magic, isMagic := strings.CutPrefix(path, ":")
-	if !isMagic {
+// comparesWithHead reports whether the request is for a commit of its paths alone.
+// Git then takes what differs from the last commit, also what is staged already.
+func (request Request) comparesWithHead() bool {
+	return request.Command == commitCommand && len(request.Paths) > 0 && !request.has("--include") && !request.has("--all")
+}
+
+// contradictsItself reports whether the request is for a commit with options that git refuses together.
+// Paths beside --all count as such.
+func (request Request) contradictsItself() bool {
+	if request.Command != commitCommand {
 		return false
 	}
-	if long, isLong := strings.CutPrefix(magic, "("); isLong {
-		words, _, _ := strings.Cut(long, ")")
-		return slices.Contains(strings.Split(words, ","), "exclude")
+	given := 0
+	for _, option := range []string{"--all", "--include", "--only"} {
+		if request.has(option) {
+			given++
+		}
 	}
-	short := magic[:len(magic)-len(strings.TrimLeft(magic, "/!^"))]
-	return strings.ContainsAny(short, "!^")
+	return given > 1 || request.has("--all") && len(request.Paths) > 0
 }

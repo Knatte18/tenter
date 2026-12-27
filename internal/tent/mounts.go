@@ -93,6 +93,11 @@ func planPlaces(input Input, standIn *source, checked *checks) ([]argument, erro
 			made = append(made, texts("--perms", fmt.Sprintf("%04o", rights), "--tmpfs", one.Path)...)
 			sealed = append(sealed, texts("--remount-ro", one.Path)...)
 			checked.addClosed(one.Path, syscall.S_IFDIR|rights)
+		case place.EmptyFolder:
+			const rights = 0o755
+			made = append(made, texts("--perms", fmt.Sprintf("%04o", rights), "--tmpfs", one.Path)...)
+			sealed = append(sealed, texts("--remount-ro", one.Path)...)
+			checked.addClosed(one.Path, syscall.S_IFDIR|rights)
 		case place.ClosedFile:
 			made = append(made, texts("--perms", "0000")...)
 			made = append(made, null("--ro-bind-data")...)

@@ -2,6 +2,7 @@
 // A repository's git folder is locked in a tent, so an agent there sends a request.
 // The door judges it by the tent's list.
 // The door then runs git in a small tent, made for that one command, where git can start no other program.
+// It leaves out closed files, files that need a filter and other repositories, and names them in its answer.
 // The package also holds the form of a request, and how the words of a command line become one.
 package door
 
@@ -189,6 +190,9 @@ func (door *Door) do(ctx context.Context, tent program.Tent, request Request) (o
 		return outcome{}, err
 	}
 	if err := small.takeSettings(ctx, reader); err != nil {
+		return outcome{}, err
+	}
+	if err := small.takeCovers(ctx); err != nil {
 		return outcome{}, err
 	}
 	if request.Command == commitCommand {

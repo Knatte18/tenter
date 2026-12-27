@@ -74,6 +74,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
 - **A commit can hold something the git door would have left out**, such as a new repository or a link,
   when the agent changes files while git works. You see it in the commit before you push.
+  It can also hold a file with a closed name that was made while the tent ran,
+  and what an agent staged itself in a repository that it made in an earlier tent.
 - **What it commits can run on a build server** once it is pushed, such as a file in `.github/workflows`.
 - **The protected names are the common ones, not all.** A `*.code-workspace` file can also start something in an editor.
 

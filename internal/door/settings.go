@@ -47,12 +47,12 @@ var fixedSettings = []setting{
 // takeSettings learns what the repository sets, and reads the user's own ignore file when the repository has none.
 func (small *smallTent) takeSettings(ctx context.Context, reader gitsettings.Reader) error {
 	const noneFound = 1
-	printed, err := small.ask(ctx, run{arguments: []string{"config", "--null", "--get-regexp", askedSettings}}, noneFound)
+	did, err := small.ask(ctx, run{arguments: []string{"config", "--null", "--get-regexp", askedSettings}}, noneFound)
 	if err != nil {
 		return err
 	}
 	small.own = map[string]string{}
-	for one := range strings.SplitSeq(strings.TrimSuffix(printed, "\x00"), "\x00") {
+	for _, one := range splitZero(string(did.output)) {
 		name, value, _ := strings.Cut(one, "\n")
 		if rest, isHook := strings.CutPrefix(name, hookPrefix); isHook {
 			// A setting such as hook.enabled has no name of a hook in it.

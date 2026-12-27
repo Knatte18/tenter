@@ -148,7 +148,7 @@ func (all *checks) addMount(from *source, path string, isReadOnly bool) {
 	}})
 }
 
-// addClosed adds the check of an empty file or folder in memory that closes path.
+// addClosed adds the check of an empty file or folder in memory that closes or covers path.
 // mode holds its kind and rights.
 func (all *checks) addClosed(path string, mode uint16) {
 	all.visible = append(all.visible, visibleCheck{path, func(seen facts) bool {

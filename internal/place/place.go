@@ -38,11 +38,13 @@ const (
 	Link
 	// PutIn is a ready-made file, of which each tent has a copy of its own.
 	PutIn
+	// EmptyFolder is an empty folder that can be read, in the place of the real one. No line gives this kind.
+	EmptyFolder
 )
 
 // IsReadable reports whether what lies in a place of the kind can be read.
 func (kind Kind) IsReadable() bool {
-	return kind == Read || kind == Write || kind == Locked || kind == PutIn
+	return kind == Read || kind == Write || kind == Locked || kind == PutIn || kind == EmptyFolder
 }
 
 // Position is a line of a policy or a pack.

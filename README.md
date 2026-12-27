@@ -13,8 +13,7 @@ Your real logins stay outside them, and are renewed there.
 [The pack `claude`](docs/design/claude.md) runs Claude Code this way, but has so far been tried only with a stand-in for it.
 
 `git add` and `git commit -m` work in the tent, also where tenter locks `.git`.
-There, `git commit` takes what is staged, and `git add` still refuses all when it meets a closed file,
-a file that needs a filter, or another repository.
+There, they leave out closed files, files that need a filter and other repositories, and name each one.
 
 There is no release. With Go and `bwrap` installed, build it from a clone:
 

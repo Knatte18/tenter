@@ -28,7 +28,7 @@ const explanation = `You are in a tent: you see and reach only what a policy ope
 
 - "Permission denied", or a file or program that is missing: it may be closed on purpose. Do not look for a way round.
 - "Read-only file system": you can read it, not change it.
-- A .git that was here at the start is locked, but git add <file> and git commit -m work.
+- A .git that was here at the start is locked, but git add and git commit -m work, and name each file they leave out.
   What else changes it fails, such as git switch and stash. Ask for it to be run outside.
   Undo a change with git show HEAD:<file> > <file>, and use rm and mv, not git rm and git mv.
   In a repository you make yourself, all of git works.

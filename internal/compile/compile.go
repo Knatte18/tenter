@@ -1,7 +1,7 @@
 // Package compile turns the lines of a policy and its packs into the finished list of one tent.
 // It weighs the lines against each other, looks up every path, and finds the names that are locked or closed.
 // It finds the repositories in the open folders, and refuses links and second names that would let an agent past a line.
-// It also finds the protected names that came into being since a list was made.
+// It also finds the protected names that came into being since a list was made, and each .git that a tent can see.
 // It reads the disk and changes nothing on it.
 package compile
 

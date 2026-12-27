@@ -81,10 +81,6 @@ Tenter is written in Go.
    Done, but the pack is tried only with a stand-in for Claude. [To try](#to-try) says what is left.
 4. **The git door.**
    The stand-in for git in the tent, `/etc/gitconfig` and the door are done, but for this:
-   - `git add` leaves nothing out. When it would take a closed file, a file that needs a filter or another repository,
-     it adds nothing and names them.
-   - `git commit` takes only what is staged, and refuses `-a`, `-i`, `-o` and paths.
-     Submodules are not covered, so a commit with nothing staged can fail where one is checked out.
    - Commands in one worktree do not wait for each other, and git's own lock stops the second.
    - A command that is stopped after 60 seconds can leave its `index.lock`, and the next one then names it.
    - The answer does not say that hooks were skipped.
@@ -137,7 +133,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 **Camp and git:**
 
 - The proxy after the machine has slept.
-- The git door with a file that is closed: that it is left out, and does not count as deleted.
+- The git door with files left out, for `git add` with `-N` and with `--chmod`, and for a commit that concludes a merge.
 - The git door with git 2.54, which lets the settings name hooks: that a commit works when the door turns each off by its name.
 
 **Other:**

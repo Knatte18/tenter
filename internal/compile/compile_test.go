@@ -343,7 +343,7 @@ exclude: [./shut]
 
 	for _, folder := range []string{"project/new/.git/deep/.git", "project/new/_tenter", "project/main/.vscode",
 		"project/.vscode/.claude", "project/library/.git", "project/shut/.git", "project/main/.git/.vscode",
-		"cache/package/.vscode", "cache/package/.git", "cache/mine/.idea", "project/plain"} {
+		"cache/package/.vscode", "cache/package/.git", "cache/mine/.idea", "project/plain", "project/shut/cache/deep/.git"} {
 		if err := os.MkdirAll(filepath.Join(m.base, folder), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -358,14 +358,21 @@ exclude: [./shut]
 	// The folder's removal at the end needs the right again.
 	t.Cleanup(func() { _ = os.Chmod(hidden, 0o755) })
 	names, unsearched := compile.MadeNames(list)
-	for i := range names {
-		names[i] = strings.TrimPrefix(names[i], m.base+"/")
+	fromBase := func(paths []string) []string {
+		for i := range paths {
+			paths[i] = strings.TrimPrefix(paths[i], m.base+"/")
+		}
+		slices.Sort(paths)
+		return paths
 	}
-	slices.Sort(names)
 	want := []string{"cache/mine/.idea", "cache/package/.git", "project/.envrc", "project/.vscode/.claude",
-		"project/main/.vscode", "project/new/.git", "project/new/_tenter"}
-	if !reflect.DeepEqual(names, want) {
-		t.Errorf("names =\n%q; want\n%q", names, want)
+		"project/main/.vscode", "project/new/.git", "project/new/_tenter", "project/shut/cache/deep/.git"}
+	if got := fromBase(names); !reflect.DeepEqual(got, want) {
+		t.Errorf("names =\n%q; want\n%q", got, want)
+	}
+	want = []string{"project/library/.git", "project/main/.git", "project/new/.git", "project/shut/cache/deep/.git"}
+	if got := fromBase(compile.GitNames(list, filepath.Join(m.base, "project"))); !reflect.DeepEqual(got, want) {
+		t.Errorf("GitNames =\n%q; want\n%q", got, want)
 	}
 	if !reflect.DeepEqual(unsearched, []string{hidden}) {
 		t.Errorf("unsearched = %q; want %q", unsearched, hidden)
