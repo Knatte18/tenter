@@ -11,6 +11,8 @@ write:
 exclude:
   # A Claude outside the tent would obey what an agent wrote here.
   - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}/memory/"
+  # Claude puts a stand-in for rm here first in PATH, and it does not work in a tent.
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/rm-guard"
 read:
   # your own setup of Claude
   - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/settings.json"

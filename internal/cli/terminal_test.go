@@ -178,7 +178,7 @@ func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(programs, "bwrap"), []byte(neverReady), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	project.Variables = []string{"PATH=" + programs + ":" + os.Getenv("PATH")}
+	project.Variables = []string{"PATH=" + programs + ":" + tenttest.SearchPath()}
 	early := project.Command("run", "true")
 	var said strings.Builder
 	early.Stderr = &said

@@ -59,19 +59,57 @@ func WhyAbsent(list place.List, name, outsidePath string) Absence {
 	return Unknown
 }
 
-// addCommands adds the listed programs. The folders with scripts must be known.
-// A script never takes the place of a listed program of the same name.
-func (c *compiler) addCommands() error {
-	var others, withScripts []string
+// sortOutsidePath puts the folders of PATH that a line under exclude covers after the others.
+// Those with scripts come last.
+// The rules of every line that names a path must be known.
+func (c *compiler) sortOutsidePath() {
+	var others, excluded, withScripts []string
 	for _, folder := range c.outsidePath {
-		if found, err := safepath.LookUp(folder); err == nil && slices.Contains(c.scripts, found.Path) {
+		found, err := safepath.LookUp(folder)
+		switch {
+		case err == nil && slices.Contains(c.scripts, found.Path):
 			withScripts = append(withScripts, folder)
-		} else {
+		case err == nil && c.isExcluded(found):
+			excluded = append(excluded, folder)
+		default:
 			others = append(others, folder)
 		}
 	}
-	c.outsidePath = slices.Concat(others, withScripts)
+	c.outsidePath = slices.Concat(others, excluded, withScripts)
+}
 
+// isExcluded reports whether a line under exclude closes the looked-up folder or a folder around it.
+// The line may cover it by its path, its name or a link that leads to it.
+func (c *compiler) isExcluded(folder safepath.Found) bool {
+	for path := folder.Path; path != "/"; path = filepath.Dir(path) {
+		isNamed := slices.ContainsFunc(c.rules[path], func(r rule) bool {
+			// A rule of tenter's own has no position.
+			return r.level == closed && r.from.Position != place.Position{}
+		})
+		if isNamed || c.hasClosedBareName(filepath.Base(path)) && c.isOpenedByPolicy(path) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(folder.Links, func(link safepath.Link) bool {
+		if !c.hasClosedBareName(filepath.Base(link.Path)) || !c.isOpenedByPolicy(filepath.Dir(link.Path)) {
+			return false
+		}
+		target, err := safepath.LookUp(link.Path)
+		return err == nil && place.Covers(target.Path, folder.Path) && c.isOpenedByPolicy(target.Path)
+	})
+}
+
+// hasClosedBareName reports whether a bare name under exclude covers name.
+func (c *compiler) hasClosedBareName(name string) bool {
+	return slices.ContainsFunc(c.names, func(bare bareName) bool {
+		return bare.level == closed && matches(bare.pattern, name)
+	})
+}
+
+// addCommands adds the listed programs. The rules of every line that names a path must be known.
+// A script never takes the place of a listed program of the same name.
+func (c *compiler) addCommands() error {
+	c.sortOutsidePath()
 	for _, name := range c.input.Policy.Commands {
 		if err := c.addCommand(name, true); err != nil {
 			return err

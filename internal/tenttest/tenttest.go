@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +28,9 @@ import (
 
 // tenterWord is the first argument that makes a test binary run a command of tenter.
 const tenterWord = "run-as-tenter"
+
+// sessionPathVariable is the environment variable that holds the PATH of the session.
+const sessionPathVariable = "TENTTEST_SESSION_PATH"
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else:
 // tenter itself, what tenter starts itself as in a tent or for a camp, git in a tent, or the attacking program.
@@ -48,7 +53,7 @@ func Main(m *testing.M) {
 }
 
 // settings returns the settings of a tenter whose machine lies in the folder machine.
-// It runs the shell script whenOpened between opening what a tent mounts and mounting it.
+// It runs the shell script whenOpened, with the PATH of the session, between opening what a tent mounts and mounting it.
 func settings(userNumber int, machine, whenOpened string) cli.Settings {
 	return cli.Settings{
 		AskedWait:     3 * time.Second,
@@ -58,7 +63,9 @@ func settings(userNumber int, machine, whenOpened string) cli.Settings {
 		TentMark:      filepath.Join(machine, "tent-mark"),
 		LingerFolder:  filepath.Join(machine, "linger"),
 		Opened: func() {
-			if output, err := exec.Command("sh", "-ec", whenOpened).CombinedOutput(); err != nil {
+			script := exec.Command("sh", "-ec", whenOpened)
+			script.Env = append(os.Environ(), "PATH="+os.Getenv(sessionPathVariable))
+			if output, err := script.CombinedOutput(); err != nil {
 				panic(fmt.Sprintf("%s: %v: %s", whenOpened, err, output))
 			}
 		},
@@ -127,12 +134,22 @@ func (project *Project) Write(t *testing.T, name, content string) {
 	}
 }
 
+// SearchPath returns the PATH of the session as a tent shall get it.
+// It leaves out the folders below rm-guard, where Claude Code puts a stand-in for rm that finds no real one in a tent.
+func SearchPath() string {
+	folders := slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), func(folder string) bool {
+		return slices.Contains(strings.Split(folder, "/"), "rm-guard")
+	})
+	return strings.Join(folders, ":")
+}
+
 // Command returns a command of tenter that starts in the project's folder.
 func (project *Project) Command(arguments ...string) *exec.Cmd {
-	command := exec.Command(os.Args[0], append([]string{tenterWord, strconv.Itoa(project.UserNumber), project.Machine, project.WhenOpened},
-		arguments...)...)
+	command := exec.Command(os.Args[0], append([]string{tenterWord, strconv.Itoa(project.UserNumber), project.Machine,
+		project.WhenOpened}, arguments...)...)
 	command.Dir = project.Folder
-	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + os.Getenv("PATH")}, project.Variables...)
+	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + SearchPath(),
+		sessionPathVariable + "=" + os.Getenv("PATH")}, project.Variables...)
 	return command
 }
 

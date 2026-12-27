@@ -76,7 +76,7 @@ func (m machine) input(t *testing.T, policyText, packText string) compile.Input 
 		t.Fatal(err)
 	}
 	variables := map[string]string{"EDITOR": "vi", "PATH": strings.Join([]string{
-		m.base + "/scripts", "relative", "", m.base + "/bin2", m.base + "/bin1", m.base + "/bin3", m.base + "/none",
+		m.base + "/guard/first", m.base + "/bin2/shut", m.base + "/scripts", "relative", "", m.base + "/bin2", m.base + "/bin1", m.base + "/bin3", m.base + "/none",
 	}, ":")}
 	return compile.Input{
 		Policy:        read,
@@ -389,14 +389,16 @@ exclude: [./shut]
 
 func TestProgramsAndVariablesOfTheTent(t *testing.T) {
 	t.Parallel()
-	m := newMachine(t, "bin1/shared", "bin1/tool -> ../opt/tool", "opt/tool", "bin2/other", "bin3/unlisted", "scripts/tool")
+	m := newMachine(t, "bin1/shared", "bin1/tool -> ../opt/tool", "opt/tool", "bin2/other", "bin3/unlisted", "scripts/tool",
+		"guard/first/shared", "guard/first/only", "bin2/shut/tool", "scripts/only")
 	input := m.input(t, `path: ..
 read: [BASE/bin2]
 scripts: [BASE/scripts]
-commands: [tool, gone]
+commands: [tool, gone, only]
 env: [EDITOR, NOT_SET, "A=~/x", "NAME=${folder-as-name}"]
 network: [NRK.no]
-`, "commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']")
+exclude: [shut]
+`, "commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]")
 	second, err := policy.ReadPack("second", []byte("commands: [shared]"))
 	if err != nil {
 		t.Fatal(err)
@@ -406,16 +408,18 @@ network: [NRK.no]
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPlaces := []string{"read bin1/shared pack:1", "link bin1/tool policy:4", "read bin2 policy:2", "locked camp/_tenter",
+	wantPlaces := []string{"read bin1/shared pack:1", "link bin1/tool policy:4", "read bin2 policy:2",
+		"closed-folder bin2/shut policy:7", "locked camp/_tenter", "read guard/first/only policy:4",
 		"read opt/tool policy:4", "read scripts policy:3"}
 	if got := m.describe(list); !reflect.DeepEqual(got, wantPlaces) {
 		t.Errorf("places = %q; want %q", got, wantPlaces)
 	}
-	wantPrograms := []place.Program{{Name: "shared", Path: m.base + "/bin1/shared"}, {Name: "tool", Path: m.base + "/bin1/tool"}}
+	wantPrograms := []place.Program{{Name: "only", Path: m.base + "/guard/first/only"},
+		{Name: "shared", Path: m.base + "/bin1/shared"}, {Name: "tool", Path: m.base + "/bin1/tool"}}
 	if !reflect.DeepEqual(list.Programs, wantPrograms) {
 		t.Errorf("Programs = %q; want %q", list.Programs, wantPrograms)
 	}
-	wantPath := []string{m.base + "/bin1", m.base + "/bin2", m.base + "/scripts"}
+	wantPath := []string{m.base + "/bin1", m.base + "/guard/first", m.base + "/bin2", m.base + "/scripts"}
 	if !reflect.DeepEqual(list.SearchPath, wantPath) {
 		t.Errorf("SearchPath = %q; want %q", list.SearchPath, wantPath)
 	}

@@ -20,6 +20,8 @@ write:
 exclude:
   # A Claude outside the tent would obey what an agent wrote here.
   - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/projects/${folder-as-name}/memory/"
+  # Claude puts a stand-in for rm here first in PATH, and it does not work in a tent.
+  - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/rm-guard"
 read:
   # your own setup of Claude
   - "${env:CLAUDE_CONFIG_DIR:-~/.claude}/settings.json"
@@ -107,6 +109,10 @@ The pack opens only this in it:
   A program that a hook or a plugin starts must be in the tent too, by [the usual rule](packs.md#programs).
 - **Not Claude's memory folder.** A Claude outside the tent would obey what an agent wrote there.
   To open it, take the line out of the pack.
+- **Not the folder `rm-guard`.** Claude puts a script there first in the `PATH` of the shell commands it runs.
+  The script takes the place of `rm`, checks the paths, and starts the next `rm` in `PATH`, which a tent does not have.
+  With the line, a tent that is started from such a command [gets the real `rm`](packs.md#programs).
+  The script still guards what Claude runs outside the tent.
 
 What else Claude writes there is gone with the tent.
 

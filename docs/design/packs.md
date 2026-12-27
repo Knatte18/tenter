@@ -132,9 +132,12 @@ The agent could otherwise replace a program you run yourself.
 A program is in the tent when a `commands` line names it, or when it lies in a folder that another line opens.
 
 - The name is looked up as your shell does it, in the folders of the `PATH` that `tenter run` is started with,
-  but in the folders under [`scripts`](#scripts) last.
+  but in those that an `exclude` line covers after the others, and in those under [`scripts`](#scripts) last.
+  A stand-in for a program therefore never takes the place of the real one when an `exclude` line covers its folder.
+  This holds for every folder below an excluded one, also one that a more precise line opens again.
+  A program that lies only in an excluded folder is still found.
   The tent holds the program at the same path, and at every link on the way to it.
-- `PATH` in the tent has the folders where a listed program was found first, in the order they have outside.
+- `PATH` in the tent has the folders where a listed program was found first, in the order they were looked in.
   The other folders of your `PATH` that the tent has come next, and those under `scripts` last.
 - A name with a `/` in `tenter run` is a path, and the tent must open it.
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).

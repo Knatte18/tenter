@@ -126,7 +126,8 @@ type missingFolder struct {
 type compiler struct {
 	input     Input
 	startName string
-	// outsidePath holds the folders of PATH outside. Once addCommands has run, those with scripts stand last.
+	// outsidePath holds the folders of PATH outside.
+	// Once addCommands has run, those that a line under exclude covers stand after the others, and those with scripts last.
 	outsidePath []string
 	// runtimeFolder is the looked-up path of tenter's folder in /run/user/<number>.
 	runtimeFolder string

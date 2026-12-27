@@ -129,11 +129,14 @@ func TestPackClaudeWorksWithAStandIn(t *testing.T) {
 [ "$(jq .hasCompletedOnboarding "$HOME/.claude.json")" = true ] && grep -q /etc/tenter /etc/claude-code/CLAUDE.md || exit 1
 echo "$key"
 exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
-	project.Variables = []string{"PATH=" + tools + ":/usr/bin:/bin"}
 	loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
 	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Claude Code puts its stand-in for rm first in the PATH of the commands it runs.
+	guard := filepath.Join(project.Home, ".claude", "rm-guard", "0123")
+	writeProgram(t, guard+"/rm", "echo 'rm: command not found' >&2; exit 127")
+	project.Variables = []string{"PATH=" + guard + ":" + tools + ":/usr/bin:/bin"}
 	if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +185,7 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 	}{
 		{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
 			"first\n", "", true},
+		{"rm", "touch old && rm old && [ ! -e old ] && echo removed", "removed\n", "", true},
 		{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
 		// The shell's child has the name sleep only once it has started that program.
 		{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +

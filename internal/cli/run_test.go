@@ -575,7 +575,10 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	programs, scripts := filepath.Join(project.Machine, "bin"), filepath.Join(project.Folder, "scripts")
+	excluded := filepath.Join(project.Machine, "excluded")
+	standIns := filepath.Join(excluded, "first")
 	for _, file := range []struct{ folder, name, content string }{
+		{standIns, "tool", "#!/bin/sh\necho stand-in"},
 		{programs, "tool", "#!/bin/sh\necho program"},
 		{scripts, "tool", "#!/bin/sh\necho script"},
 		{scripts, "other", "#!/bin/sh\necho other script"},
@@ -590,8 +593,9 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		}
 	}
 	project.Write(t, "docs/file", "")
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nscripts: [./scripts]\ncommands: [tool]")
-	project.Variables = []string{"PATH=" + scripts + ":" + programs + ":" + os.Getenv("PATH")}
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nscripts: [./scripts]\ncommands: [tool]\nexclude: ["+
+		strconv.Quote(excluded)+"]")
+	project.Variables = []string{"PATH=" + standIns + ":" + scripts + ":" + programs + ":" + tenttest.SearchPath()}
 	mustRun(t, project, "up")
 	for command, want := range map[string]string{"tool": "program\n", "sh -c tool": "program\n", "other": "other script\n"} {
 		if got := run(t, project.Command(append([]string{"run"}, strings.Fields(command)...)...)); got.output != want {
@@ -600,7 +604,7 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 	}
 
 	for _, planted := range []string{"planted-bwrap", "planted-git"} {
-		project.Variables = []string{"PATH=" + filepath.Join(project.Folder, planted) + ":" + os.Getenv("PATH")}
+		project.Variables = []string{"PATH=" + filepath.Join(project.Folder, planted) + ":" + tenttest.SearchPath()}
 		mustRun(t, project, "up")
 		for _, arguments := range [][]string{{"run", "true"}, {"run", "--write", "docs", "true"}, {"show"}} {
 			mustRefuse(t, project, filepath.Join(project.Folder, "_tenter", "policy.yaml")+":2: the line opens ", arguments...)
