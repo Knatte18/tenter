@@ -21,7 +21,10 @@ var shippedFiles embed.FS
 // shippedChecksums holds the checksum of every version of each pack ever shipped, oldest first.
 // No released version is ever taken out, since its checksum shows that nobody has changed a copy of it.
 var shippedChecksums = map[string][]string{
-	"claude": {"99d18142f16288b8f9d6c790a0bdeab3360896ed506d79d2b4ec7c995937a15c"},
+	"claude": {
+		"99d18142f16288b8f9d6c790a0bdeab3360896ed506d79d2b4ec7c995937a15c",
+		"635114f8f0340bfba894ab74befa3c7f2d17d5d23d9390c0cc3b860740939d8b",
+	},
 	"default": {
 		"8da7ccd420ac2b5963a6b05abc0195992c2a6fd8ea5d682cbf080398b53db552",
 		"f28a2081d4cfa28b81f2d209c044a1255544b1f00bd07f26e259782de30d86c9",

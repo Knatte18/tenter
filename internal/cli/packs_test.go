@@ -143,7 +143,19 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 		_, _ = io.WriteString(to, "answered")
 	}))
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
+	// The first version of the pack had a CLAUDE.md, which a Claude that works on this repository would obey.
+	copies := filepath.Join(project.Folder, "_tenter", "packs")
+	oldText := filepath.Join(copies, "claude", "CLAUDE.md")
+	if err := os.CopyFS(copies, os.DirFS("testdata/first-claude-pack")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
+		t.Fatal(err)
+	}
 	mustRun(t, project, "up", "--yes")
+	if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("tenter up left %s of the first version: %v", oldText, err)
+	}
 
 	got := run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
 	key, answer, _ := strings.Cut(got.output, "\n")

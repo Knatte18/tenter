@@ -51,7 +51,7 @@ network:
 files:
   "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json": false-login.json
   "${env:CLAUDE_CONFIG_DIR:-~}/.claude.json":              start.json
-  /etc/claude-code/CLAUDE.md:                              CLAUDE.md
+  /etc/claude-code/CLAUDE.md:                              tent-text.md
   /etc/claude-code/managed-settings.json:                  settings.json
 ```
 
@@ -121,13 +121,15 @@ The agent can write in its own transcript, and a Claude outside would take that 
   A script that goes to another repository first makes Claude ask whether you trust that one.
   Your own `.claude.json` can hold keys, and is not in the tent.
   Your personal MCP servers therefore do not come along. Those in the project's `.mcp.json` do.
-- `CLAUDE.md` tells Claude to read [the text for the agent](camp.md#what-every-tent-has).
+- `tent-text.md` tells Claude to read [the text for the agent](camp.md#what-every-tent-has).
+  In the tent it is `/etc/claude-code/CLAUDE.md`.
+  The original has another name, since a Claude outside the tent also obeys a `CLAUDE.md` in a folder where it opens files.
 - `settings.json` allows that with `Read(//etc/tenter)`, since `claude -p` is otherwise refused.
   It also turns on `skipWebFetchPreflight`, which the next section explains,
   and `enableAllProjectMcpServers`, so that Claude does not ask about the servers in `.mcp.json` at every start.
   They run in the tent, and reach no more than the agent does.
 
-The last two lie where Claude looks for files for the whole machine.
+In the tent, the last two lie where Claude looks for files for the whole machine.
 When your machine has such files already, copy what you need from them into those of the pack.
 
 ## Claude's web tools

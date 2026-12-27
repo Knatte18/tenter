@@ -42,5 +42,5 @@ network:
 files:
   "${env:CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json": false-login.json
   "${env:CLAUDE_CONFIG_DIR:-~}/.claude.json":              start.json
-  /etc/claude-code/CLAUDE.md:                              CLAUDE.md
+  /etc/claude-code/CLAUDE.md:                              tent-text.md
   /etc/claude-code/managed-settings.json:                  settings.json
