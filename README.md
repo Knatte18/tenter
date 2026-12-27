@@ -1,31 +1,207 @@
 # tenter
 
-tenter runs a program on Linux in a tent: the program sees only the folders, commands and network addresses you list.
-Nothing else on the machine exists for it.
+tenter runs a program on Linux in a **tent**: a closed area that holds only the files, programs and network addresses
+you list.
+It is for code you do not fully trust, such as a coding agent and the programs it writes.
+The agent works in your real project, on your own machine, and the rest of the machine is out of its reach.
 
-It is for running code you do not fully trust, such as a coding agent or the tests it wrote, on your own machine under your own user.
+![An agent in its tent: it reads and writes real folders, reaches the network through the proxy, and commits through the git door](docs/design/figures/tent.svg)
 
-## Status
+## What you need
 
-This is a new tenter, written from scratch.
-Its tents work, with the folders, programs and network addresses you list.
-Your real logins stay outside them, and are renewed there.
-[The pack `claude`](docs/design/claude.md) runs Claude Code this way.
+- Linux on an `amd64` processor.
+- `bwrap`, the program that makes the tents. The package is often called `bubblewrap`.
+  It must be version 0.10 or newer, or the updated 0.9.0 of Ubuntu 24.04.
+- Leave for `bwrap` to make tents without `sudo`.
+  Ubuntu gives it from version 25.04, and on 24.04 an administrator must turn it on once.
+  [What the machine needs](docs/design/README.md#what-the-machine-needs) says more.
+- Go 1.26 or newer, to build tenter, and `git`.
 
-`git add` and `git commit -m` work in the tent, also where tenter locks `.git`.
-There, they leave out closed files, files that need a filter and other repositories, and name each one.
+`tenter up`, which you meet below, tries to make a tent, and says what is missing when it cannot.
 
-There is no release. With Go and `bwrap` installed, build it from a clone:
+## Build it
+
+There is no release yet, so build tenter from a clone:
 
 ```sh
+git clone https://github.com/Knatte18/tenter.git
+cd tenter
 CGO_ENABLED=0 go build -o ~/.local/bin/tenter ./cmd/tenter
 ```
 
-[docs/design](docs/design/README.md) holds the design,
-and [the plan](docs/design/plan.md#built-in-this-order) says what is built and what comes next.
+`~/.local/bin` must be in your `PATH`.
+Run tenter as your own user. It refuses to run as root.
+
+## A first tent
+
+This example also uses `curl`, and git must know your name and email address.
+
+**1. Make a small project**, with a file that the agent shall not read:
+
+```sh
+mkdir ~/tent-test
+cd ~/tent-test
+git init
+echo 'hello' > notes.txt
+echo 'PASSWORD=secret' > .env
+```
+
+**2. Make a policy.** The **policy** is the file that says what the tents of a project open.
+
+```sh
+tenter init
+```
+
+This makes `_tenter/policy.yaml`. Open it in an editor, and replace what it holds with this:
+
+```yaml
+path:     ..
+write:    [.]
+exclude:  [.env]
+packs:    [git]
+commands: [curl]
+network:  [example.com]
+```
+
+| Key | What it says |
+| --- | --- |
+| `path` | Where the project lies, seen from the folder `_tenter`. In the other keys, a path such as `.` starts in the project |
+| `write` | What the agent can read and change. Here it is the whole project |
+| `exclude` | What is closed, though it lies in an open folder. Here it is every file named `.env` |
+| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git` and `go` |
+| `commands` | More programs. Ordinary ones, such as `bash`, `ls` and `grep`, are always there |
+| `network` | The addresses that are open, with those below them, such as `www.example.com` |
+
+One more key you will soon want is `read`, for folders the agent can read but not change,
+as in `read: [~/Code/shared-lib]`.
+[Policy and packs](docs/design/packs.md) explains every key.
+
+**3. Start the camp.** The **camp** is what the tents of a project share, such as the way to the network.
+It runs in the background.
+
+```sh
+tenter up
+```
+
+**4. Start a program in a tent.** Here it is a shell, so that you can look around as an agent would:
+
+```sh
+tenter run bash
+```
+
+Try these in it:
+
+```sh
+cat .env                              # Permission denied
+ls ~                                  # only tent-test
+echo 'from the tent' >> notes.txt     # changes the real file
+curl -I https://example.com           # works
+curl -I https://www.wikipedia.org     # refused with 403
+git add .                             # leaves out .env, and says so
+git commit -m 'Try tenter'
+exit
+```
+
+The tent is gone when its program ends. The change in `notes.txt` and the commit are still there.
+`tenter log` shows both addresses, and which one was refused.
+
+**5. Stop the camp:**
+
+```sh
+tenter down
+```
+
+A change in the policy holds from the next `tenter run`.
+After a reboot, run `tenter up` again.
+The same holds when you have logged out everywhere, unless you have run `loginctl enable-linger` once.
+`tenter up` warns you when that is not done.
+
+## With Claude Code
+
+Install Claude Code and log in to it as usual, outside the tent. Then name the pack `claude` in the policy:
+
+```yaml
+path:    ..
+write:   [.]
+exclude: [.env]
+packs:   [claude, git]
+```
+
+Start the camp, and then Claude, from inside the project:
+
+```sh
+tenter up
+tenter run claude
+```
+
+- `tenter up` shows how the pack uses your Claude login, and asks whether the tents may use it. Answer `y`.
+- Claude works in the tent with a false login, and tenter puts in the real one outside.
+- What follows the program's name goes to the program, as in `tenter run claude --resume`.
+- Claude can fetch web pages only from addresses under `network`. Its web search works without them.
+
+The pack opens your own Claude setup for reading, such as `settings.json` and your skills.
+[The pack `claude`](docs/design/claude.md) says what else it opens.
+
+## How an agent works in a tent
+
+- **Closed until opened.** What no line opens does not exist in the tent.
+  Variables from your terminal do not come in either.
+- **Real folders.** The agent works on your real files, at their real paths, and not on a copy.
+  Some names that can start programs outside, such as `.git` and `.vscode`,
+  are locked when they are there at the start: the agent can read them, but not change them.
+  So is `_tenter`, so the agent cannot change its own policy.
+- **The network goes through the proxy**, a program of tenter's outside the tent.
+  It lets through the addresses you list, and refuses the rest, also servers on your own machine and local network.
+- **Logins stay outside.** When a pack handles a login, as `claude` does, the agent has only a false one.
+  The proxy puts the real one in the requests that the pack allows.
+- **Commits go through the git door**, another program of tenter's outside the tent.
+  `git add` and `git commit -m` work as usual, but skip git hooks.
+  `git add` leaves out closed files, other repositories, and files that need a filter, as with Git LFS.
+  Commands that only look, such as `git status` and `git log`, work too.
+  The agent cannot push or switch branches in your repository. You do that outside the tent.
+  [Git](docs/design/git.md) says more.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `tenter init [folder]` | Makes a first policy in the folder |
+| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins it shows |
+| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project |
+| `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why |
+| `tenter list` | Lists the running tents of this camp |
+| `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
+| `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
+| `tenter down` | Stops the camp and its tents. `--yes` skips the question about running tents |
+
+Without a folder, `init` and `up` use the one you stand in.
+
+## What it does not protect against
+
+- **What the agent can read, it can send** to any open address.
+  An agent that uses Claude can also send it through Claude.
+- **A closed file can be read when it is made or replaced while a tent runs**, and many editors replace a file on saving.
+  Keep secrets outside the folders you open.
+- **A secret that was once committed** can be read from the history in `.git`.
+- **The agent can make a new `.git` or `.vscode`** where there was none,
+  and git or an editor outside can then start what lies in it.
+  `tenter run` names new ones when the tent ends, unless `tenter run` is killed.
+  Look at it before you use the project.
+- **What the agent writes can do harm when you run it outside the tent**, such as a build script or a test.
+  Look at its changes first.
+- **A fault in the Linux kernel** can open a tent. Only a virtual machine protects against that.
+
+[What tenter promises, and what it does not](docs/design/limits.md) has the whole list.
+
+## Read more
+
+- [The design](docs/design/README.md) explains how tenter works, and has [a glossary](docs/design/glossary.md).
+  It also describes commands that are not built yet.
+- [The plan](docs/design/plan.md#built-in-this-order) says what is built, and what comes next.
 
 The earlier tenter lives in [tenter-legacy](https://github.com/Knatte18/tenter-legacy), and is kept for reference only.
-Its releases, `v0.1.0` to `v0.17.0`, were published under the module path `github.com/Knatte18/tenter`, which this repository keeps.
+Its releases, `v0.1.0` to `v0.17.0`, were published under the module path `github.com/Knatte18/tenter`,
+which this repository keeps.
 
 ## License
 
