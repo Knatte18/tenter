@@ -393,6 +393,40 @@ packs: [git]
 	}
 	tenttest.Git(t, main, "reset", "--quiet", "first")
 
+	conflicted := makeRepository(t, project, "conflicted")
+	tenttest.Git(t, conflicted, "switch", "--quiet", "--create", "theirs")
+	project.Write(t, "conflicted/kept", "theirs\n")
+	tenttest.Git(t, conflicted, "commit", "--quiet", "--all", "--message", "theirs")
+	tenttest.Git(t, conflicted, "switch", "--quiet", "main")
+	project.Write(t, "conflicted/kept", "ours\n")
+	tenttest.Git(t, conflicted, "commit", "--quiet", "--all", "--message", "ours")
+	merge := exec.Command("git", "-c", "user.name=me", "-c", "user.email=me@example.com", "merge", "theirs")
+	merge.Dir, merge.Env = conflicted, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1"}
+	if stopped := run(t, merge); stopped.code != 1 || !strings.Contains(stopped.output, "CONFLICT") {
+		t.Fatalf("the merge outside ended with %d and wrote %q; want 1 and a conflict\n%s", stopped.code, stopped.output, stopped.errors)
+	}
+	tips := outsideGit(t, conflicted, "rev-parse", "main", "theirs")
+	early := inTent(t, project, "conflicted", "git commit -m early")
+	if early.code != 128 || !strings.Contains(early.errors, "you have unmerged files") {
+		t.Errorf("a commit before the conflict is settled ended with %d and wrote %q; want 128 and git's own message", early.code, early.errors)
+	}
+	if now := outsideGit(t, conflicted, "rev-parse", "HEAD", "MERGE_HEAD"); now != tips {
+		t.Errorf("after the refused commit, HEAD and the merged commit are %q; want %q, with the merge under way", now, tips)
+	}
+	settled := inTent(t, project, "conflicted", `echo both > kept && git add kept && git commit -m "settled"`)
+	if settled.code != 0 {
+		t.Errorf("the commit that settles a conflict ended with %d: %s", settled.code, settled.errors)
+	}
+	if parents := outsideGit(t, conflicted, "rev-parse", "HEAD^@"); parents != tips {
+		t.Errorf("the commit that settles a conflict has the parents %q; want %q", parents, tips)
+	}
+	if committed := outsideGit(t, conflicted, "show", "HEAD:kept"); committed != "both\n" {
+		t.Errorf("the commit that settles a conflict holds %q; want the corrected file", committed)
+	}
+	if _, err := os.Lstat(filepath.Join(conflicted, ".git", "MERGE_HEAD")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after the commit that settles a conflict, MERGE_HEAD gives %v; want none", err)
+	}
+
 	// A file is staged through its filter outside the tent, and is older than the index, so that git takes it as unchanged.
 	write("before\n", "c.filtered")
 	tenttest.Git(t, main, "add", "c.filtered")

@@ -10,7 +10,7 @@ Part of [the design](README.md).
 | `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
-| `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder |
+| `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder, and with `--json` in a form for programs |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
@@ -141,6 +141,37 @@ PATH                   STATE    TENTS  STARTED              POLICY
 - The policy is the `_tenter` folder.
 
 A camp whose record cannot be read, such as one of another version, is listed with what is known about it.
+
+`tenter camps --json` prints the same camps in the same order for a program to read, as one JSON array:
+
+```json
+[
+  {
+    "path": "/home/me/Code/webshop",
+    "state": "running",
+    "tents": 2,
+    "started": "2026-12-26T18:04:04Z",
+    "policy": "/home/me/Code/webshop/_tenter"
+  }
+]
+```
+
+- The time is in RFC 3339, in UTC.
+- What is not known about a camp is `null`.
+- A camp whose record cannot be read also has the key `fault`, with the text of the warning.
+- Without any camp the array is empty, and the exit code is 0.
+- Messages and warnings go to standard error, so standard output is valid JSON whenever the exit code is 0.
+  A command that fails before it prints leaves standard output empty and ends with 125.
+- A byte in a path that is not UTF-8 is printed as the character U+FFFD, since JSON cannot hold it.
+
+A program that starts tents can use it to learn when to run `tenter up`:
+when the state of its camp is `crashed`, or when its camp is not in the list.
+On a camp that is `running`, `tenter up` would start the camp's program again and cut off requests.
+`tenter up` refuses a camp that is `stopping`, and `tenter down` finishes the stopping.
+While the record of any camp cannot be read, `tenter up` refuses,
+so an entry with `fault` is one for a person to look at.
+A program cannot find a camp whose `path` is not UTF-8 by comparing paths,
+and must not take that camp as missing from the list.
 
 ### Who may change the policy
 

@@ -157,6 +157,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
 | Leave a lock, a note or a small tent behind when a command is stopped | Commit again right after |
+| Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
 
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
@@ -202,6 +203,7 @@ From step 3:
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 - `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
 - `tenter camps` lists the camps from a folder that none of them covers, and shows one whose program was killed as crashed.
+  With `--json` it prints the same camps, and `null` for what a broken record does not tell.
 
 ### Limits
 
