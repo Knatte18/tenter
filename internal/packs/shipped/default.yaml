@@ -131,6 +131,9 @@ commands:
   - ps
   - rg
 read:
+  # On Ubuntu 26.04 the programs of coreutils are names of one file in this folder.
+  # Opened as a whole it is one mount and not one for each name, so a tent starts faster.
+  - /usr/lib/cargo/bin/coreutils
   # shared libraries and languages
   - /usr/lib/*-linux-gnu
   - /usr/lib64

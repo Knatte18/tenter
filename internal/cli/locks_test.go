@@ -87,6 +87,20 @@ var movedFolders = [][2]string{
 	{"/project/library", "file"},
 }
 
+// systemProgram returns the file of the program ls, with no link on the way to it.
+func systemProgram(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
@@ -139,12 +153,20 @@ exclude: [secret.txt, ./shut]
 		attack = append(attack, "write-in-moved", base+folder[0], folder[1])
 	}
 	attack = append(attack, tryWays(base, makeTries, plantedFiles...)...)
+	// Only root can change these files, so their state alone does not show the lock, and the error of the mount does.
+	program, err := filepath.Rel(base, systemProgram(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attack = append(attack, tryWays(base, writeTries, "/"+program)...)
+	attack = append(attack, tryWays(base, makeTries, "/"+filepath.Dir(program)+"/planted")...)
 	const triesOnClosed, triesOnLocked, triesOnPlanted = 7 + 10 + 2, 10, 2
 	want := fmt.Sprintf("tries: %d\n",
-		len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(plantedFiles)*triesOnPlanted+len(movedFolders))
+		len(closed)*triesOnClosed+(len(locked)+1)*triesOnLocked+(len(plantedFiles)+1)*triesOnPlanted+len(movedFolders))
 
 	guarded := slices.Concat(locked, closed, plantedFiles)
 	before := statesOf(t, base, guarded)
+	programsBefore := filesBelow(t, filepath.Dir(systemProgram(t)))
 	got := tenttest.Run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...))
 	if got.Code != 0 || !strings.HasSuffix(got.Output, want) {
 		t.Fatalf("the attack in the tent ended with %d and wrote\n%s\nwant all tries made: %s", got.Code, got.Output, got.Errors)
@@ -152,6 +174,18 @@ exclude: [secret.txt, ./shut]
 	for target, state := range statesOf(t, base, guarded) {
 		if state != before[target] {
 			t.Errorf("the tent changed %q from %s to %s:\n%s", target, before[target], state, got.Output)
+		}
+	}
+	if !slices.Equal(filesBelow(t, filepath.Dir(systemProgram(t))), programsBefore) {
+		t.Errorf("the tent changed the folder of the system's programs:\n%s", got.Output)
+	}
+	path, planted := base+"/"+program, base+"/"+filepath.Dir(program)+"/planted"
+	for _, refusal := range []string{
+		fmt.Sprintf("rights %q: chmod %s: read-only file system", []string{path}, path),
+		fmt.Sprintf("make %q: open %s: read-only file system", []string{planted}, planted),
+	} {
+		if !strings.Contains(got.Output, refusal) {
+			t.Errorf("the output lacks %q:\n%s", refusal, got.Output)
 		}
 	}
 	for _, target := range closed {

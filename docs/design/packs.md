@@ -162,6 +162,10 @@ those of coreutils, such as `ls`, `cat`, `cp` and `mkdir`, and those of findutil
 and `bash`, `sh`, `env`, `sed`, `awk`, `tar`, `gzip`, `unzip`, `patch`, `ps` and `rg`.
 Under `read` it has what nearly every program needs: shared libraries, languages, terminals, certificates and time zones,
 and never all of `/usr` or `/etc`.
+It also has the folder `/usr/lib/cargo/bin/coreutils`, where Ubuntu 26.04 keeps the programs of coreutils as names of one file.
+Opened as a whole it is one mount and not one for each name, so [a tent starts faster](../research/tent-start-time-rust.md).
+This opens every name in the folder, also those not listed under `commands` and those the system puts there later.
+Only `root` can put anything there. On a system without the folder, the line is skipped.
 Network tools such as `curl` are left out.
 
 ### The pack `git`
