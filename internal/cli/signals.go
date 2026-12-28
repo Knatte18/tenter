@@ -22,16 +22,7 @@ var passedOn = []os.Signal{
 // Until the function it returns is called, a signal that would end a program ends this process as a refusal.
 // That function gives the signals to its caller, and may be called once.
 func (p program) catchSignals() (handOver func() <-chan os.Signal) {
-	const mostWaiting = 32
-	signals := make(chan os.Signal, mostWaiting)
-	for _, one := range passedOn {
-		// What nohup or a shell has made this process ignore is not for the program either.
-		// Of the signals that would end a program, only HUP and INT can show that.
-		// The Go runtime replaces an ignore of the others as it starts.
-		if !isIgnored(one) {
-			signal.Notify(signals, one)
-		}
-	}
+	signals := notifySignals()
 	asked, isHandedOver := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(isHandedOver)
@@ -57,6 +48,30 @@ func (p program) catchSignals() (handOver func() <-chan os.Signal) {
 		<-isHandedOver
 		return signals
 	}
+}
+
+// notifySignals returns the signals for the program that come from now on.
+func notifySignals() <-chan os.Signal {
+	const mostWaiting = 32
+	signals := make(chan os.Signal, mostWaiting)
+	for _, one := range passedOn {
+		// What nohup or a shell has made this process ignore is not for the program either.
+		// Of the signals that would end a program, only HUP and INT can show that.
+		// The Go runtime replaces an ignore of the others as it starts.
+		if !isIgnored(one) {
+			signal.Notify(signals, one)
+		}
+	}
+	return signals
+}
+
+// keepWhenPipesBreak lets this process go on when it writes to standard output or errors and nobody reads there.
+// The function it returns ends that.
+func keepWhenPipesBreak() (stop func()) {
+	// The signal is not ignored, since a program that this process starts would inherit that.
+	brokenPipes := make(chan os.Signal, 1)
+	signal.Notify(brokenPipes, syscall.SIGPIPE)
+	return func() { signal.Stop(brokenPipes) }
 }
 
 // signalAction is struct sigaction as the kernel has it.

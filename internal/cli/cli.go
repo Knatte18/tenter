@@ -42,6 +42,8 @@ type Settings struct {
 	AskedWait time.Duration
 	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.
 	KilledWait time.Duration
+	// TentMaker is the program that makes the tents. When it is not set, tenter makes them itself.
+	TentMaker TentMaker
 }
 
 // program is one run of tenter.
@@ -64,6 +66,9 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 		input:    input,
 		output:   output,
 		errors:   errors,
+	}
+	if len(arguments) > 0 && arguments[0] == endWord {
+		return p.endTent(arguments[1:])
 	}
 	code, err := p.run(arguments)
 	if err != nil {

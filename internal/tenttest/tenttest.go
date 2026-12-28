@@ -5,6 +5,7 @@
 // It can change files between the moment a tent's files are opened and the moment they are mounted.
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
+// A test can run once with each program that makes tents, and the one in Rust is built for it.
 package tenttest
 
 import (
@@ -45,6 +46,7 @@ func Main(m *testing.M) {
 		os.Exit(0)
 	}
 	shim.RunWhenAsked(os.Args)
+	refuseTentOfGo(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(gitLimits(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
@@ -69,6 +71,7 @@ func settings(userNumber int, machine string) cli.Settings {
 		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
 		TentMark:      filepath.Join(machine, "tent-mark"),
 		LingerFolder:  filepath.Join(machine, "linger"),
+		TentMaker:     makerIn(strconv.Itoa(userNumber), machine),
 	}
 }
 
@@ -87,10 +90,18 @@ type Project struct {
 }
 
 // NewProject returns an empty project that is gone when the test ends, with the daemons of its camps.
+// The Go code makes its tents.
 func NewProject(t *testing.T) *Project {
 	t.Helper()
+	return Maker{}.NewProject(t)
+}
+
+// newProject returns an empty project that is gone when the test ends, with the daemons of its camps.
+// prefix begins the name of the folder around it.
+func newProject(t *testing.T, prefix string) *Project {
+	t.Helper()
 	// The folder that the test framework makes has the test's name in its path, and the path of a socket must be short.
-	made, err := os.MkdirTemp("", "")
+	made, err := os.MkdirTemp("", prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,9 +177,17 @@ func (project *Project) Tenter(t *testing.T, arguments ...string) (output string
 
 // NewCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.
 // The logins in it are settled. The policy must not have a read list of its own.
+// The Go code makes its tents.
 func NewCamp(t *testing.T, policy string, read ...string) *Project {
 	t.Helper()
-	project := NewProject(t)
+	return Maker{}.NewCamp(t, policy, read...)
+}
+
+// NewCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.
+// The logins in it are settled. The policy must not have a read list of its own.
+func (maker Maker) NewCamp(t *testing.T, policy string, read ...string) *Project {
+	t.Helper()
+	project := maker.NewProject(t)
 	quoted := []string{strconv.Quote(Attacker(t))}
 	for _, line := range read {
 		quoted = append(quoted, strconv.Quote(line))

@@ -3,14 +3,12 @@
 package tent
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/safepath"
 )
 
 // RealGit is where the real git lies in a tent that holds git.
@@ -46,17 +44,11 @@ func planArguments(input Input) ([]argument, *checks, error) {
 	)
 	planned = append(planned, withContent("--seccomp", input.Filter)...)
 	planned = append(planned, texts("--proc", "/proc", "--dev", "/dev", "--perms", "1777", "--tmpfs", "/tmp")...)
-	home, err := planHome(input)
+	ground, err := planGround(input)
 	if err != nil {
 		return nil, nil, err
 	}
-	planned = append(planned, home...)
-	links, err := planSystemLinks(input.SystemLinks)
-	if err != nil {
-		return nil, nil, err
-	}
-	planned = append(planned, links...)
-	planned = append(planned, planSystemFiles(input)...)
+	planned = append(planned, ground...)
 	checked := &checks{}
 	own := newSource(runningFile, openOwnFile)
 	planned = append(planned, mount("--ro-bind-fd", own, ownFile)...)
@@ -110,29 +102,11 @@ func CheckOwnPlaces(list place.List) error {
 	return nil
 }
 
-// planHome returns the arguments for a home folder in the tent's own memory, and for the links that lead to it.
-func planHome(input Input) ([]argument, error) {
-	home, err := safepath.LookUp(input.User.Home)
-	if err != nil {
-		return nil, fmt.Errorf("the home folder cannot be used: %w", err)
-	}
-	var planned []argument
-	for _, link := range home.Links {
-		if !input.List.HasLink(link.Path) {
-			planned = append(planned, texts("--symlink", link.Target, link.Path)...)
-		}
-	}
-	if home.Path == "/" {
-		return planned, nil
-	}
-	return append(planned, texts("--perms", "0700", "--tmpfs", home.Path)...), nil
-}
-
 // planSealing returns the arguments that make the tent's own folders read-only, and adds the checks of that to checked.
 func planSealing(input Input, checked *checks) ([]argument, error) {
-	home, err := safepath.LookUp(input.User.Home)
+	home, err := input.lookUpHome()
 	if err != nil {
-		return nil, fmt.Errorf("the home folder cannot be used: %w", err)
+		return nil, err
 	}
 	var planned []argument
 	for _, folder := range []string{"/tmp", "/dev", home.Path} {
@@ -144,49 +118,6 @@ func planSealing(input Input, checked *checks) ([]argument, error) {
 		checked.addReadOnly(folder)
 	}
 	return planned, nil
-}
-
-// planSystemLinks returns the arguments for those of links that are links outside.
-func planSystemLinks(links []string) ([]argument, error) {
-	var planned []argument
-	for _, link := range links {
-		info, err := os.Lstat(link)
-		if errors.Is(err, os.ErrNotExist) || err == nil && info.Mode()&os.ModeSymlink == 0 {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		target, err := os.Readlink(link)
-		if err != nil {
-			return nil, err
-		}
-		planned = append(planned, texts("--symlink", target, link)...)
-	}
-	return planned, nil
-}
-
-// planSystemFiles returns the arguments for the files that tenter writes in the tent.
-func planSystemFiles(input Input) []argument {
-	user := input.User
-	contents := []struct{ path, content string }{
-		{"/etc/passwd", fmt.Sprintf("%s:x:%d:%d::%s:/bin/sh\n", user.Name, user.Number, user.Group, user.Home)},
-		{"/etc/group", fmt.Sprintf("%s:x:%d:\n", user.Name, user.Group)},
-		{"/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n"},
-		{explanationFile, input.Explanation},
-	}
-	if len(input.Certificates) > 0 {
-		contents = append(contents, struct{ path, content string }{place.CertificatesFile, string(input.Certificates)})
-	}
-	if input.GitConfig != "" {
-		contents = append(contents, struct{ path, content string }{"/etc/gitconfig", input.GitConfig})
-	}
-	var planned []argument
-	for _, file := range contents {
-		planned = append(planned, texts("--perms", "0444")...)
-		planned = append(planned, withContent("--file", []byte(file.content))...)
-		planned = append(planned, argument{text: file.path})
-	}
-	return planned
 }
 
 // ReplacedError means that the file a process runs from is no longer the one at its name.

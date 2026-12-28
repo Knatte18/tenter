@@ -356,7 +356,7 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
             "more open files than the hard limit",
             project.list("echo started"),
             "60:70",
-            "than the hard limit of 70",
+            "the hard limit is 70",
         ),
         (
             "a program that is missing",

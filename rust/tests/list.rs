@@ -314,22 +314,6 @@ fn refuses_by_name_what_is_not_built() {
             },
             "`orders`",
         ),
-        (
-            "outcome_file",
-            |l| l["outcome_file"] = raw("/o"),
-            "`outcome_file`",
-        ),
-        (
-            "first_process_file",
-            |l| l["first_process_file"] = raw("/f"),
-            "`first_process_file`",
-        ),
-        (
-            "at_end",
-            |l| l["at_end"] = json!({"path": raw("/e"), "arguments": []}),
-            "`at_end`",
-        ),
-        ("no program", |l| l["program"] = json!(null), "no `program`"),
     ]);
 }
 

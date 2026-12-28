@@ -210,49 +210,52 @@ func waitForFile(t *testing.T, path string) {
 
 func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]")
-	caught := project.Command("run", "sh", "-c", `trap 'code=9' TERM; echo ready; until test "$code"; do sleep 0.01; done; exit $code`)
-	tenttest.StartReady(t, caught)
-	if err := caught.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if err := caught.Wait(); caught.ProcessState.ExitCode() != 9 {
-		t.Errorf("a program that lives through TERM gave %v; want its own exit status 9", err)
-	}
+	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
+		t.Parallel()
+		project := maker.NewCamp(t, "write: [.]")
+		caught := project.Command("run", "sh", "-c", `trap 'code=9' TERM; echo ready; until test "$code"; do sleep 0.01; done; exit $code`)
+		tenttest.StartReady(t, caught)
+		if err := caught.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := caught.Wait(); caught.ProcessState.ExitCode() != 9 {
+			t.Errorf("a program that lives through TERM gave %v; want its own exit status 9", err)
+		}
 
-	const memory = "8000000"
-	command := project.Command("run", "sh", "-c", "ulimit -v")
-	limited := exec.Command("sh", append([]string{"-c", "ulimit -v " + memory + ` && exec "$0" "$@"`}, command.Args...)...)
-	limited.Dir, limited.Env = command.Dir, command.Env
-	if got := tenttest.Run(t, limited); got.Output != memory+"\n" {
-		t.Errorf("the limit on memory in the tent is %q; want %s\n%s", got.Output, memory, got.Errors)
-	}
+		const memory = "8000000"
+		command := project.Command("run", "sh", "-c", "ulimit -v")
+		limited := exec.Command("sh", append([]string{"-c", "ulimit -v " + memory + ` && exec "$0" "$@"`}, command.Args...)...)
+		limited.Dir, limited.Env = command.Dir, command.Env
+		if got := tenttest.Run(t, limited); got.Output != memory+"\n" {
+			t.Errorf("the limit on memory in the tent is %q; want %s\n%s", got.Output, memory, got.Errors)
+		}
 
-	programs, begun := filepath.Join(project.Machine, "bin"), filepath.Join(project.Machine, "begun")
-	if err := os.Mkdir(programs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(begun, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	neverReady := "#!/bin/sh\necho > " + begun + "\nexec sleep 1000\n"
-	if err := os.WriteFile(filepath.Join(programs, "bwrap"), []byte(neverReady), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	project.Variables = []string{"PATH=" + programs + ":" + tenttest.SearchPath()}
-	early := project.Command("run", "true")
-	var said strings.Builder
-	early.Stderr = &said
-	if err := early.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.ReadFile(begun); err != nil {
-		t.Fatal(err)
-	}
-	if err := early.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if err := early.Wait(); early.ProcessState.ExitCode() != 125 || !strings.Contains(said.String(), "a signal came first") {
-		t.Errorf("TERM before the start gave %v and %q; want exit status 125 and the signal named", err, said.String())
-	}
+		programs, begun := filepath.Join(project.Machine, "bin"), filepath.Join(project.Machine, "begun")
+		if err := os.Mkdir(programs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(begun, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		neverReady := "#!/bin/sh\necho > " + begun + "\nexec sleep 1000\n"
+		if err := os.WriteFile(filepath.Join(programs, "bwrap"), []byte(neverReady), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		project.Variables = []string{"PATH=" + programs + ":" + tenttest.SearchPath()}
+		early := project.Command("run", "true")
+		var said strings.Builder
+		early.Stderr = &said
+		if err := early.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.ReadFile(begun); err != nil {
+			t.Fatal(err)
+		}
+		if err := early.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := early.Wait(); early.ProcessState.ExitCode() != 125 || !strings.Contains(said.String(), "a signal came first") {
+			t.Errorf("TERM before the start gave %v and %q; want exit status 125 and the signal named", err, said.String())
+		}
+	})
 }

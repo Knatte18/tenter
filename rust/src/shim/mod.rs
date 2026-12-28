@@ -40,7 +40,7 @@ pub fn add_mounts(list: &List, plan: &mut Plan) -> Result<(), Refusal> {
     let Some(git) = &list.git else {
         return Ok(());
     };
-    plan.mount_at(b"--ro-bind-fd", git, REAL_GIT.as_bytes())?;
+    plan.mount_to_read(git, REAL_GIT.as_bytes())?;
     plan.mount_own_file(git.as_bytes())
 }
 

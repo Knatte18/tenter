@@ -7,7 +7,6 @@ use std::env;
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
@@ -27,13 +26,9 @@ fn at(path: PathBuf, kind: &str) -> (PathBuf, Value) {
 /// Has the tent of the list made by a `bwrap` that first runs the script in the project.
 /// Everything that is mounted has been opened by then.
 fn run_before_bwrap(project: &Project, list: &mut Value, script: &str) {
-    let stand_in = project.around.join("bwrap");
     let folder = project.folder.display();
-    let content =
-        format!("#!/bin/sh\nset -e\ncd '{folder}'\n{script}\nexec /usr/bin/bwrap \"$@\"\n");
-    fs::write(&stand_in, content).unwrap();
-    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
-    list["bwrap"] = raw(stand_in.as_os_str().as_bytes());
+    let script = format!("set -e\ncd '{folder}'\n{script}\nexec /usr/bin/bwrap \"$@\"");
+    list["bwrap"] = project.stand_in_for_bwrap("bwrap", &script);
 }
 
 /// Listens on a new socket at the relative path `below` the folder, which must stay open for as long as a tent is made.
@@ -216,4 +211,35 @@ fn a_folder_swapped_for_a_link_while_the_tent_is_made_stops_the_start() {
     let want = format!("the mount of {}", shut.display());
     assert!(reason.starts_with(&want), "{reason}");
     assert_eq!(swapped.stdout, b"", "the program ran");
+}
+
+#[test]
+fn a_mount_of_tenters_own_that_lands_wrong_stops_the_start() {
+    let project = Project::new("places-own");
+    let sockets = project.around.join("sockets");
+    fs::create_dir(&sockets).unwrap();
+    let git = fs::canonicalize("/usr/bin/git").expect("the machine has git");
+    let git = git.to_str().unwrap();
+    let mut list = project.list("echo started");
+    list["socket_folder"] = raw(sockets.as_os_str().as_bytes());
+    list["git"] = raw(git);
+    let plain = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    assert_eq!(plain.stdout, b"started\n", "{plain:?}");
+
+    let cases = [
+        ("/run/tenter/sockets", "--tmpfs".to_owned()),
+        ("/run/tenter/git", "--ro-bind /usr/bin/env".to_owned()),
+        (git, "--ro-bind /usr/bin/env".to_owned()),
+    ];
+    for (number, (path, over)) in cases.into_iter().enumerate() {
+        // The stand-in has bwrap mount something else over the right mount.
+        let script = format!(
+            "first=$1 number=$2; shift 2\nexec /usr/bin/bwrap \"$first\" \"$number\" {over} '{path}' \"$@\""
+        );
+        list["bwrap"] = project.stand_in_for_bwrap(&format!("bwrap-{number}"), &script);
+        let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+        let want = format!("the mount of {path} did not land where it should\n");
+        assert_eq!(reason_of(&ended), want);
+        assert_eq!(ended.stdout, b"", "the program ran");
+    }
 }

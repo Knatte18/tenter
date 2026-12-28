@@ -1,22 +1,113 @@
 //! What `tenter` is told about a tent, and what this program becomes when the tent is gone.
 
-use crate::list::List;
-use crate::refusal::Refusal;
+mod told;
 
-/// Refuses a list that asks for word of the tent, for a command at its end or for no program, since those are not built.
-pub fn refuse_unbuilt(list: &List) -> Result<(), Refusal> {
-    let fields = [
-        ("outcome_file", list.outcome_file.is_some()),
-        ("first_process_file", list.first_process_file.is_some()),
-        ("at_end", list.at_end.is_some()),
-    ];
-    for (name, is_set) in fields {
-        if is_set {
-            return Err(Refusal::unbuilt(&format!("the field `{name}`")));
+use std::ffi::OsStr;
+use std::io::{self, Write};
+use std::os::fd::RawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::process::{self, ExitCode};
+
+use crate::list::{Command, FullPath, List};
+use crate::refusal::Refusal;
+use crate::{NOT_STARTED, escape, kernel, limit};
+pub use told::write_first_process;
+
+/// How a tent went that was made.
+pub enum Outcome {
+    /// The program ended with this exit code, or with 128 and the number of the signal that ended it.
+    Ended {
+        code: u8,
+        /// Why a part of the program's output could not be written. A reader that is gone is no reason.
+        lost_output: Option<io::Error>,
+    },
+    /// There was no program to run.
+    Made,
+}
+
+/// What this process was started with, and what it hands on to the command that it becomes.
+pub struct Origin {
+    /// The numbers of the open files above 2.
+    pub files: Vec<RawFd>,
+    /// The soft limit on open files. `None` is no limit.
+    pub open_files: Option<u64>,
+}
+
+/// What follows when a tent is gone, or could not be made.
+pub struct Ending {
+    outcome_file: Option<FullPath>,
+    at_end: Option<Command>,
+    origin: Origin,
+}
+
+impl Ending {
+    /// Takes what the list says about the end out of it.
+    pub fn take_from(list: &mut List, origin: Origin) -> Self {
+        Self {
+            outcome_file: list.outcome_file.take(),
+            at_end: list.at_end.take(),
+            origin,
         }
     }
-    if list.program.is_none() {
-        return Err(Refusal::unbuilt("no `program`"));
+
+    /// Tells how the tent went, in the file for it or else on this process's errors.
+    /// It then becomes the command for the end, and returns the exit code only when there is none or it cannot start.
+    pub fn finish(self, went: &Result<Outcome, Refusal>) -> ExitCode {
+        let code = match went {
+            Ok(Outcome::Ended { code, .. }) => *code,
+            Ok(Outcome::Made) => 0,
+            Err(_) => NOT_STARTED,
+        };
+        let told = self
+            .outcome_file
+            .as_ref()
+            .map(|file| told::write_outcome(file, went));
+        if let Some(Err(error)) = &told {
+            Refusal::because("it cannot be written how the tent went", error).print();
+        }
+        if !matches!(told, Some(Ok(()))) {
+            print(went);
+        }
+        if let Some(command) = &self.at_end {
+            let error = self.origin.become_command(command, code);
+            let path = escape::text(command.path.as_bytes());
+            Refusal::because(&format!("{path} cannot be started"), error).print();
+        }
+        ExitCode::from(code)
     }
-    Ok(())
+}
+
+impl Origin {
+    /// Turns this process into the command, with the exit code as one more argument, and returns why when that fails.
+    fn become_command(&self, command: &Command, code: u8) -> io::Error {
+        let ready =
+            kernel::pass_on_files(&self.files).and_then(|()| limit::set_soft(self.open_files));
+        if let Err(error) = ready {
+            return error;
+        }
+        let arguments = command.arguments.iter();
+        process::Command::new(OsStr::from_bytes(command.path.as_bytes()))
+            .args(arguments.map(|argument| OsStr::from_bytes(argument.as_bytes())))
+            .arg(code.to_string())
+            .exec()
+    }
+}
+
+/// Writes what the user must know about how a tent went to this process's errors.
+fn print(went: &Result<Outcome, Refusal>) {
+    match went {
+        Ok(Outcome::Ended {
+            lost_output: Some(error),
+            ..
+        }) => {
+            // Nobody is left to tell when the errors have no reader either.
+            let _ = writeln!(
+                io::stderr(),
+                "tenter: warning: the program's output could not all be written: {error}"
+            );
+        }
+        Ok(_) => {}
+        Err(refusal) => refusal.print(),
+    }
 }

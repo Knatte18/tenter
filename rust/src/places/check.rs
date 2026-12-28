@@ -253,19 +253,26 @@ fn is_sealed(seen: &Facts) -> bool {
 
 /// Returns the refusal of a mount at `path` that is wrong.
 fn misplaced(path: &[u8]) -> Refusal {
-    let shown = escape::text(path);
-    Refusal::new(format!("the mount of {shown} did not land where it should"))
+    Refusal::Misplaced {
+        path: Some(path.to_vec()),
+        why: None,
+    }
 }
 
-/// Returns the refusal of a mount at `path` that cannot be checked.
+/// Returns the refusal of a mount at `path` that cannot be checked. The reason must be safe to print.
 fn untold(path: &[u8], reason: impl Display) -> Refusal {
-    let shown = escape::text(path);
-    Refusal::because(&format!("the mount of {shown} cannot be checked"), reason)
+    Refusal::Misplaced {
+        path: Some(path.to_vec()),
+        why: Some(reason.to_string()),
+    }
 }
 
-/// Returns the refusal of a tent whose mounts cannot be checked at all.
+/// Returns the refusal of a tent whose mounts cannot be checked at all. The reason must be safe to print.
 fn uncheckable(reason: impl Display) -> Refusal {
-    Refusal::because("the mounts of the tent cannot be checked", reason)
+    Refusal::Misplaced {
+        path: None,
+        why: Some(reason.to_string()),
+    }
 }
 
 /// A line of a list of mounts.

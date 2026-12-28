@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
@@ -90,63 +89,87 @@ func (p program) runProgram(asked runArguments) (int, error) {
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
 		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix(),
-			Bwrap: ready.started.bwrap, Git: ready.started.git}, content,
+			Bwrap: ready.started.bwrap, Git: ready.started.git, Maker: p.settings.TentMaker.Path}, content,
 		func(settled []byte) error { return checkSettled(list.Logins, settled) })
 	if err != nil {
 		return 0, explainState(err)
 	}
-	defer func() {
-		if err := own.Remove(); err != nil {
-			p.warn("the record of the tent cannot be removed: %v", err)
-		}
-	}()
+	defer p.removeRecord(own)
 
-	if err := p.askToBeServed(own, found.TenterFolder); err != nil {
+	input, err := p.readyTent(asked, ready, own, found)
+	if err != nil {
 		return 0, err
+	}
+	if p.settings.TentMaker.isSet() {
+		return 0, p.becomeMaker(input, own)
+	}
+	return p.runInTent(input, own, handOverSignals())
+}
+
+// removeRecord removes the record of a tent that is gone, and tells the user when that fails.
+func (p program) removeRecord(own *camp.OwnTent) {
+	if err := own.Remove(); err != nil {
+		p.warn("the record of the tent cannot be removed: %v", err)
+	}
+}
+
+// readyTent has the tent served, tells what has changed since the last one, and makes the folders that are missing.
+// It returns what the tent is made from, but for its input and output.
+func (p program) readyTent(asked runArguments, ready preparedList, own *camp.OwnTent, found camp.Camp) (tent.Input, error) {
+	if err := p.askToBeServed(own, found.TenterFolder); err != nil {
+		return tent.Input{}, err
 	}
 	if err := p.noteChanges(found.TenterFolder, ready.files); err != nil {
-		return 0, err
+		return tent.Input{}, err
 	}
+	list := ready.list
 	for _, missing := range list.FoldersToMake {
 		if err := safepath.MakeFolder(missing.Path); err != nil {
-			return 0, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
+			return tent.Input{}, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
 		}
 	}
 	input, err := p.tentInput(list, ready.started, found)
 	if err != nil {
-		return 0, err
+		return tent.Input{}, err
 	}
 	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
 	input.SocketFolder = own.SocketFolder()
 	input.Relays = relaysFor(list)
-	if input.Certificates, err = certificatesFor(list, own.CampFolder()); err != nil {
-		return 0, err
-	}
+	input.Certificates, err = certificatesFor(list, own.CampFolder())
+	return input, err
+}
+
+// runInTent makes the tent of input in this process, runs its program and returns the program's exit code.
+// It tells the user what must be known when the tent is gone. signals gives the signals for the program.
+func (p program) runInTent(input tent.Input, own *camp.OwnTent, signals <-chan os.Signal) (int, error) {
 	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
 	input.FreesMemory = true
 	input.Outer = terminal.Look(p.input, p.output, p.errors)
-	signals := handOverSignals()
 	input.Signals, input.Stop = signals, stopSelf
-	// Unless SIGPIPE is asked for, a write to standard output or errors that has no reader ends this process.
-	// The tent would end with it.
-	// The signal is not ignored, since the program would inherit that.
-	brokenPipes := make(chan os.Signal, 1)
-	signal.Notify(brokenPipes, syscall.SIGPIPE)
-	defer signal.Stop(brokenPipes)
+	defer keepWhenPipesBreak()()
 	code, err := tent.Run(input)
 	if err != nil {
-		return code, explainStart(err, list)
+		return code, explainStart(err, input.List)
 	}
 	for _, written := range []*outsideWriter{output, errorOutput} {
 		// A reader that is gone is an ordinary end.
 		if written.err != nil && !errors.Is(written.err, syscall.EPIPE) {
-			p.warn("the program's output could not all be written: %v", written.err)
+			p.warnOfLostOutput(written.err)
 		}
 	}
-	p.noteMade(list, signals)
+	p.noteMade(input.List, signals)
 	return code, nil
+}
+
+// warnOfLostOutput says that a part of the program's output is lost, and why.
+func (p program) warnOfLostOutput(err error) {
+	var number syscall.Errno
+	if errors.As(err, &number) {
+		err = number
+	}
+	p.warn("the program's output could not all be written: %v", err)
 }
 
 // relaysFor returns the ports in the tent that lead to the proxy:

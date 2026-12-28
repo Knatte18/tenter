@@ -68,10 +68,8 @@ pub fn own_file() -> Result<OwnedFd, Refusal> {
         .is_ok_and(|named| (named.dev(), named.ino()) == (running.dev(), running.ino()));
     if !is_same {
         let name = name.as_os_str().as_bytes();
-        let name = escape::text(name.strip_suffix(GONE).unwrap_or(name));
-        return Err(Refusal::new(format!(
-            "{name} was replaced since this command started: run the command again"
-        )));
+        let path = name.strip_suffix(GONE).unwrap_or(name).to_vec();
+        return Err(Refusal::Replaced { path });
     }
     Ok(opened.into())
 }

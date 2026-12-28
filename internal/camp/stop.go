@@ -140,7 +140,7 @@ func (tent *endingTent) holdFirst() error {
 	}
 	// The maker writes the number when the tent is made, which can be after the tent was asked to end.
 	// The file is gone when the maker has ended in an ordinary way, and the first process ended before it.
-	if read, err := readTent(filepath.Join(tent.folder, tentFile)); err == nil {
+	if read, err := readTent(tent.folder); err == nil {
 		tent.tent = read
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err

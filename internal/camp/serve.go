@@ -96,7 +96,7 @@ func (camps Camps) HoldTents(campFolder string, serve func(*HeldTent) error) err
 
 // holdTent holds the live tent that has the folder given. The caller must hold the lock on all camps.
 func holdTent(folder string) (*HeldTent, error) {
-	tent, err := readTent(filepath.Join(folder, tentFile))
+	tent, err := readTent(folder)
 	if err != nil {
 		return nil, err
 	}

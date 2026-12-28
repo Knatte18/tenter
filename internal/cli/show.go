@@ -128,7 +128,7 @@ func (p program) compileInput(used *sources, startFolder string, found camp.Camp
 		return compile.Input{}, err
 	}
 	ownPrograms := []string{own}
-	for _, path := range []string{started.bwrap, started.git} {
+	for _, path := range []string{started.bwrap, started.git, p.settings.TentMaker.Path} {
 		if path != "" {
 			ownPrograms = append(ownPrograms, path)
 		}

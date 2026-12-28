@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -190,6 +191,111 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "lock" {
 		t.Errorf("the runtime folder holds %v; want only the lock file", entries)
+	}
+}
+
+func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
+	t.Parallel()
+	camps := newCamps(t)
+	const tenterFolder, path = "/code/_tenter", "/code"
+	replacement, err := camps.Replace(tenterFolder, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := camp.LockProgram(replacement.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(program.Release)
+	replacement.Release()
+	addTent := func() *camp.OwnTent {
+		t.Helper()
+		own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: os.Getpid()}, nil, func([]byte) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return own
+	}
+	own, other := addTent(), addTent()
+	// A refused number is closed later without a word, so each try gets one of its own.
+	openAgain := func(name string) int {
+		t.Helper()
+		number, err := syscall.Open(filepath.Join(own.Folder(), name), syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return number
+	}
+	copyOf := func(tent *camp.OwnTent) int {
+		t.Helper()
+		number, err := syscall.Dup(tent.LockNumber())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return number
+	}
+
+	outside := t.TempDir()
+	for name, forged := range map[string]struct {
+		folder string
+		number int
+	}{
+		"lock file that is opened again":  {own.Folder(), openAgain("lock")},
+		"another file of the tent":        {own.Folder(), openAgain("list")},
+		"lock of another tent":            {own.Folder(), copyOf(other)},
+		"number of no open file":          {own.Folder(), 1 << 20},
+		"folder outside the camps":        {outside, copyOf(own)},
+		"folder of the camp":              {own.CampFolder(), copyOf(own)},
+		"folder that leads out by a part": {own.Folder() + "/../../../../" + filepath.Base(outside), copyOf(own)},
+	} {
+		if _, err := camps.TakeOver(forged.folder, forged.number); err == nil {
+			t.Errorf("TakeOver took the %s", name)
+		}
+	}
+	if live, err := camps.LiveTents(tenterFolder); err != nil || len(live) != 2 {
+		t.Errorf("after the refused tries, the live tents are %+v, %v; want both", live, err)
+	}
+
+	taken, err := camps.TakeOver(own.Folder(), copyOf(own))
+	if err != nil {
+		t.Fatalf("TakeOver with the lock itself: %v", err)
+	}
+	if err := taken.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(own.Folder()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the record that was taken over is left: %v", err)
+	}
+}
+
+func TestFoldersOfTriedTentsAreRemovedWhenNobodyHoldsThem(t *testing.T) {
+	t.Parallel()
+	camps := newCamps(t)
+	first, err := camps.AddTriedTent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(camps.Folder, "try-left")
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	second, err := camps.AddTriedTent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder that nobody holds is left: %v", err)
+	}
+	for _, tried := range []*camp.TriedTent{first, second} {
+		if err := tried.HandedFiles().WriteList([]byte("list")); err != nil {
+			t.Errorf("the folder of a tent that is being tried is gone: %v", err)
+		}
+		if err := tried.Remove(); err != nil {
+			t.Error(err)
+		}
+	}
+	if entries, err := os.ReadDir(camps.Folder); err != nil || len(entries) != 1 || entries[0].Name() != "lock" {
+		t.Errorf("the runtime folder holds %v, %v; want only the lock file", entries, err)
 	}
 }
 

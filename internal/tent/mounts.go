@@ -110,9 +110,7 @@ func planPlaces(input Input, shim *source, checked *checks) ([]argument, error) 
 			made = append(made, argument{text: one.Path})
 			checked.addClosed(one.Path, syscall.S_IFREG)
 		case place.Link:
-			if !slices.Contains(input.SystemLinks, one.Path) {
-				made = append(made, texts("--symlink", one.Target, one.Path)...)
-			}
+			made = append(made, texts("--symlink", one.Target, one.Path)...)
 		case place.PutIn:
 			copied, err := planCopy(list, one, checked)
 			if err != nil {

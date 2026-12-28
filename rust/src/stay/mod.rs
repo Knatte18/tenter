@@ -29,7 +29,7 @@ pub fn role(list: &List) -> Role {
 /// Adds the mount of the folder with the sockets that lead out, when the list has one.
 pub fn add_mounts(list: &List, plan: &mut Plan) -> Result<(), Refusal> {
     match &list.socket_folder {
-        Some(folder) => plan.mount_at(b"--ro-bind-fd", folder, SOCKET_FOLDER.as_bytes()),
+        Some(folder) => plan.mount_to_read(folder, SOCKET_FOLDER.as_bytes()),
         None => Ok(()),
     }
 }

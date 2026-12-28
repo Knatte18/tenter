@@ -16,7 +16,7 @@ use signal_hook::consts::{
 use signal_hook::flag;
 use signal_hook::iterator::backend::SignalDelivery;
 use signal_hook::iterator::exfiltrator::SignalOnly;
-use signal_hook::low_level::{raise, signal_name};
+use signal_hook::low_level::raise;
 
 use crate::first::{Arriving, Message};
 use crate::refusal::Refusal;
@@ -121,13 +121,10 @@ fn refuse_an_end(caught: impl IntoIterator<Item = c_int>) -> Result<(), Refusal>
     let ending = caught
         .into_iter()
         .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT));
-    let Some(signal) = ending else {
-        return Ok(());
-    };
-    let name = signal_name(signal).expect("every signal that is caught has a name");
-    Err(Refusal::new(format!(
-        "the program was not started, since a signal came first: {name}"
-    )))
+    match ending {
+        Some(number) => Err(Refusal::Signal { number }),
+        None => Ok(()),
+    }
 }
 
 /// Has the first program at the other side of the socket signal the program.

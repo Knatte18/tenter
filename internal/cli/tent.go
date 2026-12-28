@@ -129,6 +129,9 @@ func (p program) tryTent(used *sources, found camp.Camp) error {
 	if err != nil {
 		return err
 	}
+	if p.settings.TentMaker.isSet() {
+		return p.explain(explainBwrap(p.tryWithMaker(empty)), used.policy.Path)
+	}
 	return explainBwrap(tent.Try(empty))
 }
 

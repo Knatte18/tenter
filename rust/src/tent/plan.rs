@@ -68,8 +68,8 @@ impl Plan {
             && u64::from(number.unsigned_abs()) + SPARE_FILES >= most
         {
             return Err(Refusal::new(format!(
-                "the tent needs more open files than the hard limit of {most}: \
-                 raise the limit, which ulimit -Hn shows, or open fewer places"
+                "the tent needs more open files than it can have, and the hard limit is {most}: \
+                 raise the limit, which ulimit -Hn shows, or open fewer places with --write"
             )));
         }
         self.files.push(file);
@@ -86,7 +86,8 @@ impl Plan {
         let count = self.arguments.len() + ARGUMENTS_BESIDE;
         if count >= MOST_ARGUMENTS {
             return Err(Refusal::new(format!(
-                "the tent takes {count} arguments, and bwrap takes fewer than {MOST_ARGUMENTS}: open fewer places"
+                "the tent takes {count} arguments, and bwrap takes fewer than {MOST_ARGUMENTS}: \
+                 open fewer places, such as with --write"
             )));
         }
         Ok(Finished {
@@ -144,18 +145,22 @@ impl Plan {
         Ok(())
     }
 
-    /// Adds the mount of what lies at a path outside, at the full path `target` in the tent.
-    pub fn mount_at(
-        &mut self,
-        option: &[u8],
-        path: &FullPath,
-        target: &[u8],
-    ) -> Result<(), Refusal> {
-        self.mount(option, &open::place(path.as_bytes())?, target)
+    /// Adds the mount of what lies at a path outside, at the full path `target`, where nobody in the tent can change it.
+    pub fn mount_to_read(&mut self, path: &FullPath, target: &[u8]) -> Result<(), Refusal> {
+        self.mount_checked(&open::place(path.as_bytes())?, path.as_bytes(), target)
     }
 
     /// Adds the mount of this program's own file at the full path `target`, where nobody in the tent can change it.
     pub fn mount_own_file(&mut self, target: &[u8]) -> Result<(), Refusal> {
-        self.mount(b"--ro-bind-fd", &open::own_file()?, target)
+        self.mount_checked(&open::own_file()?, target, target)
+    }
+
+    /// Adds the read-only mount of an open file or folder at the full path `target`, and the check of it.
+    /// `path` names it in a refusal.
+    fn mount_checked(&mut self, from: &OwnedFd, path: &[u8], target: &[u8]) -> Result<(), Refusal> {
+        let facts = places::facts_of(from, path)?;
+        self.mount(b"--ro-bind-fd", from, target)?;
+        self.checks.add_mount(target, facts, true);
+        Ok(())
     }
 }

@@ -42,6 +42,10 @@ Without it, a misspelled path would look like a lock that holds.
 
 The program in Rust has [tests of its own](rust.md#tests), written in Rust.
 They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
+The tests of the group Tents in `internal/cli` run once with the Go code and once with that program,
+but for those that need a terminal in the tent, those whose policy lists git,
+and those that make no other tent than the small one of `tenter up` and test something else.
+They build it with `cargo build --release --locked`, so they fail on a machine without Cargo.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -54,7 +58,8 @@ The tests start tents, so they run outside the tents.
   Only the tests with the real Claude use a file of yours, the login, and they never write in it.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
-  A process beside it waits for its end, and then kills those that work for its projects.
+  A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
+  which it knows by the path of the list.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
 - Nothing waits for time to pass, with eight exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,

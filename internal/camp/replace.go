@@ -34,9 +34,7 @@ type Replacement struct {
 // Both paths must be looked up. It waits while another process replaces the camp.
 // What tents that have ended left behind is removed.
 func (camps Camps) Replace(tenterFolder, path string) (*Replacement, error) {
-	if err := os.Mkdir(camps.Folder, 0o700); errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrNoSession
-	} else if err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := camps.makeFolder(); err != nil {
 		return nil, err
 	}
 	var begun *Replacement

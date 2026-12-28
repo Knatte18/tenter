@@ -42,8 +42,9 @@ pub fn keep_exit_statuses() -> io::Result<()> {
 }
 
 /// Marks every open file above 2, so that no program this process starts gets it by accident.
-/// No other thread may open or close a file meanwhile.
-pub fn keep_open_files() -> io::Result<()> {
+/// Returns the numbers of those that were not marked before. No other thread may open or close a file meanwhile.
+pub fn keep_open_files() -> io::Result<Vec<RawFd>> {
+    let mut unmarked = Vec::new();
     for entry in fs::read_dir("/proc/self/fd")? {
         let name = entry?.file_name();
         let number: RawFd = name
@@ -55,7 +56,21 @@ pub fn keep_open_files() -> io::Result<()> {
         }
         // SAFETY: the kernel has just named the number as open, and no other thread closes files meanwhile.
         let file = unsafe { BorrowedFd::borrow_raw(number) };
+        if !fcntl_getfd(file)?.contains(FdFlags::CLOEXEC) {
+            unmarked.push(number);
+        }
         fcntl_setfd(file, FdFlags::CLOEXEC)?;
+    }
+    Ok(unmarked)
+}
+
+/// Takes the mark off the open files with the numbers, so that the program this process becomes gets them.
+/// Each must be open.
+pub fn pass_on_files(numbers: &[RawFd]) -> io::Result<()> {
+    for &number in numbers {
+        // SAFETY: the number is not -1, and the only call with it fails when it is not open.
+        let file = unsafe { BorrowedFd::borrow_raw(number) };
+        fcntl_setfd(file, FdFlags::empty())?;
     }
     Ok(())
 }

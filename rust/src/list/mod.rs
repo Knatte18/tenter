@@ -18,7 +18,7 @@ use crate::refusal::Refusal;
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
-const VERSION: u64 = 1;
+pub const VERSION: u64 = 1;
 
 /// Everything that one tent is made from.
 ///
@@ -159,7 +159,6 @@ pub struct Relay {
 /// A program outside the tent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "no command is started yet")]
 pub struct Command {
     pub path: FullPath,
     /// The arguments without the name.

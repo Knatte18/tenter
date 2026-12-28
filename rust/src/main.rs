@@ -20,7 +20,6 @@ mod terminal;
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -41,8 +40,7 @@ fn main() -> ExitCode {
         _ => Err(Refusal::new("usage: tenter-tent make <list>")),
     };
     made.unwrap_or_else(|refusal| {
-        // Nobody is left to tell when the errors have no reader, and the exit code says the rest.
-        let _ = writeln!(io::stderr(), "tenter: error: {refusal}");
+        refusal.print();
         ExitCode::from(NOT_STARTED)
     })
 }

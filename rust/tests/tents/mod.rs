@@ -8,9 +8,10 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{self, Child, Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
@@ -138,6 +139,16 @@ impl Project {
         tent.wait_with_output().expect("the program ends")
     }
 
+    /// Makes a shell script that stands in for `bwrap`, and returns its path as a list holds it.
+    /// It gets the arguments of `bwrap`. No two scripts of a project may have the same name.
+    pub fn stand_in_for_bwrap(&self, name: &str, script: &str) -> Value {
+        let file = self.around.join(name);
+        fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("the script can be written");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
+            .expect("the script can be made a program");
+        raw(file.as_os_str().as_bytes())
+    }
+
     /// Returns a command to which another one is added, and which starts that with `list.json` open as number 9.
     pub fn with_an_open_file(&self) -> Command {
         let mut command = Command::new("sh");
@@ -176,7 +187,39 @@ pub fn reason_of(ended: &Output) -> String {
     reason.expect("tenter-tent says who refuses").to_owned()
 }
 
+/// A link to a folder, with a path short enough for the sockets in the folder. It is gone when this is dropped.
+///
+/// The kernel lists a socket under the path that it was made by.
+/// Through this link that path leads to the socket for every process, for as long as the link is there.
+pub struct ShortLink(PathBuf);
+
+impl ShortLink {
+    /// Makes the link. Each process can have one at a time.
+    pub fn to(folder: &Path) -> Self {
+        let link = env::temp_dir().join(format!("tenter-{}", process::id()));
+        match fs::remove_file(&link) {
+            Err(error) if error.kind() != ErrorKind::NotFound => panic!("{error}"),
+            _ => {}
+        }
+        symlink(folder, &link).expect("the link can be made");
+        Self(link)
+    }
+
+    /// Listens on a new socket at `path`, which is seen from the folder.
+    pub fn listen_at(&self, path: &str) -> UnixListener {
+        UnixListener::bind(self.0.join(path)).expect("the socket can be made")
+    }
+}
+
+impl Drop for ShortLink {
+    fn drop(&mut self) {
+        // What is left when this fails is a link that leads nowhere.
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Listens on a new socket with the name `name` in the folder.
+/// Other processes find it there, but the path that the kernel lists for it leads nowhere for them.
 pub fn listen_in(folder: &Path, name: &str) -> UnixListener {
     // The path of a socket has a short limit, which the folder of the build can pass.
     // So the socket is made through an open folder.
