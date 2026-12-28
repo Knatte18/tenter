@@ -6,7 +6,7 @@ and gets a `git add` and a `git commit` under about 1 s with 40 tents that never
 
 ```yaml
 status:   answered 2026-12-28
-outcome:  two rooms for each command are built, without the limit on rooms, and cut the time by a third to a half; on a busy machine neither figure was reached
+outcome:  two rooms for each command are built, without the limit on rooms, and cut the time by a third to a half; timed again after a faster search for sockets, both figures are reached by the median, but 40 busy tents were only shown to reach theirs while other programs use at most two of the 12 processors; the advice is to leave the limit out
 date:     2026-12-28
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, 31 GB of memory, ext4 on an NVMe disk
 setting:  kernel.apparmor_restrict_unprivileged_userns = 0, kernel.yama.ptrace_scope = 1
@@ -15,6 +15,9 @@ method:   bare rooms made with bwrap alone, and throwaway prototypes in real cam
 ```
 
 ## Recommendation
+
+This was the advice before anything was built.
+[The last timing](#timed-again-after-the-faster-search-for-sockets) advises against the limit on rooms.
 
 **Build way B: two rooms for each command.
 One is only for reading and answers all the questions, and the other is for the command that writes.
@@ -49,7 +52,9 @@ Since B reaches the figures, that price buys little.
 ## What was built
 
 Way B is built, with no limit on how many rooms are made at a time.
-[The design](../design/git.md#the-git-door) describes it. The rest of this report is about the prototype.
+[The design](../design/git.md#the-git-door) describes it.
+This section is about the first timing of it, and [the next](#timed-again-after-the-faster-search-for-sockets) about a later one.
+The rest of this report is about the prototype.
 
 The times are medians in the least and the most round, on the machine above while other programs worked.
 "Before" is commit `2a0ea84`. The limit was timed in the same camp, in turns with the way without it.
@@ -93,6 +98,105 @@ What was tried of the two points that were only read from the code:
 That a git reaches such a socket on a Linux whose Landlock cannot refuse it follows from the room looking for sockets once,
 and was not run.
 Read from the code, that git can also read your own ignore file, which lies in that room even when the tent may not open it.
+
+## Timed again after the faster search for sockets
+
+Commit `3b42236` reads the kernel's list of sockets with a hand-written reader.
+The built door was then timed again on the same machine, with the limit of four rooms built again for the runs only.
+
+1. **Both figures are reached by the median.**
+   One tent takes 43 to 49 ms.
+   40 tents that never pause take 0.77 to 0.86 s without the limit, while other programs use at most two of the 12 processors.
+   In one of the three rounds with that little other work, 36 of 400 commands still took over 1 s.
+   With other programs on seven processors they took 1.25 and 1.36 s.
+   No round without the limit had between two and seven processors of other work,
+   and with the limit, at 4.4 and 4.7, they took 0.98 to 1.04 s.
+2. **Leave the limit out.** It saves about 8 to 15 % with 40 tents that never pause, where the figure is reached without it.
+   With tents that pause, which is closer to how agents work, it saves 2 to 5 ms of about 70.
+   No command took over 1 s with the limit there,
+   but no round with it had as much other work as the one round without it that had a slow tail.
+   That round shows that the tail needs no limit to appear, and these runs do not show whether the limit makes it worse.
+
+"Others" is how many processors the other programs on the machine used on average:
+the processor time of all programs, less that of the control group that held the bench with its camp and tents,
+divided by the time that the round took.
+Rounds are compared by "Others" and not by the load,
+since the bench raises the load itself, and the load of one round carries into the next.
+The other times are the median, and in brackets the time that 95 of 100 commands stayed within.
+
+**One tent**, 60 rounds in each run:
+
+| Run | `add` | `commit` | Others | Load |
+| --- | --- | --- | --- | --- |
+| 1 | 44 ms (54) | 43 (49) | 2.6 | 3 |
+| 2 | 49 ms (290) | 48 (195) | 6.9 | 19 to 18 |
+| 3 | 48 ms (53) | 46 (56) | 2.8 | 28 to 26 |
+
+With other programs on seven processors the median held, but the slowest `add` took 0.47 s.
+
+**40 tents that never pause**, 200 commits in each round, in the order they were run:
+
+| Run | Way | `add` | `commit` | Over 1 s, of 400 | Others | Load |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | No limit | 0.84 s (0.97) | 0.81 (0.95) | 3 | 1.6 | 3 to 7 |
+| 1 | At most four | 0.72 s (0.83) | 0.78 (0.85) | 0 | 2.2 | 7 to 8 |
+| 1 | At most four | 0.65 s (0.80) | 0.67 (0.81) | 0 | 1.5 | 8 |
+| 1 | No limit | 0.78 s (0.85) | 0.77 (0.87) | 0 | 0.9 | 8 to 13 |
+| 2 | No limit | 0.86 s (1.08) | 0.85 (0.96) | 36 | 1.7 | 16 to 21 |
+| 2 | At most four | 1.01 s (1.12) | 1.04 (1.20) | 275 | 4.7 | 21 to 20 |
+| 2 | At most four | 0.98 s (1.08) | 1.00 (1.08) | 165 | 4.4 | 20 to 19 |
+| 2 | No limit | 1.36 s (3.94) | 1.25 (4.06) | 350 | 7.3 | 19 to 29 |
+
+- Only the first run compares the two ways, since its four rounds had other programs on at most 2.2 processors.
+  The mean of the two medians there is 0.81 s for an `add` and 0.79 for a `commit` without the limit,
+  and 0.68 and 0.73 with it.
+- In the second run the other work differed too much between the two ways,
+  so its first round counts for the figure of 1 s but not for the limit.
+
+**40 tents that pause** 5 to 30 s before each of three commits, 120 commits in each round, sorted by the other work:
+
+| Others | Way | `add` | `commit` | Slowest `add` | Slowest `commit` | Over 1 s, of 240 | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.0 | At most four | 66 ms (77) | 63 (74) | 84 ms | 80 | 0 | 3 to 2 |
+| 2.0 | No limit | 68 ms (84) | 65 (78) | 184 ms | 99 | 0 | 12 to 5 |
+| 2.9 | At most four | 65 ms (99) | 63 (89) | 238 ms | 216 | 0 | 5 to 4 |
+| 3.2 | At most four | 67 ms (121) | 64 (135) | 460 ms | 415 | 0 | 17 to 7 |
+| 3.2 | No limit | 72 ms (138) | 67 (122) | 362 ms | 157 | 0 | 4 to 3 |
+| 3.6 | No limit | 70 ms (153) | 68 (144) | 285 ms | 311 | 0 | 6 to 5 |
+| 4.0 | At most four | 67 ms (153) | 64 (150) | 588 ms | 498 | 0 | 4 to 6 |
+| 5.4 | No limit | 75 ms (1964) | 73 (1887) | 2593 ms | 2455 | 23 | 7 to 16 |
+
+- Rounds with about the same other work are compared, 2.0 with 2.0, 3.2 with 3.2 and 3.6 with 4.0,
+  and the limit saved 2 to 5 ms in the medians there.
+  The rounds at 2.9 and 5.4 have no match.
+- **The slow tail came without the limit, and in the round with the most other work.**
+  The two slow rounds [of the first timing](#what-was-built) were also those with the most, one of each way.
+  The tail therefore goes with other work, and needs no limit to appear.
+- At 3.2 to 4.0 processors of other work, the slowest few commands were slower with the limit, 0.4 to 0.6 s against 0.2 to 0.4.
+  That is one or two commands of 120, and may be chance.
+- No round with the limit had more than 4.0 processors of other work.
+  Whether it makes the tail better or worse on a fuller machine is not known.
+
+The limit has a price that was not timed. With it, four rooms that are slow to make hold up every tent of the camp.
+That is read from how it works, and was not tried.
+
+How it was run:
+
+- Each tent had a repository of its own with ten small files.
+  For each commit, a program in the tent wrote one file anew,
+  and then timed `git add` of it and `git commit`, one after the other.
+- With 40 tents that never pause, each tent did five such pairs in a round, all tents at once.
+- The one tent ran without the limit.
+- The camps ran tenter's code in a test program, as for the prototype.
+- The bench and the limit are not in the repository.
+  The code at the end of this report is the prototype's and did not make these figures.
+- With pausing tents there were four runs of one round of each way. Two had the limit last, and two had it first.
+  Each run made a camp of its own.
+- A room counted against the limit from when it was begun until its mounts were checked.
+  Both rooms of a command counted, but not at the same time.
+- No command failed. No quiet machine was waited for.
+- How much of the change since the first timing comes from the faster search was not measured,
+  since the other work on the machine was not the same.
 
 ## What Linux waits for
 
