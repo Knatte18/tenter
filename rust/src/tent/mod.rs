@@ -2,7 +2,6 @@
 
 pub(crate) mod open;
 mod plan;
-pub mod streams;
 
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, PipeReader, Write};
@@ -23,10 +22,10 @@ use crate::list::List;
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
 use crate::stay::Signals;
-use crate::{escape, kernel, rooms, stay, terminal};
+use crate::terminal::{self, Carriers, Outside};
+use crate::{escape, kernel, rooms, stay};
 use plan::Finished;
 pub use plan::Plan;
-use streams::{Carriers, Outside};
 
 /// Makes the tent and runs the program in it, or only makes and checks the tent when the list has no program.
 /// The exit code of a program that a signal ended is 128 and the number of the signal.
@@ -235,7 +234,7 @@ impl Tent {
     }
 
     /// Carries input, output and signals until the tent is gone, and returns how the program ended.
-    /// `first_process` is the open first process of the tent.
+    /// The terminal outside then has the settings that it had. `first_process` is the open first process of the tent.
     fn finish(
         mut self,
         carriers: Carriers,
@@ -243,14 +242,20 @@ impl Tent {
         first_process: &OwnedFd,
     ) -> Result<Outcome, Refusal> {
         let failed = |error| Refusal::because("the tent cannot be waited for", error);
-        let carried = carriers.carry(self.streams);
-        let told = signals.follow(&self.socket).map_err(failed)?;
+        let (mut terminal, copying) = carriers.carry(self.streams);
+        terminal.take();
+        let told = signals
+            .follow(&self.socket, &mut terminal)
+            .map_err(failed)?;
         let status = self.bwrap.0.wait().map_err(failed)?;
         // `bwrap` can end a moment before the first process does, and with that one all others are gone.
         wait_for_process(first_process).map_err(failed)?;
+        signals
+            .wait_after_end(&copying, &mut terminal)
+            .map_err(failed)?;
         Ok(Outcome::Ended {
             code: told.unwrap_or_else(|| code_of(status)),
-            lost_output: carried.wait().err(),
+            lost_output: copying.wait().err(),
         })
     }
 

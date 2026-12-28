@@ -258,7 +258,7 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. Pieces 1, 2, 3, 4 and 6 are built.
+Each piece lands alone. Pieces 1 to 6 are built.
 A piece not yet built has a folder in `rust/src` that refuses the fields and kinds of its piece.
 The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
 
@@ -268,7 +268,7 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 | `shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
 | `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
 | `stay` | The mount of the socket folder, and the signals that come outside while the tent is made and while it lives |
-| `terminal` | What the program reads and writes through |
+| `terminal` | What the program reads and writes through, the copying between that and the streams outside, and the terminal of the session in the tent |
 | `ending` | The two files that a tent is told about in, and the command that this program becomes |
 
 | Piece | What it brings | Waits for |
@@ -285,8 +285,6 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 - **The attacks on all the pieces are one piece of work**, which waits for pieces 5 and 7.
   It tries what no test in Go already tries against this program. Only the takeover waits for it.
 - Some things are lacking, or differ from the Go code, without a refusal, since no field names them:
-  - before piece 5, a run from a terminal gets pipes,
-    and `tenter-tent` stops with its program even when nobody is left who could continue it;
   - a signal that would end a program is acted on only once `bwrap` has been given its arguments,
     so a step before that which blocks, such as reading the list from a pipe
     or opening a place on a file system that hangs,
@@ -320,7 +318,7 @@ These tests run the program that Cargo builds for them, and make real tents with
 
 **The tests of `tenter` stay in Go.**
 Those that make a tent run once with the Go code and once with this program, through `EachMaker` in `internal/tenttest`.
-Left out until their pieces are built are those that need a terminal in the tent, and those whose policy lists git.
+Left out until piece 7 is built are those of the git door.
 Those that make no other tent than the small one of `tenter up`, and test something else, do not run once with each either.
 The test builds the release program with Cargo, and fails without it.
 The run with this program fails when the Go code made a tent.

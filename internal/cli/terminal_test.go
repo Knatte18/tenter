@@ -19,17 +19,19 @@ const plainBash = "bash --norc --noprofile --noediting -i"
 
 func TestRunFromATerminal(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']\npacks: [git]")
-	routeToServer(t, project, "open.test", "23.1.2.3")
-	project.Write(t, "editor.sh", `#!/bin/sh
+	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
+		t.Parallel()
+		project := maker.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']\npacks: [git]")
+		routeToServer(t, project, "open.test", "23.1.2.3")
+		project.Write(t, "editor.sh", `#!/bin/sh
 		trap 'echo interrupted $((1+1)); exit 0' INT
 		trap 'echo continued $((1+1))' CONT
 		echo ready $((1+1))
 		while :; do sleep 0.01; done`)
-	if err := os.Chmod(filepath.Join(project.Folder, "editor.sh"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	project.Write(t, "in-tent.sh", `
+		if err := os.Chmod(filepath.Join(project.Folder, "editor.sh"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		project.Write(t, "in-tent.sh", `
 		trap 'stty size' WINCH
 		trap 'echo interrupted $((1+1))' INT
 		test -t 0 && test -t 1 && test ! -t 2 || echo wrong streams
@@ -43,108 +45,108 @@ func TestRunFromATerminal(t *testing.T) {
 		done
 		echo problem >&2
 		exit 3`)
-	project.Write(t, "ask.sh", `echo ready $((1+1)); read -r line; echo "<$line>"`)
-	// Only a stop of the whole process group reaches the shell that runs this.
-	project.Write(t, "outside.sh", "$TENTER bash in-tent.sh 2> errors.txt; echo code $?")
+		project.Write(t, "ask.sh", `echo ready $((1+1)); read -r line; echo "<$line>"`)
+		// Only a stop of the whole process group reaches the shell that runs this.
+		project.Write(t, "outside.sh", "$TENTER bash in-tent.sh 2> errors.txt; echo code $?")
 
-	startShell := func() (*tenttest.Terminal, *exec.Cmd) {
-		terminal := tenttest.NewTerminal(t, 40, 100)
-		command := project.Command("run")
-		shell := exec.Command("sh", "-c", "exec "+plainBash)
-		shell.Dir = command.Dir
-		shell.Env = append(command.Env, "TENTER="+strings.Join(command.Args, " "))
-		terminal.Start(t, shell)
-		terminal.Type(t, "echo shell $((1+1))\r")
-		terminal.WaitFor(t, "shell 2")
-		return terminal, shell
-	}
-	terminal, _ := startShell()
-	before := terminal.Settings(t)
+		startShell := func() (*tenttest.Terminal, *exec.Cmd) {
+			terminal := tenttest.NewTerminal(t, 40, 100)
+			command := project.Command("run")
+			shell := exec.Command("sh", "-c", "exec "+plainBash)
+			shell.Dir = command.Dir
+			shell.Env = append(command.Env, "TENTER="+strings.Join(command.Args, " "))
+			terminal.Start(t, shell)
+			terminal.Type(t, "echo shell $((1+1))\r")
+			terminal.WaitFor(t, "shell 2")
+			return terminal, shell
+		}
+		terminal, _ := startShell()
+		before := terminal.Settings(t)
 
-	terminal.Type(t, "sh outside.sh\r")
-	terminal.WaitFor(t, "40 100")
-	terminal.SetSize(t, 50, 120)
-	terminal.WaitFor(t, "50 120")
-	terminal.Type(t, "\x03")
-	terminal.WaitFor(t, "interrupted 2")
-	terminal.Type(t, "fetch\r")
-	terminal.WaitFor(t, `200 "served"`)
-	terminal.Type(t, "\x1a")
-	terminal.WaitFor(t, "Stopped")
-	// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.
-	terminal.WaitFor(t, "$ ")
-	terminal.Type(t, "fg\r")
-	terminal.WaitFor(t, "fg\r\nsh outside.sh")
-	terminal.Type(t, "typed\r")
-	terminal.WaitFor(t, "<typed>")
-	terminal.Type(t, "end\r")
-	terminal.WaitFor(t, "code 3")
-	if after := terminal.Settings(t); after != before {
-		t.Errorf("the terminal has the settings %v after the tent; want %v", after, before)
-	}
-	if content, err := os.ReadFile(filepath.Join(project.Folder, "errors.txt")); err != nil || string(content) != "problem\n" {
-		t.Errorf("errors that go to a file are %q, %v; want problem", content, err)
-	}
+		terminal.Type(t, "sh outside.sh\r")
+		terminal.WaitFor(t, "40 100")
+		terminal.SetSize(t, 50, 120)
+		terminal.WaitFor(t, "50 120")
+		terminal.Type(t, "\x03")
+		terminal.WaitFor(t, "interrupted 2")
+		terminal.Type(t, "fetch\r")
+		terminal.WaitFor(t, `200 "served"`)
+		terminal.Type(t, "\x1a")
+		terminal.WaitFor(t, "Stopped")
+		// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.
+		terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "fg\r")
+		terminal.WaitFor(t, "fg\r\nsh outside.sh")
+		terminal.Type(t, "typed\r")
+		terminal.WaitFor(t, "<typed>")
+		terminal.Type(t, "end\r")
+		terminal.WaitFor(t, "code 3")
+		if after := terminal.Settings(t); after != before {
+			t.Errorf("the terminal has the settings %v after the tent; want %v", after, before)
+		}
+		if content, err := os.ReadFile(filepath.Join(project.Folder, "errors.txt")); err != nil || string(content) != "problem\n" {
+			t.Errorf("errors that go to a file are %q, %v; want problem", content, err)
+		}
 
-	terminal.Type(t, "$TENTER sh ask.sh | cat\r")
-	terminal.WaitFor(t, "ready 2")
-	terminal.Type(t, "\x1a")
-	terminal.WaitFor(t, "Stopped")
-	terminal.WaitFor(t, "$ ")
-	terminal.Type(t, "fg\r")
-	terminal.WaitFor(t, "fg\r\n$TENTER sh ask.sh")
-	terminal.Type(t, "typed\r")
-	terminal.WaitFor(t, "<typed>")
-	// Until the shell asks for more, tenter run reads what is typed.
-	terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "$TENTER sh ask.sh | cat\r")
+		terminal.WaitFor(t, "ready 2")
+		terminal.Type(t, "\x1a")
+		terminal.WaitFor(t, "Stopped")
+		terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "fg\r")
+		terminal.WaitFor(t, "fg\r\n$TENTER sh ask.sh")
+		terminal.Type(t, "typed\r")
+		terminal.WaitFor(t, "<typed>")
+		// Until the shell asks for more, tenter run reads what is typed.
+		terminal.WaitFor(t, "$ ")
 
-	// A process in the background that read the terminal would be stopped.
-	terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 4' & wait $!; echo code $?\r")
-	terminal.WaitFor(t, "code 4")
-	terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 5' > /dev/null & wait $!; echo code $?\r")
-	terminal.WaitFor(t, "code 5")
+		// A process in the background that read the terminal would be stopped.
+		terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 4' & wait $!; echo code $?\r")
+		terminal.WaitFor(t, "code 4")
+		terminal.Type(t, "$TENTER sh -c 'sleep 0.1; exit 5' > /dev/null & wait $!; echo code $?\r")
+		terminal.WaitFor(t, "code 5")
 
-	terminal.Type(t, "$TENTER "+plainBash+"; echo code $?\r")
-	// Git itself goes on after Ctrl-C while an editor runs, so its exit code shows that what waits for it does too.
-	// With a space in the editor's name, git would start a shell around it, which Ctrl-C ends.
-	terminal.Type(t, "GIT_EDITOR=./editor.sh git config --file /tmp/settings --edit\r")
-	terminal.WaitFor(t, "ready 2")
-	terminal.Type(t, "\x1a")
-	terminal.WaitFor(t, "Stopped")
-	terminal.WaitFor(t, "$ ")
-	terminal.Type(t, "fg\r")
-	// The shell prints the job before it gives it the terminal, so Ctrl-C waits until the editor goes on.
-	terminal.WaitFor(t, "continued 2")
-	terminal.Type(t, "\x03")
-	terminal.WaitFor(t, "interrupted 2")
-	terminal.WaitFor(t, "$ ")
-	terminal.Type(t, "echo git $?\r")
-	terminal.WaitFor(t, "git 0")
-	terminal.Type(t, "sh -c 'echo running $((1+1)); exec sleep 1000'\r")
-	terminal.WaitFor(t, "running 2")
-	terminal.Type(t, "\x1a")
-	terminal.WaitFor(t, "Stopped")
-	terminal.Type(t, "test -e /etc/tenter && echo still in the tent $((1+1))\r")
-	terminal.WaitFor(t, "still in the tent 2")
-	// The first exit of a shell with a stopped job only warns.
-	terminal.Type(t, "exit 6\rexit 6\r")
-	terminal.WaitFor(t, "code 6")
+		terminal.Type(t, "$TENTER "+plainBash+"; echo code $?\r")
+		// Git itself goes on after Ctrl-C while an editor runs, so its exit code shows that what waits for it does too.
+		// With a space in the editor's name, git would start a shell around it, which Ctrl-C ends.
+		terminal.Type(t, "GIT_EDITOR=./editor.sh git config --file /tmp/settings --edit\r")
+		terminal.WaitFor(t, "ready 2")
+		terminal.Type(t, "\x1a")
+		terminal.WaitFor(t, "Stopped")
+		terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "fg\r")
+		// The shell prints the job before it gives it the terminal, so Ctrl-C waits until the editor goes on.
+		terminal.WaitFor(t, "continued 2")
+		terminal.Type(t, "\x03")
+		terminal.WaitFor(t, "interrupted 2")
+		terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "echo git $?\r")
+		terminal.WaitFor(t, "git 0")
+		terminal.Type(t, "sh -c 'echo running $((1+1)); exec sleep 1000'\r")
+		terminal.WaitFor(t, "running 2")
+		terminal.Type(t, "\x1a")
+		terminal.WaitFor(t, "Stopped")
+		terminal.Type(t, "test -e /etc/tenter && echo still in the tent $((1+1))\r")
+		terminal.WaitFor(t, "still in the tent 2")
+		// The first exit of a shell with a stopped job only warns.
+		terminal.Type(t, "exit 6\rexit 6\r")
+		terminal.WaitFor(t, "code 6")
 
-	// The pause after the hangup is long enough for a tent that dies of it to take the program along.
-	project.Write(t, "hangup.sh", `
+		// The pause after the hangup is long enough for a tent that dies of it to take the program along.
+		project.Write(t, "hangup.sh", `
 		trap 'hungup=1' HUP
 		echo ready $((1+1))
 		until test "$hungup"; do sleep 0.01; done
 		sleep 0.5
 		echo > saved`)
-	terminal.Type(t, "$TENTER sh hangup.sh\r")
-	terminal.WaitFor(t, "ready 2")
-	terminal.HangUp(t)
-	waitForFile(t, filepath.Join(project.Folder, "saved"))
+		terminal.Type(t, "$TENTER sh hangup.sh\r")
+		terminal.WaitFor(t, "ready 2")
+		terminal.HangUp(t)
+		waitForFile(t, filepath.Join(project.Folder, "saved"))
 
-	terminal, shell := startShell()
-	// The hangup reaches a process that is stopped while the program itself runs.
-	project.Write(t, "waiting.sh", `
+		terminal, shell := startShell()
+		// The hangup reaches a process that is stopped while the program itself runs.
+		project.Write(t, "waiting.sh", `
 		trap : HUP
 		sh -c 'kill -STOP $$' &
 		# The hangup would end a program that looks, so the shell itself does.
@@ -153,47 +155,48 @@ func TestRunFromATerminal(t *testing.T) {
 		echo ready $((1+1))
 		while isStopped; do sleep 0.01; done
 		echo > acted`)
-	terminal.Type(t, "$TENTER sh waiting.sh\r")
-	terminal.WaitFor(t, "ready 2")
-	// A shell that is killed leaves only the kernel to send the hangup.
-	if err := shell.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	waitForFile(t, filepath.Join(project.Folder, "acted"))
-
-	// The shell ends while tenter run is about to stop, which goes wrong only at some of these moments.
-	// Many that stop at once make each of them slower to stop, and so the moment longer.
-	for round := range 5 {
-		var terminals [12]*tenttest.Terminal
-		var shells [len(terminals)]*exec.Cmd
-		for i := range terminals {
-			terminals[i], shells[i] = startShell()
-			terminals[i].Type(t, "$TENTER sh -c 'echo ready $((1+1)); exec cat'\r")
-		}
-		for _, terminal := range terminals {
-			terminal.WaitFor(t, "ready 2")
-		}
-		for _, terminal := range terminals {
-			terminal.Type(t, "\x1a")
-		}
-		time.Sleep(time.Duration(round) * 500 * time.Microsecond)
-		for _, shell := range shells {
-			if err := shell.Process.Kill(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*"))
-		if err != nil {
+		terminal.Type(t, "$TENTER sh waiting.sh\r")
+		terminal.WaitFor(t, "ready 2")
+		// A shell that is killed leaves only the kernel to send the hangup.
+		if err := shell.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		if len(left) == 0 {
-			break
-		} else if time.Now().After(deadline) {
-			t.Fatalf("%d tents are left after their shells were killed", len(left))
+		waitForFile(t, filepath.Join(project.Folder, "acted"))
+
+		// The shell ends while tenter run is about to stop, which goes wrong only at some of these moments.
+		// Many that stop at once make each of them slower to stop, and so the moment longer.
+		for round := range 5 {
+			var terminals [12]*tenttest.Terminal
+			var shells [len(terminals)]*exec.Cmd
+			for i := range terminals {
+				terminals[i], shells[i] = startShell()
+				terminals[i].Type(t, "$TENTER sh -c 'echo ready $((1+1)); exec cat'\r")
+			}
+			for _, terminal := range terminals {
+				terminal.WaitFor(t, "ready 2")
+			}
+			for _, terminal := range terminals {
+				terminal.Type(t, "\x1a")
+			}
+			time.Sleep(time.Duration(round) * 500 * time.Microsecond)
+			for _, shell := range shells {
+				if err := shell.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
-	}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(left) == 0 {
+				break
+			} else if time.Now().After(deadline) {
+				t.Fatalf("%d tents are left after their shells were killed", len(left))
+			}
+		}
+	})
 }
 
 // waitForFile waits until there is a file at path.

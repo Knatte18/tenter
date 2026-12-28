@@ -5,6 +5,7 @@ mod beside;
 mod carry;
 mod relay;
 mod signals;
+mod stop;
 
 pub use beside::run;
 pub use signals::Signals;

@@ -43,9 +43,9 @@ Without it, a misspelled path would look like a lock that holds.
 The program in Rust has [tests of its own](rust.md#tests), written in Rust.
 They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
 The tests of the group Tents in `internal/cli` run once with the Go code and once with that program,
-but for those that need a terminal in the tent, those whose policy lists git,
-and those that make no other tent than the small one of `tenter up` and test something else.
+but for those that make no other tent than the small one of `tenter up` and test something else.
 They build it with `cargo build --release --locked`, so they fail on a machine without Cargo.
+The tests of the git door, in `internal/doortest`, run with the Go code alone until the git rooms are built in Rust.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.

@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -103,6 +104,8 @@ fn signals_reach_the_program_and_its_stops_come_out() {
     let script = "trap 'exit 5' TERM; kill -TSTP $$; sleep 1000 & echo went on; wait";
     let mut tent = project
         .tent(&project.list(script), USUAL_LIMITS)
+        // The kernel stops only a group that a process of another group in the session could continue.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()

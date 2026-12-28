@@ -3,16 +3,20 @@
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::ExitStatus;
+use std::process::{Child, Command, ExitStatus};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, setsid, waitpid};
+use signal_hook::consts::SIGHUP;
+use signal_hook::flag;
 
-use super::relay;
+use super::{relay, signals};
 use crate::first::{self, Message, Start};
-use crate::{limit, tent};
+use crate::{kernel, limit, tent, terminal};
 
 /// Starts the program and the relays, tells the other side of the socket when the program stops, goes on and ends,
 /// and returns its exit code, or 128 and the number of the signal that ended it.
@@ -22,7 +26,7 @@ pub fn run(start: &Start, socket: &UnixStream) -> Result<u8, Message> {
     let mut command = first::command(start)?;
     // Making the thread can fail, and a program that has run must not be reported as never started.
     let group = pass_signals(socket).map_err(|error| Message::not_started(&error))?;
-    let program = begin(start, || command.process_group(0).spawn())
+    let program = begin(start, || start_program(&mut command))
         .map_err(|error| Message::not_started(&error))?;
     let program = Pid::from_child(&program);
     group
@@ -47,6 +51,21 @@ fn begin<T>(start: &Start, spawn: impl FnOnce() -> io::Result<T>) -> io::Result<
     let spawned = spawn()?;
     limit::raise_to(relay::OPEN_FILES)?;
     Ok(spawned)
+}
+
+/// Starts the program in a process group of its own, and in the foreground when input is a terminal, which this session
+/// then gets. This process must lead its session, and lives through a hangup from now on.
+fn start_program(command: &mut Command) -> io::Result<Child> {
+    // The kernel hangs up the leader of a session whose terminal is gone, and the program decides what a hangup means.
+    // The program would inherit an ignored signal, but not a caught one.
+    if !signals::ignored()?.has(SIGHUP) {
+        flag::register(SIGHUP, Arc::new(AtomicBool::new(false)))?;
+    }
+    if terminal::claim()? {
+        kernel::start_in_foreground(command)
+    } else {
+        command.process_group(0).spawn()
+    }
 }
 
 /// Starts a thread that sends each signal that comes on the socket to a process group, until the socket ends.

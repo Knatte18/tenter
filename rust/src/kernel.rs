@@ -11,34 +11,106 @@ use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
+use std::ptr;
 
 use rustix::io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd};
-use rustix::process::{Signal, getpid, getppid, set_parent_process_death_signal, setsid};
+use rustix::process::{Signal, getpgrp, getpid, getppid, set_parent_process_death_signal, setsid};
+use rustix::termios::tcsetpgrp;
+
+/// The number of input.
+const INPUT: RawFd = 0;
 
 /// The number of the last of input, output and errors.
 const LAST_STANDARD: RawFd = 2;
 
-/// The handler that stands for what a signal does when nothing else was asked for.
-const DEFAULT_ACTION: usize = 0;
+/// Has `pthread_sigmask` block the signals of the set beside those that are blocked already.
+const ALSO_BLOCK: c_int = 0;
 
-/// What `signal` returns when it fails.
-const SIGNAL_FAILED: usize = usize::MAX;
+/// Has `pthread_sigmask` block the signals of the set and no others.
+const BLOCK_ONLY: c_int = 2;
 
-// SAFETY: the C library of Linux declares `signal` so, with a handler that is a pointer or one of a few small numbers.
+/// Signals, as the C library has them. The lowest bit of the first number stands for signal 1.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SignalSet([u64; 16]);
+
+impl SignalSet {
+    /// The set without any signal.
+    const EMPTY: Self = Self([0; 16]);
+
+    /// Returns the set with this signal alone.
+    fn of(signal: Signal) -> Self {
+        let mut set = Self::EMPTY;
+        set.0[0] = 1 << (signal.as_raw() - 1);
+        set
+    }
+}
+
+/// What a signal does to this process.
+#[repr(C)]
+pub struct Action {
+    /// A function, or one of a few small numbers.
+    handler: usize,
+    blocked: SignalSet,
+    flags: c_int,
+    restorer: usize,
+}
+
+impl Action {
+    /// What a signal does when nothing else was asked for.
+    pub const DEFAULT: Self = Self::without_code(0);
+
+    /// The signal does nothing.
+    pub const IGNORE: Self = Self::without_code(1);
+
+    /// Returns the action that the small number stands for.
+    const fn without_code(handler: usize) -> Self {
+        Self {
+            handler,
+            blocked: SignalSet::EMPTY,
+            flags: 0,
+            restorer: 0,
+        }
+    }
+}
+
+// SAFETY: the C library of Linux declares both so, and the types above have the layout of its own.
 unsafe extern "C" {
-    /// Sets what the signal with the number does, and returns what it did before.
-    fn signal(number: c_int, handler: usize) -> usize;
+    /// Sets what the signal with the number does, and fills in what it did before.
+    fn sigaction(number: c_int, action: *const Action, before: *mut Action) -> c_int;
+
+    /// Changes which signals the calling thread blocks, fills in those it blocked before, and returns the number of
+    /// an error or 0.
+    fn pthread_sigmask(how: c_int, signals: *const SignalSet, before: *mut SignalSet) -> c_int;
+}
+
+/// Sets what the signal does to this process, and returns what it did before.
+pub fn set_action(signal: Signal, action: &Action) -> io::Result<Action> {
+    let mut before = Action::DEFAULT;
+    // SAFETY: both pointers are to whole values that live through the call. The fields of an action are private,
+    // so it runs no code, or is one that this function returned and that the process had already.
+    let failed = unsafe { sigaction(signal.as_raw(), action, ptr::from_mut(&mut before)) };
+    if failed != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(before)
 }
 
 /// Sets what `SIGCHLD` does to the default, so that the kernel keeps the exit status of each child until it is
 /// waited for.
 pub fn keep_exit_statuses() -> io::Result<()> {
-    // SAFETY: the default action runs no code of this process.
-    let before = unsafe { signal(Signal::CHILD.as_raw(), DEFAULT_ACTION) };
-    if before == SIGNAL_FAILED {
-        return Err(io::Error::last_os_error());
+    set_action(Signal::CHILD, &Action::DEFAULT).map(drop)
+}
+
+/// Changes which signals this thread blocks, and returns those that it blocked before.
+fn change_blocked(how: c_int, signals: &SignalSet) -> io::Result<SignalSet> {
+    let mut before = SignalSet::EMPTY;
+    // SAFETY: both pointers are to whole sets that live through the call, and blocking a signal runs no code.
+    let error = unsafe { pthread_sigmask(how, signals, ptr::from_mut(&mut before)) };
+    if error != 0 {
+        return Err(io::Error::from_raw_os_error(error));
     }
-    Ok(())
+    Ok(before)
 }
 
 /// Marks every open file above 2, so that no program this process starts gets it by accident.
@@ -106,6 +178,25 @@ pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<C
         }
         Ok(())
     };
+    // SAFETY: between fork and exec, `prepare` makes only system calls. It takes no lock and no memory.
+    unsafe { command.pre_exec(prepare) };
+    command.spawn()
+}
+
+/// Starts the command in a process group of its own, in the foreground of the terminal at input.
+/// That terminal must be the one of this session.
+pub fn start_in_foreground(command: &mut Command) -> io::Result<Child> {
+    let prepare = || {
+        // The kernel stops a background process that asks for the foreground, unless the signal is held off.
+        // Ignoring it would not do, since the program would inherit that.
+        let before = change_blocked(ALSO_BLOCK, &SignalSet::of(Signal::TTOU))?;
+        // SAFETY: input is open in every process that this one starts.
+        let input = unsafe { BorrowedFd::borrow_raw(INPUT) };
+        tcsetpgrp(input, getpgrp())?;
+        change_blocked(BLOCK_ONLY, &before)?;
+        Ok(())
+    };
+    command.process_group(0);
     // SAFETY: between fork and exec, `prepare` makes only system calls. It takes no lock and no memory.
     unsafe { command.pre_exec(prepare) };
     command.spawn()

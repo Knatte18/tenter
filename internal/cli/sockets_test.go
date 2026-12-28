@@ -94,12 +94,15 @@ func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 
 func TestGitStatusIsEmptyBesideACoveredSocket(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\ncommands: [git]")
-	tenttest.ListenAt(t, filepath.Join(project.Folder, "work", "s"))
-	status := tenttest.Run(t, project.Command("run", "sh", "-c", "git init -q work && git -C work status --short"))
-	if status.Output != "" || status.Code != 0 {
-		t.Errorf("git status by a covered socket gave %d and %q; want nothing\n%s", status.Code, status.Output, status.Errors)
-	}
+	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
+		t.Parallel()
+		project := maker.NewCamp(t, "write: [.]\ncommands: [git]")
+		tenttest.ListenAt(t, filepath.Join(project.Folder, "work", "s"))
+		status := tenttest.Run(t, project.Command("run", "sh", "-c", "git init -q work && git -C work status --short"))
+		if status.Output != "" || status.Code != 0 {
+			t.Errorf("git status by a covered socket gave %d and %q; want nothing\n%s", status.Code, status.Output, status.Errors)
+		}
+	})
 }
 
 func TestProgramsInATentTalkAndDebugAsOutside(t *testing.T) {

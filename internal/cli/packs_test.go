@@ -127,103 +127,106 @@ func pageWith(font, text string) string {
 
 func TestPackClaudeWorksWithAStandIn(t *testing.T) {
 	t.Parallel()
-	const realKey = "REAL-KEY"
-	project := tenttest.NewProject(t)
-	tools := filepath.Join(filepath.Dir(project.Folder), "tools")
-	// It takes the place of the real program, reads the login where that does, and is given what sends a request.
-	writeProgram(t, tools+"/claude", `key=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
+	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
+		t.Parallel()
+		const realKey = "REAL-KEY"
+		project := maker.NewProject(t)
+		tools := filepath.Join(filepath.Dir(project.Folder), "tools")
+		// It takes the place of the real program, reads the login where that does, and is given what sends a request.
+		writeProgram(t, tools+"/claude", `key=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
 [ "$(jq .hasCompletedOnboarding "$HOME/.claude.json")" = true ] && grep -q /etc/tenter /etc/claude-code/CLAUDE.md || exit 1
 echo "$key"
 exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
-	loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
-	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// Claude Code puts its stand-in for rm first in the PATH of the commands it runs.
-	guard := filepath.Join(project.Home, ".claude", "rm-guard", "0123")
-	writeProgram(t, guard+"/rm", "echo 'rm: command not found' >&2; exit 127")
-	project.Variables = []string{"PATH=" + guard + ":" + tools + ":/usr/bin:/bin"}
-	if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	arrived := make(chan string, 1)
-	project.ServeAs(t, "api.anthropic.com", "23.1.2.3", http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
-		arrived <- request.Host + " " + request.Header.Get("Authorization")
-		_, _ = io.WriteString(to, "answered")
-	}))
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
-	// The first version of the pack had a CLAUDE.md, which a Claude that works on this repository would obey.
-	copies := filepath.Join(project.Folder, "_tenter", "packs")
-	oldText := filepath.Join(copies, "claude", "CLAUDE.md")
-	if err := os.CopyFS(copies, os.DirFS("testdata/first-claude-pack")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
-		t.Fatal(err)
-	}
-	project.MustRun(t, "up", "--yes")
-	if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("tenter up left %s of the first version: %v", oldText, err)
-	}
-
-	got := tenttest.Run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
-	key, answer, _ := strings.Cut(got.Output, "\n")
-	if got.Code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
-		t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.Code, got.Output, got.Errors)
-	}
-	if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
-		t.Errorf("the server got %q; want %q", request, want)
-	}
-
-	project.Write(t, "latin.pdf", pageWith("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "(Tent)"))
-	project.Write(t, "japanese.pdf", pageWith("<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H"+
-		" /DescendantFonts [6 0 R] >>", "<65E5672C>"))
-	hasFonts := func(pattern string) bool {
-		found, err := filepath.Glob(pattern)
-		return err == nil && len(found) > 0
-	}
-	for _, tt := range []struct {
-		name, script, want string
-		// page is an image that the script draws, and that must not be empty.
-		page string
-		// can is false when the machine lacks what the work needs beside the program.
-		can bool
-	}{
-		{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
-			"first\n", "", true},
-		{"rm", "touch old && rm old && [ ! -e old ] && echo removed", "removed\n", "", true},
-		{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
-		// The shell's child has the name sleep only once it has started that program.
-		{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +
-			"[ \"$(cat found)\" = $! ] && echo found", "found\n", "", true},
-		{"which", "which sh", "/bin/sh\n", "", true},
-		{"file", "file -b latin.pdf", "PDF document", "", true},
-		{"less", "echo shown | less", "shown\n", "", true},
-		{"pdftoppm", "pdftoppm -gray -singlefile latin.pdf latin", "", "latin.pgm", hasFonts("/usr/share/fonts/*/*")},
-		{"pdftoppm", "pdftoppm -gray -singlefile japanese.pdf japanese", "", "japanese.pgm",
-			hasFonts("/usr/share/poppler/cMap/Adobe-Japan1") && hasFonts("/usr/share/fonts/*/*/*CJK*")},
-	} {
-		if _, err := exec.LookPath("/usr/bin/" + tt.name); err != nil || !tt.can {
-			t.Logf("the machine lacks what %s needs", tt.name)
-			continue
-		}
-		did := tenttest.Run(t, project.Command("run", "sh", "-c", tt.script))
-		if did.Code != 0 || !strings.Contains(did.Output, tt.want) {
-			t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.Code, did.Output, tt.want, did.Errors)
-		}
-		if tt.page == "" {
-			continue
-		}
-		image, err := os.ReadFile(filepath.Join(project.Folder, tt.page))
-		if err != nil {
+		loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
+		if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		// Each sign of a page has a dark middle, and an empty page is white all over.
-		header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
-		if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
-			t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.Errors)
+		// Claude Code puts its stand-in for rm first in the PATH of the commands it runs.
+		guard := filepath.Join(project.Home, ".claude", "rm-guard", "0123")
+		writeProgram(t, guard+"/rm", "echo 'rm: command not found' >&2; exit 127")
+		project.Variables = []string{"PATH=" + guard + ":" + tools + ":/usr/bin:/bin"}
+		if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
+			t.Fatal(err)
 		}
-	}
+		arrived := make(chan string, 1)
+		project.ServeAs(t, "api.anthropic.com", "23.1.2.3", http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+			arrived <- request.Host + " " + request.Header.Get("Authorization")
+			_, _ = io.WriteString(to, "answered")
+		}))
+		project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
+		// The first version of the pack had a CLAUDE.md, which a Claude that works on this repository would obey.
+		copies := filepath.Join(project.Folder, "_tenter", "packs")
+		oldText := filepath.Join(copies, "claude", "CLAUDE.md")
+		if err := os.CopyFS(copies, os.DirFS("testdata/first-claude-pack")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
+			t.Fatal(err)
+		}
+		project.MustRun(t, "up", "--yes")
+		if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("tenter up left %s of the first version: %v", oldText, err)
+		}
+
+		got := tenttest.Run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
+		key, answer, _ := strings.Cut(got.Output, "\n")
+		if got.Code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
+			t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.Code, got.Output, got.Errors)
+		}
+		if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
+			t.Errorf("the server got %q; want %q", request, want)
+		}
+
+		project.Write(t, "latin.pdf", pageWith("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "(Tent)"))
+		project.Write(t, "japanese.pdf", pageWith("<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H"+
+			" /DescendantFonts [6 0 R] >>", "<65E5672C>"))
+		hasFonts := func(pattern string) bool {
+			found, err := filepath.Glob(pattern)
+			return err == nil && len(found) > 0
+		}
+		for _, tt := range []struct {
+			name, script, want string
+			// page is an image that the script draws, and that must not be empty.
+			page string
+			// can is false when the machine lacks what the work needs beside the program.
+			can bool
+		}{
+			{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
+				"first\n", "", true},
+			{"rm", "touch old && rm old && [ ! -e old ] && echo removed", "removed\n", "", true},
+			{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
+			// The shell's child has the name sleep only once it has started that program.
+			{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +
+				"[ \"$(cat found)\" = $! ] && echo found", "found\n", "", true},
+			{"which", "which sh", "/bin/sh\n", "", true},
+			{"file", "file -b latin.pdf", "PDF document", "", true},
+			{"less", "echo shown | less", "shown\n", "", true},
+			{"pdftoppm", "pdftoppm -gray -singlefile latin.pdf latin", "", "latin.pgm", hasFonts("/usr/share/fonts/*/*")},
+			{"pdftoppm", "pdftoppm -gray -singlefile japanese.pdf japanese", "", "japanese.pgm",
+				hasFonts("/usr/share/poppler/cMap/Adobe-Japan1") && hasFonts("/usr/share/fonts/*/*/*CJK*")},
+		} {
+			if _, err := exec.LookPath("/usr/bin/" + tt.name); err != nil || !tt.can {
+				t.Logf("the machine lacks what %s needs", tt.name)
+				continue
+			}
+			did := tenttest.Run(t, project.Command("run", "sh", "-c", tt.script))
+			if did.Code != 0 || !strings.Contains(did.Output, tt.want) {
+				t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.Code, did.Output, tt.want, did.Errors)
+			}
+			if tt.page == "" {
+				continue
+			}
+			image, err := os.ReadFile(filepath.Join(project.Folder, tt.page))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Each sign of a page has a dark middle, and an empty page is white all over.
+			header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
+			if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
+				t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.Errors)
+			}
+		}
+	})
 }
 
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
@@ -248,7 +251,7 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			useTools := func(t *testing.T, maker tenttest.Maker) {
+			tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
 				project := maker.NewProject(t)
 				project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: ["+tt.pack+"]")
 				project.Write(t, "go/go.mod", "module example.com/program\n")
@@ -284,12 +287,7 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 				if !isFound {
 					t.Errorf("%s ended with %d and wrote %q; want %q in it\n%s", tt.script, got.Code, got.Output, tt.want, got.Errors)
 				}
-			}
-			if tt.pack == "git" {
-				useTools(t, tenttest.Maker{})
-			} else {
-				tenttest.EachMaker(t, useTools)
-			}
+			})
 		})
 	}
 }

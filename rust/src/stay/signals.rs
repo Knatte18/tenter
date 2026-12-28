@@ -5,49 +5,45 @@ use std::fs;
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use signal_hook::consts::{
-    SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGSTOP, SIGTERM, SIGTSTP, SIGUSR1, SIGUSR2,
+    SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGUSR1, SIGUSR2, SIGWINCH,
 };
-use signal_hook::flag;
 use signal_hook::iterator::backend::SignalDelivery;
 use signal_hook::iterator::exfiltrator::SignalOnly;
-use signal_hook::low_level::raise;
 
+use super::stop::{Stopping, stop};
 use crate::first::{Arriving, Message};
 use crate::refusal::Refusal;
+use crate::terminal::Terminal;
 
-/// The signals that are for the program, but for `SIGCONT`.
-const PASSED_ON: [c_int; 7] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2, SIGTSTP];
+/// The signals that are caught from the start, but for `SIGCONT`.
+/// All but `SIGWINCH`, which tells of a new size of the window, are for the program.
+const CAUGHT: [c_int; 7] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2, SIGWINCH];
 
 /// The signals for the program, which are caught for as long as this process lives.
+/// `SIGTSTP` stops this process by itself until the program is about to start.
 pub struct Signals {
     caught: SignalDelivery<UnixStream, SignalOnly>,
-    /// Set while no program runs that could be stopped, so that a `SIGTSTP` stops this process at once.
-    stops_at_once: Arc<AtomicBool>,
+    /// Whether this process was started to ignore `SIGTSTP`.
+    ignores_stop: bool,
 }
 
 impl Signals {
     /// Catches the signals from now on, but for those that this process was started to ignore.
     pub fn catch() -> io::Result<Self> {
         let ignored = ignored()?;
-        let mut wanted: Vec<c_int> = PASSED_ON.into();
-        wanted.retain(|signal| ignored & (1 << (signal - 1)) == 0);
-        let stops_at_once = Arc::new(AtomicBool::new(true));
-        if wanted.contains(&SIGTSTP) {
-            flag::register_conditional_default(SIGTSTP, Arc::clone(&stops_at_once))?;
-        }
+        let mut wanted: Vec<c_int> = CAUGHT.into();
+        wanted.retain(|&signal| !ignored.has(signal));
         // An ignored SIGCONT continues a process all the same.
         wanted.push(SIGCONT);
         let (read, write) = UnixStream::pair()?;
         let caught = SignalDelivery::with_pipe(read, write, SignalOnly, wanted)?;
         Ok(Self {
             caught,
-            stops_at_once,
+            ignores_stop: ignored.has(SIGTSTP),
         })
     }
 
@@ -66,32 +62,63 @@ impl Signals {
 
     /// Keeps every signal for the program from now on, and refuses when one that would end it has come already.
     pub fn keep_for_program(&mut self) -> Result<(), Refusal> {
-        self.stops_at_once.store(false, Ordering::SeqCst);
+        if !self.ignores_stop {
+            self.caught
+                .handle()
+                .add_signal(SIGTSTP)
+                .map_err(|error| Refusal::because("the signals cannot be caught", error))?;
+        }
         refuse_an_end(self.caught.pending())
     }
 
     /// Passes signals on to the first program at the other side of the socket, and stops this process when the program
-    /// has stopped. Returns the exit code that the first program tells at the end, or nothing when it ends without that.
-    pub fn follow(&mut self, socket: &UnixStream) -> io::Result<Option<u8>> {
+    /// has stopped. The terminal outside is given back for as long as this process is stopped.
+    /// Returns the exit code that the first program tells at the end, or nothing when it ends without that.
+    pub fn follow(
+        &mut self,
+        socket: &UnixStream,
+        terminal: &mut Terminal,
+    ) -> io::Result<Option<u8>> {
         let mut arriving = Arriving::default();
-        let code = loop {
+        loop {
             let (caught, is_readable) = self.wait_beside(socket)?;
             for signal in caught {
-                pass_on(signal, socket);
+                match signal {
+                    SIGWINCH => terminal.follow_size(),
+                    SIGCONT => {
+                        terminal.take();
+                        pass_on(signal, socket);
+                    }
+                    _ => pass_on(signal, socket),
+                }
             }
             if !is_readable {
                 continue;
             }
             match arriving.read(socket) {
-                Ok(Some(Message::Ended(code))) => break Some(code),
-                // The SIGCONT that ends this is caught, and continues the program too.
-                Ok(Some(Message::Stopped)) => raise(SIGSTOP)?,
+                Ok(Some(Message::Ended(code))) => return Ok(Some(code)),
+                Ok(Some(Message::Stopped)) => {
+                    stop_without_terminal(terminal)?;
+                    pass_on(SIGCONT, socket);
+                }
                 Ok(_) => {}
-                Err(_) => break None,
+                Err(_) => return Ok(None),
             }
-        };
-        self.stops_at_once.store(true, Ordering::SeqCst);
-        Ok(code)
+        }
+    }
+
+    /// Returns when `file` can be read, and lets this process be stopped meanwhile.
+    /// Any other signal is dropped, since the program it was for has ended.
+    pub fn wait_after_end(&mut self, file: &impl AsFd, terminal: &mut Terminal) -> io::Result<()> {
+        loop {
+            let (caught, is_readable) = self.wait_beside(file)?;
+            if caught.contains(&SIGTSTP) {
+                stop_without_terminal(terminal)?;
+            }
+            if is_readable {
+                return Ok(());
+            }
+        }
     }
 
     /// Waits until a signal has come or `file` can be read. Returns the signals, and whether the file can be read.
@@ -120,11 +147,24 @@ impl Signals {
 fn refuse_an_end(caught: impl IntoIterator<Item = c_int>) -> Result<(), Refusal> {
     let ending = caught
         .into_iter()
-        .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT));
+        .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT | SIGWINCH));
     match ending {
         Some(number) => Err(Refusal::Signal { number }),
         None => Ok(()),
     }
+}
+
+/// Stops this process, without the terminal outside, and returns when it has been continued.
+fn stop_without_terminal(terminal: &mut Terminal) -> io::Result<()> {
+    // With changed settings, the key Ctrl-Z stopped nobody outside.
+    let who = if terminal.give_back() {
+        Stopping::WholeGroup
+    } else {
+        Stopping::ThisProcess
+    };
+    stop(who)?;
+    terminal.take();
+    Ok(())
 }
 
 /// Has the first program at the other side of the socket signal the program.
@@ -137,12 +177,23 @@ fn pass_on(signal: c_int, socket: &UnixStream) {
     }
 }
 
-/// Returns the signals that this process ignores, as a number where signal 1 is the lowest bit.
-fn ignored() -> io::Result<u64> {
+/// The signals that a process ignores, as a number where signal 1 is the lowest bit.
+pub struct Ignored(u64);
+
+impl Ignored {
+    /// Reports whether the signal is among them.
+    pub fn has(&self, signal: c_int) -> bool {
+        self.0 & (1 << (signal - 1)) != 0
+    }
+}
+
+/// Returns the signals that this process ignores.
+pub fn ignored() -> io::Result<Ignored> {
     let status = fs::read_to_string("/proc/self/status")?;
     status
         .lines()
         .find_map(|line| line.strip_prefix("SigIgn:"))
         .and_then(|signals| u64::from_str_radix(signals.trim(), 16).ok())
+        .map(Ignored)
         .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
