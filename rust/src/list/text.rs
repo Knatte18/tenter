@@ -26,6 +26,12 @@ impl Bytes {
     }
 }
 
+impl From<Vec<u8>> for Bytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+
 impl Text {
     /// Returns the bytes of the text.
     pub fn as_bytes(&self) -> &[u8] {
@@ -78,6 +84,12 @@ impl<'de> Deserialize<'de> for Text {
             return Err(D::Error::custom("a text holds a zero byte"));
         }
         Ok(Self(text))
+    }
+}
+
+impl Serialize for Bytes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.0))
     }
 }
 

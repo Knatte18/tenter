@@ -1,0 +1,350 @@
+//! Starts `git` in real tents where the git folder is locked, and looks at what git, the shim or a stand-in for the
+//! git guard gets to do.
+
+mod lists;
+#[expect(
+    dead_code,
+    reason = "no test here looks for the processes that a tent leaves"
+)]
+mod tents;
+
+use std::env;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+
+use lists::{link, raw};
+use tents::{PART, Project, USUAL_LIMITS, own_program, run_test_in_tent};
+
+/// The file that the name `git` leads to on the machine.
+fn git_file() -> PathBuf {
+    fs::canonicalize("/usr/bin/git").expect("the machine has git")
+}
+
+/// Returns what git writes when it runs in the project outside any tent, with none of the settings of the machine.
+fn git_outside(project: &Project, arguments: &[&str]) -> String {
+    let ended = Command::new(git_file())
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        .args(arguments)
+        .current_dir(&project.folder)
+        .env_clear()
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(ended.status.success(), "{ended:?}");
+    String::from_utf8(ended.stdout).unwrap()
+}
+
+/// Returns a project that is a repository with one commit and a change after it.
+fn repository(name: &str) -> Project {
+    let project = Project::new(name);
+    git_outside(&project, &["init", "--quiet"]);
+    fs::write(project.folder.join("file"), "before").unwrap();
+    git_outside(&project, &["add", "file"]);
+    git_outside(&project, &["commit", "--quiet", "--message", "first"]);
+    fs::write(project.folder.join("file"), "after").unwrap();
+    project
+}
+
+/// Returns the list of a tent with git, where the project can be changed but not its git folder.
+fn list_with_git(project: &Project, script: &str) -> Value {
+    let mut list = project.list(script);
+    list["places"] = project.places(&[&project.folder.join(".git"), &own_program()]);
+    list["git"] = raw(git_file().as_os_str().as_bytes());
+    list
+}
+
+#[test]
+fn git_in_a_tent_answers_as_git_or_says_what_to_do_instead() {
+    let project = repository("git");
+    let status = git_outside(&project, &["status"]);
+    let log = git_outside(&project, &["log"]);
+    // Each has its exit code, its output, and a part of the line that tenter adds, which is empty when it adds none.
+    let cases = [
+        ("git status", 0, &*status, ""),
+        ("git log", 0, &*log, ""),
+        ("git config --get a.b", 1, "", ""),
+        ("git -C . branch new", 128, "", "git show HEAD:<file>"),
+        (
+            "git -c alias.ci=commit ci -qam x",
+            128,
+            "",
+            "write add or commit out",
+        ),
+        ("git --git-dir .git branch new", 128, "", ""),
+        ("git commit --amend", 128, "", "make a new commit"),
+        ("git -c a.b=c add file", 128, "", "leave -c out"),
+        (
+            "GIT_LITERAL_PATHSPECS=1 git add file",
+            128,
+            "",
+            "env -u GIT_LITERAL_PATHSPECS",
+        ),
+        ("git commit -m x", 128, "", "must run tenter up"),
+        ("git -c alias.end='!kill -TERM $PPID' end", 143, "", ""),
+        (
+            "git init -q /tmp/new && cd /tmp/new && git config user.name a && git config user.email a@example.com && \
+             git commit -q --allow-empty -m made && git log --format=%s",
+            0,
+            "made\n",
+            "",
+        ),
+    ];
+    for (script, code, output, said) in cases {
+        let list = list_with_git(&project, script);
+        let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+        assert_eq!(ended.status.code(), Some(code), "{script}: {ended:?}");
+        assert_eq!(String::from_utf8_lossy(&ended.stdout), output, "{script}");
+        let errors = String::from_utf8_lossy(&ended.stderr);
+        let line = errors.lines().find(|line| line.starts_with("tenter: "));
+        assert_eq!(line.is_some(), !said.is_empty(), "{script}: {errors}");
+        assert!(
+            line.unwrap_or_default().contains(said),
+            "{script}: {errors}"
+        );
+    }
+}
+
+/// What each git in the tent of the stand-in reads.
+const INPUT: &str = "a\0b\nc";
+
+/// A command line that is sent: its words, split at the spaces, and the command, the options, the message and the
+/// paths of the request.
+type Sent = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    Option<&'static str>,
+    &'static [&'static str],
+);
+
+/// The command lines that the Go code's table takes, and what is sent of them.
+const SENT: &[Sent] = &[
+    (
+        "add -fv a --chmod=+x -- -b",
+        "add",
+        &["--force", "--verbose", "--chmod=+x"],
+        None,
+        &["a", "-b"],
+    ),
+    (
+        "stage --all --chmod -x -n",
+        "add",
+        &["--all", "--chmod=-x", "--dry-run"],
+        None,
+        &[],
+    ),
+    (
+        "add -AuN --force --verbose",
+        "add",
+        &[
+            "--all",
+            "--update",
+            "--intent-to-add",
+            "--force",
+            "--verbose",
+        ],
+        None,
+        &[],
+    ),
+    (
+        "add --update --intent-to-add --dry-run",
+        "add",
+        &["--update", "--intent-to-add", "--dry-run"],
+        None,
+        &[],
+    ),
+    (
+        "commit --all --quiet --signoff --no-verify --no-gpg-sign --dry-run --file x",
+        "commit",
+        &[
+            "--all",
+            "--quiet",
+            "--signoff",
+            "--no-verify",
+            "--no-gpg-sign",
+            "--dry-run",
+        ],
+        Some("from x\n"),
+        &[],
+    ),
+    (
+        "commit --include --only",
+        "commit",
+        &["--include", "--only"],
+        None,
+        &[],
+    ),
+    (
+        "add --pathspec-from-file=- --pathspec-file-nul",
+        "add",
+        &[],
+        None,
+        &["a", "b\nc"],
+    ),
+    (
+        "commit -qm first -msecond --message=a=b --message fourth -s",
+        "commit",
+        &["--quiet", "--signoff"],
+        Some("first\n\nsecond\n\na=b\n\nfourth"),
+        &[],
+    ),
+    (
+        "commit -nF - --allow-empty",
+        "commit",
+        &["--no-verify", "--allow-empty"],
+        Some(INPUT),
+        &[],
+    ),
+    ("commit -am text", "commit", &["--all"], Some("text"), &[]),
+    (
+        "commit -im x a -- -b",
+        "commit",
+        &["--include"],
+        Some("x"),
+        &["a", "-b"],
+    ),
+    (
+        "commit -o -mx --pathspec-from-file list",
+        "commit",
+        &["--only"],
+        Some("x"),
+        &["plain", "tab\tand \"\u{e9}\""],
+    ),
+];
+
+/// The command lines that the Go code's table refuses, each with a part of the reason.
+const REFUSED: &[(&str, &str)] = &[
+    ("add --upd", "--upd"),
+    ("add -vp", "add whole files"),
+    ("add --chmod=+w a", "+x or -x"),
+    ("add --all=x", "no value"),
+    ("add --pathspec-from-file=x a", "together"),
+    ("add --pathspec-file-nul", "--pathspec-from-file"),
+    ("commit --mess x", "--mess"),
+    ("commit --amend", "make a new commit"),
+    ("commit --author=x -m x", "leave it out"),
+    ("commit -m x -F y", "together"),
+    ("commit -m", "needs a value"),
+];
+
+/// Answers every request at the socket in the tent, once it has given it to the receiver that is returned.
+fn stand_in_for_the_guard() -> mpsc::Receiver<Value> {
+    fs::create_dir("/tmp/sockets").unwrap();
+    let listener = UnixListener::bind("/tmp/sockets/door").unwrap();
+    let (sender, requests) = mpsc::channel();
+    thread::spawn(move || {
+        for connection in listener.incoming() {
+            let mut connection = connection.unwrap();
+            let mut request = Vec::new();
+            connection.read_to_end(&mut request).unwrap();
+            sender
+                .send(serde_json::from_slice(&request).unwrap())
+                .unwrap();
+            let answer =
+                json!({"version": 1, "output": raw(b"out\xff"), "errors": raw("err"), "code": 7});
+            // The one who asks may close as soon as it has the whole value, so it goes in one write.
+            connection.write_all(answer.to_string().as_bytes()).unwrap();
+        }
+    });
+    requests
+}
+
+/// Starts git with each command line in a tent, beside a stand-in for the guard, and checks what that gets.
+fn check_what_the_guard_gets() {
+    let requests = stand_in_for_the_guard();
+    let run = |line: &str| {
+        let ended = Command::new("git")
+            .args(line.split(' '))
+            .stdin(File::open("input").unwrap())
+            .output()
+            .unwrap();
+        (ended, requests.try_iter().collect::<Vec<Value>>())
+    };
+    let folder = env::current_dir().unwrap();
+    let request = |folder: &Path, (_, command, options, message, paths): &Sent| {
+        json!({
+            "version": 1,
+            "folder": raw(folder.as_os_str().as_bytes()),
+            "command": command,
+            "options": options,
+            "message": message.map(raw),
+            "paths": paths.iter().map(raw).collect::<Vec<Value>>(),
+        })
+    };
+    for sent in SENT {
+        let (ended, got) = run(sent.0);
+        assert_eq!(got, [request(&folder, sent)], "{}: {ended:?}", sent.0);
+        let answer = (ended.status.code(), &*ended.stdout, &*ended.stderr);
+        assert_eq!(
+            answer,
+            (Some(7), &b"out\xff"[..], &b"err"[..]),
+            "{}",
+            sent.0
+        );
+    }
+    let elsewhere: Sent = (
+        "-C inner --no-pager -c commit.gpgSign=false add a",
+        "add",
+        &[],
+        None,
+        &["a"],
+    );
+    let (ended, got) = run(elsewhere.0);
+    let want = request(&folder.join("inner"), &elsewhere);
+    assert_eq!(got, [want], "{ended:?}");
+
+    for (line, reason) in REFUSED {
+        let (ended, got) = run(line);
+        assert_eq!(got, [] as [Value; 0], "{line}");
+        assert_eq!(ended.status.code(), Some(128), "{line}: {ended:?}");
+        let said = String::from_utf8(ended.stderr).unwrap();
+        assert!(said.starts_with("tenter: error: "), "{line}: {said}");
+        assert!(said.contains(reason), "{line}: {said}");
+    }
+}
+
+#[test]
+fn add_and_commit_reach_the_guard_as_requests() {
+    if env::var_os(PART).is_some() {
+        return check_what_the_guard_gets();
+    }
+    let project = repository("guard");
+    fs::create_dir(project.folder.join("inner")).unwrap();
+    for (name, content) in [
+        ("input", INPUT),
+        ("x", "from x\n"),
+        ("list", "plain\r\n\"tab\\tand \\\"\\303\\251\\\"\"\n"),
+    ] {
+        fs::write(project.folder.join(name), content).unwrap();
+    }
+    let mut list = list_with_git(&project, "");
+    run_test_in_tent(
+        &mut list,
+        "add_and_commit_reach_the_guard_as_requests",
+        "start git",
+    );
+    // The lock on sockets lets a program in the tent use only a socket that was made there.
+    let places = list["places"].as_array_mut().unwrap();
+    places.push(link("/run/tenter/sockets", "/tmp/sockets"));
+    places.sort_by_key(|place| {
+        let path = STANDARD.decode(place["path"].as_str().unwrap()).unwrap();
+        PathBuf::from(OsString::from_vec(path))
+    });
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    assert!(ended.status.success(), "{ended:?}");
+    let said = String::from_utf8_lossy(&ended.stdout);
+    // A name that fits no test would also end well.
+    assert!(said.contains("1 passed"), "{said}");
+}

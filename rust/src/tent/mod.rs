@@ -288,7 +288,7 @@ fn wait_for_process(process: &OwnedFd) -> io::Result<()> {
 }
 
 /// Returns the exit code of a process that has ended, or 128 and the number of the signal that ended it.
-fn code_of(status: ExitStatus) -> u8 {
+pub fn code_of(status: ExitStatus) -> u8 {
     let code = status
         .code()
         .or_else(|| status.signal().map(|signal| 128 + signal));

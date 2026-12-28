@@ -22,6 +22,9 @@ const FILTER: &str = include_str!("../../../internal/handover/testdata/filter.ba
 /// The soft and the hard limit on open files that `tenter-tent` is started with, unless a test needs others.
 pub const USUAL_LIMITS: &str = "300:4096";
 
+/// The variable that says what a test does when it runs as a program of its own.
+pub const PART: &str = "PART";
+
 /// A shell script that opens the file in its first argument as number 9, and becomes the command in the others.
 const WITH_AN_OPEN_FILE: &str = r#"exec 9<"$0"; exec "$@""#;
 
@@ -133,6 +136,16 @@ impl Drop for Project {
             removed.expect("the folders can be removed");
         }
     }
+}
+
+/// Changes the list so that this program runs one of its tests in the tent, as the part given.
+/// The program must be open there.
+pub fn run_test_in_tent(list: &mut Value, test: &str, part: &str) {
+    let path = own_program();
+    let path = path.as_os_str().as_bytes();
+    let arguments = json!([raw(test), raw("--exact"), raw("--nocapture")]);
+    list["program"] = json!({"name": raw(path), "path": raw(path), "arguments": arguments});
+    list["environment"] = json!([{"name": raw(PART), "value": raw(part)}]);
 }
 
 /// Returns the full path of the program that the tests lie in, which needs no library to run.

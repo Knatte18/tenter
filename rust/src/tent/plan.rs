@@ -122,9 +122,7 @@ impl Plan {
             self.add(&[b"--perms", b"0444"]);
             self.add(&[b"--file", content.as_bytes(), file.path.as_bytes()]);
         }
-        let own = self.pass(open::own_file()?)?;
-        self.add(&[b"--ro-bind-fd", own.as_bytes(), OWN_FILE.as_bytes()]);
-        Ok(())
+        self.mount_own_file(OWN_FILE.as_bytes())
     }
 
     /// Adds the places of the list, each folder before what lies in it.
@@ -147,8 +145,25 @@ impl Plan {
 
     /// Adds the mount of what lies at a path outside, at the same path in the tent.
     pub fn mount(&mut self, option: &[u8], path: &FullPath) -> Result<(), Refusal> {
+        self.mount_at(option, path, path.as_bytes())
+    }
+
+    /// Adds the mount of what lies at a path outside, at the full path `target` in the tent.
+    pub fn mount_at(
+        &mut self,
+        option: &[u8],
+        path: &FullPath,
+        target: &[u8],
+    ) -> Result<(), Refusal> {
         let number = self.pass(open::place(path)?)?;
-        self.add(&[option, number.as_bytes(), path.as_bytes()]);
+        self.add(&[option, number.as_bytes(), target]);
+        Ok(())
+    }
+
+    /// Adds the mount of this program's own file at the full path `target`, where nobody in the tent can change it.
+    pub fn mount_own_file(&mut self, target: &[u8]) -> Result<(), Refusal> {
+        let number = self.pass(open::own_file()?)?;
+        self.add(&[b"--ro-bind-fd", number.as_bytes(), target]);
         Ok(())
     }
 }

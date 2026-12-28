@@ -334,7 +334,6 @@ fn refuses_by_name_what_is_not_built() {
             |l| l["socket_folder"] = raw("/s"),
             "`socket_folder`",
         ),
-        ("git", |l| l["git"] = raw("/usr/bin/git"), "`git`"),
         (
             "replaces_first",
             |l| {

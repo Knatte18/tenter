@@ -150,6 +150,27 @@ It is JSON under the same rules for bytes and for what is unknown or missing.
 - **The first process file** holds the number and the start time under the names that they have in the tent's record.
   Its form never changes, since every version of tenter must be able to stop a tent.
 
+## The git shim
+
+`tenter-tent` also lies over the file in `git`, and is [the git shim](git.md#what-happens-to-a-command) there.
+It is so when the name it is started by, or the file it runs from, is called `git` or begins with `git-`,
+and the real git lies at `/run/tenter/git`.
+
+It does what the shim in Go does, and sends the git guard a request in the same form.
+These things differ:
+
+- In its own lines, a character outside ASCII is escaped, as in all that this program prints.
+- `INT`, `QUIT`, `TERM` and `HUP` stay ignored for git when the shim was started to ignore them.
+  In Go that holds for `INT` and `HUP` alone.
+- An empty list in a request is `[]`, where the Go shim writes `null`;
+  the guard reads both the same.
+- A path in quotes in a `--pathspec-from-file` file is read by git's own rules;
+  the Go shim also takes other forms, such as `\x41`.
+- When nobody reads the output or the errors of the shim any longer,
+  the shim goes on, and ends with the exit code that it would have had;
+  the Go shim is ended by `SIGPIPE` when it writes there.
+- An error of the system, such as a file that cannot be read, stands in other words.
+
 ## Libraries and `unsafe`
 
 The owner of the repository has said yes to these, and [`PATTERN.md`](../../PATTERN.md) asks for the same for any other:
@@ -170,14 +191,14 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. Piece 1 is built.
+Each piece lands alone. Pieces 1 and 6 are built.
 Pieces 2 to 7 have a folder each in `rust/src`, which refuses the fields and kinds of its piece until that is built.
 The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
 
 | Folder | What it is asked for |
 | --- | --- |
 | `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts |
-| `shim` | The mounts of the shim and the real git |
+| `shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
 | `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
 | `terminal` | What the program reads and writes through |
 
@@ -198,7 +219,8 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
   - before piece 2, the folders between a `write` place and a place in it are not held, sockets outside are not covered,
     and no mount is checked before the program starts;
   - before piece 3, the first program becomes the program, and signals are not passed on:
-    one that ends `tenter-tent` ends the tent with it;
+    one that ends `tenter-tent` ends the tent with it.
+    The git shim finds no git guard either, since `socket_folder` is refused;
   - before piece 5, a run from a terminal gets pipes;
   - a program file without a `#!` line is run by `/bin/sh`,
     since Rust's standard library starts programs through the C library's `execvp`, while the Go code refuses it.

@@ -1,6 +1,7 @@
 //! Makes a tent from the finished list that tenter hands over.
 //!
 //! The list says everything that the tent holds. The program refuses a list that it cannot follow to the letter.
+//! In the tent, the same file is the first program, and stands where `git` is.
 
 mod ending;
 mod escape;
@@ -30,8 +31,11 @@ const NOT_STARTED: u8 = 125;
 
 /// Does what the arguments ask for, and gives the exit code.
 fn main() -> ExitCode {
-    let arguments: Vec<OsString> = env::args_os().skip(1).collect();
-    let made = match arguments.as_slice() {
+    let arguments: Vec<OsString> = env::args_os().collect();
+    if let Some(code) = shim::run_when_asked(&arguments) {
+        return code;
+    }
+    let made = match arguments.get(1..).unwrap_or_default() {
         [word, list] if word == "make" => make::make(Path::new(list)),
         [word, socket] if word == first::WORD => Ok(first::run(socket)),
         _ => Err(Refusal::new("usage: tenter-tent make <list>")),

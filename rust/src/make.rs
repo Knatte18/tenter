@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use crate::list::List;
 use crate::refusal::Refusal;
-use crate::{ending, kernel, limit, places, rooms, shim, stay, tent};
+use crate::{ending, kernel, limit, places, rooms, stay, tent};
 
 /// Makes the tent that the list in `file` describes, runs its program, and returns the program's exit code.
 /// The program gets the soft limit on open files that this process was started with.
@@ -22,7 +22,6 @@ pub fn make(file: &Path) -> Result<ExitCode, Refusal> {
     drop(content);
     places::refuse_unbuilt(&list)?;
     stay::refuse_unbuilt(&list)?;
-    shim::refuse_unbuilt(&list)?;
     rooms::refuse_unbuilt(&list)?;
     ending::refuse_unbuilt(&list)?;
     let open_files = limit::raise()

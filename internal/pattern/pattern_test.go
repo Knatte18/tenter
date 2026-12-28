@@ -241,6 +241,7 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 			"rustix",
 			"serde",
 			"serde_json",
+			"signal-hook",
 		}},
 		{"Cargo.toml", rustWorkspace, []string{`members = ["rust"]`}},
 	}

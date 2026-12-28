@@ -18,26 +18,13 @@ use rustix::fs::{OFlags, fcntl_setfl};
 use serde_json::{Value, json};
 
 use lists::{link, place, raw};
-use tents::{Project, TENTER_TENT, USUAL_LIMITS, own_program};
-
-/// The variable that says what a test does when it runs as a program of its own.
-const PART: &str = "PART";
+use tents::{PART, Project, TENTER_TENT, USUAL_LIMITS, own_program, run_test_in_tent};
 
 /// How long a process gets to be gone after it was killed.
 const PATIENCE: Timespec = Timespec {
     tv_sec: 30,
     tv_nsec: 0,
 };
-
-/// Changes the list so that this program runs one of its tests in the tent, as the part given.
-/// The program must be open there.
-fn run_test_in_tent(list: &mut Value, test: &str, part: &str) {
-    let path = own_program();
-    let path = path.as_os_str().as_bytes();
-    let arguments = json!([raw(test), raw("--exact"), raw("--nocapture")]);
-    list["program"] = json!({"name": raw(path), "path": raw(path), "arguments": arguments});
-    list["environment"] = json!([{"name": raw(PART), "value": raw(part)}]);
-}
 
 #[test]
 fn a_script_works_in_the_project_and_its_end_comes_out() {
