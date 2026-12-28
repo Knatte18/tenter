@@ -40,6 +40,8 @@ Without it, a misspelled path would look like a lock that holds.
 | **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
 | **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
+The program in Rust also has [tests of its own](rust.md#tests) for reading and refusing a list.
+
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
 

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "bwrap": "L3Vzci9iaW4vYndyYXA=",
+  "filter": "AQL/",
+  "places": [
+    {"path": "L3A=", "kind": "write", "target": null, "content": null},
+    {"path": "L3AvYf8K", "kind": "link", "target": "Yf8=", "content": null},
+    {"path": "L3AvYg==", "kind": "put-in", "target": null, "content": "cHV0IGluCg=="},
+    {"path": "L3AvYw==", "kind": "put-in", "target": null, "content": ""},
+    {"path": "L3Atb2xk", "kind": "read", "target": null, "content": null},
+    {"path": "L3Atb2xkL2M=", "kind": "closed-folder", "target": null, "content": null},
+    {"path": "L3Atb2xkL2Q=", "kind": "closed-file", "target": null, "content": null},
+    {"path": "L3Atb2xkL2U=", "kind": "locked", "target": null, "content": null},
+    {"path": "L3Atb2xkL2Y=", "kind": "empty-folder", "target": null, "content": null},
+    {"path": "L3Atb2xkL2c=", "kind": "sockets", "target": null, "content": null}
+  ],
+  "home": "L2hvbWUvbWU=",
+  "files": [
+    {"path": "L2V0Yy90ZW50ZXI=", "content": "WW91IGFyZSBpbiBhIHRlbnQuCg=="}
+  ],
+  "environment": [
+    {"name": "RURJVE9S", "value": "dmn/"},
+    {"name": "RU1QVFk=", "value": ""}
+  ],
+  "search_path": ["L3Vzci9iaW4="],
+  "start_folder": "L3A=",
+  "program": {"name": "YS5zaA==", "path": "L3AvYS5zaA==", "arguments": ["LXg=", ""]},
+  "socket_folder": "L3J1bi91c2VyLzEwMDAvdGVudGVyL3M=",
+  "relays": [
+    {"port": 28128, "socket": "cHJveHk="}
+  ],
+  "outcome_file": "L3J1bi9v",
+  "first_process_file": "L3J1bi9w",
+  "at_end": {"path": "L2hvbWUvbWUvLmxvY2FsL2Jpbi90ZW50ZXI=", "arguments": ["ZW5k"]},
+  "git": "L3Vzci9iaW4vZ2l0",
+  "replaces_first": true,
+  "read_only": false,
+  "orders": null,
+  "order_filter": null
+}

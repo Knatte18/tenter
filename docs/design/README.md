@@ -17,6 +17,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |
 | [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
+| [rust.md](rust.md) | The program in Rust that is to make the tents, and the list that Go hands it |
 | [tests.md](tests.md) | How each promise is tested |
 | [glossary.md](glossary.md) | What each word means |
 

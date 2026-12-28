@@ -86,6 +86,8 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 ## Built in this order
 
 Tenter is written in Go.
+After `v1.0.0`, [a program in Rust](rust.md) takes over the part that makes the tents.
+It is built beside these steps, and none of them waits for it.
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).

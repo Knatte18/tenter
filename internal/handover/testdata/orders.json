@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "bwrap": "L3Vzci9iaW4vYndyYXA=",
+  "filter": "AQL/",
+  "places": [],
+  "home": "L2hvbWUvbWU=",
+  "files": [],
+  "environment": [],
+  "search_path": [],
+  "start_folder": "L3A=",
+  "program": null,
+  "socket_folder": null,
+  "relays": [],
+  "outcome_file": null,
+  "first_process_file": null,
+  "at_end": null,
+  "git": null,
+  "replaces_first": false,
+  "read_only": true,
+  "orders": 3,
+  "order_filter": "Aw=="
+}

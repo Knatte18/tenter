@@ -10,7 +10,7 @@
 
 - `PATTERN-closed-until-opened` — anything a tent of a camp can reach: only the policy and the packs it uses open it. Code opens nothing on its own beyond [what every tent has](docs/design/camp.md#what-every-tent-has) and [the camp's `_tenter`](docs/design/paths.md#tenters-own-folders).
 - `PATTERN-general` — Go code outside the tests: what one program needs, such as Claude, lies in a pack. Go code may know only git, the programs tenter itself starts, the protected names in `internal/policy`, the list of shipped packs in `internal/packs`, and names in help and examples.
-- `PATTERN-decide-then-build` — making a tent of a camp: `internal/compile` makes the finished list from the policy and its packs, and starts no program. `internal/tent` builds what the list says, never reads the policy, and decides nothing about what is open. (test)
+- `PATTERN-decide-then-build` — making a tent of a camp: `internal/compile` makes the finished list from the policy and its packs, and starts no program. `internal/tent`, or the program in `rust/`, builds what the list says, never reads the policy, and decides nothing about what is open. (test)
 
 ## What runs unseen
 
@@ -26,4 +26,4 @@
 
 ## Libraries
 
-- `PATTERN-few-dependencies` — a new Go library: it needs a yes from the owner of the repository. The test holds the list of the direct ones. (test)
+- `PATTERN-few-dependencies` — a new library, in Go or in Rust: it needs a yes from the owner of the repository. The tests hold the lists of the direct ones. (test)

@@ -1,4 +1,4 @@
-// pattern_test.go reads the imports of every package, and the libraries in go.mod.
+// pattern_test.go reads the imports of every Go package, and the direct libraries in Go and in Rust.
 
 package pattern_test
 
@@ -38,6 +38,7 @@ type sourceFile struct {
 }
 
 // readSource returns every Go file of the repository, but for those in folders that the go command passes over.
+// It passes over the folder that Cargo builds in too.
 func readSource(t *testing.T) []sourceFile {
 	t.Helper()
 	var files []sourceFile
@@ -47,7 +48,9 @@ func readSource(t *testing.T) []sourceFile {
 		}
 		if entry.IsDir() {
 			isHidden := strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")
-			if name != top && (isHidden || entry.Name() == "testdata") {
+			// Cargo removes folders in its own while it builds, and the walk would fail on one that goes away.
+			isBuilt := name == filepath.Join(top, "target")
+			if name != top && (isHidden || isBuilt || entry.Name() == "testdata") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -220,20 +223,92 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 
 func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 	t.Parallel()
-	agreed := []string{
-		"github.com/spf13/cobra",
-		"github.com/spf13/pflag",
-		"go.yaml.in/yaml/v3",
-		"golang.org/x/sys",
-		"golang.org/x/term",
+	tests := []struct {
+		file   string
+		read   func(content string) []string
+		agreed []string
+	}{
+		{"go.mod", goLibraries, []string{
+			"github.com/spf13/cobra",
+			"github.com/spf13/pflag",
+			"go.yaml.in/yaml/v3",
+			"golang.org/x/sys",
+			"golang.org/x/term",
+		}},
+		{"rust/Cargo.toml", rustLibraries, []string{
+			"base64",
+			"serde",
+			"serde_json",
+		}},
+		{"Cargo.toml", rustWorkspace, []string{`members = ["rust"]`}},
 	}
-	content, err := os.ReadFile(filepath.Join(top, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		content, err := os.ReadFile(filepath.Join(top, tt.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct := tt.read(string(content))
+		slices.Sort(direct)
+		if !slices.Equal(direct, tt.agreed) {
+			t.Errorf("%s has %q as its direct libraries and programs; the agreed ones are %q", tt.file, direct, tt.agreed)
+		}
 	}
+}
+
+// rustLibraries returns the direct libraries in the manifest of a Rust program, those for tests and builds included.
+// One that has another name in the program comes with its whole line, and so does one with a table of its own.
+// So does every other line that can bring a library or put another source in the place of one:
+// a key or a header that names dependencies outside their tables, and a key or a table that patches or replaces.
+func rustLibraries(manifest string) []string {
+	var direct []string
+	isInTable := false
+	for line := range strings.Lines(manifest) {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		case strings.HasPrefix(line, "["):
+			header, _, _ := strings.Cut(line, "#")
+			header = strings.ReplaceAll(strings.TrimSpace(header), " ", "")
+			isInTable = strings.HasSuffix(header, "dependencies]")
+			isOtherSource := strings.HasPrefix(header, "[patch") || strings.HasPrefix(header, "[replace")
+			if isOtherSource || !isInTable && strings.Contains(header, "dependencies") {
+				direct = append(direct, line)
+			}
+		case isInTable && strings.Contains(line, "package"):
+			direct = append(direct, line)
+		case isInTable:
+			name, _, _ := strings.Cut(line, "=")
+			name, _, _ = strings.Cut(name, ".")
+			direct = append(direct, strings.TrimSpace(name))
+		default:
+			key, _, _ := strings.Cut(line, "=")
+			isOtherSource := strings.HasPrefix(key, "patch") || strings.HasPrefix(key, "replace")
+			if isOtherSource || strings.Contains(key, "dependencies") {
+				direct = append(direct, line)
+			}
+		}
+	}
+	return direct
+}
+
+// rustWorkspace returns what rustLibraries finds in the manifest of a Rust workspace,
+// and each line that lists its programs.
+func rustWorkspace(manifest string) []string {
+	found := rustLibraries(manifest)
+	for line := range strings.Lines(manifest) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "members") {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+// goLibraries returns the direct libraries in the go.mod of a Go program.
+func goLibraries(module string) []string {
 	var direct []string
 	isInBlock := false
-	for line := range strings.Lines(string(content)) {
+	for line := range strings.Lines(module) {
 		words := strings.Fields(line)
 		switch {
 		case len(words) == 0:
@@ -253,8 +328,5 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 			direct = append(direct, words[0])
 		}
 	}
-	slices.Sort(direct)
-	if !slices.Equal(direct, agreed) {
-		t.Errorf("go.mod has the direct libraries %q; PATTERN.md allows %q", direct, agreed)
-	}
+	return direct
 }

@@ -1,0 +1,92 @@
+//! The three sorts of bytes in a list, each of which stands in base64.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+
+/// Any bytes, such as the content of a file.
+pub struct Bytes(Vec<u8>);
+
+/// A name, a value or an argument, which holds no zero byte.
+pub struct Text(Vec<u8>);
+
+/// A path from the top folder, with no `.`, no `..`, no empty part and no zero byte.
+pub struct FullPath(Vec<u8>);
+
+impl Bytes {
+    /// Reports whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Text {
+    /// Returns the bytes of the text.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl FullPath {
+    /// Returns the bytes of the path.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Returns the names between the slashes. The top folder has one, which is empty.
+    pub fn parts(&self) -> impl Iterator<Item = &[u8]> {
+        self.0[1..].split(|&byte| byte == b'/')
+    }
+
+    /// Reports whether `inner` is this path or lies in it. It must be a full path.
+    pub fn covers(&self, inner: &[u8]) -> bool {
+        is_covered(inner, &self.0)
+    }
+
+    /// Reports whether this path is `outer` or lies in it. It must be a full path.
+    pub fn lies_in(&self, outer: &[u8]) -> bool {
+        is_covered(&self.0, outer)
+    }
+}
+
+/// Reports whether the full path `inner` is the full path `outer` or lies in it.
+fn is_covered(inner: &[u8], outer: &[u8]) -> bool {
+    let above = outer.strip_suffix(b"/").unwrap_or(outer);
+    inner == outer
+        || inner
+            .strip_prefix(above)
+            .is_some_and(|rest| rest.starts_with(b"/"))
+}
+
+impl<'de> Deserialize<'de> for Bytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let written = String::deserialize(deserializer)?;
+        STANDARD.decode(written).map(Self).map_err(D::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Bytes(text) = Bytes::deserialize(deserializer)?;
+        if text.contains(&0) {
+            return Err(D::Error::custom("a text holds a zero byte"));
+        }
+        Ok(Self(text))
+    }
+}
+
+impl<'de> Deserialize<'de> for FullPath {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Text(path) = Text::deserialize(deserializer)?;
+        if !path.starts_with(b"/") {
+            return Err(D::Error::custom("a path is not full"));
+        }
+        let path = Self(path);
+        let is_clean = path.parts().all(|part| !matches!(part, b"" | b"." | b".."));
+        if !is_clean && path.as_bytes() != b"/" {
+            return Err(D::Error::custom("a path has an empty part, a . or a .."));
+        }
+        Ok(path)
+    }
+}

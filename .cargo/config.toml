@@ -1,0 +1,7 @@
+# The program is mounted in tents that hold no shared library, so the C library is linked into it.
+# Without a named target, Cargo would build procedural macros with that flag too.
+[build]
+target = "x86_64-unknown-linux-gnu"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
