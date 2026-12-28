@@ -46,16 +46,7 @@ func (made *tent) startProgram(input Input) error {
 	for i, relay := range input.Relays {
 		relays[i] = inside.Relay{Port: relay.Port, Socket: filepath.Join(SocketFolder, relay.Socket)}
 	}
-	var socketFolders []string
-	if input.SocketFolder != "" {
-		socketFolders = append(socketFolders, SocketFolder)
-	}
-	for _, one := range input.List.Places {
-		if one.Kind == place.Sockets {
-			socketFolders = append(socketFolders, one.Path)
-		}
-	}
-	start := inside.Start{
+	return made.start(inside.Start{
 		Path:          program.Path,
 		SearchPath:    input.List.SearchPath,
 		Arguments:     append([]string{program.Name}, program.Arguments...),
@@ -63,15 +54,34 @@ func (made *tent) startProgram(input Input) error {
 		Folder:        input.List.StartFolder,
 		OpenFiles:     made.openFiles,
 		Relays:        relays,
-		SocketFolders: socketFolders,
+		SocketFolders: input.openSocketFolders(),
 		Becomes:       program.ReplacesFirst,
+	}, program.Name)
+}
+
+// openSocketFolders returns the folders in the tent whose sockets lead out of it.
+func (input Input) openSocketFolders() []string {
+	var folders []string
+	if input.SocketFolder != "" {
+		folders = append(folders, SocketFolder)
 	}
+	for _, one := range input.List.Places {
+		if one.Kind == place.Sockets {
+			folders = append(folders, one.Path)
+		}
+	}
+	return folders
+}
+
+// start sends the start message, and returns when the first program has done what it says.
+// name is what an error calls the program that is started.
+func (made *tent) start(start inside.Start, name string) error {
 	if err := start.Send(made.socket); err != nil {
 		return fmt.Errorf("the first program in the tent takes no start message: %w", err)
 	}
 	message, err := inside.ReadMessage(made.socket)
 	// The socket is closed when the first program becomes another, which alone can say how it went.
-	if program.ReplacesFirst && errors.Is(err, io.EOF) {
+	if start.Becomes && errors.Is(err, io.EOF) {
 		return nil
 	}
 	if err != nil {
@@ -85,9 +95,9 @@ func (made *tent) startProgram(input Input) error {
 	case inside.Started:
 		return nil
 	case inside.NotFound:
-		return &NotFoundError{Name: program.Name}
+		return &NotFoundError{Name: name}
 	case inside.NotStarted:
-		return &NotStartedError{Name: program.Name, Err: syscall.Errno(message.Number)}
+		return &NotStartedError{Name: name, Err: syscall.Errno(message.Number)}
 	}
-	return fmt.Errorf("the first program in the tent said %d, and not whether it started %s", message.Kind, program.Name)
+	return fmt.Errorf("the first program in the tent said %d, and not whether it started %s", message.Kind, name)
 }

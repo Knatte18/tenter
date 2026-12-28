@@ -77,6 +77,9 @@ type Start struct {
 	// Becomes makes the first program become the program at Path, which must be set, and not start it beside itself.
 	// Relays is then ignored, and the only message that can follow is NotStarted.
 	Becomes bool
+	// Serves makes the first program start nothing yet, and do each Order that follows.
+	// Only OpenFiles and SocketFolders then count, and the answer is Started.
+	Serves bool
 }
 
 // Send writes the start message to the first program.

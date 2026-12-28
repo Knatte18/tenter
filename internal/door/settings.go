@@ -21,10 +21,11 @@ import (
 const (
 	// ignoreSetting is the setting that names an ignore file, as git writes it.
 	ignoreSetting = "core.excludesfile"
-	// hookPrefix is what the settings of a hook begin with.
-	hookPrefix = "hook."
+	// hookPrefix and filterPrefix are what the settings of a hook and of a filter begin with.
+	hookPrefix   = "hook."
+	filterPrefix = "filter."
 	// askedSettings matches the settings that the guard asks the repository for.
-	askedSettings = `^(hook\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$`
+	askedSettings = `^((hook|filter)\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$`
 )
 
 // setting is a setting of git and its value.
@@ -45,14 +46,17 @@ var fixedSettings = []setting{
 	{"status.submoduleSummary", "false"},
 }
 
-// takeSettings learns what the repository sets, and reads the user's own ignore file when the repository has none.
-func (room *room) takeSettings(ctx context.Context, reader gitsettings.Reader) error {
+// filterOff holds the settings that turn a filter off, by what follows its name.
+var filterOff = []setting{{"clean", ""}, {"process", ""}, {"required", "false"}}
+
+// takeSettings learns what the repository sets.
+func (room *room) takeSettings(ctx context.Context) error {
 	const noneFound = 1
 	did, err := room.ask(ctx, run{arguments: []string{"config", "--null", "--show-scope", "--get-regexp", askedSettings}}, noneFound)
 	if err != nil {
 		return err
 	}
-	room.own, room.hooks = map[string]string{}, map[string]*namedHook{}
+	room.own, room.hooks, room.filters = map[string]string{}, map[string]*namedHook{}, map[string]bool{}
 	// Each setting has two texts: its scope, and its name with the value.
 	for one := range slices.Chunk(splitZero(string(did.output)), 2) {
 		// The settings that the guard itself gives git have this scope.
@@ -60,35 +64,37 @@ func (room *room) takeSettings(ctx context.Context, reader gitsettings.Reader) e
 			continue
 		}
 		name, value, isSet := strings.Cut(one[1], "\n")
-		if rest, isHook := strings.CutPrefix(name, hookPrefix); isHook {
-			// A setting such as hook.enabled has no name of a hook in it.
-			if end := strings.LastIndexByte(rest, '.'); end >= 0 {
-				hook := rest[:end]
-				if room.hooks[hook] == nil {
-					room.hooks[hook] = &namedHook{}
-				}
-				room.hooks[hook].take(rest[end+1:], value, isSet)
+		if hook, key, isHook := cutName(name, hookPrefix); isHook {
+			if room.hooks[hook] == nil {
+				room.hooks[hook] = &namedHook{}
 			}
-			continue
+			room.hooks[hook].take(key, value, isSet)
+		} else if filter, _, isFilter := cutName(name, filterPrefix); isFilter {
+			room.filters[filter] = true
+		} else {
+			room.own[name] = value
 		}
-		room.own[name] = value
 	}
-	if _, isSet := room.own[ignoreSetting]; isSet {
-		return nil
-	}
-	path, err := reader.IgnoreFile(room.folder)
-	if err != nil {
-		return err
-	}
-	room.ignored, err = room.readIgnoreFile(path)
-	return err
+	return nil
 }
 
-// readIgnoreFile returns the content of the user's ignore file at path, and nil when none counts.
-// It refuses a path that leads through a link which an agent could have made.
-func (room *room) readIgnoreFile(path string) ([]byte, error) {
-	if path == "" {
-		return nil, nil
+// cutName returns the name of the hook or the filter that a setting is about, and what follows that name.
+// It reports false for a setting that does not begin with prefix, or that has no such name in it, as hook.enabled.
+func cutName(setting, prefix string) (name, key string, isIt bool) {
+	rest, isPrefixed := strings.CutPrefix(setting, prefix)
+	end := strings.LastIndexByte(rest, '.')
+	if !isPrefixed || end < 0 {
+		return "", "", false
+	}
+	return rest[:end], rest[end+1:], true
+}
+
+// readIgnoreFile returns the content of the user's own ignore file, and nil when none counts.
+// It refuses a file that is reached through a link which an agent could have made.
+func (room *room) readIgnoreFile(reader gitsettings.Reader) ([]byte, error) {
+	path, err := reader.IgnoreFile(room.folder)
+	if err != nil || path == "" {
+		return nil, err
 	}
 	found, err := safepath.LookUp(path)
 	if err != nil || !found.Exists {
@@ -142,8 +148,16 @@ func (room *room) identity(reader gitsettings.Reader) ([]place.Variable, error) 
 // environment returns the variables that every git in a room gets, with the settings that win over the repository's.
 func (room *room) environment(one run) []place.Variable {
 	settings := append([]setting{}, fixedSettings...)
-	if !one.hasFilters {
+	if !one.hasOwnAttributes {
 		settings = append(settings, setting{"core.attributesFile", os.DevNull})
+	}
+	if !one.changes {
+		// The real info/attributes lies in the room for questions, so the filters are turned off by their names there.
+		for filter := range room.filters {
+			for _, off := range filterOff {
+				settings = append(settings, setting{filterPrefix + filter + "." + off.name, off.value})
+			}
+		}
 	}
 	if room.ignored != nil {
 		settings = append(settings, setting{ignoreSetting, ignoreFile})

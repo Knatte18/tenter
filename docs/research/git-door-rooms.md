@@ -5,8 +5,8 @@ and gets a `git add` and a `git commit` under about 1 s with 40 tents that never
 [The earlier measurement](git-door-bench.md) shows what the door costs and where the time goes. This one builds on it.
 
 ```yaml
-status:   open
-outcome:  open; two rooms for each command, at most four made at a time, reach both figures, and keep the locks once a hole is closed
+status:   answered 2026-12-28
+outcome:  two rooms for each command are built, without the limit on rooms, and cut the time by a third to a half; on a busy machine neither figure was reached
 date:     2026-12-28
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, 31 GB of memory, ext4 on an NVMe disk
 setting:  kernel.apparmor_restrict_unprivileged_userns = 0, kernel.yama.ptrace_scope = 1
@@ -45,6 +45,54 @@ Way C, a room for the questions that stays, is faster still: 30 to 37 ms and 0.6
 It holds about 3 MB and three processes for each agent,
 and a first program that was taken over would live on to the next command.
 Since B reaches the figures, that price buys little.
+
+## What was built
+
+Way B is built, with no limit on how many rooms are made at a time.
+[The design](../design/git.md#the-git-door) describes it. The rest of this report is about the prototype.
+
+The times are medians in the least and the most round, on the machine above while other programs worked.
+"Before" is commit `2a0ea84`. The limit was timed in the same camp, in turns with the way without it.
+
+| | Before | Two rooms | Two rooms, at most four made at a time |
+| --- | --- | --- | --- |
+| `add`, 1 tent | 94 to 108 ms | 54 to 60 | |
+| `commit`, 1 tent | 79 to 92 ms | 53 to 57 | |
+| Load, 1 tent | 11 to 15 | 12 to 15 | |
+| `add`, 40 tents that never pause | 2.14 to 2.95 s | 1.00 to 1.64 | 0.90 to 1.18 |
+| `commit`, 40 tents that never pause | 1.72 to 2.14 s | 0.99 to 1.63 | 0.84 to 1.11 |
+| Load, 40 tents that never pause | 10 to 31 | 26 to 47 | 26 to 47 |
+| `add`, 40 tents that pause | | 70 to 122 ms | 72 to 78 |
+| `commit`, 40 tents that pause | | 68 to 125 ms | 68 to 75 |
+| Load, 40 tents that pause | | 3 to 26 | 3 to 20 |
+
+- One tent did 60 rounds in each of two runs.
+  With 40 tents that never pause there were four rounds of 200 commits before, and six of each way after.
+  With 40 that pause there were four rounds of 120 commits of each way.
+- **Neither figure was reached at these loads.**
+  One tent missed 50 ms by 3 to 10 ms, and 40 busy tents missed 1 s in most rounds without the limit.
+- **The limit is left out, since the runs did not settle whether it gives a slow tail.**
+  With tents that pause, one round of four with it had one: 5 of 100 `add` took over 0.65 s, and the slowest 1.9 s.
+  One round of four without it had one too: 5 of 100 took over 1.2 s, and the slowest 2.6 s.
+  Both were the rounds in which the programs on the machine used the most processor time.
+  The limit gave no clear gain there. With busy tents it did:
+  the middle one of the six medians was 0.92 s for an `add` and 0.95 s for a `commit`, against 1.17 and 1.14 s without it.
+- **One round without the limit was far slower.**
+  With 40 busy tents, 5 of 100 commits took over 12 s, while the load rose from 26 to 46.
+  All programs together used 311 s of processor time in it, against 78 to 139 s in the others.
+  The code of the door holds no wait that explains it.
+  No command came to the time limit of 60 s. The only fixed wait before an answer is one second,
+  when the camp daemon has too many open files, and a room is made again only when a socket to cover has gone away.
+  What took the processor time was not looked for.
+
+What was tried of the two points that were only read from the code:
+
+- A git in the room for questions read an open file of a nested repository, and could read no closed file in it.
+- A socket that was made while the questions were asked was refused by Landlock on this machine.
+
+That a git reaches such a socket on a Linux whose Landlock cannot refuse it follows from the room looking for sockets once,
+and was not run.
+Read from the code, that git can also read your own ignore file, which lies in that room even when the tent may not open it.
 
 ## What Linux waits for
 
@@ -218,7 +266,8 @@ The room that writes is as today, with every closed place closed.
 - **No question has the covers over nested repositories.**
   Today `check-attr`, `rev-parse`, `cat-file` and `version` run after the covers are known, and have them.
   `config`, `ls-files` and `diff-index` already run without them.
-- What these two points say about sockets and nested repositories is read from the code, and was not tried.
+- What these two points say about sockets and nested repositories is read from the prototype's code.
+  [What was built](#what-was-built) says what a trial showed.
 - The eight tests of the door and of git in a tent passed with B, without the limit, in place of today's way,
   among them those that plant programs, swap files meanwhile and stop commands.
 
@@ -263,6 +312,9 @@ The room relied on Landlock for that, which only a new kernel can do.
 Elsewhere the search for sockets must run for each command too, about 4 ms.
 
 ## What is left to build in B
+
+This is what the prototype lacked. All but the limit on rooms [is built](#what-was-built):
+the git folder is mounted once, and the guard turns the filters off by their names instead.
 
 - **Close again what the second path opens.**
   The prototype mounts the whole git folder a second time for the question about filters.

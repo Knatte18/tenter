@@ -31,6 +31,12 @@ var attacks = map[string]func(arguments []string) error{
 	"answer":       answerAtSocket,
 	"talk":         talkThroughSockets,
 	"tools":        useTools,
+	"start":        startProgram,
+	"spy":          spyOn,
+	"be-spied-on":  letAnyoneSpy,
+	"end-starter":  endStarter,
+	"wait-at-pipe": waitAtPipe,
+	"search":       search,
 }
 
 // Attacker returns the path of the attacking program, which a policy must open for reading.

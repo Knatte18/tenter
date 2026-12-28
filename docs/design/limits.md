@@ -103,6 +103,18 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An `includeIf` line with `hasconfig` in your settings does not count**, so a commit can get another address than outside.
 - **An ignore file that the repository names itself does not count** when the tent does not open it, and git says nothing of it.
 - **A skipped hook that the tent cannot read is not named**, since the answer would tell the agent that it is there.
+- **A fault in git could let an agent take over the git that answers the guard**, through a file that it has prepared.
+  That git can write nothing, start nothing and reach no network, and it is gone when the command is over.
+  On a Linux without [Landlock](plan.md#landlock-for-sockets),
+  that it can start nothing rests on `kernel.yama.ptrace_scope` being 1 or more,
+  which keeps it from a process beside it that can start programs.
+  It can still do three things:
+  - read what the asking tent can read itself, also in the other repositories in the checkout,
+    and your own ignore file;
+  - end the program that starts it, or answer wrongly, but only for the agent's own command;
+  - use a socket that a program outside makes in an opened folder while the guard asks its questions.
+    The guard looks for sockets to cover once, before the first question.
+    A Linux with version 9 or later of [Landlock](plan.md#landlock-for-sockets) refuses this one too.
 
 ### Other
 

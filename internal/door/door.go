@@ -1,7 +1,10 @@
 // Package door holds the git guard, the part of the camp daemon that adds files and makes commits for the tents.
 // A repository's git folder is locked in a tent, so an agent there sends a request.
 // The guard judges it by the tent's list.
-// The guard then runs each git in a room, a small tent made for that one git, where it can start no other program.
+// The guard then runs git in rooms, small tents where it can start no other program.
+// Each command has two rooms: one for the command itself, and one for all that the guard asks git.
+// Nothing can be written in the second.
+// Both are gone when the command is over.
 // It leaves out closed files, files that need a filter and other repositories, and names them in its answer.
 // Commands in one git folder wait for each other, and one that takes too long is stopped.
 // The package clears up after a git that was cut off, also when the daemon itself was killed.
@@ -177,7 +180,7 @@ func (guard *Guard) answer(asked context.Context, tent program.Tent, request Req
 	}
 	limited, cancel := context.WithTimeout(asked, guard.limits.Command)
 	defer cancel()
-	did, err := guard.do(limited, tent, request)
+	did, err := guard.do(limited, asked, tent, request)
 	if limited.Err() != nil && (err != nil || did.code != 0) {
 		return refusalOf(fmt.Errorf("git had not ended after %v and was stopped: look with git status and git log at what it did",
 			guard.limits.Command))
@@ -193,7 +196,8 @@ func (guard *Guard) answer(asked context.Context, tent program.Tent, request Req
 }
 
 // do judges the folder of request, and runs git for it. The request must have been checked.
-func (guard *Guard) do(ctx context.Context, tent program.Tent, request Request) (outcome, error) {
+// asked is done when nobody waits for the command any longer, and ctx also when the time of the command is up.
+func (guard *Guard) do(ctx, asked context.Context, tent program.Tent, request Request) (outcome, error) {
 	// What was there before the command waited for its turn can have changed since.
 	checkout, folder, err := findCheckout(tent.List, string(request.Folder))
 	if err != nil {
@@ -209,8 +213,21 @@ func (guard *Guard) do(ctx context.Context, tent program.Tent, request Request) 
 	if err != nil {
 		return outcome{}, err
 	}
-	if err := room.takeSettings(ctx, reader); err != nil {
+	// The room for questions holds this file from the start, and only an answer from there tells whether it counts.
+	ignored, ignoredErr := room.readIgnoreFile(reader)
+	endQuestions, err := room.openQuestions(ctx, asked, ignored)
+	if err != nil {
 		return outcome{}, err
+	}
+	defer endQuestions()
+	if err := room.takeSettings(ctx); err != nil {
+		return outcome{}, err
+	}
+	if _, hasOwn := room.own[ignoreSetting]; !hasOwn {
+		if ignoredErr != nil {
+			return outcome{}, ignoredErr
+		}
+		room.ignored = ignored
 	}
 	if err := room.takeCovers(ctx); err != nil {
 		return outcome{}, err

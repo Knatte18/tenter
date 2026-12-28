@@ -127,7 +127,7 @@ func (room *room) askTaken(ctx context.Context, request Request, asked, excludin
 	}
 	question = append(question, "--")
 	for group := range inGroups(writtenOf(asked)) {
-		did, err := room.ask(ctx, run{arguments: slices.Concat(question, group, writtenOf(excluding)), isUncovered: true})
+		did, err := room.ask(ctx, run{arguments: slices.Concat(question, group, writtenOf(excluding))})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -162,7 +162,7 @@ func (room *room) askStaged(ctx context.Context, asked, excluding []pathspec) ([
 	}
 	var files []string
 	for group := range inGroups(writtenOf(asked)) {
-		did, err := room.ask(ctx, run{arguments: slices.Concat(question, group, writtenOf(excluding)), isUncovered: true})
+		did, err := room.ask(ctx, run{arguments: slices.Concat(question, group, writtenOf(excluding))})
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +218,7 @@ func (room *room) judge(ctx context.Context, files []string) (map[string]skipped
 		return skipped, nil
 	}
 	did, err := room.ask(ctx, run{arguments: []string{"check-attr", "-z", "--stdin", "filter"},
-		folder: room.checkout.Folder, input: room.presentOf(rest), hasFilters: true})
+		folder: room.checkout.Folder, input: room.presentOf(rest), hasOwnAttributes: true})
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@
 // It checks from outside that each mount landed where it should before the program is started.
 // It covers the sockets of programs outside that lie in what the list opens, but for those the list opens too.
 // The tent is gone when the program ends, with every process in it.
+// A tent can also last, and run one program after the other until it is ended.
 package tent
 
 import (
@@ -49,6 +50,9 @@ type Input struct {
 	// Filter is the system call filter, in the kernel's own format.
 	Filter []byte
 	List   place.List
+	// IsReadOnly leaves nothing in the tent that can be written in, its own /tmp, /dev and home folder included.
+	// List must then open nothing for writing, and hold no PutIn in a folder that it opens.
+	IsReadOnly bool
 	// SystemLinks holds the paths that are links in every tent when they are links outside.
 	SystemLinks []string
 	User        User

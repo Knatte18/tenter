@@ -56,8 +56,11 @@ Tenter's own first program in the tent meets both, so the relays run in it, and 
 
 For the git door, [the trial](../research/trial-git-door.md) holds what the code must do, with the reasons:
 
-- Filters are turned off with the line `* -filter`, last in a copy of the repository's `info/attributes`,
-  since turning them off by name can be escaped.
+- For the command itself, filters are turned off with the line `* -filter`,
+  last in a copy of the repository's `info/attributes`.
+  That holds for every filter, also one that the settings get while git works.
+- For the questions, filters are turned off by name, with `GIT_CONFIG_KEY_<n>` and never with `-c`.
+  Git cuts what follows `-c` at the first `=`, so a filter with that sign in its name would escape.
 - `GIT_NO_LAZY_FETCH=1` is set, and `--trailer` is refused.
 - A `.git` that is a file is covered with an empty file.
 - The guard checks whether the commit was made, since git can make it and then end with an error.
@@ -65,7 +68,9 @@ For the git door, [the trial](../research/trial-git-door.md) holds what the code
 ### Landlock, for sockets
 
 Landlock is a part of Linux where a program gives up rights to files, for itself and all it starts.
-Tenter uses it for sockets alone.
+Tenter uses it for sockets, and in [the git door](git.md#the-git-door).
+There any version of it keeps the git that answers the guard from attaching to a process beside it.
+The rest of this section is about sockets.
 A mount cannot close a socket that is made after the start, and Landlock can, from its version 9.
 
 - Tenter's own first program turns it on, after `bwrap` is done and before anything of the agent's runs,

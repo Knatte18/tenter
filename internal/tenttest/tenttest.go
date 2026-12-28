@@ -33,11 +33,13 @@ const tenterWord = "run-as-tenter"
 // sessionPathVariable is the environment variable that holds the PATH of the session.
 const sessionPathVariable = "TENTTEST_SESSION_PATH"
 
-// Main runs the tests, unless the name or the first argument makes the test binary something else:
-// tenter itself, what tenter starts itself as in a tent or for a camp, git in a tent, or the attacking program.
+// Main runs the tests, unless the name or the first argument makes the test binary something else.
+// It is then tenter itself, what tenter starts itself as in a tent or for a camp, or git in a tent.
+// It can also be a false git or the attacking program.
 // Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
+	actAsFalseGit()
 	if len(os.Args) == 2 && os.Args[1] == enderWord {
 		endLeftovers(os.Stdin)
 		os.Exit(0)

@@ -84,7 +84,7 @@
   <rect class="guard" x="620" y="330" width="240" height="92" rx="8"/>
   <text class="area mid" x="740" y="362">The git guard</text>
   <text class="note mid" x="740" y="386">checks the command, and runs</text>
-  <text class="note mid" x="740" y="404">git in a room of its own</text>
+  <text class="note mid" x="740" y="404">git in small rooms of its own</text>
   <path class="line" d="M536 361 H616"/>
 
   <!-- Policy -->

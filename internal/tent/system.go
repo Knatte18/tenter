@@ -77,6 +77,14 @@ func planArguments(input Input) ([]argument, *checks, error) {
 		return nil, nil, err
 	}
 	planned = append(planned, places...)
+	if input.IsReadOnly {
+		sealed, err := planSealing(input, checked)
+		if err != nil {
+			checked.release()
+			return nil, nil, err
+		}
+		planned = append(planned, sealed...)
+	}
 	planned = append(planned, texts("--remount-ro", "/")...)
 	if count := len(planned) + argumentsBeside; count >= mostArguments {
 		checked.release()
@@ -118,6 +126,24 @@ func planHome(input Input) ([]argument, error) {
 		return planned, nil
 	}
 	return append(planned, texts("--perms", "0700", "--tmpfs", home.Path)...), nil
+}
+
+// planSealing returns the arguments that make the tent's own folders read-only, and adds the checks of that to checked.
+func planSealing(input Input, checked *checks) ([]argument, error) {
+	home, err := safepath.LookUp(input.User.Home)
+	if err != nil {
+		return nil, fmt.Errorf("the home folder cannot be used: %w", err)
+	}
+	var planned []argument
+	for _, folder := range []string{"/tmp", "/dev", home.Path} {
+		// The place that decides then lies over the tent's own folder, and is read-only itself.
+		if _, isDecided := input.List.Decide(folder); isDecided || folder == "/" {
+			continue
+		}
+		planned = append(planned, texts("--remount-ro", folder)...)
+		checked.addReadOnly(folder)
+	}
+	return planned, nil
 }
 
 // planSystemLinks returns the arguments for those of links that are links outside.

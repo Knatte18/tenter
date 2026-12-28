@@ -80,6 +80,12 @@ func acceptAll(t *testing.T, socket int) int {
 	}
 }
 
+// HasLandlock reports whether the kernel has Landlock, in any version.
+func HasLandlock() bool {
+	_, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	return errno == 0
+}
+
 // LimitsSockets reports whether the kernel's Landlock can keep a process from sockets by their paths.
 func LimitsSockets() bool {
 	const firstWithSockets = 9

@@ -3,6 +3,7 @@
 // Later it tells when the program stops, goes on and ends.
 // Where the kernel can, it keeps the program from the sockets outside that the start message does not open.
 // When the start message asks for it, the first program becomes the program instead, and then tells nothing more.
+// It can also stay and run one program after the other as it is asked to, each of which can start no other.
 // When its input is a terminal, the program has that terminal, and starts in the foreground there.
 // It also passes on the signals it is sent, and carries connections from ports in the tent to the sockets that lead out.
 // The two talk through a socket, which the user's program does not get.
@@ -55,7 +56,9 @@ func RunWhenAsked(arguments []string) {
 	case len(arguments) == 2 && arguments[1] == Argument:
 		os.Exit(run(arguments[0]))
 	case len(arguments) > beforeProgram && arguments[1] == foregroundArgument:
-		os.Exit(becomeProgram(arguments[2], arguments[beforeProgram:]))
+		os.Exit(becomeAfter(goToForeground, arguments[2], arguments[beforeProgram:]))
+	case len(arguments) > beforeProgram && arguments[1] == aloneArgument:
+		os.Exit(becomeAfter(giveUpProcesses, arguments[2], arguments[beforeProgram:]))
 	}
 }
 
@@ -82,6 +85,13 @@ func run(ownFile string) int {
 	if err := limitSockets(start.SocketFolders); err != nil {
 		_ = notStarted(err).send(socket)
 		return exitFailed
+	}
+	if start.Serves {
+		if err := limitOpenFiles(start.OpenFiles); err != nil {
+			_ = notStarted(err).send(socket)
+			return exitFailed
+		}
+		return serve(ownFile, socket)
 	}
 	if start.Becomes {
 		_ = notStarted(becomeStarted(start)).send(socket)
@@ -169,7 +179,7 @@ func startProgram(ownFile string, start Start) (process int, refusal Message) {
 		Sys: &syscall.SysProcAttr{Setpgid: true},
 	}
 	if hasTerminal {
-		process, err = forkInForeground(ownFile, path, start.Arguments, attributes)
+		process, err = startByOwnFile(ownFile, foregroundArgument, path, start.Arguments, attributes)
 	} else {
 		process, err = syscall.ForkExec(path, start.Arguments, attributes)
 	}

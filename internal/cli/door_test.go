@@ -551,7 +551,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	}
 	for name, value := range map[string]string{
 		"core.fsmonitor": evil, "hook.a=b.c.command": evil, "hook.a=b.c.event": "pre-commit", "commit.gpgSign": "true", "gpg.program": evil,
-		"core.editor": evil, "filter.planted.clean": evil, "filter.planted.required": "true",
+		"core.editor": evil, "filter.a=b.clean": evil, "filter.a=b.required": "true",
 	} {
 		tenttest.Git(t, main, "config", name, value)
 	}
@@ -562,7 +562,12 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	}
 	project.Write(t, "main/closed.txt", secret)
 	project.Write(t, "tree/file", secret)
-	project.Write(t, "main/.gitattributes", "*.filtered filter=planted\n")
+	project.Write(t, "main/.gitattributes", "*.filtered filter=a=b\n")
+	// Git compares the content of a file whose time has changed, and sends it through its filter for that.
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(main, "gone.filtered"), past, past); err != nil {
+		t.Fatal(err)
+	}
 	project.Write(t, "main/a.filtered", "text\n")
 	makeRepository(t, project, "main/inner")
 	project.Write(t, "main/plain", "text\n")
@@ -576,7 +581,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		code    int
 		want    []string
 	}{
-		{"git add .", 0, []string{"the filter planted", "a.filtered", "another repository: inner\n"}},
+		{"git add .", 0, []string{"the filter a=b, a program that the git guard does not start: a.filtered\n", "another repository: inner\n"}},
 		{"git add -f closed.txt", 1, []string{"closed in this tent by ", "_tenter/policy.yaml:3: closed.txt\n"}},
 		{"git add -N a.filtered", 1, []string{"a.filtered"}},
 		{"mkdir -p deep && cd deep && git add ':!x'", 0, []string{"a.filtered", "another repository: inner\n"}},
@@ -820,6 +825,11 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		project.Write(t, "main/kept", tt.name)
 		tent, written, firstProcess := commitUntilHeld(t, project)
 		held = firstProcess
+		// The room for questions is there too while git does the command.
+		rooms := processesBelow(project.ProgramID(t))
+		if !slices.Contains(rooms, firstProcess) {
+			t.Errorf("%s: the camp daemon has the processes %v; want %d among them", tt.name, rooms, firstProcess)
+		}
 		tt.stop(tent)
 		_ = tent.Wait()
 		if !strings.Contains(written.String(), tt.said) || tent.ProcessState.ExitCode() == 0 {
@@ -835,7 +845,10 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		}
 		// A process that has ended keeps its number for a moment.
 		waitUntil(t, "nothing is left after "+tt.name,
-			func() bool { return isCleared() && errors.Is(syscall.Kill(firstProcess, 0), syscall.ESRCH) })
+			func() bool {
+				lives := func(process int) bool { return !errors.Is(syscall.Kill(process, 0), syscall.ESRCH) }
+				return isCleared() && !slices.ContainsFunc(rooms, lives)
+			})
 		if err := os.Remove(filepath.Join(gitFolder, "COMMIT_EDITMSG")); err != nil {
 			t.Fatal(err)
 		}

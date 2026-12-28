@@ -172,6 +172,11 @@ func (all *checks) addSealedCopy(path string) {
 	}})
 }
 
+// addReadOnly adds the check of a folder of the tent's own that nothing can be written in.
+func (all *checks) addReadOnly(path string) {
+	all.visible = append(all.visible, visibleCheck{path, func(seen facts) bool { return seen.isMount && seen.isReadOnly }})
+}
+
 // addHidden adds the check of a source that is mounted at its own path and may be covered there.
 func (all *checks) addHidden(from *source, mustBeReadOnly bool) {
 	all.hidden = append(all.hidden, hiddenCheck{from, mustBeReadOnly})

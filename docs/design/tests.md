@@ -166,7 +166,10 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
+| From the room for questions: start a program, write, use the network or a socket outside, read a closed file, or spy on the program that starts git or on the room's first process | The same attacks outside the room |
+| Have a question end without an answer, or never end | Commit again right after |
 
+For the last two rows an attacking program takes the place of git.
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
 by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.

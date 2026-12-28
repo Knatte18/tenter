@@ -49,43 +49,58 @@ The git door is the whole way out of the tent for `git add` and `git commit`, an
 - **The git shim** stands where `git` is in the tent, and sends the two commands out.
 - **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
-- **A git room** is a small tent that the guard runs one git in.
+- **A git room** is a small tent that the guard runs git in.
 
-**The guard runs each git in a room of its own**, which is gone when that git ends.
-A command takes several, one after the other: git first answers what the guard asks about the repository,
-and then does the command itself.
+**The guard makes two rooms for each command**, and both are gone when the command is over:
+
+- **In the room for questions**, git answers all that the guard asks about the repository, one question after the other.
+  Nothing can be written there, not even in `/tmp`.
+- **In the room for the command**, one git does the command itself, and can write in the repository's git folder.
+
+Making a room takes far longer than a question, so the questions share one.
+
 A room is not one of the camp's tents, and no agent runs in it.
 It has the files of the tent that asks, only for reading and with the same files closed,
 but without the listed programs and the links that lead to them.
 Git can start none of them, and each would take time to mount.
 A program stays when it lies in a folder that the tent opens or in the repository's checkout,
 or when the policy opens it by its path. Git itself stays too.
-Only the repository's git folder can be written there, and only by the git that does the command. There is no network.
+There is no network.
 
 Git can start programs that a repository's settings name,
 and an agent may have written those settings in an earlier tent.
 Such a program would be shut in, but could still write in the repository's git folder.
-The filter on system calls in the room therefore refuses to start a new process.
+The filter on system calls that every git in a room runs under therefore refuses to start a new process.
 Git can then start no program, whatever the agent changes in the project while git works.
 This filter is the lock. [The trial](../research/trial-git-door.md) tried it, and no program got past it.
+
+In the room for questions, tenter's own first program starts each git, and puts that filter on it before git runs.
+Git cannot attach to that program, read its memory or see its open files.
+Where Linux has [Landlock](plan.md#landlock-for-sockets), it can do so to no other process in the room either,
+and so cannot have one start a program for it.
+It can end the first program, and the guard then refuses the command, since a question without an answer never counts as an answer.
 
 The guard also takes away what would make git try, so that an ordinary commit does not fail:
 
 - It turns off the settings that start a program, such as `core.fsmonitor` and the filters that files are sent through,
   and git's own clean-up, which is left to the git commands you run yourself.
-- Git sees no repository but the one it works in.
+- The git that does the command sees no repository but the one it works in.
   Each submodule, a repository inside the repository, is covered with an empty folder, and so is every new repository.
   When a folder with a `.git` also holds files of the project, only the `.git` is covered,
   since the files would otherwise count as deleted.
   A commit therefore does not notice changes inside a submodule.
+  The room for questions has no such covers, since git itself tells there which repositories to cover.
 - Git hooks are skipped. The answer names those that git would have run, by the repository's own `core.hooksPath`,
   and says nothing of hooks when there are none, or when the tent cannot read them.
   Git 2.54 also runs hooks that the settings name, and the guard turns each of them off by its name.
 - A file that needs a filter, as with Git LFS, is left out. The guard asks git which files do before it takes any.
 
-To turn the filters off, the guard lays a copy of the repository's `info/attributes` over the file in the room.
+To turn the filters off for the command,
+the guard lays a copy of the repository's `info/attributes` over the file in its room.
 The copy needs a file to lie on,
 so the guard makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
+The room for questions has the real file, which git needs to tell which files a filter is for.
+There the guard turns off by its name each filter that the settings describe.
 
 The rest of its rules:
 

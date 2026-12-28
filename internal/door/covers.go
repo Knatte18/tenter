@@ -1,4 +1,4 @@
-// covers.go finds the other repositories in a checkout, and decides what of each is covered in the room.
+// covers.go finds the other repositories in a checkout, and decides what of each is covered in the room for the command.
 
 package door
 

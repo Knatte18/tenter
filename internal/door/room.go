@@ -1,5 +1,6 @@
-// room.go makes the room, the small tent that one git runs in:
+// room.go decides what the rooms hold, the small tents that git runs in for one command:
 // the asking tent's list without its programs, only for reading, and the git folder.
+// It also makes the room for the git that does the command.
 
 package door
 
@@ -53,7 +54,9 @@ type room struct {
 	folder string
 	// places are those of the asking tent, without its programs and without anything open for writing.
 	places []place.Place
-	// covers hide the other repositories in the checkout. None lies in another.
+	// questions is the room that every git which changes nothing runs in.
+	questions questionRoom
+	// covers hide the other repositories in the checkout from the git that does the command. None lies in another.
 	covers []place.Place
 	// known holds the files that git knows, sorted and as seen from the top folder.
 	known []string
@@ -65,6 +68,8 @@ type room struct {
 	own map[string]string
 	// hooks holds each hook that the repository's settings name, by its name.
 	hooks map[string]*namedHook
+	// filters holds the name of each filter that the repository's settings describe.
+	filters map[string]bool
 	// notes is where a command that may write is noted.
 	notes notes
 }
@@ -75,17 +80,14 @@ type run struct {
 	// folder is where git starts. When it is empty, that is the working folder.
 	folder string
 	input  []byte
-	// message is put in the room as messageFile, unless it is nil.
+	// message is put in the room as messageFile, unless it is nil. It counts only for a git that changes something.
 	message []byte
 	// variables are added to the environment, each as NAME=value.
 	variables []place.Variable
 	// changes is true when git may write in the git folder.
 	changes bool
-	// hasFilters keeps the attributes that name a filter.
-	hasFilters bool
-	// isUncovered lets git see the other repositories in the checkout.
-	// It is only for a question for which git looks at no more of them than their HEAD.
-	isUncovered bool
+	// hasOwnAttributes lets the attributes file count that the repository's settings name.
+	hasOwnAttributes bool
 	// most is how many bytes are kept of each output.
 	most int
 }
@@ -198,60 +200,65 @@ func isStillThere(one place.Place) (bool, error) {
 	return true, nil
 }
 
-// placesFor returns the places of the room that one git runs in.
+// placesFor returns the places of the room for the git that does the command.
 func (room *room) placesFor(one run) []place.Place {
-	common, kind := room.checkout.CommonFolder, place.Read
-	if one.changes {
-		kind = place.Write
+	places := slices.DeleteFunc(slices.Clone(room.places), func(other place.Place) bool {
+		_, isCovered := room.coverAround(other.Path)
+		return isCovered
+	})
+	places = room.withGitFolders(append(places, room.covers...), place.Write)
+	places = put(places, place.Place{Path: filepath.Join(room.checkout.CommonFolder, infoFolder, attributesFile), Kind: place.PutIn,
+		Content: room.attributes})
+	if room.ignored != nil {
+		places = put(places, place.Place{Path: ignoreFile, Kind: place.PutIn, Content: room.ignored})
 	}
-	places := slices.Clone(room.places)
-	if !one.isUncovered {
-		places = slices.DeleteFunc(places, func(other place.Place) bool { _, isCovered := room.coverAround(other.Path); return isCovered })
-		places = append(places, room.covers...)
+	if one.message != nil {
+		places = put(places, place.Place{Path: messageFile, Kind: place.PutIn, Content: one.message})
 	}
-	put := func(added place.Place) {
-		places = slices.DeleteFunc(places, func(other place.Place) bool { return other.Path == added.Path })
-		places = append(places, added)
-	}
+	return places
+}
+
+// put returns places with added in them, in the place of one with the same path.
+func put(places []place.Place, added place.Place) []place.Place {
+	others := slices.DeleteFunc(slices.Clone(places), func(other place.Place) bool { return other.Path == added.Path })
+	return append(others, added)
+}
+
+// withGitFolders returns places with the git folders of the checkout in them, open as kind says.
+// What is closed in those folders stays closed.
+func (room *room) withGitFolders(places []place.Place, kind place.Kind) []place.Place {
+	common := room.checkout.CommonFolder
 	for _, folder := range repo.Checkouts(common) {
 		if !place.Covers(common, folder) || folder == common {
 			continue
 		}
 		around, _ := place.List{Places: room.places}.Decide(folder)
 		if around.Path != folder && around.Kind.IsReadable() {
-			put(place.Place{Path: folder, Kind: place.Read})
+			places = put(places, place.Place{Path: folder, Kind: place.Read})
 		}
 	}
-	put(place.Place{Path: common, Kind: kind})
+	places = put(places, place.Place{Path: common, Kind: kind})
 	if !place.Covers(common, room.checkout.GitFolder) {
-		put(place.Place{Path: room.checkout.GitFolder, Kind: kind})
-	}
-	if !one.hasFilters {
-		put(place.Place{Path: filepath.Join(common, infoFolder, attributesFile), Kind: place.PutIn, Content: room.attributes})
-	}
-	if room.ignored != nil {
-		put(place.Place{Path: ignoreFile, Kind: place.PutIn, Content: room.ignored})
-	}
-	if one.message != nil {
-		put(place.Place{Path: messageFile, Kind: place.PutIn, Content: one.message})
+		places = put(places, place.Place{Path: room.checkout.GitFolder, Kind: kind})
 	}
 	return places
 }
 
 // ending says how a room is ended before git has ended by itself, and what is done before git is started.
 type ending struct {
-	// asked asks git to end when it is closed, and may be nil.
+	// asked asks git to end when it is closed.
 	asked <-chan struct{}
 	// killed kills the room when it is closed.
 	killed <-chan struct{}
-	// made gets the number that the first process has outside. It may be nil.
+	// made gets the number that the first process has outside.
 	made func(firstProcess int) error
 }
 
-// run runs git in a room of its own, and ends it when ctx is done.
+// run runs git in the room for questions, or in a room of its own when it changes something.
+// It ends git when ctx is done.
 func (room *room) run(ctx context.Context, one run) (outcome, error) {
 	if !one.changes {
-		return room.start(one, ending{killed: ctx.Done()})
+		return room.question(ctx, one)
 	}
 	noted, err := room.notes.begin(room.checkout)
 	if err != nil {
@@ -300,34 +307,52 @@ func doneAfter(ctx context.Context, wait time.Duration) (late <-chan struct{}, s
 
 // start starts git in a room of its own, and returns when that is gone.
 func (room *room) start(one run, ending ending) (outcome, error) {
-	folder := one.folder
-	if folder == "" {
-		folder = room.folder
-	}
 	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
-	code, err := tent.Run(tent.Input{
-		Bwrap:  room.bwrap,
-		Filter: filter.BytesWithoutProcesses(),
-		List: place.List{Places: room.placesFor(one), StartFolder: folder, Home: room.asking.Home,
-			Environment: append(room.environment(one), one.variables...)},
+	input := room.inputWith(room.placesFor(one))
+	input.Filter = filter.BytesWithoutProcesses()
+	input.List.StartFolder = room.startFolder(one)
+	input.List.Environment = append(room.environment(one), one.variables...)
+	input.Program = tent.Program{Name: gitName, Path: room.git, Arguments: one.arguments, ReplacesFirst: true}
+	input.Input, input.Output, input.Errors = bytes.NewReader(one.input), output, errorsOutput
+	input.Made, input.Asked, input.Ended = ending.made, ending.asked, ending.killed
+	code, err := tent.Run(input)
+	if err != nil {
+		return outcome{}, runError(err)
+	}
+	return outcomeOf(code, output, errorsOutput), nil
+}
+
+// inputWith returns what a room with places is made from, but for its filter and what runs in it.
+func (room *room) inputWith(places []place.Place) tent.Input {
+	return tent.Input{
+		Bwrap:       room.bwrap,
+		List:        place.List{Places: places, Home: room.asking.Home},
 		SystemLinks: compile.SystemLinks,
 		User:        tent.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
-		Program:     tent.Program{Name: gitName, Path: room.git, Arguments: one.arguments, ReplacesFirst: true},
-		Input:       bytes.NewReader(one.input),
-		Output:      output,
-		Errors:      errorsOutput,
 		Opened:      func() {},
-		Made:        ending.made,
-		Asked:       ending.asked,
-		Ended:       ending.killed,
-	})
+	}
+}
+
+// startFolder returns the folder that one starts in.
+func (room *room) startFolder(one run) string {
+	if one.folder == "" {
+		return room.folder
+	}
+	return one.folder
+}
+
+// runError returns the error for a git that was not run because of err.
+func runError(err error) error {
 	if replaced := (*tent.ReplacedError)(nil); errors.As(err, &replaced) {
 		// The camp daemon lives on, so running the command again would fail the same way.
-		return outcome{}, errors.New("tenter was replaced since the camp was started: someone outside the tent must run tenter up")
-	} else if err != nil {
-		return outcome{}, fmt.Errorf("the git guard could not run git: %w", err)
+		return errors.New("tenter was replaced since the camp was started: someone outside the tent must run tenter up")
 	}
-	return outcome{output: output.kept, errors: errorsOutput.kept, code: code, isCut: output.isCut || errorsOutput.isCut}, nil
+	return fmt.Errorf("the git guard could not run git: %w", err)
+}
+
+// outcomeOf returns what came of a git that ended with code.
+func outcomeOf(code int, output, errorsOutput *cappedOutput) outcome {
+	return outcome{output: output.kept, errors: errorsOutput.kept, code: code, isCut: output.isCut || errorsOutput.isCut}
 }
 
 // ask runs a git that changes nothing, and returns what it wrote.

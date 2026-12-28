@@ -15,7 +15,7 @@ Part of [the design](README.md).
 | **Git door** | The whole way for `git add` and `git commit` out of the tent: the git shim, the git guard and the git rooms | [git.md](git.md#the-git-door) |
 | **Git shim** | The part in the tent, which stands where `git` is and sends `add` and `commit` out | [git.md](git.md#what-happens-to-a-command) |
 | **Git guard** | The part outside, in the camp daemon, which judges a command and carries it out | [git.md](git.md#the-git-door) |
-| **Git room** | A small tent that the guard runs one git in, gone afterwards | [git.md](git.md#the-git-door) |
+| **Git room** | A small tent that the guard runs git in. Each command has two, gone when it is over | [git.md](git.md#the-git-door) |
 | **False login** | What the agent has in place of a real login, such as Claude's | [network.md](network.md#logins-the-agent-never-sees) |
 | **Filter** | The list of system calls every tent refuses | [camp.md](camp.md#what-every-tent-has) |
 | **Script** | An executable file of your own that `tenter run` starts by name | [packs.md](packs.md#scripts) |
