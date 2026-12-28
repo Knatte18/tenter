@@ -200,6 +200,7 @@ For completion with Tab, put `source <(tenter completion bash)` in `~/.bashrc`, 
 - [The design](docs/design/README.md) explains how tenter works, and has [a glossary](docs/design/glossary.md).
   It also describes commands that are not built yet.
 - [The plan](docs/design/plan.md#built-in-this-order) says what is built, and what comes next.
+- [The rules for the code](PATTERN.md) say what all code in tenter follows.
 
 The earlier tenter lives in [tenter-legacy](https://github.com/Knatte18/tenter-legacy), and is kept for reference only.
 Its releases, `v0.1.0` to `v0.17.0`, were published under the module path `github.com/Knatte18/tenter`,
