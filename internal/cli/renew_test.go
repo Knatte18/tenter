@@ -189,6 +189,11 @@ until [ -e "$HOME/go" ]; do sleep 0.1; done
 		t.Parallel()
 		project := tenttest.NewProject(t)
 		project.EndRenewsAfter(t, 2*time.Second)
+		// The path of the login file clears the screen, and goes on with what looks like a fault of its own.
+		project.Home += "\x1b[2J\n2000-01-01T00:00:00Z false"
+		if err := os.Mkdir(project.Home, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		// Neither process ends when it is asked to, and the second has a session of its own.
 		writeProgram(t, filepath.Dir(project.Folder)+"/tools/renewer", `trap '' TERM
 setsid sh -c 'echo $$ > "$HOME/left"; while :; do sleep 1; done' &
@@ -196,7 +201,10 @@ while :; do sleep 1; done`)
 		writeLogin(t, project, -time.Hour)
 		startRenewing(t, project, "renewer", "", "")
 		startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
-		waitForText(t, filepath.Join(project.Folder, ".tenter", "faults"), "did not get a later end")
+		said := waitForText(t, filepath.Join(project.Folder, ".tenter", "faults"), "did not get a later end")
+		if want := `home\x1b[2J` + "\n    2000-01-01T00:00:00Z false/login.json did not get a later end"; !strings.Contains(said, want) {
+			t.Errorf("the file of faults holds %q; want %q in it", said, want)
+		}
 		left, err := strconv.Atoi(strings.TrimSpace(waitForText(t, project.Home+"/left", "\n")))
 		if err != nil {
 			t.Fatal(err)

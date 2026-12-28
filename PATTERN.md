@@ -18,7 +18,7 @@
 
 ## Secrets and text
 
-- `PATTERN-secrets-and-text` — real keys and text from an agent: a real key that the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through `internal/escape` before it stands in what tenter itself prints.
+- `PATTERN-secrets-and-text` — real keys and text from an agent: a real key that the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through `internal/escape` before it stands in what tenter itself prints or writes in a file for someone to read. The network log instead has a question mark for each sign that is not visible ASCII or a space.
 
 ## Tests
 

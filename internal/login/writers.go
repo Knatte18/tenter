@@ -176,7 +176,7 @@ func cleanPath(value string, writers []Writer) (kept string, takenOut []string) 
 		reason := whyUnsafe(folder, writers)
 		if reason == "" {
 			left = append(left, folder)
-		} else if text := fmt.Sprintf("%q, since %s", folder, reason); !slices.Contains(takenOut, text) {
+		} else if text := fmt.Sprintf(`"%s", since %s`, folder, reason); !slices.Contains(takenOut, text) {
 			takenOut = append(takenOut, text)
 		}
 	}

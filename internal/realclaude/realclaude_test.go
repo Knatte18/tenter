@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -60,8 +61,11 @@ func TestClaudeStartsInATerminalAndDoesWhatIsTyped(t *testing.T) {
 
 func TestClaudeCommitsItsWork(t *testing.T) {
 	t.Parallel()
+	// Claude can name the repository in a git command, which is then the same command.
+	namedRepository := regexp.MustCompile(`git -C \S+ `)
 	// A command after "git " is another command, such as "git rm" for "rm".
 	runs := func(made call, command string, isSubagent bool) bool {
+		made.Input = namedRepository.ReplaceAllString(made.Input, "git ")
 		return made.uses("Bash", command) && !made.uses("Bash", "git "+command) && made.IsSubagent == isSubagent
 	}
 	tests := []struct {

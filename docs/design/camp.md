@@ -94,6 +94,8 @@ Each camp has one program in the background, the camp daemon, which is tenter's 
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
   That file never holds a key, a header or what a program wrote.
+  A control character in it is written as `\x` and two digits.
+  Each fault begins with its time, and its further lines are indented, so that no path can look like a fault of its own.
   When a link, a pipe or anything else than an ordinary file has the name, the daemon goes on, and writes nothing there.
 
 **When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
