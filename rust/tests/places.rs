@@ -1,67 +1,60 @@
-//! Makes real tents with every kind of place, and shows that a mount that did not land stops the start.
+//! Makes real tents with every kind of place, and changes what lies outside while a tent is made.
 
 mod lists;
 mod tents;
 
-use std::fs;
+use std::env;
+use std::fs::{self, File};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
 
+use rustix::io::Errno;
 use serde_json::{Value, json};
 
-use lists::{link, place, raw};
-use tents::{Project, USUAL_LIMITS};
+use lists::{place, raw};
+use tents::{PART, Project, USUAL_LIMITS, own_program, reason_of, run_test_in_tent};
 
-/// Returns a place that holds a ready-made file with the content.
-fn put_in(path: impl AsRef<[u8]>, content: &str) -> Value {
-    json!({"path": raw(path), "kind": "put-in", "target": null, "content": raw(content)})
+/// Returns a place of the kind, with its path.
+fn at(path: PathBuf, kind: &str) -> (PathBuf, Value) {
+    let value = place(path.as_os_str().as_bytes(), kind);
+    (path, value)
 }
 
-/// Returns the links of the system that lie outside, as places of the kind link.
-fn system_links() -> Vec<(Vec<u8>, Value)> {
-    let mut links = Vec::new();
-    for path in ["/bin", "/lib", "/lib64", "/sbin"] {
-        if let Ok(target) = fs::read_link(path) {
-            links.push((
-                path.as_bytes().to_vec(),
-                link(path, target.as_os_str().as_bytes()),
-            ));
-        }
-    }
-    links
+/// Has the tent of the list made by a `bwrap` that first runs the script in the project.
+/// Everything that is mounted has been opened by then.
+fn run_before_bwrap(project: &Project, list: &mut Value, script: &str) {
+    let stand_in = project.around.join("bwrap");
+    let folder = project.folder.display();
+    let content =
+        format!("#!/bin/sh\nset -e\ncd '{folder}'\n{script}\nexec /usr/bin/bwrap \"$@\"\n");
+    fs::write(&stand_in, content).unwrap();
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    list["bwrap"] = raw(stand_in.as_os_str().as_bytes());
 }
 
-/// Returns the places of the entries as a list needs them: sorted by path, part by part between the slashes.
-fn sorted_places(mut entries: Vec<(Vec<u8>, Value)>) -> Value {
-    entries.sort_by(|one, other| {
-        one.0
-            .split(|&byte| byte == b'/')
-            .cmp(other.0.split(|&byte| byte == b'/'))
-    });
-    entries.into_iter().map(|(_, value)| value).collect()
+/// Listens on a new socket at the relative path `below` the folder, which must stay open for as long as a tent is made.
+/// The kernel lists the socket by a path that ends in `below`.
+fn listen_in_open(folder: &File, below: &Path) -> UnixListener {
+    // A socket has a short limit on its path, and tenter-tent must be able to look up the one that the kernel lists.
+    let open = format!("/proc/{}/fd/{}", process::id(), folder.as_raw_fd());
+    UnixListener::bind(Path::new(&open).join(below)).unwrap()
 }
 
 #[test]
 fn every_kind_of_place_behaves_in_the_tent() {
     let project = Project::new("places-kinds");
-    let folder = project.folder.clone();
-    fs::write(folder.join("readfile"), "read-me").unwrap();
-    fs::write(folder.join("lockfile"), "lock-me").unwrap();
-    fs::write(folder.join("secret"), "secret-bytes").unwrap();
-    fs::create_dir(folder.join("hollow")).unwrap();
-    fs::write(folder.join("hollow/inside"), "hidden").unwrap();
-
-    let at = |name: &str| folder.join(name).as_os_str().as_bytes().to_vec();
-    let mut entries = vec![
-        (b"/usr".to_vec(), place("/usr", "read")),
-        (at(""), place(folder.as_os_str().as_bytes(), "write")),
-        (at("readfile"), place(at("readfile"), "read")),
-        (at("lockfile"), place(at("lockfile"), "locked")),
-        (at("secret"), place(at("secret"), "closed-file")),
-        (at("hollow"), place(at("hollow"), "empty-folder")),
-        (b"/tmp/made".to_vec(), put_in("/tmp/made", "made-content")),
-    ];
-    entries.extend(system_links());
+    let inside = |name: &str| project.folder.join(name);
+    fs::write(inside("readfile"), "read-me").unwrap();
+    fs::write(inside("lockfile"), "lock-me").unwrap();
+    fs::write(inside("secret"), "secret-bytes").unwrap();
+    fs::create_dir(inside("hollow")).unwrap();
+    fs::write(inside("hollow/inside"), "hidden").unwrap();
+    fs::create_dir_all(inside("outer/inner")).unwrap();
+    fs::write(inside("outer/inner/kept"), "kept").unwrap();
 
     let script = r#"
 printf 'read=%s\n' "$(cat readfile)"
@@ -69,83 +62,158 @@ printf 'locked=%s\n' "$(cat lockfile)"
 printf 'made=%s\n' "$(cat /tmp/made)"
 printf 'hollow=[%s]\n' "$(ls -A hollow)"
 printf 'secret=[%s]\n' "$(cat secret 2>/dev/null)"
-echo wrote >written && printf 'write=ok\n'
+(echo changed >lockfile) 2>/dev/null || printf 'lock=ok\n'
+echo wrote >outer/inner/written && printf 'write=ok\n'
+mv outer moved 2>/dev/null || printf 'held=ok\n'
 "#;
     let mut list = project.list(script);
-    list["places"] = sorted_places(entries);
+    let put_in = json!({
+        "path": raw("/tmp/made"), "kind": "put-in", "target": null, "content": raw("made-content"),
+    });
+    list["places"] = project.places_with([
+        at(inside("readfile"), "read"),
+        at(inside("lockfile"), "locked"),
+        at(inside("secret"), "closed-file"),
+        at(inside("hollow"), "empty-folder"),
+        at(inside("outer/inner/kept"), "read"),
+        ("/tmp/made".into(), put_in),
+    ]);
 
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
-    let out = String::from_utf8_lossy(&ended.stdout);
     let errors = String::from_utf8_lossy(&ended.stderr);
-    assert_eq!(ended.status.code(), Some(0), "{out}{errors}");
+    assert_eq!(ended.status.code(), Some(0), "{errors}");
     // The put-in and the closed and empty places show a copy or nothing, never what lies on the real disk.
-    for want in [
-        "read=read-me",
-        "locked=lock-me",
-        "made=made-content",
-        "hollow=[]",
-        "secret=[]",
-        "write=ok",
-    ] {
-        assert!(out.contains(want), "{want:?} missing from:\n{out}{errors}");
+    let want = "read=read-me\nlocked=lock-me\nmade=made-content\nhollow=[]\nsecret=[]\n\
+                lock=ok\nwrite=ok\nheld=ok\n";
+    assert_eq!(String::from_utf8_lossy(&ended.stdout), want, "{errors}");
+    let written = fs::read_to_string(inside("outer/inner/written")).unwrap();
+    assert_eq!(written, "wrote\n");
+
+    // The same attacks work in a tent that locks and holds nothing.
+    // This run comes last, since it changes what the first one reads.
+    let list = project.list("echo changed >lockfile && mv outer moved");
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    let errors = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(0), "{errors}");
+    assert_eq!(fs::read_to_string(inside("lockfile")).unwrap(), "changed\n");
+    assert!(inside("moved/inner/kept").exists());
+}
+
+/// The folders of the project with a socket in each, and whether a tent opens that.
+/// The kernel's list of sockets shows the name of the third one as the start of an entry.
+const SOCKETS: [(&str, bool); 6] = [
+    ("", false),
+    ("readable", false),
+    (
+        "readable/a\n0: 00000000 00000000 00000000 0000 00 1 ",
+        false,
+    ),
+    ("opened", true),
+    ("opened/inner", true),
+    ("opened/writable", false),
+];
+
+/// Connects to each of the sockets, and writes the number of the error that it gets, or 0.
+fn reach_sockets() {
+    for (folder, _) in SOCKETS {
+        let reached = UnixStream::connect(Path::new(folder).join("s"));
+        let number = reached.map_or_else(|error| error.raw_os_error().unwrap(), |_| 0);
+        println!("{folder:?}: {number}");
     }
+}
+
+#[test]
+fn a_socket_outside_answers_only_in_a_sockets_place() {
+    if env::var_os(PART).is_some() {
+        return reach_sockets();
+    }
+    let project = Project::new("places-sockets");
+    for (name, _) in SOCKETS {
+        fs::create_dir_all(project.folder.join(name)).unwrap();
+    }
+    // Each socket is bound through the project, so that the path the kernel lists holds the name of its folder.
+    let folder = File::open(&project.folder).unwrap();
+    let listening = SOCKETS.map(|(name, is_open)| {
+        let listener = listen_in_open(&folder, &Path::new(name).join("s"));
+        listener.set_nonblocking(true).unwrap();
+        (name, is_open, listener)
+    });
+    let mut list = project.list("");
+    list["places"] = project.places_with([
+        at(project.folder.join("readable"), "read"),
+        at(project.folder.join("opened"), "sockets"),
+        at(project.folder.join("opened/writable"), "write"),
+        at(own_program(), "read"),
+    ]);
+    let test = "a_socket_outside_answers_only_in_a_sockets_place";
+    run_test_in_tent(&mut list, test, "reach");
+
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout);
+    for (name, is_open, listener) in &listening {
+        // Landlock alone would give another error than the cover does.
+        let number = if *is_open {
+            0
+        } else {
+            Errno::CONNREFUSED.raw_os_error()
+        };
+        assert!(
+            said.contains(&format!("{name:?}: {number}\n")),
+            "{name:?}: {ended:?}"
+        );
+        assert_eq!(listener.accept().is_ok(), *is_open, "{name:?}");
+    }
+
+    let outside = Command::new(own_program())
+        .args([test, "--exact", "--nocapture"])
+        .env(PART, "reach")
+        .current_dir(&project.folder)
+        .output()
+        .unwrap();
+    for (name, _, listener) in &listening {
+        assert!(listener.accept().is_ok(), "{name:?}: {outside:?}");
+    }
+}
+
+#[test]
+fn a_socket_that_goes_away_while_the_tent_is_made_does_not_stop_it() {
+    let project = Project::new("places-gone");
+    let readable = project.folder.join("readable");
+    fs::create_dir(&readable).unwrap();
+    let folder = File::open(&readable).unwrap();
+    let _listener = listen_in_open(&folder, Path::new("s"));
+    let mut list = project.list("echo started");
+    list["places"] = project.places(&[&readable]);
+    run_before_bwrap(
+        &project,
+        &mut list,
+        "echo again >>../starts; rm -f readable/s",
+    );
+
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    assert_eq!(ended.stdout, b"started\n", "{ended:?}");
+    // The first bwrap finds nothing to cover, and cannot make a file for it in a folder that is only read.
+    let starts = fs::read_to_string(project.around.join("starts")).unwrap();
+    assert_eq!(starts, "again\nagain\n");
 }
 
 #[test]
 fn a_folder_swapped_for_a_link_while_the_tent_is_made_stops_the_start() {
     let project = Project::new("places-swap");
-    let folder = project.folder.clone();
-    fs::create_dir(folder.join("shut")).unwrap();
-    fs::write(folder.join("shut/inside"), "hidden").unwrap();
+    let shut = project.folder.join("shut");
+    fs::create_dir(&shut).unwrap();
     // The swapped link leads into this folder, so bwrap still makes the tent and the check of the mounts catches it.
-    fs::create_dir(folder.join("elsewhere")).unwrap();
-
-    let entries = {
-        let mut entries = vec![
-            (b"/usr".to_vec(), place("/usr", "read")),
-            (
-                folder.as_os_str().as_bytes().to_vec(),
-                place(folder.as_os_str().as_bytes(), "write"),
-            ),
-            (
-                folder.join("shut").as_os_str().as_bytes().to_vec(),
-                place(folder.join("shut").as_os_str().as_bytes(), "closed-folder"),
-            ),
-        ];
-        entries.extend(system_links());
-        entries
-    };
+    fs::create_dir(project.folder.join("elsewhere")).unwrap();
     let mut list = project.list("echo started");
-    list["places"] = sorted_places(entries);
+    list["places"] = project.places_with([at(shut.clone(), "closed-folder")]);
 
-    // Without a swap, the tent is made and the program runs.
     let plain = project.tent(&list, USUAL_LIMITS).output().unwrap();
-    let plain_out = String::from_utf8_lossy(&plain.stdout);
-    assert_eq!(
-        plain.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&plain.stderr)
-    );
-    assert!(plain_out.contains("started"), "{plain_out}");
+    assert_eq!(plain.stdout, b"started\n", "{plain:?}");
 
-    // A stand-in for bwrap swaps the closed folder for a link after tenter-tent has opened what it mounts.
-    let stand_in = project.around.join("bwrap");
-    let script = format!(
-        "#!/bin/sh\nset -e\ncd '{folder}'\nmv shut gone\nln -s elsewhere shut\nexec /usr/bin/bwrap \"$@\"\n",
-        folder = folder.display(),
-    );
-    fs::write(&stand_in, script).unwrap();
-    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
-    list["bwrap"] = raw(stand_in.as_os_str().as_bytes());
-
+    run_before_bwrap(&project, &mut list, "mv shut gone; ln -s elsewhere shut");
     let swapped = project.tent(&list, USUAL_LIMITS).output().unwrap();
-    let errors = String::from_utf8_lossy(&swapped.stderr);
-    assert_eq!(swapped.status.code(), Some(125), "{errors}");
-    let want = format!("the mount of {}/shut", folder.display());
-    assert!(errors.contains(&want), "{errors}");
-    assert!(
-        !String::from_utf8_lossy(&swapped.stdout).contains("started"),
-        "the program ran"
-    );
+    let reason = reason_of(&swapped);
+    let want = format!("the mount of {}", shut.display());
+    assert!(reason.starts_with(&want), "{reason}");
+    assert_eq!(swapped.stdout, b"", "the program ran");
 }

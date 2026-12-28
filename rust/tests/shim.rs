@@ -2,10 +2,6 @@
 //! git guard gets to do.
 
 mod lists;
-#[expect(
-    dead_code,
-    reason = "no test here looks for the processes that a tent leaves"
-)]
 mod tents;
 
 use std::env;

@@ -22,6 +22,7 @@ pub enum SocketLock {
 }
 
 /// Closes every socket outside for this process and all it starts, but for those that lie in the `open` folders.
+/// A folder that is gone is passed over.
 /// This process must have only one thread.
 pub fn close_those_outside(open: &[FullPath]) -> io::Result<SocketLock> {
     let rules = Ruleset::default()
@@ -38,7 +39,11 @@ pub fn close_those_outside(open: &[FullPath]) -> io::Result<SocketLock> {
         .and_then(|rules| rules.add_rule(moves))
         .map_err(from_landlock)?;
     for folder in open {
-        let sockets = below(OsStr::from_bytes(folder.as_bytes()), AccessFs::ResolveUnix)?;
+        let sockets = match below(OsStr::from_bytes(folder.as_bytes()), AccessFs::ResolveUnix) {
+            // The kernel removes a mount when the folder under it is removed outside.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            sockets => sockets?,
+        };
         rules = rules.add_rule(sockets).map_err(from_landlock)?;
     }
     rules.restrict_self().map_err(from_landlock)?;

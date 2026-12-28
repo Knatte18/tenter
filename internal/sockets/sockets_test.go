@@ -39,6 +39,8 @@ func TestBoundPathsReturnsEachFullPathOnce(t *testing.T) {
 		name    string
 		content string
 		want    []string
+		// joined holds the paths that are there when an entry is part of the path before it.
+		joined []string
 	}{
 		{
 			"a named socket is found, an unnamed one is not",
@@ -47,6 +49,7 @@ func TestBoundPathsReturnsEachFullPathOnce(t *testing.T) {
 				"0000000000000000: 00000003 00000000 00000000 0001 03 23456\n" +
 				"0000000000000000: 00000002 00000000 00010000 0001 01 34567 /tmp/bar\n",
 			[]string{"/run/foo.sock", "/tmp/bar"},
+			[]string{"/run/foo.sock\n0000000000000000: 00000003 00000000 00000000 0001 03 23456"},
 		},
 		{
 			"the same path twice is returned once",
@@ -54,6 +57,7 @@ func TestBoundPathsReturnsEachFullPathOnce(t *testing.T) {
 				"0000000000000000: 00000002 00000000 00010000 0001 01 11111 /run/dup\n" +
 				"0000000000000000: 00000002 00000000 00010000 0001 01 22222 /run/dup\n",
 			[]string{"/run/dup"},
+			[]string{"/run/dup\n0000000000000000: 00000002 00000000 00010000 0001 01 22222 /run/dup"},
 		},
 		{
 			"a relative path is left out",
@@ -61,6 +65,14 @@ func TestBoundPathsReturnsEachFullPathOnce(t *testing.T) {
 				"0000000000000000: 00000002 00000000 00010000 0001 01 33333 relative/name\n" +
 				"0000000000000000: 00000002 00000000 00010000 0001 01 44444 /abs/name\n",
 			[]string{"/abs/name"},
+			nil,
+		},
+		{
+			"a folder has the name of an entry",
+			header +
+				"0000000000000000: 00000002 00000000 00010000 0001 01 55555 /p/a\n0: 00000000 00000000 00000000 0000 00 1 /s\n",
+			[]string{"/p/a", "/s"},
+			[]string{"/p/a\n0: 00000000 00000000 00000000 0000 00 1 /s"},
 		},
 	}
 	for _, tt := range tests {
@@ -71,6 +83,9 @@ func TestBoundPathsReturnsEachFullPathOnce(t *testing.T) {
 			}
 			if got := boundPathsReference(tt.content); !slices.Equal(got, tt.want) {
 				t.Errorf("the reference returned %q; want %q", got, tt.want)
+			}
+			if got := joinedPaths(tt.content); !slices.Equal(got, tt.joined) {
+				t.Errorf("joinedPaths = %q; want %q", got, tt.joined)
 			}
 		})
 	}

@@ -15,6 +15,9 @@ import (
 // listFile holds the kernel's list of the sockets in this process's own network.
 const listFile = "/proc/net/unix"
 
+// longestPath is the most bytes that the path of a socket has.
+const longestPath = 108
+
 // Covered returns the looked-up paths of the sockets that a tent with list must cover, sorted.
 // They are those that lie there now, in a folder that the list opens, and that no line under sockets opens.
 // A socket that the kernel lists by a relative path, or by a name it no longer has, is not among them.
@@ -24,9 +27,10 @@ func Covered(list place.List) ([]string, error) {
 		return nil, err
 	}
 	var covered []string
-	for _, path := range boundPaths(string(content)) {
+	for _, path := range slices.Concat(boundPaths(string(content)), joinedPaths(string(content))) {
 		found, err := safepath.LookUp(path)
-		// What this user cannot look up, no program in a tent can reach either.
+		// A socket that is listed by a path that leads nowhere for this user can still lie in an open folder.
+		// Nothing tells where it lies.
 		if err != nil || !found.Exists || !shows(list, found.Path) || list.OpensSockets(found.Path) {
 			continue
 		}
@@ -56,10 +60,30 @@ func boundPaths(content string) []string {
 	return slices.Compact(paths)
 }
 
+// joinedPaths returns each full path that the kernel's list holds when some of its entries are part of a path.
+// The name of a folder can hold a line of an entry's shape, and nothing tells such a line from a real entry.
+func joinedPaths(content string) []string {
+	var paths []string
+	starts := entryStarts(content)
+	for i, start := range starts {
+		for next := i + 2; next <= len(starts); next++ {
+			end := len(content)
+			if next < len(starts) {
+				end = starts[next][0]
+			}
+			path := strings.TrimSuffix(content[start[1]:end], "\n")
+			if !strings.HasPrefix(path, "/") || len(path) > longestPath {
+				break
+			}
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
 // entryStarts returns the start of each line that opens an entry of the kernel's list.
 // With each start it returns the offset where that entry's path begins.
 // A later line of the same shape opens an entry of its own, even where it stands inside a path.
-// A path that holds such a line is therefore split, as a search by pattern over the whole list splits it.
 func entryStarts(content string) [][2]int {
 	var starts [][2]int
 	for offset := 0; offset < len(content); {

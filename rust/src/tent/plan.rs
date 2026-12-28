@@ -47,15 +47,9 @@ impl Plan {
         plan.add_ground(list)?;
         plan.add_files(list)?;
         stay::add_mounts(list, &mut plan)?;
-        // The covers come after the places, so that no mount of a folder hides one of them, and the seals come
-        // last, once all that lies in the closed and empty folders is mounted.
-        let covers = places::plan_covers(list, &mut plan)?;
-        // The shim stands in the place of git, so the check of a mount of git itself there would fail.
-        let mut left_out = covers.paths;
-        left_out.extend(list.git.iter().map(|git| git.as_bytes().to_vec()));
-        let sealed = places::plan_places(list, &mut plan, &left_out)?;
+        let sealed = places::add_mounts(list, &mut plan)?;
         shim::add_mounts(list, &mut plan)?;
-        plan.arguments.extend(covers.arguments);
+        // The shim can lie in a folder that these make read-only.
         plan.arguments.extend(sealed);
         plan.add(&[b"--remount-ro", b"/"]);
         Ok(plan)
@@ -67,7 +61,7 @@ impl Plan {
         self.arguments.extend(arguments);
     }
 
-    /// Hands over an open file, and returns the text of the number that arguments name it by.
+    /// Hands over an open file, and returns the text of the number that one argument may name it by.
     pub fn pass(&mut self, file: OwnedFd) -> Result<String, Refusal> {
         let number = file.as_raw_fd();
         if let Some(most) = limit::hard()
@@ -138,6 +132,18 @@ impl Plan {
         self.mount_own_file(OWN_FILE.as_bytes())
     }
 
+    /// Adds the mount of an open file or folder at the full path `target` in the tent.
+    /// It may be mounted several times.
+    pub fn mount(&mut self, option: &[u8], from: &OwnedFd, target: &[u8]) -> Result<(), Refusal> {
+        // bwrap closes a file once it has mounted it.
+        let copy = from
+            .try_clone()
+            .map_err(|error| Refusal::because("a place cannot be held open", error))?;
+        let number = self.pass(copy)?;
+        self.add(&[option, number.as_bytes(), target]);
+        Ok(())
+    }
+
     /// Adds the mount of what lies at a path outside, at the full path `target` in the tent.
     pub fn mount_at(
         &mut self,
@@ -145,15 +151,11 @@ impl Plan {
         path: &FullPath,
         target: &[u8],
     ) -> Result<(), Refusal> {
-        let number = self.pass(open::place(path.as_bytes())?)?;
-        self.add(&[option, number.as_bytes(), target]);
-        Ok(())
+        self.mount(option, &open::place(path.as_bytes())?, target)
     }
 
     /// Adds the mount of this program's own file at the full path `target`, where nobody in the tent can change it.
     pub fn mount_own_file(&mut self, target: &[u8]) -> Result<(), Refusal> {
-        let number = self.pass(open::own_file()?)?;
-        self.add(&[b"--ro-bind-fd", number.as_bytes(), target]);
-        Ok(())
+        self.mount(b"--ro-bind-fd", &open::own_file()?, target)
     }
 }

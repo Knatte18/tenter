@@ -66,6 +66,14 @@ impl Project {
 
     /// Returns the places of `list`, and those that can only be read.
     pub fn places(&self, readable: &[&Path]) -> Value {
+        self.places_with(readable.iter().map(|path| {
+            let place = place(path.as_os_str().as_bytes(), "read");
+            (path.to_path_buf(), place)
+        }))
+    }
+
+    /// Returns the places of `list`, and the others, each of which comes with its path.
+    pub fn places_with(&self, others: impl IntoIterator<Item = (PathBuf, Value)>) -> Value {
         let mut places = vec![
             (PathBuf::from("/usr"), place("/usr", "read")),
             (
@@ -73,9 +81,7 @@ impl Project {
                 place(self.folder.as_os_str().as_bytes(), "write"),
             ),
         ];
-        for path in readable {
-            places.push((path.into(), place(path.as_os_str().as_bytes(), "read")));
-        }
+        places.extend(others);
         for path in ["/bin", "/lib", "/lib64", "/sbin"] {
             if let Ok(target) = fs::read_link(path) {
                 places.push((path.into(), link(path, target.as_os_str().as_bytes())));

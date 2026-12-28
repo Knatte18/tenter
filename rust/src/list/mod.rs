@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::escape;
 use crate::refusal::Refusal;
-pub use text::{Bytes, FullPath, Text};
+pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
 const VERSION: u64 = 1;

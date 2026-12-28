@@ -241,7 +241,7 @@ Each is a file of its own with no `unsafe`, so a person who learns Rust can take
 ## Tests
 
 **A test that starts `tenter-tent` itself with a list is written in Rust**, in `rust/tests`.
-It follows [the rules for all tests](tests.md): each attack is run in the tent and outside it.
+It follows [the rules for all tests](tests.md): each attack is run in the tent and again where the lock is missing.
 These tests run the program that Cargo builds for them, and make real tents with `bwrap`.
 
 - `rust/tests/lists` writes lists by hand. `rust/tests/tents` makes throwaway folders, and tents of them.

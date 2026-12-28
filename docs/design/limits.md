@@ -162,6 +162,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   Without it, the agent can use:
   - a socket that is made after the start, also by a program that starts again;
   - one that Linux lists by a wrong name, since its folder was renamed or the program gave a relative path;
+  - one that Linux lists by a path you cannot follow, such as through a folder of another user,
+    when it can also be reached by a path that you can;
   - one whose program has a network of its own, such as in a container or another tent, since Linux does not list it.
 - **A line inside a folder under `sockets` does not close the sockets below it.**
   Only `exclude` does.

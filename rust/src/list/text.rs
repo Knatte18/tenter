@@ -12,6 +12,7 @@ pub struct Bytes(Vec<u8>);
 pub struct Text(Vec<u8>);
 
 /// A path from the top folder, with no `.`, no `..`, no empty part and no zero byte.
+#[derive(Clone)]
 pub struct FullPath(Vec<u8>);
 
 impl Bytes {
@@ -67,7 +68,7 @@ impl FullPath {
 }
 
 /// Reports whether the full path `inner` is the full path `outer` or lies in it.
-fn is_covered(inner: &[u8], outer: &[u8]) -> bool {
+pub fn is_covered(inner: &[u8], outer: &[u8]) -> bool {
     let above = outer.strip_suffix(b"/").unwrap_or(outer);
     inner == outer
         || inner

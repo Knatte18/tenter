@@ -34,20 +34,7 @@ use streams::{Carriers, Outside};
 /// but for a moment after a refusal that comes before the tent's first process can be watched.
 pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<ExitCode, Refusal> {
     let role = rooms::role(&list).unwrap_or_else(|| stay::role(&list));
-    let tent = Tent::begin(&list)?;
-    signals.wait_before_start(&tent.socket)?;
-    match Message::read(&tent.socket) {
-        Ok(Message::Ready) => {}
-        Ok(_) => {
-            return Err(Refusal::new(
-                "the first program in the tent did not say that it was ready",
-            ));
-        }
-        Err(_) => {
-            let said = tent.last_words();
-            return Err(Refusal::because("bwrap could not make the tent", said));
-        }
-    }
+    let (tent, checks) = Tent::make(&list, &mut signals)?;
     let first_process = read_first_process(&tent.info)?;
     // The first process waits for the start message, so it lives and the number is still its own.
     let watched = pidfd_open(first_process, PidfdFlags::empty()).map_err(|error| {
@@ -67,7 +54,7 @@ pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<
         start_folder: list.start_folder,
         open_files,
     };
-    let refusal = match tent.start(&start, &name, first_process, &mut signals) {
+    let refusal = match tent.start(checks, &start, &name, first_process, &mut signals) {
         Ok(carriers) => return tent.finish(carriers, &mut signals, &watched),
         Err(NotStarted::Ended) => {
             let what = "the tent ended before the program was started";
@@ -109,8 +96,6 @@ struct Tent {
     socket: UnixStream,
     /// Where `bwrap` writes the number of the tent's first process.
     info: PipeReader,
-    /// What the check of the mounts needs.
-    checks: Checks,
 }
 
 /// The running `bwrap`, which takes the tent with it when it is killed.
@@ -125,8 +110,30 @@ impl Drop for Bwrap {
 }
 
 impl Tent {
+    /// Makes the tent, and returns it with the checks of its mounts once its first program waits for the start message.
+    fn make(list: &List, signals: &mut Signals) -> Result<(Self, Checks), Refusal> {
+        loop {
+            let (tent, checks) = Self::begin(list)?;
+            signals.wait_before_start(&tent.socket)?;
+            match Message::read(&tent.socket) {
+                Ok(Message::Ready) => return Ok((tent, checks)),
+                Ok(_) => {
+                    return Err(Refusal::new(
+                        "the first program in the tent did not say that it was ready",
+                    ));
+                }
+                // bwrap found nothing to cover where the socket was, and a new try leaves that one out.
+                Err(_) if checks.has_lost_socket() => {}
+                Err(_) => {
+                    let said = tent.last_words();
+                    return Err(Refusal::because("bwrap could not make the tent", said));
+                }
+            }
+        }
+    }
+
     /// Starts `bwrap`, and gives it what it needs to make the tent.
-    fn begin(list: &List) -> Result<Self, Refusal> {
+    fn begin(list: &List) -> Result<(Self, Checks), Refusal> {
         let failed = |error| Refusal::because("the tent cannot be begun", error);
         let mut plan = Plan::of(list)?;
         let (socket, their_socket) = UnixStream::pair().map_err(failed)?;
@@ -161,25 +168,25 @@ impl Tent {
             streams,
             socket,
             info,
-            checks,
         };
         if hand_over(&planned, arguments).is_err() {
             let said = tent.last_words();
             return Err(Refusal::because("bwrap could not make the tent", said));
         }
-        Ok(tent)
+        Ok((tent, checks))
     }
 
     /// Checks the mounts, makes ready all that carries input and output, and has the first program start the program.
     /// A refusal calls the program `name`.
     fn start(
         &self,
+        checks: Checks,
         start: &Start,
         name: &str,
         first_process: Pid,
         signals: &mut Signals,
     ) -> Result<Carriers, NotStarted> {
-        places::check_mounts(&self.checks, first_process)?;
+        places::check_mounts(checks, first_process)?;
         // All that can fail is done before the program runs.
         let carriers = Carriers::ready()
             .map_err(|error| Refusal::because("input and output cannot be carried", error))?;

@@ -10,7 +10,7 @@ pub use beside::run;
 pub use signals::Signals;
 
 use crate::first::Role;
-use crate::list::{FullPath, List};
+use crate::list::{FullPath, Kind, List};
 use crate::refusal::Refusal;
 use crate::tent::Plan;
 
@@ -36,9 +36,9 @@ pub fn add_mounts(list: &List, plan: &mut Plan) -> Result<(), Refusal> {
 
 /// Returns the folders in the tent whose sockets from outside its programs can use.
 pub fn socket_folders(list: &List) -> Vec<FullPath> {
-    let folder = list.socket_folder.as_ref();
-    folder
-        .map(|_| FullPath::known(SOCKET_FOLDER))
-        .into_iter()
-        .collect()
+    let own = list.socket_folder.iter();
+    let own = own.map(|_| FullPath::known(SOCKET_FOLDER));
+    let places = list.places.iter();
+    let opened = places.filter(|place| matches!(place.kind, Kind::Sockets));
+    own.chain(opened.map(|place| place.path.clone())).collect()
 }
