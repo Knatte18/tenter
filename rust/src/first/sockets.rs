@@ -57,7 +57,7 @@ fn below(folder: &OsStr, right: AccessFs) -> io::Result<PathBeneath<PathFd>> {
 }
 
 /// Reports whether the error means that this Linux lacks a right that was asked for.
-fn is_missing(error: &RulesetError) -> bool {
+pub fn is_missing(error: &RulesetError) -> bool {
     matches!(
         error,
         RulesetError::HandleAccesses(HandleAccessesError::Fs(HandleAccessError::Compat(
@@ -69,6 +69,6 @@ fn is_missing(error: &RulesetError) -> bool {
 }
 
 /// Returns the error that the kernel gave.
-fn from_landlock(error: impl Error) -> io::Error {
+pub fn from_landlock(error: impl Error) -> io::Error {
     io::Error::from_raw_os_error(*Errno::from(error))
 }

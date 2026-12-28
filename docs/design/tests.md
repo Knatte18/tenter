@@ -42,10 +42,10 @@ Without it, a misspelled path would look like a lock that holds.
 
 The program in Rust has [tests of its own](rust.md#tests), written in Rust.
 They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
-The tests of the group Tents in `internal/cli` run once with the Go code and once with that program,
-but for those that make no other tent than the small one of `tenter up` and test something else.
+The tests of the group Tents in `internal/cli`, `internal/doortest` and `internal/roomtest` run once with the Go code
+and once with that program, but for those that make no other tent than the small one of `tenter up` and test something else.
+With that program, the git rooms are its work too.
 They build it with `cargo build --release --locked`, so they fail on a machine without Cargo.
-The tests of the git door, in `internal/doortest`, run with the Go code alone until the git rooms are built in Rust.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -61,7 +61,7 @@ The tests start tents, so they run outside the tents.
   A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
   which it knows by the path of the list.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
-- Nothing waits for time to pass, with eight exceptions:
+- Nothing waits for time to pass, with nine exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -69,13 +69,14 @@ The tests start tents, so they run outside the tents.
   the time that a command gets from the git guard before it is stopped,
   the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
+  the five seconds that the program that makes a git room has to end after it was killed,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All eight are real, since they wait for real processes, folders and connections.
+  All nine are real, since they wait for real processes, folders and connections.
   The tests shorten the first five,
-  and leave the sixth and the seventh as they are, since those times are constants.
+  and leave the sixth, the seventh and the eighth as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
   The git guard's limit on a command is long in every test but those that wait for it.
 - Nothing needs the internet, but for the tests with the real Claude.
@@ -180,6 +181,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
+| Have the guard start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder |
 | Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |

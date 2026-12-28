@@ -22,7 +22,7 @@ func main() {
 	shim.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, login.Limits{AskedAfter: 5 * time.Minute, KilledAfter: 10 * time.Second}, proxy.New(proxy.Real()),
-		door.New(door.Limits{Command: time.Minute, Settings: 5 * time.Second}))
+		door.New(door.Settings{Limits: door.Limits{Command: time.Minute, Settings: 5 * time.Second}}))
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,

@@ -34,8 +34,8 @@ type HandedFiles struct {
 	FirstProcess string
 }
 
-// handedFilesIn returns the paths for the tent that has the folder given.
-func handedFilesIn(folder string) HandedFiles {
+// HandedFilesIn returns the paths for the tent that has the folder given.
+func HandedFilesIn(folder string) HandedFiles {
 	return HandedFiles{
 		List:         filepath.Join(folder, handedListFile),
 		Outcome:      filepath.Join(folder, outcomeFile),
@@ -50,7 +50,7 @@ func (files HandedFiles) WriteList(content []byte) error {
 
 // HandedFiles returns the paths of the files for the program that makes the tent in the place of this one.
 func (own *OwnTent) HandedFiles() HandedFiles {
-	return handedFilesIn(own.folder)
+	return HandedFilesIn(own.folder)
 }
 
 // Folder returns the path of the tent's own folder.
@@ -146,10 +146,7 @@ func (camps Camps) AddTriedTent() (*TriedTent, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := takeLock(filepath.Join(folder, lockFile))
-	if err == nil && lock == nil {
-		err = fmt.Errorf("another process has locked %s", folder)
-	}
+	lock, err := LockFolder(folder)
 	if err != nil {
 		return nil, errors.Join(err, os.RemoveAll(folder))
 	}
@@ -158,7 +155,7 @@ func (camps Camps) AddTriedTent() (*TriedTent, error) {
 
 // HandedFiles returns the paths of the files for the program that makes the tent.
 func (tried *TriedTent) HandedFiles() HandedFiles {
-	return handedFilesIn(tried.folder)
+	return HandedFilesIn(tried.folder)
 }
 
 // Remove removes the folder, when the tent is gone.

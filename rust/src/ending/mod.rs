@@ -20,6 +20,7 @@ pub enum Outcome {
     Ended {
         code: u8,
         /// Why a part of the program's output could not be written. A reader that is gone is no reason.
+        /// It can also be why the program could not be waited for, and `SIGKILL` then ended it.
         lost_output: Option<io::Error>,
     },
     /// There was no program to run.

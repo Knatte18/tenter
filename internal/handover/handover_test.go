@@ -15,14 +15,19 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-func TestTentsOfTheRustTestsHaveTheRealFilter(t *testing.T) {
+func TestTentsOfTheRustTestsHaveTheRealFilters(t *testing.T) {
 	t.Parallel()
-	kept, err := os.ReadFile(filepath.Join("testdata", "filter.base64"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := base64.StdEncoding.EncodeToString(filter.Bytes()) + "\n"; string(kept) != want {
-		t.Errorf("filter.base64 is not the filter that Go makes; write this in it:\n%s", want)
+	for file, made := range map[string][]byte{
+		"filter.base64":       filter.Bytes(),
+		"order-filter.base64": filter.BytesWithoutProcesses(),
+	} {
+		kept, err := os.ReadFile(filepath.Join("testdata", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := base64.StdEncoding.EncodeToString(made) + "\n"; string(kept) != want {
+			t.Errorf("%s is not the filter that Go makes; write this in it:\n%s", file, want)
+		}
 	}
 }
 

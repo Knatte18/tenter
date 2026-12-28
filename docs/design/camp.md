@@ -325,7 +325,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, and a lock for each login file that is renewed | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, a folder for each git room that [the program in Rust](rust.md#the-git-rooms) makes, and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

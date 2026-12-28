@@ -148,6 +148,11 @@ impl Checks {
         self.add_visible(path, is_sealed);
     }
 
+    /// Adds the check of a folder of the tent's own at `path` that nothing can be written in.
+    pub fn add_read_only(&mut self, path: &[u8]) {
+        self.add_visible(path, |seen| seen.is_mount && seen.is_read_only);
+    }
+
     /// Adds a check about what is found at `path`.
     fn add_visible(&mut self, path: &[u8], holds: impl Fn(&Facts) -> bool + 'static) {
         self.visible.push(Visible {

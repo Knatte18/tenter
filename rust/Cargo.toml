@@ -10,7 +10,8 @@ publish = false
 # Without the default features, the library holds no code with unsafe for the processor's own instructions.
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 landlock = "0.4.8"
-rustix = { version = "1.1.7", features = ["event", "fs", "process", "pty", "termios"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "process", "pty", "termios"] }
+seccompiler = "0.5.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 signal-hook = "0.4.7"

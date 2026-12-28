@@ -294,30 +294,6 @@ fn refuses_a_list_that_breaks_a_rule() {
 }
 
 #[test]
-fn refuses_by_name_what_is_not_built() {
-    check_refused(&[
-        (
-            "replaces_first",
-            |l| {
-                l["replaces_first"] = json!(true);
-                l["program"]["path"] = raw("/usr/bin/true");
-            },
-            "`replaces_first`",
-        ),
-        ("read_only", |l| l["read_only"] = json!(true), "`read_only`"),
-        (
-            "orders",
-            |l| {
-                l["program"] = json!(null);
-                l["orders"] = json!(3);
-                l["order_filter"] = raw("a");
-            },
-            "`orders`",
-        ),
-    ]);
-}
-
-#[test]
 fn takes_every_right_list() {
     // The places are opened only after the whole list is checked, and this one is on no machine.
     let refusal = refusal_of(&right_list().to_string());
@@ -326,13 +302,19 @@ fn takes_every_right_list() {
         "{refusal}"
     );
 
-    // The tests of the Go side pin that it writes these. What is not built is refused only after the whole list is checked.
+    // The tests of the Go side pin that it writes these. The socket is looked for only after the whole list is checked too.
     let written_by_go = [
-        include_str!("../../internal/handover/testdata/program.json"),
-        include_str!("../../internal/handover/testdata/orders.json"),
+        (
+            include_str!("../../internal/handover/testdata/program.json"),
+            "the place /run/user/1000/tenter/s cannot be opened",
+        ),
+        (
+            include_str!("../../internal/handover/testdata/orders.json"),
+            "the socket for orders, number 3, is not open",
+        ),
     ];
-    for list in written_by_go {
+    for (list, want) in written_by_go {
         let refusal = refusal_of(list);
-        assert!(refusal.ends_with("cannot make yet\n"), "{refusal}");
+        assert!(refusal.contains(want), "{refusal}");
     }
 }

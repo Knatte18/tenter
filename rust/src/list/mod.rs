@@ -5,9 +5,11 @@
 mod check;
 mod text;
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroU16;
+use std::os::unix::ffi::OsStrExt;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{IgnoredAny, IntoDeserializer, MapAccess, Visitor};
@@ -135,6 +137,14 @@ pub struct Variable {
     pub value: Text,
 }
 
+impl Variable {
+    /// Returns the name and the value.
+    pub fn as_pair(&self) -> (&OsStr, &OsStr) {
+        let name = OsStr::from_bytes(self.name.as_bytes());
+        (name, OsStr::from_bytes(self.value.as_bytes()))
+    }
+}
+
 /// What a tent is made for.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -254,7 +264,7 @@ where
 }
 
 /// A value that is read only from an object, never from an array of its values.
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -284,7 +294,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
 }
 
 /// Reads an array of objects.
-fn objects<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn objects<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

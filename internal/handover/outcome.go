@@ -19,6 +19,7 @@ type Outcome struct {
 	// Code is the exit code of the program, and 0 when there was none to run or it was never started.
 	Code int
 	// LostOutput is why a part of the program's output could not be written, and nil when none was lost.
+	// It can also be why the program could not be waited for, and KILL then ended it.
 	LostOutput error
 	// Refusal is why the tent was not made or its program not started, and nil when all went well.
 	// A reason that has an error type of its own comes as that type.

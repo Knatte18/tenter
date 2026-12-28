@@ -176,7 +176,7 @@ fn has_open_place_below(list: &List, folder: &FullPath) -> bool {
 }
 
 /// Returns the place of the list that decides for a looked-up `path`, and `None` when none does.
-fn decide<'a>(list: &'a List, path: &[u8]) -> Option<&'a Place> {
+pub fn decide<'a>(list: &'a List, path: &[u8]) -> Option<&'a Place> {
     // A folder comes before what lies in it, so the last one is the nearest.
     list.places.iter().rfind(|place| place.path.covers(path))
 }

@@ -4,7 +4,7 @@
 // The guard then runs git in rooms, small tents where it can start no other program.
 // Each command has two rooms: one for the command itself, and one for all that the guard asks git.
 // Nothing can be written in the second.
-// Both are gone when the command is over.
+// Both are gone when the command is over. The Go code makes them, or the Rust program when the settings name it.
 // It leaves out closed files, files that need a filter and other repositories, and names them in its answer.
 // Commands in one git folder wait for each other, and one that takes too long is stopped.
 // The package clears up after a git that was cut off, also when the daemon itself was killed.
@@ -52,18 +52,26 @@ type Limits struct {
 	Settings time.Duration
 }
 
+// Settings says how a guard works.
+type Settings struct {
+	Limits Limits
+	// RoomMaker is the full path of the Rust program that makes the rooms for a tent whose own maker is not known.
+	// When it is empty, the Go code makes the rooms for every tent.
+	RoomMaker string
+}
+
 // Guard is the git guard of one camp. Guards are made by New, and implement program.Part.
 type Guard struct {
-	limits Limits
-	given  program.Given
+	settings Settings
+	given    program.Given
 	// running holds an element for each command that runs.
 	running chan struct{}
 	turns   turns
 }
 
-// New returns a guard that waits for git as long as limits says.
-func New(limits Limits) *Guard {
-	return &Guard{limits: limits, running: make(chan struct{}, mostRunning), turns: turns{byFolder: map[string]*turn{}}}
+// New returns a guard that works as settings says.
+func New(settings Settings) *Guard {
+	return &Guard{settings: settings, running: make(chan struct{}, mostRunning), turns: turns{byFolder: map[string]*turn{}}}
 }
 
 // SocketNames implements program.Part.
@@ -178,12 +186,12 @@ func (guard *Guard) answer(asked context.Context, tent program.Tent, request Req
 	case <-asked.Done():
 		return refusalOf(asked.Err())
 	}
-	limited, cancel := context.WithTimeout(asked, guard.limits.Command)
+	limited, cancel := context.WithTimeout(asked, guard.settings.Limits.Command)
 	defer cancel()
 	did, err := guard.do(limited, asked, tent, request)
 	if limited.Err() != nil && (err != nil || did.code != 0) {
 		return refusalOf(fmt.Errorf("git had not ended after %v and was stopped: look with git status and git log at what it did",
-			guard.limits.Command))
+			guard.settings.Limits.Command))
 	}
 	if err != nil {
 		return refusalOf(err)
@@ -207,9 +215,14 @@ func (guard *Guard) do(ctx, asked context.Context, tent program.Tent, request Re
 	if err := checkout.CheckFiles(); err != nil {
 		return outcome{}, fmt.Errorf("%w: someone must look at the git folder outside the tent", err)
 	}
-	reader := gitsettings.Reader{Git: tent.Git, Home: tent.List.Home, Variable: guard.variable, Limit: guard.limits.Settings}
-	room, err := newRoom(tent, checkout, folder, notes{folder: filepath.Join(guard.given.CampFolder, notesFolder),
-		longest: guard.limits.Command + graceAfterAsking, report: guard.given.Report})
+	maker, err := guard.makerFor(tent)
+	if err != nil {
+		return outcome{}, err
+	}
+	limits := guard.settings.Limits
+	reader := gitsettings.Reader{Git: tent.Git, Home: tent.List.Home, Variable: guard.variable, Limit: limits.Settings}
+	room, err := newRoom(tent, maker, checkout, folder, notes{folder: filepath.Join(guard.given.CampFolder, notesFolder),
+		longest: limits.Command + graceAfterAsking, report: guard.given.Report})
 	if err != nil {
 		return outcome{}, err
 	}

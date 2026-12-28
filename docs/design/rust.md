@@ -72,7 +72,6 @@ The list is one object in JSON, in one exact version:
 - **Every field is written each time.** An empty list is `[]`, and what is absent is `null`.
 - **Rust refuses** a field, a kind or a version that it does not know, and a field that comes twice.
   It also refuses a list where a field is missing, even one that may be `null`.
-- **A field or a kind that is not built yet is refused by its name.**
 - **The version** stays 1 until step 2, since both sides are built from one commit and no list is kept.
   From then on it changes whenever a field or its meaning does,
   since an update that is half done can leave two files that do not fit.
@@ -111,7 +110,9 @@ These rules hold too, and Rust checks them all:
 - A program that takes the place of the first one has a full path.
 
 The filters are made only in Go.
-The one copy, for the tests in Rust, is compared by a test in Go.
+The one copy of each, for the tests in Rust, is compared by a test in Go.
+Rust refuses an `order_filter` that is not whole, or that has more instructions than the kernel takes.
+The number in `orders` must be that of an open file that Rust was started with.
 Rust knows nothing of users, explanations, certificates or git settings: they are small files like any other.
 
 ### Places
@@ -143,10 +144,7 @@ A place has `path`, `kind`, `target` and `content`.
 
 It is JSON under the same rules for bytes and for what is unknown or missing.
 
-- **An order** and **its answer** are one line each.
-  An order holds the path, the arguments, the environment and the folder of the program.
-  The program's three open files are sent beside it.
-  The answer is the exit code, or the error number of a program that never ran.
+- **An order** and **its answer** are [one line each](#orders).
   Neither has a version, since the list that opened the socket has one.
 - **The outcome file** has the version of the list, and [a form of its own](#the-outcome-file).
 - **The first process file** holds the number and the start time under the names that they have in the tent's record,
@@ -156,13 +154,40 @@ It is JSON under the same rules for bytes and for what is unknown or missing.
 
 Both files are written under another name and then renamed, so a reader finds a whole file or none.
 
+### Orders
+
+A tent with `orders` runs one program after the other, each of which is an order on that socket.
+The next order may be sent only when the one before has its answer.
+
+| Field of an order | What it is |
+| --- | --- |
+| `path` | The full path of the program in the tent |
+| `arguments` | Its arguments, which begin with its name |
+| `environment` | `name` and `value` of every variable, also `PATH` |
+| `folder` | The folder that it starts in |
+
+The program's input, output and errors are sent beside the order, in this order, as three open files.
+
+| Field of an answer | What it is |
+| --- | --- |
+| `exit_code` | That of the program, or 128 and the number of the signal that ended it |
+| `error_number` | The kernel's number for why the program never ran |
+
+Exactly one of the two is there, and the other is `null`.
+
+- **Each program is alone.** It gets `order_filter` beside the filter of the tent, so it can start no other process.
+  Landlock shuts it off from the first program, which has the socket and is not under the stricter filter.
+  Both are set in the process that becomes the program. A Linux without Landlock goes without that part.
+- **The tent ends when the socket does**, with the exit code 0.
+  Anything but a whole order with its files gets no answer, and ends the tent with the exit code 1.
+
 ### The outcome file
 
 It is one object with `version`, `kind` and the fields below. A field that its kind does not have is `null`.
 
 | `kind` | What happened | Its fields |
 | --- | --- | --- |
-| `ended` | The program ran and ended | `exit_code`, and `number` when a part of its output could not be written, though it had a reader |
+| `ended` | The program ran and ended | `exit_code`, and `number` when a part of its output could not be written, though it had a reader, or when the program could not be waited for and was killed |
 | `made` | The tent was made and checked, and the list had no program | |
 | `not-found` | No folder of `PATH` has the program | `name` |
 | `not-started` | The kernel refused to start the program | `name` and `number` |
@@ -217,6 +242,30 @@ Four things differ from a tent that the Go code makes:
 - A `tenter run` whose list this program refuses leaves its record until the next tent,
   since what to become at the end stands in that list.
 
+## The git rooms
+
+A field of `door.Settings` has the git guard make [its rooms](git.md#the-git-door) with this program.
+`cmd/tenter` leaves it empty until step 2, and the Go code then makes them.
+With the field set, the guard starts the program that made the asking tent,
+and the one that the field names when the Go code made that tent.
+
+- **The guard refuses the command when an agent could replace that program**, by what the list of the asking tent opens for writing.
+  It also refuses when the list is of a form that does not say so.
+- **Each room is a child of the camp daemon**: `tenter-tent make <list>`, with nothing to become at the end.
+  The kernel kills it when the daemon ends.
+  - The room for a command that writes has git as its program, with `replaces_first`.
+  - The room for questions has `read_only` and `orders`, and each question is an order.
+- **Each room has a folder of its own**, in `rooms` in the camp's folder.
+  It holds the list, the outcome file, the first process file and a lock, which the child holds for as long as it lives.
+  The guard removes the folder when the room is over.
+- **[The note](git.md#a-command-that-is-stopped) of such a command** has the version 2, and names the folder in place of the first process.
+- **To stop git, the guard sends `TERM` to the child**, which passes it on to git. After two seconds it kills the child.
+- **Before it clears up after a kill, it waits until the child has let go of the lock**, and then kills the first process and waits for its end.
+  A child that is still there could start git after the locks of git were removed.
+- **The first process file tells whether git can have started.**
+  Without it, git never did, and the guard tells the agent why.
+  With it but no outcome file, the child was killed, and git counts as killed with it.
+
 ## The git shim
 
 `tenter-tent` also lies over the file in `git`, and is [the git shim](git.md#what-happens-to-a-command) there.
@@ -258,8 +307,7 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. Pieces 1 to 6 are built.
-A piece not yet built has a folder in `rust/src` that refuses the fields and kinds of its piece.
+Each piece lands alone. All are built but 8.
 The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
 
 | Folder | What it is asked for |
@@ -267,6 +315,7 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 | `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts |
 | `shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
 | `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
+| `rooms` | The tent's own folders that are closed for writing, and the signals to a program that took the first one's place |
 | `stay` | The mount of the socket folder, and the signals that come outside while the tent is made and while it lives |
 | `terminal` | What the program reads and writes through, the copying between that and the streams outside, and the terminal of the session in the tent |
 | `ending` | The two files that a tent is told about in, and the command that this program becomes |
@@ -289,7 +338,7 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
     so a step before that which blocks, such as reading the list from a pipe
     or opening a place on a file system that hangs,
     can be ended only with `KILL`, while the Go code ends at once;
-  - a program that takes the first one's place, and whose file has no `#!` line, is run by `/bin/sh`,
+  - a program that takes the first one's place, or that of an order, and whose file has no `#!` line, is run by `/bin/sh`,
     since Rust's standard library then goes through the C library's `execvp`, while the Go code refuses it.
 
 ### Parts to write by hand
@@ -313,14 +362,13 @@ These tests run the program that Cargo builds for them, and make real tents with
 - `rust/tests/lists` writes lists by hand. `rust/tests/tents` makes throwaway folders, and tents of them.
 - Each `tenter-tent` that could outlive the test run is started by `setpriv --pdeathsig`,
   so the kernel ends it, and its tent, when the test run is killed.
-- The files in `internal/handover/testdata` tie the two sides together: lists as Go writes them, and the system call filter.
+- The files in `internal/handover/testdata` tie the two sides together: lists and an order as Go writes them, and the system call filters.
   Both sides read them, and a test in Go fails when Go writes anything else.
 
 **The tests of `tenter` stay in Go.**
 Those that make a tent run once with the Go code and once with this program, through `EachMaker` in `internal/tenttest`.
-Left out until piece 7 is built are those of the git door.
-Those that make no other tent than the small one of `tenter up`, and test something else, do not run once with each either.
+Those that make no other tent than the small one of `tenter up`, and test something else, do not run once with each.
 The test builds the release program with Cargo, and fails without it.
-The run with this program fails when the Go code made a tent.
+The run with this program fails when the Go code made a tent or a git room.
 
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.

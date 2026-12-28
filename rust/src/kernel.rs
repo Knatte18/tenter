@@ -159,6 +159,18 @@ pub fn take_open_file(number: RawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(number) })
 }
 
+/// Starts the command, and calls `prepare` in the new process right before the program takes over there.
+/// An error from either means that the program never ran. This process must have only one thread.
+pub fn start_prepared(
+    mut command: Command,
+    prepare: impl FnMut() -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<Child> {
+    // SAFETY: the caller promises that this process has only one thread. So between fork and exec, the new process
+    // is a whole copy of it, where no lock is held by a thread that is gone.
+    unsafe { command.pre_exec(prepare) };
+    command.spawn()
+}
+
 /// Starts the command in a session of its own, with `files` open there under the numbers that they have here.
 /// The kernel kills it when the thread that calls this has ended.
 pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<Child> {

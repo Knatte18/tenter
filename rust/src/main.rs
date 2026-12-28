@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     }
     let made = match arguments.get(1..).unwrap_or_default() {
         [word, list] if word == "make" => make::make(Path::new(list)),
-        [word, socket] if word == first::WORD => Ok(first::run(socket)),
+        [word, sockets @ ..] if word == first::WORD => Ok(first::run(sockets)),
         _ => Err(Refusal::new("usage: tenter-tent make <list>")),
     };
     made.unwrap_or_else(|refusal| {

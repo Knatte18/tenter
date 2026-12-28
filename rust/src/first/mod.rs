@@ -16,36 +16,39 @@ use rustix::fs::{Access, access};
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
 use crate::list::{FullPath, Program};
-use crate::{kernel, limit, stay};
+use crate::{kernel, limit, rooms, stay};
 pub use messages::{Arriving, Message, Role, Start};
 use sockets::SocketLock;
+pub use sockets::{from_landlock, is_missing};
 
 /// The first argument that makes this program's file run as the first program in a tent.
-/// The number of the open socket to whoever made the tent follows it.
+/// The number of the open socket to whoever made the tent follows it, and then that of the one for orders, if any.
 pub const WORD: &str = "first-program-in-the-tent";
 
-/// Runs as the first program in a tent, with the socket that has the number, and returns the program's exit code.
+/// Runs as the first program in a tent, with the sockets that have the numbers, and returns the program's exit code.
 /// It does not return when it becomes the program itself.
-pub fn run(socket: &OsStr) -> ExitCode {
+pub fn run(sockets: &[OsString]) -> ExitCode {
     // An error here ends the socket, which tells the one outside.
-    follow(socket).map_or(ExitCode::FAILURE, ExitCode::from)
+    follow(sockets).map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
-/// Does what comes on the socket. It gives an error once it has said why no program was started, or cannot say it.
-fn follow(socket: &OsStr) -> io::Result<u8> {
+/// Does what comes on the first socket.
+/// It gives an error once it has said why no program was started, or cannot say it.
+fn follow(sockets: &[OsString]) -> io::Result<u8> {
     kernel::keep_open_files()?;
     // Nothing that the program starts may read the memory or the open files of this process.
     set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
-    let number = socket.to_str().and_then(|number| number.parse().ok());
-    let socket = kernel::take_open_file(number.ok_or(io::ErrorKind::InvalidInput)?)?;
-    let socket = UnixStream::from(socket);
+    let socket = take_socket(sockets.first())?;
     Message::Ready.send(&socket)?;
     let start = Start::read(&socket)?;
     let done = match sockets::close_those_outside(&start.socket_folders) {
         // The tent starts all the same on a Linux that is too old, and has the locks that are left.
-        Ok(SocketLock::Set | SocketLock::Missing) => match start.role {
+        Ok(SocketLock::Set | SocketLock::Missing) => match &start.role {
             Role::Becomes => Err(become_program(&start, &socket)),
             Role::Stays => stay::run(&start, &socket),
+            Role::Serves { filter } => take_socket(sockets.get(1))
+                .map_err(|error| Message::not_started(&error))
+                .and_then(|orders| rooms::run(filter, start.open_files, &orders, &socket)),
         },
         Err(error) => Err(Message::not_started(&error)),
     };
@@ -56,6 +59,12 @@ fn follow(socket: &OsStr) -> io::Result<u8> {
             Err(io::ErrorKind::Other.into())
         }
     }
+}
+
+/// Takes over the open socket whose number the argument is. It may be called once for each.
+fn take_socket(number: Option<&OsString>) -> io::Result<UnixStream> {
+    let number = number.and_then(|number| number.to_str()?.parse().ok());
+    kernel::take_open_file(number.ok_or(io::ErrorKind::InvalidInput)?).map(UnixStream::from)
 }
 
 /// Turns this process into the program, and returns why when that fails.
@@ -78,10 +87,7 @@ pub fn command(start: &Start) -> Result<Command, Message> {
     let path = path_of(program, &start.search_path).ok_or(Message::NotFound)?;
     let folder = Path::new(OsStr::from_bytes(start.start_folder.as_bytes()));
     std::env::set_current_dir(folder).map_err(|error| Message::not_started(&error))?;
-    let variables = start.environment.iter().map(|variable| {
-        let name = OsStr::from_bytes(variable.name.as_bytes());
-        (name, OsStr::from_bytes(variable.value.as_bytes()))
-    });
+    let variables = start.environment.iter().map(|variable| variable.as_pair());
     let arguments = program.arguments.iter();
     let mut command = Command::new(path);
     command

@@ -79,18 +79,15 @@ impl Signals {
         socket: &UnixStream,
         terminal: &mut Terminal,
     ) -> io::Result<Option<u8>> {
+        let send = |number| {
+            // When this fails, the first program has ended, and the program with it.
+            let _ = Message::Signal(number).send(socket);
+        };
         let mut arriving = Arriving::default();
         loop {
             let (caught, is_readable) = self.wait_beside(socket)?;
             for signal in caught {
-                match signal {
-                    SIGWINCH => terminal.follow_size(),
-                    SIGCONT => {
-                        terminal.take();
-                        pass_on(signal, socket);
-                    }
-                    _ => pass_on(signal, socket),
-                }
+                pass_on(signal, terminal, send);
             }
             if !is_readable {
                 continue;
@@ -99,7 +96,7 @@ impl Signals {
                 Ok(Some(Message::Ended(code))) => return Ok(Some(code)),
                 Ok(Some(Message::Stopped)) => {
                     stop_without_terminal(terminal)?;
-                    pass_on(SIGCONT, socket);
+                    send(SIGCONT);
                 }
                 Ok(_) => {}
                 Err(_) => return Ok(None),
@@ -116,6 +113,25 @@ impl Signals {
                 stop_without_terminal(terminal)?;
             }
             if is_readable {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Gives `send` each signal for a program that no first program follows, until the open `process` has ended.
+    pub fn pass_until_end(
+        &mut self,
+        process: &impl AsFd,
+        terminal: &mut Terminal,
+        send: impl Fn(c_int),
+    ) -> io::Result<()> {
+        loop {
+            // An open process can be read when it has ended.
+            let (caught, has_ended) = self.wait_beside(process)?;
+            for signal in caught {
+                pass_on(signal, terminal, &send);
+            }
+            if has_ended {
                 return Ok(());
             }
         }
@@ -167,13 +183,21 @@ fn stop_without_terminal(terminal: &mut Terminal) -> io::Result<()> {
     Ok(())
 }
 
-/// Has the first program at the other side of the socket signal the program.
-fn pass_on(signal: c_int, socket: &UnixStream) {
-    // When this fails, the first program has ended, and the program with it.
-    let _ = Message::Signal(signal).send(socket);
+/// Gives `send` a signal that is for the program, and what the program needs to act on it.
+/// The program's terminal follows a new size of the window, and is taken again when this process has been continued.
+fn pass_on(signal: c_int, terminal: &mut Terminal, send: impl Fn(c_int)) {
+    match signal {
+        SIGWINCH => {
+            terminal.follow_size();
+            return;
+        }
+        SIGCONT => terminal.take(),
+        _ => {}
+    }
+    send(signal);
     if signal == SIGHUP {
         // A process that is stopped acts on no hangup.
-        let _ = Message::Signal(SIGCONT).send(socket);
+        send(SIGCONT);
     }
 }
 

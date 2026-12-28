@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // ErrNoRecords means that there is no .tenter folder.
@@ -20,9 +21,38 @@ type Lock struct {
 	file *os.File
 }
 
-// Release frees the lock.
+// Release frees the lock, unless a program that this process started holds it too.
 func (lock *Lock) Release() {
 	lock.file.Close()
+}
+
+// File returns the open file of the lock. A program that is started with it holds the lock too, until it ends.
+func (lock *Lock) File() *os.File {
+	return lock.file
+}
+
+// LockFolder takes the lock of a folder that holds one tent, and which nobody else has locked.
+func LockFolder(folder string) (*Lock, error) {
+	lock, err := takeLock(filepath.Join(folder, lockFile))
+	if err == nil && lock == nil {
+		err = fmt.Errorf("another process has locked %s", folder)
+	}
+	return lock, err
+}
+
+// WaitForFolder waits until nobody holds the lock of a folder that holds one tent, for as long as wait.
+// It reports whether that is so. A folder that is gone, or that was never locked, is free.
+func WaitForFolder(folder string, wait time.Duration) (isFree bool, err error) {
+	const pause = 5 * time.Millisecond
+	for deadline := time.Now().Add(wait); ; time.Sleep(pause) {
+		isHeld, err := isLocked(filepath.Join(folder, lockFile))
+		if err != nil || !isHeld {
+			return err == nil, err
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+	}
 }
 
 // LockLogin waits until no one else holds the lock for the login file at the path given, and takes it.

@@ -7,7 +7,7 @@ use crate::limit;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
-use crate::{shim, stay};
+use crate::{rooms, shim, stay};
 
 /// Where this program's own file lies in the tent.
 pub const OWN_FILE: &str = "/run/tenter/tenter";
@@ -16,7 +16,7 @@ pub const OWN_FILE: &str = "/run/tenter/tenter";
 const MOST_ARGUMENTS: usize = 9000;
 
 /// How many arguments `bwrap` gets beside those of the plan: its own name, where to read the plan, and what to start.
-const ARGUMENTS_BESIDE: usize = 7;
+const ARGUMENTS_BESIDE: usize = 8;
 
 /// More open files than `bwrap` and the first program need for themselves.
 const SPARE_FILES: u64 = 64;
@@ -51,6 +51,7 @@ impl Plan {
         shim::add_mounts(list, &mut plan)?;
         // The shim can lie in a folder that these make read-only.
         plan.arguments.extend(sealed);
+        rooms::seal_own_folders(list, &mut plan);
         plan.add(&[b"--remount-ro", b"/"]);
         Ok(plan)
     }

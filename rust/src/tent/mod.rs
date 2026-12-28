@@ -17,25 +17,35 @@ use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::Deserialize;
 
 use crate::ending::{Outcome, write_first_process};
-use crate::first::{self, Message, Start};
+use crate::first::{self, Message, Role, Start};
 use crate::list::List;
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
+use crate::rooms::Orders;
 use crate::stay::Signals;
 use crate::terminal::{self, Carriers, Outside};
 use crate::{escape, kernel, rooms, stay};
 use plan::Finished;
 pub use plan::Plan;
 
-/// Makes the tent and runs the program in it, or only makes and checks the tent when the list has no program.
+/// Makes the tent and runs the program in it, or has the tent take `orders` until no more can come.
+/// It only makes and checks the tent when there is neither.
 /// The exit code of a program that a signal ended is 128 and the number of the signal.
 ///
-/// The program gets the soft limit on open files that is given, and the signals. This process stops when it does.
-/// A refusal means that the program was never started. Nothing in the tent lives on in either case,
+/// Each program gets the soft limit on open files that is given.
+/// The program of the list also gets the signals,
+/// and this process stops when that program does, unless the program took the place of the first one.
+/// When the program cannot be waited for, it is killed,
+/// and the error takes the place of the one about lost output.
+/// A refusal means that no program was started. Nothing in the tent lives on in either case,
 /// but for a moment after a refusal that comes before the tent's first process can be watched.
-pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<Outcome, Refusal> {
-    let role = rooms::role(&list).unwrap_or_else(|| stay::role(&list));
-    let (tent, checks) = Tent::make(&list, &mut signals)?;
+pub fn run(
+    list: List,
+    orders: Option<Orders>,
+    open_files: Option<u64>,
+    mut signals: Signals,
+) -> Result<Outcome, Refusal> {
+    let (tent, checks) = Tent::make(&list, orders.as_ref(), &mut signals)?;
     let first_process = read_first_process(&tent.info)?;
     // The first process waits for the start message, so it lives and the number is still its own.
     let watched = pidfd_open(first_process, PidfdFlags::empty()).map_err(|error| {
@@ -46,14 +56,14 @@ pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<
     })?;
     let checked = places::check_mounts(checks, first_process)
         .and_then(|()| write_first_process(list.first_process_file.as_ref(), first_process));
-    if checked.is_err() || list.program.is_none() {
+    if checked.is_err() || (list.program.is_none() && orders.is_none()) {
         drop(tent);
         // How the check went is what the user must see, so an error of this wait is left out.
         let _ = wait_for_process(&watched);
         return checked.map(|()| Outcome::Made);
     }
     let start = Start {
-        role,
+        role: orders.map_or_else(|| stay::role(&list), Orders::into_role),
         socket_folders: stay::socket_folders(&list),
         relays: list.relays,
         program: list.program,
@@ -63,7 +73,9 @@ pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<
         open_files,
     };
     let refusal = match tent.start(&start, &mut signals) {
-        Ok(carriers) => return tent.finish(carriers, &mut signals, &watched),
+        Ok(carriers) => {
+            return Ok(tent.finish(carriers, &mut signals, &start.role, first_process, &watched));
+        }
         Err(NotStarted::Ended) => Refusal::EndedEarly {
             said: tent.last_words(),
         },
@@ -76,6 +88,9 @@ pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<
     let _ = wait_for_process(&watched);
     Err(refusal)
 }
+
+/// The exit code of a program that `SIGKILL` ended.
+const KILLED: u8 = 128 + 9;
 
 /// Why a tent that was made has not started its program.
 enum NotStarted {
@@ -113,9 +128,13 @@ impl Drop for Bwrap {
 
 impl Tent {
     /// Makes the tent, and returns it with the checks of its mounts once its first program waits for the start message.
-    fn make(list: &List, signals: &mut Signals) -> Result<(Self, Checks), Refusal> {
+    fn make(
+        list: &List,
+        orders: Option<&Orders>,
+        signals: &mut Signals,
+    ) -> Result<(Self, Checks), Refusal> {
         loop {
-            let (tent, checks) = Self::begin(list)?;
+            let (tent, checks) = Self::begin(list, orders)?;
             signals.wait_before_start(&tent.socket)?;
             match Message::read(&tent.socket) {
                 Ok(Message::Ready) => return Ok((tent, checks)),
@@ -136,11 +155,12 @@ impl Tent {
     }
 
     /// Starts `bwrap`, and gives it what it needs to make the tent.
-    fn begin(list: &List) -> Result<(Self, Checks), Refusal> {
+    fn begin(list: &List, orders: Option<&Orders>) -> Result<(Self, Checks), Refusal> {
         let failed = |error| Refusal::because("the tent cannot be begun", error);
         let mut plan = Plan::of(list)?;
         let (socket, their_socket) = UnixStream::pair().map_err(failed)?;
         let their_socket = plan.pass(their_socket.into())?;
+        let their_orders = orders.map(|orders| orders.pass(&mut plan)).transpose()?;
         let (info, their_info) = io::pipe().map_err(failed)?;
         let their_info = plan.pass(their_info.into())?;
         plan.add(&[b"--info-fd", their_info.as_bytes()]);
@@ -157,6 +177,7 @@ impl Tent {
         command
             .args(["--args", &their_arguments, "--"])
             .args([plan::OWN_FILE, first::WORD, &their_socket])
+            .args(their_orders)
             .env_clear()
             .current_dir("/")
             .stdin(inside.input)
@@ -187,7 +208,7 @@ impl Tent {
         Ok(carriers)
     }
 
-    /// Has the first program do what the start message says, and returns when the program runs.
+    /// Has the first program do what the start message says, and returns when the program runs or orders are taken.
     fn start_program(&self, start: &Start) -> Result<(), NotStarted> {
         start
             .send(&self.socket)
@@ -210,8 +231,10 @@ impl Tent {
         let name = start
             .program
             .as_ref()
-            .map(|program| program.name.as_bytes());
-        let name = name.unwrap_or_default().to_vec();
+            .map_or(b"the program that takes orders".as_slice(), |program| {
+                program.name.as_bytes()
+            });
+        let name = name.to_vec();
         let refusal = match said {
             Ok(Message::Started) => return Ok(()),
             Ok(Message::NotFound) => Refusal::NotFound { name },
@@ -234,29 +257,52 @@ impl Tent {
     }
 
     /// Carries input, output and signals until the tent is gone, and returns how the program ended.
-    /// The terminal outside then has the settings that it had. `first_process` is the open first process of the tent.
+    /// The terminal outside then has the settings that it had.
+    /// `first_process` is the first process of the tent, and `watched` is that process opened.
     fn finish(
         mut self,
         carriers: Carriers,
         signals: &mut Signals,
-        first_process: &OwnedFd,
-    ) -> Result<Outcome, Refusal> {
-        let failed = |error| Refusal::because("the tent cannot be waited for", error);
+        role: &Role,
+        first_process: Pid,
+        watched: &OwnedFd,
+    ) -> Outcome {
         let (mut terminal, copying) = carriers.carry(self.streams);
         terminal.take();
-        let told = signals
-            .follow(&self.socket, &mut terminal)
-            .map_err(failed)?;
-        let status = self.bwrap.0.wait().map_err(failed)?;
-        // `bwrap` can end a moment before the first process does, and with that one all others are gone.
-        wait_for_process(first_process).map_err(failed)?;
-        signals
-            .wait_after_end(&copying, &mut terminal)
-            .map_err(failed)?;
-        Ok(Outcome::Ended {
-            code: told.unwrap_or_else(|| code_of(status)),
-            lost_output: copying.wait().err(),
-        })
+        let told = match role {
+            // The socket ended when the program took over, so nothing can be passed on through it.
+            Role::Becomes => signals
+                .pass_until_end(watched, &mut terminal, |signal| {
+                    rooms::signal_program(first_process, watched, signal);
+                })
+                .map(|()| None),
+            Role::Stays | Role::Serves { .. } => signals.follow(&self.socket, &mut terminal),
+        };
+        let ended = told.and_then(|told| {
+            let status = self.bwrap.0.wait()?;
+            // `bwrap` can end a moment before the first process does, and with that one all others are gone.
+            wait_for_process(watched)?;
+            Ok(told.unwrap_or_else(|| code_of(status)))
+        });
+        match ended {
+            Ok(code) => {
+                // The program has ended, and this wait only lets this process be stopped while the output is copied.
+                let _ = signals.wait_after_end(&copying, &mut terminal);
+                Outcome::Ended {
+                    code,
+                    lost_output: copying.wait().err(),
+                }
+            }
+            Err(error) => {
+                drop(self.bwrap);
+                // What went wrong first is what the user must see, so an error of this wait is left out.
+                let _ = wait_for_process(watched);
+                Outcome::Ended {
+                    code: KILLED,
+                    lost_output: Some(error),
+                }
+            }
+        }
     }
 
     /// Waits until `bwrap` has ended by itself, and returns what it said, or how it ended when it said nothing.

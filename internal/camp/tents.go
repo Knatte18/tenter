@@ -367,7 +367,7 @@ func readTent(folder string) (Tent, error) {
 
 // readFirstProcess puts what the file for the first process in folder says in first, when there is such a file.
 func readFirstProcess(folder string, first *firstProcessRecord) error {
-	file := handedFilesIn(folder).FirstProcess
+	file := HandedFilesIn(folder).FirstProcess
 	content, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

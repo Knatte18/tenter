@@ -46,14 +46,6 @@ impl Refusal {
         Self::new(format!("{what}: {reason}"))
     }
 
-    /// Returns the refusal of a part of the list that is right, but that this program has no code for.
-    /// The part is named as in "the field `git`".
-    pub fn unbuilt(part: &str) -> Self {
-        Self::new(format!(
-            "the list has {part}, which tenter-tent cannot make yet"
-        ))
-    }
-
     /// Writes the refusal to this process's errors.
     pub fn print(&self) {
         // Nobody is left to tell when the errors have no reader, and the exit code says the rest.

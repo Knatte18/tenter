@@ -5,7 +5,7 @@
 // It can change files between the moment a tent's files are opened and the moment they are mounted.
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
-// A test can run once with each program that makes tents, and the one in Rust is built for it.
+// A test can run once with each program that makes tents and git rooms, and the one in Rust is built for it.
 package tenttest
 
 import (
@@ -48,7 +48,7 @@ func Main(m *testing.M) {
 	shim.RunWhenAsked(os.Args)
 	refuseTentOfGo(os.Args)
 	inside.RunWhenAsked(os.Args)
-	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(gitLimits(os.Args)))
+	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(guardSettings(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
@@ -145,6 +145,14 @@ func (project *Project) Write(t *testing.T, name, content string) {
 	}
 }
 
+// WriteHome puts content in the file name in the home folder of the project's user.
+func (project *Project) WriteHome(t *testing.T, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Home, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // SearchPath returns the PATH of the session as a tent shall get it.
 // It leaves out the folders below rm-guard, where Claude Code puts a stand-in for rm that finds no real one in a tent.
 func SearchPath() string {
@@ -173,6 +181,14 @@ func (project *Project) Tenter(t *testing.T, arguments ...string) (output string
 		t.Fatal(err)
 	}
 	return string(written), command.ProcessState.ExitCode()
+}
+
+// InTent runs a shell script in a tent that starts in folder, seen from the project. The options are those of tenter run.
+func (project *Project) InTent(t *testing.T, folder, script string, options ...string) Finished {
+	t.Helper()
+	command := project.Command(append(append([]string{"run"}, options...), "sh", "-c", script)...)
+	command.Dir = filepath.Join(project.Folder, folder)
+	return Run(t, command)
 }
 
 // NewCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.

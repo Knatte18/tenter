@@ -1,5 +1,5 @@
 // program.go finds the camp daemons of a project, and ends them.
-// It also says how long such a daemon lets a login be renewed and git run.
+// It also says how long such a daemon lets a login be renewed and git run, and what makes its git rooms.
 
 package tenttest
 
@@ -42,9 +42,14 @@ func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	}
 }
 
-// gitLimits returns how long a camp daemon waits for git, when arguments are those of that daemon.
-func gitLimits(arguments []string) door.Limits {
-	return door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}
+// guardSettings returns how the git guard of a camp daemon works, when arguments are those of that daemon.
+// What makes the tents of the project makes its git rooms too.
+func guardSettings(arguments []string) door.Settings {
+	settings := door.Settings{Limits: door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}}
+	if machine, isKnown := machineOf(arguments); isKnown {
+		settings.RoomMaker = makerPathIn(machine)
+	}
+	return settings
 }
 
 // waitIn returns the time in the file name of the folder Machine, and usual when the test has written none.

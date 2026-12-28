@@ -44,6 +44,7 @@ const graceAfterAsking = 2 * time.Second
 
 // room holds what the rooms for one command have in common.
 type room struct {
+	maker maker
 	bwrap string
 	// git is the looked-up path of the real git, inside and outside.
 	git string
@@ -102,7 +103,7 @@ type outcome struct {
 
 // newRoom returns what the rooms for a command in folder have in common.
 // It makes the info/attributes of the repository when there is none.
-func newRoom(asking program.Tent, checkout repo.Checkout, folder string, notes notes) (*room, error) {
+func newRoom(asking program.Tent, maker maker, checkout repo.Checkout, folder string, notes notes) (*room, error) {
 	git, err := safepath.LookUp(asking.Git)
 	if err != nil {
 		return nil, err
@@ -115,7 +116,7 @@ func newRoom(asking program.Tent, checkout repo.Checkout, folder string, notes n
 	if err != nil {
 		return nil, err
 	}
-	return &room{bwrap: asking.Bwrap, git: git.Path, asking: asking.List, checkout: checkout, folder: folder,
+	return &room{maker: maker, bwrap: asking.Bwrap, git: git.Path, asking: asking.List, checkout: checkout, folder: folder,
 		places: places, attributes: attributes, notes: notes}, nil
 }
 
@@ -244,7 +245,7 @@ func (room *room) withGitFolders(places []place.Place, kind place.Kind) []place.
 	return places
 }
 
-// ending says how a room is ended before git has ended by itself, and what is done before git is started.
+// ending says how a room of the Go code is ended before git has ended by itself, and what is done before git is started.
 type ending struct {
 	// asked asks git to end when it is closed.
 	asked <-chan struct{}
@@ -260,13 +261,27 @@ func (room *room) run(ctx context.Context, one run) (outcome, error) {
 	if !one.changes {
 		return room.question(ctx, one)
 	}
-	noted, err := room.notes.begin(room.checkout)
+	// The folder stays empty for a room that the Go code makes.
+	var folder string
+	if room.maker.isSet() {
+		var err error
+		if folder, err = room.maker.newFolder(); err != nil {
+			return outcome{}, err
+		}
+	}
+	noted, err := room.notes.begin(room.checkout, folder)
 	if err != nil {
-		return outcome{}, err
+		return outcome{}, errors.Join(err, os.RemoveAll(folder))
 	}
 	// After a fault below, git counts as cut off.
 	isCutOff := true
 	defer func() { noted.end(isCutOff) }()
+	if room.maker.isSet() {
+		did, err := room.startWithMaker(ctx, folder, one)
+		// After an error, git was never started.
+		isCutOff = err == nil && leftItsLocks(did.code)
+		return did, err
+	}
 	killed, stop := doneAfter(ctx, graceAfterAsking)
 	defer stop()
 	did, err := room.start(one, ending{asked: ctx.Done(), killed: killed, made: func(firstProcess int) error {
@@ -305,14 +320,20 @@ func doneAfter(ctx context.Context, wait time.Duration) (late <-chan struct{}, s
 	}
 }
 
-// start starts git in a room of its own, and returns when that is gone.
-func (room *room) start(one run, ending ending) (outcome, error) {
-	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
+// inputFor returns what the room for the git that does the command is made from, but for what git reads and writes.
+func (room *room) inputFor(one run) tent.Input {
 	input := room.inputWith(room.placesFor(one))
 	input.Filter = filter.BytesWithoutProcesses()
 	input.List.StartFolder = room.startFolder(one)
 	input.List.Environment = append(room.environment(one), one.variables...)
 	input.Program = tent.Program{Name: gitName, Path: room.git, Arguments: one.arguments, ReplacesFirst: true}
+	return input
+}
+
+// start starts git in a room of its own that the Go code makes, and returns when that is gone.
+func (room *room) start(one run, ending ending) (outcome, error) {
+	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
+	input := room.inputFor(one)
 	input.Input, input.Output, input.Errors = bytes.NewReader(one.input), output, errorsOutput
 	input.Made, input.Asked, input.Ended = ending.made, ending.asked, ending.killed
 	code, err := tent.Run(input)
@@ -340,12 +361,17 @@ func (room *room) startFolder(one run) string {
 	return one.folder
 }
 
-// runError returns the error for a git that was not run because of err.
+// runError returns the error for a git that the Go code did not run because of err.
 func runError(err error) error {
 	if replaced := (*tent.ReplacedError)(nil); errors.As(err, &replaced) {
 		// The camp daemon lives on, so running the command again would fail the same way.
 		return errors.New("tenter was replaced since the camp was started: someone outside the tent must run tenter up")
 	}
+	return couldNotRun(err)
+}
+
+// couldNotRun returns the error for a git that was not run because of err.
+func couldNotRun(err error) error {
 	return fmt.Errorf("the git guard could not run git: %w", err)
 }
 

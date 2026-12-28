@@ -5,7 +5,7 @@ use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 
-use crate::list::{FullPath, Program, Relay, Variable};
+use crate::list::{Bytes, FullPath, Program, Relay, Variable};
 
 /// How many bytes a message has: its kind, and a number.
 const SIZE: usize = 5;
@@ -21,7 +21,7 @@ pub enum Message {
     NotFound,
     /// The program could not be started, for the reason that has this number in the kernel.
     NotStarted(i32),
-    /// The program runs beside the first one.
+    /// The program runs beside the first one, or orders are taken.
     Started,
     /// The program has stopped, as it does each time that it gets a signal such as `SIGTSTP`.
     Stopped,
@@ -116,12 +116,17 @@ impl Arriving {
 }
 
 /// What the first program does once the tent is checked.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Role {
     /// It becomes the program, so that no process is left beside it.
     Becomes,
     /// It starts the program beside itself, runs the relays, and passes signals on.
     Stays,
+    /// It takes orders from the second socket that it was started with, and there is no program.
+    Serves {
+        /// The system call filter for the program of each order.
+        filter: Bytes,
+    },
 }
 
 /// What the first program is told, in one message.

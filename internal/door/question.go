@@ -15,7 +15,8 @@ import (
 
 // questionRoom is the room where git answers the guard's questions about one command.
 type questionRoom struct {
-	made *tent.Lasting
+	// run runs one git, and returns its exit code when all it wrote is passed on. Only one may run at a time.
+	run func(step tent.Step) (code int, err error)
 	// kill ends the room at once, and every question then gives an error. It may be called at any time.
 	kill func()
 }
@@ -27,10 +28,13 @@ type questionRoom struct {
 // The guard may still have to ask whether the commit was made.
 // The same goroutine must call end when the command is over.
 func (room *room) openQuestions(ctx, asked context.Context, ignored []byte) (end func(), err error) {
+	if room.maker.isSet() {
+		return room.openQuestionsWithMaker(asked, ignored)
+	}
 	killed, kill := context.WithCancel(context.Background())
 	stopMaking := context.AfterFunc(ctx, kill)
-	input := room.inputWith(room.placesForQuestions(ignored))
-	input.Filter, input.IsReadOnly, input.Ended = filter.Bytes(), true, killed.Done()
+	input := room.inputForQuestions(ignored)
+	input.Ended = killed.Done()
 	made, err := tent.MakeLasting(input)
 	stopMaking()
 	if err != nil {
@@ -38,12 +42,31 @@ func (room *room) openQuestions(ctx, asked context.Context, ignored []byte) (end
 		return nil, runError(err)
 	}
 	stopWatching := context.AfterFunc(asked, kill)
-	room.questions = questionRoom{made: made, kill: kill}
+	run := func(step tent.Step) (int, error) {
+		code, err := made.Run(step)
+		return code, noAnswer(err)
+	}
+	room.questions = questionRoom{run: run, kill: kill}
 	return func() {
 		stopWatching()
 		made.End()
 		kill()
 	}, nil
+}
+
+// noAnswer returns the error for a question that got no answer because of err, and nil when err is nil.
+func noAnswer(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("the git guard got no answer from git: %w", err)
+}
+
+// inputForQuestions returns what the room for questions is made from, with ignored as in openQuestions.
+func (room *room) inputForQuestions(ignored []byte) tent.Input {
+	input := room.inputWith(room.placesForQuestions(ignored))
+	input.Filter, input.IsReadOnly = filter.Bytes(), true
+	return input
 }
 
 // placesForQuestions returns the places of the room for questions.
@@ -61,7 +84,7 @@ func (room *room) question(ctx context.Context, one run) (outcome, error) {
 	stop := context.AfterFunc(ctx, room.questions.kill)
 	defer stop()
 	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
-	code, err := room.questions.made.Run(tent.Step{
+	code, err := room.questions.run(tent.Step{
 		Name:        gitName,
 		Path:        room.git,
 		Arguments:   one.arguments,
@@ -72,7 +95,7 @@ func (room *room) question(ctx context.Context, one run) (outcome, error) {
 		Errors:      errorsOutput,
 	})
 	if err != nil {
-		return outcome{}, fmt.Errorf("the git guard got no answer from git: %w", err)
+		return outcome{}, err
 	}
 	return outcomeOf(code, output, errorsOutput), nil
 }

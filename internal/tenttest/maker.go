@@ -52,7 +52,7 @@ func RustMaker(t *testing.T) Maker {
 }
 
 // NewProject returns an empty project that is gone when the test ends, with the daemons of its camps.
-// When the maker is the Rust program, a tent of the project that the Go code makes ends before its program starts.
+// When the maker is the Rust program, a tent or a git room that the Go code makes ends before its program starts.
 func (maker Maker) NewProject(t *testing.T) *Project {
 	t.Helper()
 	if maker.rustProgram == "" {
@@ -69,6 +69,23 @@ func (project *Project) MakeTentsWith(t *testing.T, path string) {
 	if err := os.WriteFile(filepath.Join(project.Machine, makerFile), []byte(path), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// CopyTo copies the maker's program, which must be the Rust one, to a new file at path.
+// It makes the folders that the file lies in, and returns path.
+func (maker Maker) CopyTo(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(maker.rustProgram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // CheckProcess fails the test when the process that waits for a live tent runs another file than the maker's.
@@ -89,30 +106,41 @@ func (maker Maker) CheckProcess(t *testing.T, process int) {
 
 // makerIn returns what makes the tents of the project that has the folder machine, for the user with the number given.
 func makerIn(userNumber, machine string) cli.TentMaker {
-	path, err := os.ReadFile(filepath.Join(machine, makerFile))
-	if errors.Is(err, fs.ErrNotExist) {
+	path := makerPathIn(machine)
+	if path == "" {
 		return cli.TentMaker{}
-	} else if err != nil {
-		panic(err)
 	}
 	own, err := os.Executable()
 	if err != nil {
 		panic(err)
 	}
-	return cli.TentMaker{Path: string(path), Tenter: []string{own, tenterWord, userNumber, machine}}
+	return cli.TentMaker{Path: path, Tenter: []string{own, tenterWord, userNumber, machine}}
 }
 
-// refuseTentOfGo ends this process when it is the first in a tent of the Go code,
+// makerPathIn returns the path of the program that makes the tents of the project that has the folder machine.
+// It returns nothing when the Go code makes them.
+func makerPathIn(machine string) string {
+	path, err := os.ReadFile(filepath.Join(machine, makerFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		panic(err)
+	}
+	return string(path)
+}
+
+// refuseTentOfGo ends this process when it is the first in a tent or a git room of the Go code,
 // and the project is one whose tents the Rust program makes.
 // arguments are all those of this process.
 func refuseTentOfGo(arguments []string) {
 	if len(arguments) != 2 || arguments[1] != inside.Argument {
 		return
 	}
-	// The text names the policy, which lies in the folder around the project.
-	explanation, err := os.ReadFile("/etc/tenter")
-	if err == nil && strings.Contains(string(explanation), "/"+rustPrefix) {
-		panic("the Go code made this tent, and the test wants the Rust program to make it")
+	// The first names the policy and the second the home folder, and both lie in the folder around the project.
+	// A git room has only the second.
+	for _, file := range []string{"/etc/tenter", "/etc/passwd"} {
+		content, err := os.ReadFile(file)
+		if err == nil && strings.Contains(string(content), "/"+rustPrefix) {
+			panic("the Go code made this tent, and the test wants the Rust program to make it")
+		}
 	}
 }
 
