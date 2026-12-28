@@ -17,8 +17,8 @@ const suggestionDistance = 2
 
 // newRoot returns the command tenter, with every other command below it.
 // Each that is not a help or a completion gives refusal before it does anything, unless refusal is nil.
-// The help and the completion scripts are written to printed, and the exit code of a program in a tent to code.
-func newRoot(p program, refusal error, printed io.Writer, code *int) *cobra.Command {
+// The help and the completion scripts are written to printed.
+func newRoot(p program, refusal error, printed io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tenter",
 		Short: "run a program in a tent, where it sees only what a policy opens",
@@ -35,7 +35,7 @@ func newRoot(p program, refusal error, printed io.Writer, code *int) *cobra.Comm
 	// Cobra writes only notes on completion there, which are not in tenter's form.
 	root.SetErr(io.Discard)
 	root.SetFlagErrorFunc(explainOption)
-	own := []*cobra.Command{p.newInit(), p.newUp(), p.newRun(code), p.newShow(), p.newList(), p.newCamps(), p.newLog(), p.newDown()}
+	own := []*cobra.Command{p.newInit(), p.newUp(), p.newRun(), p.newShow(), p.newList(), p.newCamps(), p.newLog(), p.newDown()}
 	for _, one := range own {
 		one.PreRunE = func(*cobra.Command, []string) error { return refusal }
 	}

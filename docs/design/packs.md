@@ -145,7 +145,7 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
 - A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
 - A program tenter itself starts outside the tents, such as `bwrap`, `git` or the program in
   [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
-  since an agent could have put it there. The same goes for tenter's own file.
+  since an agent could have put it there. The same goes for tenter's own two files, `tenter` and `tenter-tent`.
   No tent is made while one of them lies in such a folder, also when `--write` leaves the folder out.
   For `git`, this holds also when the policy does not list it.
   For a program of `renew`, the program that its first line names counts too,

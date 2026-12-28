@@ -16,7 +16,6 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
-	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
@@ -298,9 +297,11 @@ func (p program) explain(err error, pathLine policy.PathLine) error {
 
 // noteOpenFiles says so when the camp daemon cannot have the open files that several busy tents take.
 func (p program) noteOpenFiles() error {
+	// A tent has at most this many connections at once.
+	const connections = 256
 	// Each connection of a tent takes one open file towards the tent and one towards the server.
 	const tents, filesOfProgram = 8, 64
-	const needed = tents*2*inside.MostConnections + filesOfProgram
+	const needed = tents*2*connections + filesOfProgram
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
 		return err

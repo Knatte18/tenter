@@ -186,11 +186,8 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 		"golang.org/x/sys/unix":         {},
 		module + "internal/door":        {},
 		module + "internal/gitsettings": {},
-		module + "internal/inside":      {},
 		module + "internal/login":       {"Job", "Renewals", "RunWhenAsked"},
 		module + "internal/program":     {},
-		module + "internal/shim":        {},
-		module + "internal/tent":        {},
 	}
 	// A raw system call can start a program too. A package that compile calls makes one to open files.
 	strict := maps.Clone(starting)
@@ -210,10 +207,10 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 		})
 
 	deciding := []string{"internal/policy", "internal/packs", "internal/compile"}
-	walkImports(t, files, "internal/tent",
+	walkImports(t, files, "internal/handover",
 		func(file sourceFile, folder string) bool {
 			if slices.Contains(deciding, folder) {
-				t.Errorf("internal/tent reaches %s through %s; it may know only the finished list", folder, file.name)
+				t.Errorf("internal/handover reaches %s through %s; it may know only the finished list", folder, file.name)
 				return false
 			}
 			return true

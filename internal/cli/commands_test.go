@@ -33,7 +33,7 @@ func TestEveryCommandHasAShortLineAndALongerText(t *testing.T) {
 			walk(below)
 		}
 	}
-	walk(newRoot(program{}, nil, io.Discard, new(int)))
+	walk(newRoot(program{}, nil, io.Discard))
 	for _, path := range []string{"tenter run", "tenter help", "tenter completion bash"} {
 		if !walked[path] {
 			t.Errorf("the walk did not reach %s", path)

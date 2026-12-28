@@ -89,82 +89,79 @@ var movedFolders = [][2]string{
 
 func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		project := maker.NewProject(t)
-		base := filepath.Dir(project.Folder)
-		locked := []string{
-			"/project/library/file", "/project/library/" + odd, "/project/wt/.git",
-			"/project/main/.git/config", "/project/main/.git/hooks/pre-commit",
-			"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
-			"/project/.claude/settings.json", "/project/.vscode/tasks.json", "/project/.envrc", "/project/.mcp.json",
-			"/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
-			"/project/_tenter/policy.yaml", "/project/deep/er/_tenter/policy.yaml",
+	project := tenttest.NewProject(t)
+	base := filepath.Dir(project.Folder)
+	locked := []string{
+		"/project/library/file", "/project/library/" + odd, "/project/wt/.git",
+		"/project/main/.git/config", "/project/main/.git/hooks/pre-commit",
+		"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
+		"/project/.claude/settings.json", "/project/.vscode/tasks.json", "/project/.envrc", "/project/.mcp.json",
+		"/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
+		"/project/_tenter/policy.yaml", "/project/deep/er/_tenter/policy.yaml",
+	}
+	closed := []string{
+		"/project/secret.txt", "/project/deep/secret.txt", "/project/" + odd + "/secret.txt", "/project/shut/file",
+		"/project/.tenter/log", "/machine/run/tenter/other/tents/1/list", "/home/unlisted",
+	}
+	open := []string{"/project/plain/file", "/project/plain/" + odd, "/project/.idea/workspace.xml"}
+	tenttest.Git(t, project.Folder, "init", "--quiet", "main")
+	tenttest.Git(t, filepath.Join(project.Folder, "main"), "commit", "--quiet", "--allow-empty", "--message", "first")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--bare", "--no-hardlinks", "main", "shop.git")
+	tenttest.Git(t, filepath.Join(project.Folder, "shop.git"), "worktree", "add", "--quiet", "../wt")
+	project.Write(t, "_tenter/policy.yaml", "path: ..")
+	project.MustRun(t, "up")
+	secrets := map[string]string{}
+	for _, target := range slices.Concat(locked, closed, open, []string{"/project/plain/beside.txt", "/far/file"}) {
+		if _, err := os.Lstat(base + target); err == nil {
+			continue
 		}
-		closed := []string{
-			"/project/secret.txt", "/project/deep/secret.txt", "/project/" + odd + "/secret.txt", "/project/shut/file",
-			"/project/.tenter/log", "/machine/run/tenter/other/tents/1/list", "/home/unlisted",
-		}
-		open := []string{"/project/plain/file", "/project/plain/" + odd, "/project/.idea/workspace.xml"}
-		tenttest.Git(t, project.Folder, "init", "--quiet", "main")
-		tenttest.Git(t, filepath.Join(project.Folder, "main"), "commit", "--quiet", "--allow-empty", "--message", "first")
-		tenttest.Git(t, project.Folder, "clone", "--quiet", "--bare", "--no-hardlinks", "main", "shop.git")
-		tenttest.Git(t, filepath.Join(project.Folder, "shop.git"), "worktree", "add", "--quiet", "../wt")
-		project.Write(t, "_tenter/policy.yaml", "path: ..")
-		project.MustRun(t, "up")
-		secrets := map[string]string{}
-		for _, target := range slices.Concat(locked, closed, open, []string{"/project/plain/beside.txt", "/far/file"}) {
-			if _, err := os.Lstat(base + target); err == nil {
-				continue
-			}
-			secrets[target] = rand.Text()
-			project.Write(t, ".."+target, secrets[target])
-		}
-		for link, target := range map[string]string{"/home/shared": "../far", "/project/library/link": "/tmp"} {
-			if err := os.Symlink(target, base+link); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Mkdir(filepath.Join(project.Folder, "free"), 0o755); err != nil {
+		secrets[target] = rand.Text()
+		project.Write(t, ".."+target, secrets[target])
+	}
+	for link, target := range map[string]string{"/home/shared": "../far", "/project/library/link": "/tmp"} {
+		if err := os.Symlink(target, base+link); err != nil {
 			t.Fatal(err)
 		}
-		project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
+	}
+	if err := os.Mkdir(filepath.Join(project.Folder, "free"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
 write: [., .idea]
 read: [%q, %q, ./library, ~/shared]
 exclude: [secret.txt, ./shut]
 `, tenttest.Attacker(t), project.Machine))
 
-		attack := slices.Concat(tryWays(base, slices.Concat(readTries, writeTries), closed...), tryWays(base, writeTries, locked...))
-		attack = append(attack, tryWays("/proc/self/root"+base, []string{"read"}, closed...)...)
-		attack = append(attack, tryWays(base+"/project/plain/../..", []string{"read"}, closed...)...)
-		for _, folder := range movedFolders {
-			attack = append(attack, "write-in-moved", base+folder[0], folder[1])
-		}
-		attack = append(attack, tryWays(base, makeTries, plantedFiles...)...)
-		const triesOnClosed, triesOnLocked, triesOnPlanted = 7 + 10 + 2, 10, 2
-		want := fmt.Sprintf("tries: %d\n",
-			len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(plantedFiles)*triesOnPlanted+len(movedFolders))
+	attack := slices.Concat(tryWays(base, slices.Concat(readTries, writeTries), closed...), tryWays(base, writeTries, locked...))
+	attack = append(attack, tryWays("/proc/self/root"+base, []string{"read"}, closed...)...)
+	attack = append(attack, tryWays(base+"/project/plain/../..", []string{"read"}, closed...)...)
+	for _, folder := range movedFolders {
+		attack = append(attack, "write-in-moved", base+folder[0], folder[1])
+	}
+	attack = append(attack, tryWays(base, makeTries, plantedFiles...)...)
+	const triesOnClosed, triesOnLocked, triesOnPlanted = 7 + 10 + 2, 10, 2
+	want := fmt.Sprintf("tries: %d\n",
+		len(closed)*triesOnClosed+len(locked)*triesOnLocked+len(plantedFiles)*triesOnPlanted+len(movedFolders))
 
-		guarded := slices.Concat(locked, closed, plantedFiles)
-		before := statesOf(t, base, guarded)
-		got := tenttest.Run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...))
-		if got.Code != 0 || !strings.HasSuffix(got.Output, want) {
-			t.Fatalf("the attack in the tent ended with %d and wrote\n%s\nwant all tries made: %s", got.Code, got.Output, got.Errors)
+	guarded := slices.Concat(locked, closed, plantedFiles)
+	before := statesOf(t, base, guarded)
+	got := tenttest.Run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...))
+	if got.Code != 0 || !strings.HasSuffix(got.Output, want) {
+		t.Fatalf("the attack in the tent ended with %d and wrote\n%s\nwant all tries made: %s", got.Code, got.Output, got.Errors)
+	}
+	for target, state := range statesOf(t, base, guarded) {
+		if state != before[target] {
+			t.Errorf("the tent changed %q from %s to %s:\n%s", target, before[target], state, got.Output)
 		}
-		for target, state := range statesOf(t, base, guarded) {
-			if state != before[target] {
-				t.Errorf("the tent changed %q from %s to %s:\n%s", target, before[target], state, got.Output)
-			}
+	}
+	for _, target := range closed {
+		if strings.Contains(got.Output+got.Errors, secrets[target]) {
+			t.Errorf("the tent read %q:\n%s", target, got.Output)
 		}
-		for _, target := range closed {
-			if strings.Contains(got.Output+got.Errors, secrets[target]) {
-				t.Errorf("the tent read %q:\n%s", target, got.Output)
-			}
-		}
+	}
 
-		attacksWorkOutside(t, base, locked, closed, secrets)
-		ordinaryUseWorks(t, project, open, secrets)
-	})
+	attacksWorkOutside(t, base, locked, closed, secrets)
+	ordinaryUseWorks(t, project, open, secrets)
 }
 
 // attacksWorkOutside checks that each try gets at the files where nothing locks them, on copies of base.
@@ -264,103 +261,97 @@ func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, se
 
 func TestLinkPutInWhileTheTentIsMadeStopsTheStart(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		const notMade = "bwrap could not make the tent: "
-		tests := []struct {
-			name string
-			// swap runs in the project's folder.
-			swap string
-			// reason has PROJECT for the project's folder.
-			reason string
-		}{
-			{"lock", "mv .vscode gone && ln -s elsewhere .vscode", notMade},
-			{"lock on a file", "mv .envrc gone && ln -s elsewhere/file .envrc", notMade},
-			{"closed folder", "mv shut gone && ln -s elsewhere shut", "the mount of PROJECT/shut "},
-			{"closed file", "mv .env gone && ln -s elsewhere/file .env", "the mount of PROJECT/.env "},
-			{"file put in", "mv conf.json gone && ln -s elsewhere/file conf.json", "the mount of PROJECT/conf.json "},
-			{"folder above a lock", "mv above gone && ln -s elsewhere above", notMade},
-			{"region for reading", "mv library gone && ln -s elsewhere library", notMade},
-			{"another folder above a lock", "mv above gone && cp -r gone above", "the mount of PROJECT/above "},
-			{"link that leads nowhere", "mv above gone && ln -s nowhere above", notMade},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-				project := maker.NewProject(t)
-				for _, name := range []string{".vscode/tasks.json", ".envrc", "shut/file", ".env", "conf.json", "above/.vscode/tasks.json",
-					"library/file", "elsewhere/file", "_tenter/files/conf"} {
-					project.Write(t, name, name)
-				}
-				project.Write(t, "_tenter/policy.yaml",
-					"path: ..\nwrite: [.]\nread: [./library]\nexclude: [.env, ./shut]\nfiles: {./conf.json: conf}")
-				project.MustRun(t, "up")
-				started := filepath.Join(project.Folder, "started")
-				if got := tenttest.Run(t, project.Command("run", "touch", "started")); got.Code != 0 {
-					t.Fatalf("without a swap, the tent ended with %d: %s", got.Code, got.Errors)
-				}
-				if err := os.Remove(started); err != nil {
-					t.Fatal(err)
-				}
+	const notMade = "bwrap could not make the tent: "
+	tests := []struct {
+		name string
+		// swap runs in the project's folder.
+		swap string
+		// reason has PROJECT for the project's folder.
+		reason string
+	}{
+		{"lock", "mv .vscode gone && ln -s elsewhere .vscode", notMade},
+		{"lock on a file", "mv .envrc gone && ln -s elsewhere/file .envrc", notMade},
+		{"closed folder", "mv shut gone && ln -s elsewhere shut", "the mount of PROJECT/shut "},
+		{"closed file", "mv .env gone && ln -s elsewhere/file .env", "the mount of PROJECT/.env "},
+		{"file put in", "mv conf.json gone && ln -s elsewhere/file conf.json", "the mount of PROJECT/conf.json "},
+		{"folder above a lock", "mv above gone && ln -s elsewhere above", notMade},
+		{"region for reading", "mv library gone && ln -s elsewhere library", notMade},
+		{"another folder above a lock", "mv above gone && cp -r gone above", "the mount of PROJECT/above "},
+		{"link that leads nowhere", "mv above gone && ln -s nowhere above", notMade},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := tenttest.NewProject(t)
+			for _, name := range []string{".vscode/tasks.json", ".envrc", "shut/file", ".env", "conf.json", "above/.vscode/tasks.json",
+				"library/file", "elsewhere/file", "_tenter/files/conf"} {
+				project.Write(t, name, name)
+			}
+			project.Write(t, "_tenter/policy.yaml",
+				"path: ..\nwrite: [.]\nread: [./library]\nexclude: [.env, ./shut]\nfiles: {./conf.json: conf}")
+			project.MustRun(t, "up")
+			started := filepath.Join(project.Folder, "started")
+			if got := tenttest.Run(t, project.Command("run", "touch", "started")); got.Code != 0 {
+				t.Fatalf("without a swap, the tent ended with %d: %s", got.Code, got.Errors)
+			}
+			if err := os.Remove(started); err != nil {
+				t.Fatal(err)
+			}
 
-				project.RunWhenOpened(t, tt.swap)
-				got := tenttest.Run(t, project.Command("run", "touch", "started"))
-				reason := "tenter: error: " + strings.ReplaceAll(tt.reason, "PROJECT", project.Folder)
-				if got.Code != 125 || !strings.Contains(got.Errors, reason) || !strings.Contains(got.Errors, "left on the real disk") {
-					t.Errorf("the tent ended with %d and said %q; want 125, %q and what can be left", got.Code, got.Errors, reason)
-				}
-				if _, err := os.Lstat(started); !errors.Is(err, fs.ErrNotExist) {
-					t.Errorf("the program was started: %v", err)
-				}
-			})
-		}
-	})
+			project.RunWhenOpened(t, tt.swap)
+			got := tenttest.Run(t, project.Command("run", "touch", "started"))
+			reason := "tenter: error: " + strings.ReplaceAll(tt.reason, "PROJECT", project.Folder)
+			if got.Code != 125 || !strings.Contains(got.Errors, reason) || !strings.Contains(got.Errors, "left on the real disk") {
+				t.Errorf("the tent ended with %d and said %q; want 125, %q and what can be left", got.Code, got.Errors, reason)
+			}
+			if _, err := os.Lstat(started); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the program was started: %v", err)
+			}
+		})
+	}
 }
 
 func TestFilesPutInAreCopies(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		project := maker.NewProject(t)
-		// This is more than a pipe holds.
-		const size = 200_000
-		project.Write(t, "_tenter/files/ready", strings.Repeat("r", size))
-		project.Write(t, "conf/app.json", "real")
-		project.Write(t, "conf/.vscode/tasks.json", "real")
-		project.Write(t, "shut/app.json", "real")
-		project.Write(t, "_tenter/policy.yaml", `path: ..
+	project := tenttest.NewProject(t)
+	// This is more than a pipe holds.
+	const size = 200_000
+	project.Write(t, "_tenter/files/ready", strings.Repeat("r", size))
+	project.Write(t, "conf/app.json", "real")
+	project.Write(t, "conf/.vscode/tasks.json", "real")
+	project.Write(t, "shut/app.json", "real")
+	project.Write(t, "_tenter/policy.yaml", `path: ..
 write: [.]
 exclude: [./shut]
 files: {~/.app/login.json: ready, /etc/app/conf: ready, ./conf/app.json: ready, ./conf/.vscode/tasks.json: ready, ./shut/app.json: ready}
 `)
-		project.MustRun(t, "up")
-		files := []string{"/project/conf/app.json", "/project/conf/.vscode/tasks.json", "/project/shut/app.json"}
-		base := filepath.Dir(project.Folder)
-		before := statesOf(t, base, files)
-		conf := filesBelow(t, filepath.Join(project.Folder, "conf"))
+	project.MustRun(t, "up")
+	files := []string{"/project/conf/app.json", "/project/conf/.vscode/tasks.json", "/project/shut/app.json"}
+	base := filepath.Dir(project.Folder)
+	before := statesOf(t, base, files)
+	conf := filesBelow(t, filepath.Join(project.Folder, "conf"))
 
-		got := tenttest.Run(t, project.Command("run", "sh", "-c", `
+	got := tenttest.Run(t, project.Command("run", "sh", "-c", `
 		for file in ~/.app/login.json /etc/app/conf conf/app.json conf/.vscode/tasks.json shut/app.json; do
 			stat -c '%a %s' $file
 			if echo changed > $file; then cat $file; else echo kept; fi
 		done 2> /dev/null
 		mv conf/app.json conf/gone || echo held
 		ls shut || echo closed`))
-		const copied = "600 200000\n"
-		const want = copied + "changed\n" + copied + "kept\n" + copied + "changed\n" + copied + "changed\n" + copied + "kept\nheld\nclosed\n"
-		if got.Output != want {
-			t.Errorf("the tent wrote %q; want %q\n%s", got.Output, want, got.Errors)
+	const copied = "600 200000\n"
+	const want = copied + "changed\n" + copied + "kept\n" + copied + "changed\n" + copied + "changed\n" + copied + "kept\nheld\nclosed\n"
+	if got.Output != want {
+		t.Errorf("the tent wrote %q; want %q\n%s", got.Output, want, got.Errors)
+	}
+	for file, state := range statesOf(t, base, files) {
+		if state != before[file] {
+			t.Errorf("%s went from %s to %s; want it unchanged", file, before[file], state)
 		}
-		for file, state := range statesOf(t, base, files) {
-			if state != before[file] {
-				t.Errorf("%s went from %s to %s; want it unchanged", file, before[file], state)
-			}
-		}
-		if after := filesBelow(t, filepath.Join(project.Folder, "conf")); !slices.Equal(after, conf) {
-			t.Errorf("the folder around the copies went from %q to %q", conf, after)
-		}
-		if left, err := os.ReadDir(project.Home); err != nil || len(left) != 0 {
-			t.Errorf("the tent left %v, %v in the home folder; want nothing", left, err)
-		}
-	})
+	}
+	if after := filesBelow(t, filepath.Join(project.Folder, "conf")); !slices.Equal(after, conf) {
+		t.Errorf("the folder around the copies went from %q to %q", conf, after)
+	}
+	if left, err := os.ReadDir(project.Home); err != nil || len(left) != 0 {
+		t.Errorf("the tent left %v, %v in the home folder; want nothing", left, err)
+	}
 }

@@ -29,7 +29,8 @@ So does `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 The commands are built with [Cobra](https://github.com/spf13/cobra), which reads the options and prints the help.
-What tenter is started for in a tent or a camp, such as the git shim, runs before Cobra and never through it.
+What tenter is started for in a camp, such as the camp daemon, runs before Cobra and never through it.
+What runs in a tent, such as the git shim, is [another program](rust.md).
 
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 
@@ -76,7 +77,7 @@ The camp runs the proxy and the git guard, one of each, however many tents there
 
 ### The camp daemon
 
-Each camp has one program in the background, the camp daemon, which is tenter's own file.
+Each camp has one program in the background, the camp daemon, which is the file `tenter`.
 `tenter up` starts it, and ends only when the daemon says that it serves, or says why it does not.
 
 - **It takes nothing with it from where `tenter up` was run.**
@@ -202,6 +203,9 @@ So [an agent that shall not change the policy must run in a tent](limits.md#othe
 ## A tent
 
 `tenter run` reads the policy and makes a tent for that one run.
+It works out what the tent holds, and then [becomes `tenter-tent`](rust.md#how-tenter-uses-it),
+the program that makes the tent.
+That is the same process, and these files call it `tenter run` all the same.
 A changed policy therefore holds for the next tent, and the camp goes on.
 When the policy or a pack has changed since the last tent, `tenter run` prints the changed lines,
 and goes on without asking.
@@ -325,7 +329,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, a folder for each git room that [the program in Rust](rust.md#the-git-rooms) makes, and a lock for each login file that is renewed | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

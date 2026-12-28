@@ -6,7 +6,7 @@
 // Beside that file lie the lock and the process id of the camp daemon, and a folder for each live tent.
 // The logins that the user has settled lie there too.
 // The folder of a tent holds the sockets that lead out of it, and the package holds on to the tents that are served.
-// Another program can make a tent in the place of tenter, and then holds the tent's record.
+// The program that makes a tent holds the tent's record while the tent lives.
 package camp
 
 import (

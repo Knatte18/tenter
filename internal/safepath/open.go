@@ -31,32 +31,25 @@ type openHow struct {
 // Open opens the file or folder at a looked-up path, for use as a path and not for reading.
 // A link anywhere in the path is syscall.ELOOP, since the path was looked up before the link came there.
 func Open(path string) (*os.File, error) {
-	folder := currentFolder
-	return openFrom(uintptr(folder), path, path, onlyPath)
+	return openWith(path, onlyPath)
 }
 
 // OpenToRead opens the file at a looked-up path for reading, and never waits for a pipe.
 // It is otherwise as Open.
 func OpenToRead(path string) (*os.File, error) {
+	return openWith(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY)
+}
+
+// openWith opens a looked-up path with flags, and follows no link on the way.
+func openWith(path string, flags uint64) (*os.File, error) {
 	folder := currentFolder
-	return openFrom(uintptr(folder), path, path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY)
-}
-
-// OpenIn opens the file or folder at a full path as seen by a process whose top folder is root.
-// It is otherwise as Open.
-func OpenIn(root *os.File, path string) (*os.File, error) {
-	return openFrom(root.Fd(), "."+path, path, onlyPath)
-}
-
-// openFrom opens written with flags, and names it path. It starts in folder when written is no full path.
-func openFrom(folder uintptr, written, path string, flags uint64) (*os.File, error) {
-	name, err := syscall.BytePtrFromString(written)
+	name, err := syscall.BytePtrFromString(path)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	how := openHow{flags: flags | syscall.O_CLOEXEC, resolve: resolveNoSymlinks}
 	for {
-		opened, _, errno := syscall.Syscall6(openat2Call, folder, uintptr(unsafe.Pointer(name)),
+		opened, _, errno := syscall.Syscall6(openat2Call, uintptr(folder), uintptr(unsafe.Pointer(name)),
 			uintptr(unsafe.Pointer(&how)), unsafe.Sizeof(how), 0, 0)
 		switch errno {
 		case 0:

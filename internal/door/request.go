@@ -1,4 +1,4 @@
-// request.go holds the form of a request to the guard and of its answer, and sends the one and waits for the other.
+// request.go holds the form of a request to the guard and of its answer, and says which requests the guard takes.
 
 package door
 
@@ -7,13 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
-	"path/filepath"
 	"slices"
-	"syscall"
-
-	"github.com/Knatte18/tenter/internal/tent"
+	"strings"
 )
 
 // formVersion is the version of the form that requests and answers have.
@@ -34,9 +30,16 @@ const (
 	commitCommand = "commit"
 )
 
+// takenOptions holds the options that a request may have, by command. Git gets each as it stands here.
+var takenOptions = map[string][]string{
+	addCommand: {"--all", "--update", "--force", "--dry-run", "--verbose", "--intent-to-add", "--chmod=+x", "--chmod=-x"},
+	commitCommand: {"--all", "--include", "--only", "--quiet", "--signoff", "--no-verify", "--no-gpg-sign", "--allow-empty",
+		"--dry-run"},
+}
+
 // Request asks the guard for one command of git. Names are bytes, since they need not be valid text.
 type Request struct {
-	// Version is filled in when the request is sent.
+	// Version is that of the form.
 	Version int `json:"version"`
 	// Folder is the full path of the working folder.
 	Folder []byte `json:"folder"`
@@ -58,39 +61,6 @@ type Answer struct {
 	Errors []byte `json:"errors"`
 	// Code is the exit code of the command.
 	Code int `json:"code"`
-}
-
-// Ask sends request from inside a tent to the guard of its camp, and returns the answer.
-// The error says what the one in the tent can do about it.
-func Ask(request Request) (Answer, error) {
-	request.Version = formVersion
-	content, err := json.Marshal(request)
-	if err != nil {
-		return Answer{}, err
-	}
-	if len(content) > longestRequest {
-		return Answer{}, fmt.Errorf("the command holds more than the %d bytes that the git guard takes: name fewer paths, "+
-			"or write a shorter message", longestRequest)
-	}
-	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(tent.SocketFolder, socketName), Net: "unix"})
-	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
-		return Answer{}, errors.New("the git guard does not answer: someone outside the tent must run tenter up")
-	} else if err != nil {
-		return Answer{}, err
-	}
-	defer connection.Close()
-	// The guard can refuse before it has read all, and what it says then tells more than this error.
-	_, _ = connection.Write(content)
-	_ = connection.CloseWrite()
-	var answer Answer
-	if err := json.NewDecoder(connection).Decode(&answer); err != nil {
-		return Answer{}, errors.New("the git guard gave no answer: look with git status and git log at whether the command was done, " +
-			"and when it was not, try again")
-	}
-	if answer.Version != formVersion {
-		return Answer{}, errVersion
-	}
-	return answer, nil
 }
 
 // errVersion means that the tent and the camp daemon were started by different versions of tenter.
@@ -137,8 +107,8 @@ func (request Request) check() error {
 		return fmt.Errorf("the git guard takes no command %s", request.Command)
 	}
 	for _, option := range request.Options {
-		if !slices.ContainsFunc(taken, func(one takenOption) bool { return one.isPassedOnAs(option) }) {
-			return refuseOption(request.Command, option)
+		if !slices.Contains(taken, option) {
+			return fmt.Errorf("the git guard does not take git %s %s: it takes %s", request.Command, option, strings.Join(taken, ", "))
 		}
 	}
 	excluding := 0

@@ -10,29 +10,34 @@ The agent works in your real project, on your own machine, and the rest of the m
 ## What you need
 
 - Linux on an `amd64` processor.
-- `bwrap`, the program that makes the tents. The package is often called `bubblewrap`.
+- `bwrap`, the program that tenter makes the tents with. The package is often called `bubblewrap`.
   It must be version 0.10 or newer, or the updated 0.9.0 of Ubuntu 24.04.
 - Leave for `bwrap` to make tents without `sudo`.
   Ubuntu gives it from version 25.04, and on 24.04 an administrator must turn it on once.
   [What the machine needs](docs/design/README.md#what-the-machine-needs) says more.
-- Go 1.26 or newer, to build tenter, and `git`.
+- Go 1.26 or newer and Rust 1.100 or newer, to build tenter, and `git`.
 
 `tenter up`, which you meet below, tries to make a tent, and says what is missing when it cannot.
 
 ## Install it
 
-Install the release, `v1.0.0`:
-
-```sh
-CGO_ENABLED=0 GOBIN=~/.local/bin go install github.com/Knatte18/tenter/cmd/tenter@v1.0.0
-```
-
-If you want the newest code, build from a clone instead:
+tenter is two files: `tenter`, which you run, and `tenter-tent`, which makes the tents for it.
+Build both from the same clone, and put them in the same folder:
 
 ```sh
 git clone https://github.com/Knatte18/tenter.git
 cd tenter
+cargo build --release --locked
+install -D target/x86_64-unknown-linux-gnu/release/tenter-tent ~/.local/bin/tenter-tent
 CGO_ENABLED=0 go build -o ~/.local/bin/tenter ./cmd/tenter
+```
+
+When you update tenter, build both again.
+
+The release `v1.0.0` is `tenter` alone, which makes the tents itself and needs no Rust:
+
+```sh
+CGO_ENABLED=0 GOBIN=~/.local/bin go install github.com/Knatte18/tenter/cmd/tenter@v1.0.0
 ```
 
 `~/.local/bin` must be in your `PATH`.

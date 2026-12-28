@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/handover"
-	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // noOutcome is an outcome file where every field but the version is absent.
@@ -35,21 +34,21 @@ func TestOutcomeIsReadInTheAgreedForm(t *testing.T) {
 			`"number":null`, `"number":28`}, want: handover.Outcome{LostOutput: syscall.ENOSPC}},
 		{name: "made", changes: []string{`"kind":""`, `"kind":"made"`}},
 		{name: "not found", changes: []string{`"kind":""`, `"kind":"not-found"`, `"name":null`, `"name":"Yf8="`},
-			want: handover.Outcome{Refusal: &tent.NotFoundError{Name: "a\xff"}}},
+			want: handover.Outcome{Refusal: &handover.NotFoundError{Name: "a\xff"}}},
 		{name: "not started", changes: []string{`"kind":""`, `"kind":"not-started"`, `"name":null`, `"name":"Yf8="`,
-			`"number":null`, `"number":2`}, want: handover.Outcome{Refusal: &tent.NotStartedError{Name: "a\xff", Err: syscall.ENOENT}}},
+			`"number":null`, `"number":2`}, want: handover.Outcome{Refusal: &handover.NotStartedError{Name: "a\xff", Err: syscall.ENOENT}}},
 		{name: "bwrap", changes: []string{`"kind":""`, `"kind":"bwrap"`, `"text":null`, `"text":"bm8="`},
-			want: handover.Outcome{Refusal: &tent.BwrapError{Said: "no"}}},
+			want: handover.Outcome{Refusal: &handover.BwrapError{Said: "no"}}},
 		{name: "ended early", changes: []string{`"kind":""`, `"kind":"ended-early"`, `"text":null`, `"text":"bm8="`},
-			want: handover.Outcome{Refusal: &tent.EndedEarlyError{Said: "no"}}},
+			want: handover.Outcome{Refusal: &handover.EndedEarlyError{Said: "no"}}},
 		{name: "misplaced", changes: []string{`"kind":""`, `"kind":"misplaced"`, `"path":null`, `"path":"L3A="`},
-			want: handover.Outcome{Refusal: &tent.MisplacedError{Path: "/p"}}},
+			want: handover.Outcome{Refusal: &handover.MisplacedError{Path: "/p"}}},
 		{name: "mounts that cannot be checked", changes: []string{`"kind":""`, `"kind":"misplaced"`, `"text":null`, `"text":"bm8="`},
-			want: handover.Outcome{Refusal: &tent.MisplacedError{Err: errors.New("no")}}},
+			want: handover.Outcome{Refusal: &handover.MisplacedError{Err: errors.New("no")}}},
 		{name: "replaced", changes: []string{`"kind":""`, `"kind":"replaced"`, `"path":null`, `"path":"L3A="`},
-			want: handover.Outcome{Refusal: &tent.ReplacedError{Path: "/p"}}},
+			want: handover.Outcome{Refusal: &handover.ReplacedError{Path: "/p"}}},
 		{name: "signal", changes: []string{`"kind":""`, `"kind":"signal"`, `"number":null`, `"number":15`},
-			want: handover.Outcome{Refusal: &tent.SignalError{Signal: syscall.SIGTERM}}},
+			want: handover.Outcome{Refusal: &handover.SignalError{Signal: syscall.SIGTERM}}},
 		{name: "other", changes: []string{`"kind":""`, `"kind":"other"`, `"text":null`, `"text":"bm8="`},
 			want: handover.Outcome{Refusal: errors.New("no")}},
 		{name: "ended without a code", changes: []string{`"kind":""`, `"kind":"ended"`}, isRefused: true},

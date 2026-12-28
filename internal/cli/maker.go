@@ -1,4 +1,4 @@
-// maker.go has another program make the tents in the place of tenter, and does what is left when such a tent is gone.
+// maker.go has the program for it make the tents, and does what is left when a tent is gone.
 
 package cli
 
@@ -18,18 +18,17 @@ import (
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/tent"
 )
 
 const (
-	// makeWord is the argument that has the other program make a tent. The path of the list follows it.
+	// makeWord is the argument that has the program make a tent. The path of the list follows it.
 	makeWord = "make"
-	// endWord is the argument that has tenter do what is left when a tent of the other program is gone.
+	// endWord is the argument that has tenter do what is left when a tent is gone.
 	// The tent's folder, the number of the open lock on its record and the exit code follow it.
 	endWord = "end-of-the-tent"
 )
 
-// TentMaker is a program that makes the tents in the place of tenter. The zero value stands for none.
+// TentMaker is the program that makes the tents.
 type TentMaker struct {
 	// Path is the full path of the program.
 	Path string
@@ -38,14 +37,9 @@ type TentMaker struct {
 	Tenter []string
 }
 
-// isSet reports whether there is such a program.
-func (maker TentMaker) isSet() bool {
-	return maker.Path != ""
-}
-
 // becomeMaker turns this process into the program that makes the tent of input, whose record is own.
 // It returns only when that fails.
-func (p program) becomeMaker(input tent.Input, own *camp.OwnTent) error {
+func (p program) becomeMaker(input handover.Input, own *camp.OwnTent) error {
 	maker, files := p.settings.TentMaker, own.HandedFiles()
 	list, err := handover.ListOf(input)
 	if err != nil {
@@ -75,7 +69,7 @@ func writeList(files camp.HandedFiles, list handover.List) error {
 	return files.WriteList(content)
 }
 
-// endTent does what is left when a tent of the other program is gone, and returns the exit code of the whole run.
+// endTent does what is left when a tent is gone, and returns the exit code of the whole run.
 // arguments are those that follow the word for it.
 // It changes nothing when they do not lead to a record that this process holds.
 func (p program) endTent(arguments []string) int {
@@ -133,8 +127,8 @@ func (p program) tellOutcome(own *camp.OwnTent) (refusal error) {
 	return nil
 }
 
-// tryWithMaker has the other program make the tent of input and end it again.
-func (p program) tryWithMaker(input tent.Input) (err error) {
+// tryWithMaker has the program that makes the tents make that of input, which has no program, and end it again.
+func (p program) tryWithMaker(input handover.Input) (err error) {
 	tried, err := p.camps.AddTriedTent()
 	if err != nil {
 		return err

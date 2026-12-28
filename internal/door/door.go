@@ -4,11 +4,11 @@
 // The guard then runs git in rooms, small tents where it can start no other program.
 // Each command has two rooms: one for the command itself, and one for all that the guard asks git.
 // Nothing can be written in the second.
-// Both are gone when the command is over. The Go code makes them, or the Rust program when the settings name it.
+// Both are gone when the command is over. The Rust program that makes the tents makes them too.
 // It leaves out closed files, files that need a filter and other repositories, and names them in its answer.
 // Commands in one git folder wait for each other, and one that takes too long is stopped.
 // The package clears up after a git that was cut off, also when the daemon itself was killed.
-// The package also holds the form of a request, and how the words of a command line become one.
+// The package also holds the form of a request.
 package door
 
 import (
@@ -55,8 +55,7 @@ type Limits struct {
 // Settings says how a guard works.
 type Settings struct {
 	Limits Limits
-	// RoomMaker is the full path of the Rust program that makes the rooms for a tent whose own maker is not known.
-	// When it is empty, the Go code makes the rooms for every tent.
+	// RoomMaker is the full path of the program that makes the rooms for a tent whose own maker is not known.
 	RoomMaker string
 }
 
@@ -228,7 +227,7 @@ func (guard *Guard) do(ctx, asked context.Context, tent program.Tent, request Re
 	}
 	// The room for questions holds this file from the start, and only an answer from there tells whether it counts.
 	ignored, ignoredErr := room.readIgnoreFile(reader)
-	endQuestions, err := room.openQuestions(ctx, asked, ignored)
+	endQuestions, err := room.openQuestions(asked, ignored)
 	if err != nil {
 		return outcome{}, err
 	}

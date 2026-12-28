@@ -21,7 +21,6 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
 	"github.com/Knatte18/tenter/internal/sockets"
-	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // kindTexts says what a tent does with a place of each kind.
@@ -80,8 +79,8 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	// Without bwrap the list is the same, and tenter up says that it is missing.
-	started, _ := findStartedPrograms()
+	// Without the programs that make tents the list is the same, and tenter up says that they are missing.
+	started, _ := p.findStartedPrograms()
 	input, err := p.compileInput(used, folder, found, started)
 	if err != nil {
 		return err
@@ -90,7 +89,7 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if err := tent.CheckOwnPlaces(list); err != nil {
+	if err := place.CheckOwnPlaces(list); err != nil {
 		return err
 	}
 	covered, err := sockets.Covered(list)
@@ -112,7 +111,7 @@ func (p program) show(arguments []string) error {
 }
 
 // compileInput gathers what the finished list of a tent started in startFolder is made from.
-// The path of bwrap in started may be empty when no tent is made.
+// The paths in started may be empty when no tent is made.
 // The ready-made files that the list puts in are added to the files of used when the list is made.
 func (p program) compileInput(used *sources, startFolder string, found camp.Camp, started startedPrograms) (compile.Input, error) {
 	home, err := homeFolder()
@@ -128,7 +127,7 @@ func (p program) compileInput(used *sources, startFolder string, found camp.Camp
 		return compile.Input{}, err
 	}
 	ownPrograms := []string{own}
-	for _, path := range []string{started.bwrap, started.git, p.settings.TentMaker.Path} {
+	for _, path := range []string{started.bwrap, started.git, started.maker} {
 		if path != "" {
 			ownPrograms = append(ownPrograms, path)
 		}

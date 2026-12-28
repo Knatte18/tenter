@@ -11,14 +11,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/escape"
-	"github.com/Knatte18/tenter/internal/inside"
 )
 
 // The exit codes of a command.
@@ -42,7 +44,7 @@ type Settings struct {
 	AskedWait time.Duration
 	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.
 	KilledWait time.Duration
-	// TentMaker is the program that makes the tents. When it is not set, tenter makes them itself.
+	// TentMaker is the program that makes the tents.
 	TentMaker TentMaker
 }
 
@@ -57,7 +59,8 @@ type program struct {
 
 // Run runs the command that arguments name, and returns the exit code.
 // It writes what the command is asked to print to output, and what tenter says to errors.
-// A program in a tent reads input, and writes to both.
+// It does not return when the command becomes the program that makes a tent.
+// That program has the standard input, output and errors of this process.
 // arguments does not hold the name of the program itself.
 func Run(settings Settings, arguments []string, input io.Reader, output, errors io.Writer) int {
 	p := program{
@@ -70,34 +73,40 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 	if len(arguments) > 0 && arguments[0] == endWord {
 		return p.endTent(arguments[1:])
 	}
-	code, err := p.run(arguments)
-	if err != nil {
+	if err := p.run(arguments); err != nil {
 		p.say("error: ", err.Error())
 		return exitRefused
 	}
-	return code
+	return exitDone
 }
 
-// run runs the command that arguments name, and returns the exit code.
+// run runs the command that arguments name.
 // Where tenter may not run, only a help or a completion script is printed, and all else is refused for that reason.
-func (p program) run(arguments []string) (int, error) {
+func (p program) run(arguments []string) error {
 	refusal := p.checkMachine()
 	if refusal == nil {
-		refusal = inside.KeepFilesFromPrograms()
+		refusal = keepFilesFromPrograms()
 	}
 	printed := &outsideWriter{to: p.output}
-	code := exitDone
-	root := newRoot(p, refusal, printed, &code)
+	root := newRoot(p, refusal, printed)
 	root.SetArgs(arguments)
 	err := execute(root, arguments)
 	// The command gives a failed write back as its own error, or as none.
 	if printed.err != nil {
-		return 0, printed.err
+		return printed.err
 	}
 	if err != nil && refusal != nil {
-		return 0, refusal
+		return refusal
 	}
-	return code, err
+	return err
+}
+
+// keepFilesFromPrograms marks every open file above 2, so that no program this process starts gets it by accident.
+func keepFilesFromPrograms() error {
+	if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		return fmt.Errorf("mark the open files: %w", err)
+	}
+	return nil
 }
 
 // checkMachine refuses a processor, a user and a place that tenter does not run for.

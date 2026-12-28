@@ -3,6 +3,7 @@
 package roomtest_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,14 @@ func TestNoAgentCanReplaceTheProgramThatMakesTheRooms(t *testing.T) {
 	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	main := project.MakeRepository(t, "main")
+	// The tents are made through a link that no tent can change.
+	// The file it leads to lies at first where no tent can change it either.
+	first := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "first", "tenter-tent"))
+	maker := filepath.Join(project.Machine, "tenter-tent")
+	if err := os.Symlink(first, maker); err != nil {
+		t.Fatal(err)
+	}
+	project.MakeTentsWith(t, maker)
 	early := project.Command("run", "sh", "-c",
 		"touch ready; while [ ! -e go ]; do sleep 0.01; done; cd main && git commit --quiet --allow-empty -m early")
 	var said strings.Builder
@@ -26,9 +35,11 @@ func TestNoAgentCanReplaceTheProgramThatMakesTheRooms(t *testing.T) {
 	}
 	waitUntil(t, "the tent runs", func() bool { _, err := os.Lstat(filepath.Join(project.Folder, "ready")); return err == nil })
 
-	// The first tent can write where the program lies, and those that come after the new policy cannot.
-	maker := tenttest.RustMaker(t).CopyTo(t, filepath.Join(project.Folder, "tools", "tenter-tent"))
-	project.MakeTentsWith(t, maker)
+	// The link now leads to a file that the first tent can write, and that those after the new policy cannot.
+	replaceable := tenttest.CopyTentMaker(t, filepath.Join(project.Folder, "tools", "tenter-tent"))
+	if err := errors.Join(os.Remove(maker), os.Symlink(replaceable, maker)); err != nil {
+		t.Fatal(err)
+	}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [./main]\npacks: [git]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]\n")
 	project.MustRun(t, "up", "--yes")
 	project.Write(t, "go", "")

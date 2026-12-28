@@ -22,83 +22,77 @@ import (
 
 func TestProgramsOfTheDefaultPackStart(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		const programs = "/usr/bin"
-		project := maker.NewCamp(t, "write: [.]")
-		project.Variables = []string{"PATH=" + programs}
-		file := filepath.Join(project.Folder, "_tenter", "packs", "default.yaml")
-		content, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
+	const programs = "/usr/bin"
+	project := tenttest.NewCamp(t, "write: [.]")
+	project.Variables = []string{"PATH=" + programs}
+	file := filepath.Join(project.Folder, "_tenter", "packs", "default.yaml")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := policy.ReadPack(file, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, command := range pack.Commands {
+		// A machine need not have every program, such as rg.
+		if _, err := os.Stat(filepath.Join(programs, command.Text)); err == nil {
+			names = append(names, command.Text)
 		}
-		pack, err := policy.ReadPack(file, content)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, command := range pack.Commands {
-			// A machine need not have every program, such as rg.
-			if _, err := os.Stat(filepath.Join(programs, command.Text)); err == nil {
-				names = append(names, command.Text)
-			}
-		}
-		// env gives 126 or 127 for a program that cannot be started, and so does a program that lacks a library.
-		const tryAll = `for name in "$@"; do
+	}
+	// env gives 126 or 127 for a program that cannot be started, and so does a program that lacks a library.
+	const tryAll = `for name in "$@"; do
 		env "$name" --version > /dev/null 2>&1 < /dev/null
 		[ $? -lt 126 ] || echo "$name"
 	done
 	env no-such-program 2> /dev/null || echo "tried $#"`
-		got := tenttest.Run(t, project.Command(append([]string{"run", "sh", "-c", tryAll, "sh"}, names...)...))
-		if !strings.HasPrefix(got.Output, "tried ") || len(names) < 100 {
-			t.Errorf("of %q, these do not start: %q\n%s", names, got.Output, got.Errors)
-		}
-	})
+	got := tenttest.Run(t, project.Command(append([]string{"run", "sh", "-c", tryAll, "sh"}, names...)...))
+	if !strings.HasPrefix(got.Output, "tried ") || len(names) < 100 {
+		t.Errorf("of %q, these do not start: %q\n%s", names, got.Output, got.Errors)
+	}
 }
 
 func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		project := maker.NewCamp(t, "write: [.]\npacks: [go]")
-		file := filepath.Join(project.Folder, "_tenter", "packs", "go.yaml")
-		move := filepath.Join(project.Folder, ".tenter", "move")
-		shipped, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		const old = "read: [/old]\n"
-		for _, finish := range [][]string{{"run", "true"}, {"up"}} {
-			// This is what is left when the copying stops after the pack's folder and before its file.
-			project.Write(t, "_tenter/packs/go.yaml", old)
-			project.Write(t, ".tenter/move/go.yaml", string(shipped))
-			mustRefuse(t, project, "the copying of a pack was cut off: run tenter up", "show")
-			if content, err := os.ReadFile(file); err != nil || string(content) != old {
-				t.Errorf("tenter show left %q, %v in the pack; want it unchanged", content, err)
-			}
-			project.MustRun(t, finish...)
-			if content, err := os.ReadFile(file); err != nil || string(content) != string(shipped) {
-				t.Errorf("tenter %v left %q, %v in the pack; want the shipped one", finish, content, err)
-			}
-			if _, err := os.Lstat(move); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("tenter %v left %s: %v", finish, move, err)
-			}
-		}
-
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [go]")
+	file := filepath.Join(project.Folder, "_tenter", "packs", "go.yaml")
+	move := filepath.Join(project.Folder, ".tenter", "move")
+	shipped, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = "read: [/old]\n"
+	for _, finish := range [][]string{{"run", "true"}, {"up"}} {
+		// This is what is left when the copying stops after the pack's folder and before its file.
 		project.Write(t, "_tenter/packs/go.yaml", old)
-		own := filepath.Join(project.Folder, ".tenter", "packs", "go.yaml")
-		if said := project.MustRun(t, "up"); !strings.Contains(said, "kept the pack go") || !strings.Contains(said, own) {
-			t.Errorf("tenter up said %q; want the kept pack and %s named", said, own)
+		project.Write(t, ".tenter/move/go.yaml", string(shipped))
+		mustRefuse(t, project, "the copying of a pack was cut off: run tenter up", "show")
+		if content, err := os.ReadFile(file); err != nil || string(content) != old {
+			t.Errorf("tenter show left %q, %v in the pack; want it unchanged", content, err)
 		}
-		for path, want := range map[string]string{file: old, own: string(shipped)} {
-			if content, err := os.ReadFile(path); err != nil || string(content) != want {
-				t.Errorf("%s holds %q, %v after tenter up; want %q", path, content, err, want)
-			}
+		project.MustRun(t, finish...)
+		if content, err := os.ReadFile(file); err != nil || string(content) != string(shipped) {
+			t.Errorf("tenter %v left %q, %v in the pack; want the shipped one", finish, content, err)
 		}
-		if shown, _ := project.Tenter(t, "show"); !strings.Contains(shown, "  go  (not one that this tenter has shipped)\n") {
-			t.Errorf("tenter show printed\n%s; want the changed pack marked", shown)
+		if _, err := os.Lstat(move); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("tenter %v left %s: %v", finish, move, err)
 		}
-	})
+	}
+
+	project.Write(t, "_tenter/packs/go.yaml", old)
+	own := filepath.Join(project.Folder, ".tenter", "packs", "go.yaml")
+	if said := project.MustRun(t, "up"); !strings.Contains(said, "kept the pack go") || !strings.Contains(said, own) {
+		t.Errorf("tenter up said %q; want the kept pack and %s named", said, own)
+	}
+	for path, want := range map[string]string{file: old, own: string(shipped)} {
+		if content, err := os.ReadFile(path); err != nil || string(content) != want {
+			t.Errorf("%s holds %q, %v after tenter up; want %q", path, content, err, want)
+		}
+	}
+	if shown, _ := project.Tenter(t, "show"); !strings.Contains(shown, "  go  (not one that this tenter has shipped)\n") {
+		t.Errorf("tenter show printed\n%s; want the changed pack marked", shown)
+	}
 }
 
 // pageWith returns a PDF with one page, where text is written in a font that the file names and does not hold.
@@ -127,106 +121,103 @@ func pageWith(font, text string) string {
 
 func TestPackClaudeWorksWithAStandIn(t *testing.T) {
 	t.Parallel()
-	tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-		t.Parallel()
-		const realKey = "REAL-KEY"
-		project := maker.NewProject(t)
-		tools := filepath.Join(filepath.Dir(project.Folder), "tools")
-		// It takes the place of the real program, reads the login where that does, and is given what sends a request.
-		writeProgram(t, tools+"/claude", `key=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
+	const realKey = "REAL-KEY"
+	project := tenttest.NewProject(t)
+	tools := filepath.Join(filepath.Dir(project.Folder), "tools")
+	// It takes the place of the real program, reads the login where that does, and is given what sends a request.
+	writeProgram(t, tools+"/claude", `key=$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")
 [ "$(jq .hasCompletedOnboarding "$HOME/.claude.json")" = true ] && grep -q /etc/tenter /etc/claude-code/CLAUDE.md || exit 1
 echo "$key"
 exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
-		loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
-		if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		// Claude Code puts its stand-in for rm first in the PATH of the commands it runs.
-		guard := filepath.Join(project.Home, ".claude", "rm-guard", "0123")
-		writeProgram(t, guard+"/rm", "echo 'rm: command not found' >&2; exit 127")
-		project.Variables = []string{"PATH=" + guard + ":" + tools + ":/usr/bin:/bin"}
-		if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		arrived := make(chan string, 1)
-		project.ServeAs(t, "api.anthropic.com", "23.1.2.3", http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
-			arrived <- request.Host + " " + request.Header.Get("Authorization")
-			_, _ = io.WriteString(to, "answered")
-		}))
-		project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
-		// The first version of the pack had a CLAUDE.md, which a Claude that works on this repository would obey.
-		copies := filepath.Join(project.Folder, "_tenter", "packs")
-		oldText := filepath.Join(copies, "claude", "CLAUDE.md")
-		if err := os.CopyFS(copies, os.DirFS("testdata/first-claude-pack")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
-			t.Fatal(err)
-		}
-		project.MustRun(t, "up", "--yes")
-		if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("tenter up left %s of the first version: %v", oldText, err)
-		}
+	loginFile := filepath.Join(project.Home, ".claude", ".credentials.json")
+	if err := os.Mkdir(filepath.Dir(loginFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code puts its stand-in for rm first in the PATH of the commands it runs.
+	guard := filepath.Join(project.Home, ".claude", "rm-guard", "0123")
+	writeProgram(t, guard+"/rm", "echo 'rm: command not found' >&2; exit 127")
+	project.Variables = []string{"PATH=" + guard + ":" + tools + ":/usr/bin:/bin"}
+	if err := os.WriteFile(loginFile, []byte(`{"claudeAiOauth": {"accessToken": "`+realKey+`", "expiresAt": 4102444800000}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	arrived := make(chan string, 1)
+	project.ServeAs(t, "api.anthropic.com", "23.1.2.3", http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		arrived <- request.Host + " " + request.Header.Get("Authorization")
+		_, _ = io.WriteString(to, "answered")
+	}))
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [claude]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]")
+	// The first version of the pack had a CLAUDE.md, which a Claude that works on this repository would obey.
+	copies := filepath.Join(project.Folder, "_tenter", "packs")
+	oldText := filepath.Join(copies, "claude", "CLAUDE.md")
+	if err := os.CopyFS(copies, os.DirFS("testdata/first-claude-pack")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
+		t.Fatal(err)
+	}
+	project.MustRun(t, "up", "--yes")
+	if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("tenter up left %s of the first version: %v", oldText, err)
+	}
 
-		got := tenttest.Run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
-		key, answer, _ := strings.Cut(got.Output, "\n")
-		if got.Code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
-			t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.Code, got.Output, got.Errors)
-		}
-		if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
-			t.Errorf("the server got %q; want %q", request, want)
-		}
+	got := tenttest.Run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
+	key, answer, _ := strings.Cut(got.Output, "\n")
+	if got.Code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
+		t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.Code, got.Output, got.Errors)
+	}
+	if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
+		t.Errorf("the server got %q; want %q", request, want)
+	}
 
-		project.Write(t, "latin.pdf", pageWith("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "(Tent)"))
-		project.Write(t, "japanese.pdf", pageWith("<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H"+
-			" /DescendantFonts [6 0 R] >>", "<65E5672C>"))
-		hasFonts := func(pattern string) bool {
-			found, err := filepath.Glob(pattern)
-			return err == nil && len(found) > 0
+	project.Write(t, "latin.pdf", pageWith("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "(Tent)"))
+	project.Write(t, "japanese.pdf", pageWith("<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H"+
+		" /DescendantFonts [6 0 R] >>", "<65E5672C>"))
+	hasFonts := func(pattern string) bool {
+		found, err := filepath.Glob(pattern)
+		return err == nil && len(found) > 0
+	}
+	for _, tt := range []struct {
+		name, script, want string
+		// page is an image that the script draws, and that must not be empty.
+		page string
+		// can is false when the machine lacks what the work needs beside the program.
+		can bool
+	}{
+		{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
+			"first\n", "", true},
+		{"rm", "touch old && rm old && [ ! -e old ] && echo removed", "removed\n", "", true},
+		{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
+		// The shell's child has the name sleep only once it has started that program.
+		{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +
+			"[ \"$(cat found)\" = $! ] && echo found", "found\n", "", true},
+		{"which", "which sh", "/bin/sh\n", "", true},
+		{"file", "file -b latin.pdf", "PDF document", "", true},
+		{"less", "echo shown | less", "shown\n", "", true},
+		{"pdftoppm", "pdftoppm -gray -singlefile latin.pdf latin", "", "latin.pgm", hasFonts("/usr/share/fonts/*/*")},
+		{"pdftoppm", "pdftoppm -gray -singlefile japanese.pdf japanese", "", "japanese.pgm",
+			hasFonts("/usr/share/poppler/cMap/Adobe-Japan1") && hasFonts("/usr/share/fonts/*/*/*CJK*")},
+	} {
+		if _, err := exec.LookPath("/usr/bin/" + tt.name); err != nil || !tt.can {
+			t.Logf("the machine lacks what %s needs", tt.name)
+			continue
 		}
-		for _, tt := range []struct {
-			name, script, want string
-			// page is an image that the script draws, and that must not be empty.
-			page string
-			// can is false when the machine lacks what the work needs beside the program.
-			can bool
-		}{
-			{"git", "git init -q made && cd made && echo a > a && git add a && git -c user.name=a -c user.email=a@example.com commit -qm first && git log --format=%s",
-				"first\n", "", true},
-			{"rm", "touch old && rm old && [ ! -e old ] && echo removed", "removed\n", "", true},
-			{"jq", `echo '{"a": 7}' | jq .a`, "7\n", "", true},
-			// The shell's child has the name sleep only once it has started that program.
-			{"pgrep", "sleep 60 & n=0; until pgrep -x sleep > found || [ $n = 1000 ]; do n=$((n+1)); sleep 0.01; done; " +
-				"[ \"$(cat found)\" = $! ] && echo found", "found\n", "", true},
-			{"which", "which sh", "/bin/sh\n", "", true},
-			{"file", "file -b latin.pdf", "PDF document", "", true},
-			{"less", "echo shown | less", "shown\n", "", true},
-			{"pdftoppm", "pdftoppm -gray -singlefile latin.pdf latin", "", "latin.pgm", hasFonts("/usr/share/fonts/*/*")},
-			{"pdftoppm", "pdftoppm -gray -singlefile japanese.pdf japanese", "", "japanese.pgm",
-				hasFonts("/usr/share/poppler/cMap/Adobe-Japan1") && hasFonts("/usr/share/fonts/*/*/*CJK*")},
-		} {
-			if _, err := exec.LookPath("/usr/bin/" + tt.name); err != nil || !tt.can {
-				t.Logf("the machine lacks what %s needs", tt.name)
-				continue
-			}
-			did := tenttest.Run(t, project.Command("run", "sh", "-c", tt.script))
-			if did.Code != 0 || !strings.Contains(did.Output, tt.want) {
-				t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.Code, did.Output, tt.want, did.Errors)
-			}
-			if tt.page == "" {
-				continue
-			}
-			image, err := os.ReadFile(filepath.Join(project.Folder, tt.page))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Each sign of a page has a dark middle, and an empty page is white all over.
-			header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
-			if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
-				t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.Errors)
-			}
+		did := tenttest.Run(t, project.Command("run", "sh", "-c", tt.script))
+		if did.Code != 0 || !strings.Contains(did.Output, tt.want) {
+			t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.Code, did.Output, tt.want, did.Errors)
 		}
-	})
+		if tt.page == "" {
+			continue
+		}
+		image, err := os.ReadFile(filepath.Join(project.Folder, tt.page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each sign of a page has a dark middle, and an empty page is white all over.
+		header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
+		if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
+			t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.Errors)
+		}
+	}
 }
 
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
@@ -251,43 +242,41 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			tenttest.EachMaker(t, func(t *testing.T, maker tenttest.Maker) {
-				project := maker.NewProject(t)
-				project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: ["+tt.pack+"]")
-				project.Write(t, "go/go.mod", "module example.com/program\n")
-				project.Write(t, "go/main.go", goProgram)
-				project.Write(t, "dotnet/program.csproj", csharpProject)
-				project.Write(t, "dotnet/program.cs", `System.Console.WriteLine("ran");`)
-				if tt.pack == "git" {
-					far := filepath.Join(filepath.Dir(project.Folder), "far")
-					for _, repository := range []string{far, filepath.Join(project.Folder, "repository")} {
-						if err := os.Mkdir(repository, 0o755); err != nil {
-							t.Fatal(err)
-						}
-						if err := os.WriteFile(filepath.Join(repository, "file"), []byte("before\n"), 0o644); err != nil {
-							t.Fatal(err)
-						}
-						tenttest.Git(t, repository, "init", "--quiet")
-						tenttest.Git(t, repository, "add", "file")
-						tenttest.Git(t, repository, "commit", "--quiet", "--message", "first")
+			project := tenttest.NewProject(t)
+			project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: ["+tt.pack+"]")
+			project.Write(t, "go/go.mod", "module example.com/program\n")
+			project.Write(t, "go/main.go", goProgram)
+			project.Write(t, "dotnet/program.csproj", csharpProject)
+			project.Write(t, "dotnet/program.cs", `System.Console.WriteLine("ran");`)
+			if tt.pack == "git" {
+				far := filepath.Join(filepath.Dir(project.Folder), "far")
+				for _, repository := range []string{far, filepath.Join(project.Folder, "repository")} {
+					if err := os.Mkdir(repository, 0o755); err != nil {
+						t.Fatal(err)
 					}
-					tenttest.Git(t, far, "worktree", "add", "--quiet", filepath.Join(project.Folder, "worktree"))
-					project.Write(t, tt.folder+"/file", "after\n")
-				}
-				project.MustRun(t, "up")
-				command := project.Command("run", "sh", "-c", tt.script)
-				command.Dir = filepath.Join(project.Folder, tt.folder)
-				got := tenttest.Run(t, command)
-				rest, isFound := got.Output, got.Code == 0
-				for _, want := range tt.want {
-					if isFound {
-						_, rest, isFound = strings.Cut(rest, want)
+					if err := os.WriteFile(filepath.Join(repository, "file"), []byte("before\n"), 0o644); err != nil {
+						t.Fatal(err)
 					}
+					tenttest.Git(t, repository, "init", "--quiet")
+					tenttest.Git(t, repository, "add", "file")
+					tenttest.Git(t, repository, "commit", "--quiet", "--message", "first")
 				}
-				if !isFound {
-					t.Errorf("%s ended with %d and wrote %q; want %q in it\n%s", tt.script, got.Code, got.Output, tt.want, got.Errors)
+				tenttest.Git(t, far, "worktree", "add", "--quiet", filepath.Join(project.Folder, "worktree"))
+				project.Write(t, tt.folder+"/file", "after\n")
+			}
+			project.MustRun(t, "up")
+			command := project.Command("run", "sh", "-c", tt.script)
+			command.Dir = filepath.Join(project.Folder, tt.folder)
+			got := tenttest.Run(t, command)
+			rest, isFound := got.Output, got.Code == 0
+			for _, want := range tt.want {
+				if isFound {
+					_, rest, isFound = strings.Cut(rest, want)
 				}
-			})
+			}
+			if !isFound {
+				t.Errorf("%s ended with %d and wrote %q; want %q in it\n%s", tt.script, got.Code, got.Output, tt.want, got.Errors)
+			}
 		})
 	}
 }

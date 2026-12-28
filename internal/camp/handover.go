@@ -1,4 +1,4 @@
-// handover.go lets another program make a tent and hold its record, and lets a later process take the record back.
+// handover.go lets the program that makes a tent hold its record, and lets a later process take the record back.
 // It also makes the folder for a tent that is only tried, and belongs to no camp.
 
 package camp
@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-// The files that pass between tenter and the program that makes a tent in its place, in the folder of the tent.
+// The files that pass between tenter and the program that makes a tent, in the folder of the tent.
 const (
 	handedListFile = "handed-list"
 	outcomeFile    = "outcome"
@@ -24,7 +24,7 @@ const (
 // tryPrefix begins the name of each folder for a tent that is only tried.
 const tryPrefix = "try-"
 
-// HandedFiles holds the paths of the files that pass between tenter and the program that makes a tent in its place.
+// HandedFiles holds the paths of the files that pass between tenter and the program that makes a tent.
 type HandedFiles struct {
 	// List is what the program makes the tent from.
 	List string
@@ -48,7 +48,7 @@ func (files HandedFiles) WriteList(content []byte) error {
 	return replaceFile(files.List, content)
 }
 
-// HandedFiles returns the paths of the files for the program that makes the tent in the place of this one.
+// HandedFiles returns the paths of the files for the program that makes the tent.
 func (own *OwnTent) HandedFiles() HandedFiles {
 	return HandedFilesIn(own.folder)
 }

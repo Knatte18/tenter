@@ -36,7 +36,7 @@ type HeldTent struct {
 	SocketFolder string
 	// Bwrap and Git are the full paths of those programs, as they were recorded with the tent. Git may be empty.
 	Bwrap, Git string
-	// MakerPath is the full path of the program that made the tent in the place of tenter, and empty when tenter did.
+	// MakerPath is the full path of the program that made the tent, and empty for a tent that v1.0.0 made.
 	MakerPath string
 	maker     *process
 }

@@ -40,12 +40,10 @@ Without it, a misspelled path would look like a lock that holds.
 | **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
 | **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
-The program in Rust has [tests of its own](rust.md#tests), written in Rust.
+The program in Rust, which makes every tent and git room, has [tests of its own](rust.md#tests), written in Rust.
 They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
-The tests of the group Tents in `internal/cli`, `internal/doortest` and `internal/roomtest` run once with the Go code
-and once with that program, but for those that make no other tent than the small one of `tenter up` and test something else.
-With that program, the git rooms are its work too.
-They build it with `cargo build --release --locked`, so they fail on a machine without Cargo.
+The tests in Go that make a project build it with `cargo build --release --locked`,
+so they fail on a machine without Cargo.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.

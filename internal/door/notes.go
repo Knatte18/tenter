@@ -25,9 +25,10 @@ const (
 	notesFolder = "commands"
 	// unfinished is what the name of a note ends with while it is written.
 	unfinished = ".new"
-	// The version of a note says who makes the room of its command: the Go code or the Rust program.
-	noteOfGoRoom   = 1
-	noteOfRustRoom = 2
+	// noteVersion is the form of a note.
+	noteVersion = 2
+	// oldNoteVersion is the form that v1.0.0 writes, with the first process of the room in place of its folder.
+	oldNoteVersion = 1
 	// longestEnding is how long a process that was killed has to be gone.
 	longestEnding = 5 * time.Second
 )
@@ -50,10 +51,11 @@ type note struct {
 	Began  int64 `json:"began"`
 	Latest int64 `json:"latest"`
 	// FirstProcess is the number outside of the first process of the room, and 0 until git is about to be started.
-	// Only the note of a room of the Go code holds it.
+	// Only a note of the old form holds it.
 	FirstProcess      int    `json:"first_process,omitempty"`
 	FirstProcessStart uint64 `json:"first_process_start,omitempty"`
-	// RoomFolder is the folder of a room of the Rust program, where that program writes the first process itself.
+	// RoomFolder is the folder of the room, where the program that makes the room writes the first process itself.
+	// A note of the old form has none.
 	RoomFolder []byte `json:"room_folder,omitempty"`
 }
 
@@ -64,8 +66,7 @@ type ownNote struct {
 	report func(text string)
 }
 
-// begin notes a command that is about to start in checkout.
-// roomFolder is the folder of its room, and empty when the Go code makes that.
+// begin notes a command that is about to start in checkout. roomFolder is the folder of its room.
 func (all notes) begin(checkout repo.Checkout, roomFolder string) (*ownNote, error) {
 	if err := os.Mkdir(all.folder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
@@ -76,26 +77,13 @@ func (all notes) begin(checkout repo.Checkout, roomFolder string) (*ownNote, err
 		return nil, err
 	}
 	own := &ownNote{path: filepath.Join(all.folder, rand.Text()), report: all.report, note: note{
-		Version: noteOfGoRoom, GitFolder: []byte(checkout.GitFolder), CommonFolder: []byte(checkout.CommonFolder),
-		Began: now.Nano(), Latest: now.Nano() + all.longest.Nanoseconds(),
+		Version: noteVersion, GitFolder: []byte(checkout.GitFolder), CommonFolder: []byte(checkout.CommonFolder),
+		Began: now.Nano(), Latest: now.Nano() + all.longest.Nanoseconds(), RoomFolder: []byte(roomFolder),
 	}}
-	if roomFolder != "" {
-		own.Version, own.RoomFolder = noteOfRustRoom, []byte(roomFolder)
-	}
 	return own, own.write()
 }
 
-// addFirstProcess notes the first process of the command's room, which must be running.
-func (own *ownNote) addFirstProcess(number int) error {
-	started, err := camp.StartTime(number)
-	if err != nil {
-		return err
-	}
-	own.FirstProcess, own.FirstProcessStart = number, started
-	return own.write()
-}
-
-// write puts the note in its file, so that a reader finds the old one or the new.
+// write puts the note in its file, so that a reader finds a whole note or none.
 func (own *ownNote) write() error {
 	content, err := json.Marshal(own.note)
 	if err != nil {
@@ -138,7 +126,7 @@ func (own *ownNote) clearUp(isCutOff bool) error {
 // endFirstProcess kills the first process of the room when it still lives, and returns when it is gone.
 // The program that makes the room must have been killed, or have ended.
 func (one note) endFirstProcess() error {
-	if one.Version == noteOfGoRoom {
+	if one.Version == oldNoteVersion {
 		return camp.KillStarted(one.FirstProcess, one.FirstProcessStart, longestEnding)
 	}
 	folder := string(one.RoomFolder)
@@ -204,7 +192,7 @@ func readNote(path string) (note, error) {
 	if err := json.Unmarshal(content, &read); err != nil {
 		return note{}, fmt.Errorf("the note of a git command cannot be read: %w", err)
 	}
-	if read.Version != noteOfGoRoom && read.Version != noteOfRustRoom {
+	if read.Version != noteVersion && read.Version != oldNoteVersion {
 		return note{}, errors.New("another version of tenter noted a git command: look for lock files that it left in your repositories")
 	}
 	return read, nil

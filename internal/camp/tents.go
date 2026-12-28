@@ -46,8 +46,8 @@ type Tent struct {
 	Bwrap string
 	// Git is that of the real git outside, and is empty when the machine has none.
 	Git string
-	// Maker is the full path of the program that makes the tent in the place of tenter.
-	// It is empty when tenter makes the tent itself, and no line of the policy lets an agent change it.
+	// Maker is the full path of the program that makes the tent, which no line of the policy lets an agent change.
+	// It is empty for a tent that v1.0.0 made, since that has no such program.
 	Maker string
 	// FirstProcess is the number that the tent's first process has outside, and 0 until the tent is made.
 	FirstProcess int
@@ -222,16 +222,6 @@ func (own *OwnTent) SocketFolder() string {
 // CampFolder returns the path of the folder of the tent's camp.
 func (own *OwnTent) CampFolder() string {
 	return filepath.Dir(filepath.Dir(own.folder))
-}
-
-// SetFirstProcess records which process is the tent's first. It must be running.
-func (own *OwnTent) SetFirstProcess(process int) error {
-	started, err := StartTime(process)
-	if err != nil {
-		return err
-	}
-	own.tent.FirstProcess, own.tent.FirstProcessStart = process, started
-	return own.write()
 }
 
 // Remove removes the record, when the tent is gone.

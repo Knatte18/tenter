@@ -156,7 +156,7 @@ func (p program) noteMade(list place.List, signals <-chan os.Signal) {
 		case got := <-signals:
 			switch got {
 			case syscall.SIGTSTP:
-				stopSelf(false)
+				stopSelf()
 			case syscall.SIGCONT, syscall.SIGWINCH:
 			default:
 				p.warn("the search for new protected names was cut off by a signal: %v", got)

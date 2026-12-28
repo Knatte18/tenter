@@ -5,7 +5,7 @@
 // It can change files between the moment a tent's files are opened and the moment they are mounted.
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
-// A test can run once with each program that makes tents and git rooms, and the one in Rust is built for it.
+// The Rust program that makes the tents and git rooms is built for the tests.
 package tenttest
 
 import (
@@ -24,10 +24,8 @@ import (
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/door"
-	"github.com/Knatte18/tenter/internal/inside"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
-	"github.com/Knatte18/tenter/internal/shim"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
@@ -35,7 +33,7 @@ import (
 const tenterWord = "run-as-tenter"
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else.
-// It is then tenter itself, what tenter starts itself as in a tent or for a camp, or git in a tent.
+// It is then tenter itself, or what tenter starts itself as for a camp.
 // It can also be a false git or the attacking program.
 // Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
@@ -45,9 +43,6 @@ func Main(m *testing.M) {
 		endLeftovers(os.Stdin)
 		os.Exit(0)
 	}
-	shim.RunWhenAsked(os.Args)
-	refuseTentOfGo(os.Args)
-	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(guardSettings(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
@@ -90,18 +85,11 @@ type Project struct {
 }
 
 // NewProject returns an empty project that is gone when the test ends, with the daemons of its camps.
-// The Go code makes its tents.
 func NewProject(t *testing.T) *Project {
 	t.Helper()
-	return Maker{}.NewProject(t)
-}
-
-// newProject returns an empty project that is gone when the test ends, with the daemons of its camps.
-// prefix begins the name of the folder around it.
-func newProject(t *testing.T, prefix string) *Project {
-	t.Helper()
-	// The folder that the test framework makes has the test's name in its path, and the path of a socket must be short.
-	made, err := os.MkdirTemp("", prefix)
+	// The folder that the test framework makes has the test's name in its path.
+	// The path of a socket can hold only about 100 characters.
+	made, err := os.MkdirTemp("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +118,7 @@ func newProject(t *testing.T, prefix string) *Project {
 	}
 	// A daemon that finds its camp gone writes in the project, which could then not be removed.
 	t.Cleanup(func() { project.endPrograms(t) })
+	project.MakeTentsWith(t, tentMaker(t))
 	return project
 }
 
@@ -193,17 +182,9 @@ func (project *Project) InTent(t *testing.T, folder, script string, options ...s
 
 // NewCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.
 // The logins in it are settled. The policy must not have a read list of its own.
-// The Go code makes its tents.
 func NewCamp(t *testing.T, policy string, read ...string) *Project {
 	t.Helper()
-	return Maker{}.NewCamp(t, policy, read...)
-}
-
-// NewCamp returns a project whose camp is started with the policy given, the lines under read and the attacking program.
-// The logins in it are settled. The policy must not have a read list of its own.
-func (maker Maker) NewCamp(t *testing.T, policy string, read ...string) *Project {
-	t.Helper()
-	project := maker.NewProject(t)
+	project := NewProject(t)
 	quoted := []string{strconv.Quote(Attacker(t))}
 	for _, line := range read {
 		quoted = append(quoted, strconv.Quote(line))

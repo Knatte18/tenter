@@ -1,7 +1,7 @@
 // ground.go works out what each tent has of its own, whatever the finished list opens:
 // its home folder, the links of the system, and the small files that tenter writes in it.
 
-package tent
+package handover
 
 import (
 	"errors"
@@ -13,8 +13,8 @@ import (
 	"github.com/Knatte18/tenter/internal/safepath"
 )
 
-// Ground is what a tent has of its own.
-type Ground struct {
+// ground is what a tent has of its own.
+type ground struct {
 	// Home is the looked-up path of the home folder, which is an empty folder in the tent's memory.
 	Home string
 	// Links holds the links of the system and those on the way to the home folder, each of the kind Link.
@@ -24,40 +24,25 @@ type Ground struct {
 	Files []File
 }
 
-// File is a small file that tenter writes in a tent, and that nobody can change there.
-type File struct {
-	Path    string
-	Content []byte
-}
-
-// Ground returns what the tent has of its own, as the links outside are now.
-func (input Input) Ground() (Ground, error) {
-	home, err := input.lookUpHome()
+// ground returns what the tent has of its own, as the links outside are now.
+func (input Input) ground() (ground, error) {
+	home, err := safepath.LookUp(input.User.Home)
 	if err != nil {
-		return Ground{}, err
+		return ground{}, fmt.Errorf("the home folder cannot be used: %w", err)
 	}
 	links, err := systemLinks(input.SystemLinks)
 	if err != nil {
-		return Ground{}, err
+		return ground{}, err
 	}
-	ground := Ground{Home: home.Path, Files: input.systemFiles()}
+	found := ground{Home: home.Path, Files: input.systemFiles()}
 	for _, link := range append(home.Links, links...) {
 		_, isDecided := input.List.Decide(link.Path)
-		isAdded := slices.ContainsFunc(ground.Links, func(one place.Place) bool { return one.Path == link.Path })
+		isAdded := slices.ContainsFunc(found.Links, func(one place.Place) bool { return one.Path == link.Path })
 		if !isDecided && !isAdded {
-			ground.Links = append(ground.Links, place.Place{Path: link.Path, Kind: place.Link, Target: link.Target})
+			found.Links = append(found.Links, place.Place{Path: link.Path, Kind: place.Link, Target: link.Target})
 		}
 	}
-	return ground, nil
-}
-
-// lookUpHome returns what the path of the home folder leads to.
-func (input Input) lookUpHome() (safepath.Found, error) {
-	home, err := safepath.LookUp(input.User.Home)
-	if err != nil {
-		return safepath.Found{}, fmt.Errorf("the home folder cannot be used: %w", err)
-	}
-	return home, nil
+	return found, nil
 }
 
 // systemLinks returns those of paths that are links outside.
@@ -86,7 +71,7 @@ func (input Input) systemFiles() []File {
 		{"/etc/passwd", fmt.Appendf(nil, "%s:x:%d:%d::%s:/bin/sh\n", user.Name, user.Number, user.Group, user.Home)},
 		{"/etc/group", fmt.Appendf(nil, "%s:x:%d:\n", user.Name, user.Group)},
 		{"/etc/hosts", []byte("127.0.0.1 localhost\n::1 localhost\n")},
-		{explanationFile, []byte(input.Explanation)},
+		{place.ExplanationFile, []byte(input.Explanation)},
 	}
 	if len(input.Certificates) > 0 {
 		files = append(files, File{place.CertificatesFile, input.Certificates})
@@ -95,25 +80,4 @@ func (input Input) systemFiles() []File {
 		files = append(files, File{"/etc/gitconfig", []byte(input.GitConfig)})
 	}
 	return files
-}
-
-// planGround returns the arguments for what the tent has of its own.
-func planGround(input Input) ([]argument, error) {
-	ground, err := input.Ground()
-	if err != nil {
-		return nil, err
-	}
-	var planned []argument
-	for _, link := range ground.Links {
-		planned = append(planned, texts("--symlink", link.Target, link.Path)...)
-	}
-	if ground.Home != "/" {
-		planned = append(planned, texts("--perms", "0700", "--tmpfs", ground.Home)...)
-	}
-	for _, file := range ground.Files {
-		planned = append(planned, texts("--perms", "0444")...)
-		planned = append(planned, withContent("--file", file.Content)...)
-		planned = append(planned, argument{text: file.Path})
-	}
-	return planned, nil
 }

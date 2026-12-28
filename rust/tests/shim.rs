@@ -125,7 +125,7 @@ type Sent = (
     &'static [&'static str],
 );
 
-/// The command lines that the Go code's table takes, and what is sent of them.
+/// The command lines that the shim takes, and what is sent of them.
 const SENT: &[Sent] = &[
     (
         "add -fv a --chmod=+x -- -b",
@@ -220,7 +220,7 @@ const SENT: &[Sent] = &[
     ),
 ];
 
-/// The command lines that the Go code's table refuses, each with a part of the reason.
+/// The command lines that the shim refuses, each with a part of the reason.
 const REFUSED: &[(&str, &str)] = &[
     ("add --upd", "--upd"),
     ("add -vp", "add whole files"),

@@ -4,15 +4,11 @@ Part of [the design](README.md).
 
 `tenter-tent` is a program of its own, in `rust/`.
 It makes a tent from the finished list, sets its locks, and runs what lives in the tent.
-Go keeps the policy, the finished list, the camp daemon, the proxy and the git door.
+Go keeps the policy, the finished list, the camp daemon, the proxy and the git guard.
 
-- **Step 1** builds it [piece by piece](#the-pieces). `tenter` does not use it, and a release does not hold it.
-- **Step 2**, after `v1.0.0`, lets it take over from the Go code, once it stops every attack that the Go code stops.
-
-[The first measurement](../research/rust-tent-memory.md) shows how much less memory it holds than `tenter run` while a tent lives.
-
-**Before step 2, no tent of this program is a lock to trust.**
-A piece can lack a lock that a later one brings. Only tests run it until then.
+In `v1.0.0`, `tenter` makes the tents itself, in Go.
+[The first measurement](../research/rust-tent-memory.md) shows how much less memory this program holds
+than that `tenter run` while a tent lives.
 
 ## Two builds
 
@@ -22,8 +18,8 @@ A piece can lack a lock that a later one brings. Only tests run it until then.
 | `cargo build --release --locked` | `tenter-tent` |
 
 Neither build starts the other, but [the tests in Go](#tests) start the second.
-From step 2, a release holds both files, from the same commit and side by side in one folder.
-`tenter` finds the other beside its own file.
+A release holds both files, from the same commit and side by side in one folder.
+`tenter` finds the other beside its own file, and `tenter up` and `tenter run` say so when it is missing.
 
 `tenter-tent` is static, since it is mounted in tents that hold no shared library.
 `.cargo/config.toml` says how.
@@ -72,8 +68,7 @@ The list is one object in JSON, in one exact version:
 - **Every field is written each time.** An empty list is `[]`, and what is absent is `null`.
 - **Rust refuses** a field, a kind or a version that it does not know, and a field that comes twice.
   It also refuses a list where a field is missing, even one that may be `null`.
-- **The version** stays 1 until step 2, since both sides are built from one commit and no list is kept.
-  From then on it changes whenever a field or its meaning does,
+- **The version** changes whenever a field or its meaning does,
   since an update that is half done can leave two files that do not fit.
 
 | Field | What it is | May be `null` |
@@ -214,11 +209,11 @@ When it cannot be started, Rust says so and ends with the exit code itself.
 ## How `tenter` uses it
 
 A field of `cli.Settings` names the program, and says how the command in `at_end` begins.
-`cmd/tenter` leaves it empty until step 2, and the Go code then makes the tent.
-No command, option, variable or file sets it, so only a test can.
+`cmd/tenter` sets it to the file `tenter-tent` beside its own.
+No command, option, variable or file changes it.
 
 - **`tenter run` becomes this program.**
-  It does all that it does today up to the making of the tent, writes the list in the tent's own folder in the camp,
+  It works out the finished list, writes it in the tent's own folder in the camp,
   and becomes `tenter-tent make <list>` by exec.
   So one process waits outside, with the process id, the terminal and the parent that it had.
   The lock on the tent's record stays open through this, so the camp still sees the tent as live.
@@ -232,22 +227,26 @@ No command, option, variable or file sets it, so only a test can.
 - **The tent's record** holds the full path of the program that made the tent.
   That path is checked like those of `bwrap` and git: no line of the policy may let an agent write there.
 
-Four things differ from a tent that the Go code makes:
+This follows from the change of program:
 
 - A signal that comes in the moment of either exec ends the process.
   Before the tent there is then no message, and after it no exit code of the program, no advice and no new protected names.
   The next tent removes the record.
-- A `tenter down` from before this piece ends such a tent, but does not wait for its last process.
+- A signal that comes right before an exec can be lost instead, and before the tent the program then starts all the same.
 - A tent runs the `tenter` that is installed when it ends.
 - A `tenter run` whose list this program refuses leaves its record until the next tent,
   since what to become at the end stands in that list.
 
+**A tent that `v1.0.0` made lives on after an update**, with its network and its git door, until its program ends.
+Its record names no program that made it.
+A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for its last process.
+
 ## The git rooms
 
-A field of `door.Settings` has the git guard make [its rooms](git.md#the-git-door) with this program.
-`cmd/tenter` leaves it empty until step 2, and the Go code then makes them.
-With the field set, the guard starts the program that made the asking tent,
-and the one that the field names when the Go code made that tent.
+The git guard makes [its rooms](git.md#the-git-door) with this program.
+It starts the file that made the asking tent.
+For a tent that `v1.0.0` made, it starts the one that a field of `door.Settings` names,
+which `cmd/tenter` sets to the file beside its own.
 
 - **The guard refuses the command when an agent could replace that program**, by what the list of the asking tent opens for writing.
   It also refuses when the list is of a form that does not say so.
@@ -258,7 +257,8 @@ and the one that the field names when the Go code made that tent.
 - **Each room has a folder of its own**, in `rooms` in the camp's folder.
   It holds the list, the outcome file, the first process file and a lock, which the child holds for as long as it lives.
   The guard removes the folder when the room is over.
-- **[The note](git.md#a-command-that-is-stopped) of such a command** has the version 2, and names the folder in place of the first process.
+- **[The note](git.md#a-command-that-is-stopped) of a command** names this folder.
+  One that `v1.0.0` left names the first process instead, and is still cleared up after.
 - **To stop git, the guard sends `TERM` to the child**, which passes it on to git. After two seconds it kills the child.
 - **Before it clears up after a kill, it waits until the child has let go of the lock**, and then kills the first process and waits for its end.
   A child that is still there could start git after the locks of git were removed.
@@ -272,20 +272,12 @@ and the one that the field names when the Go code made that tent.
 It is so when the name it is started by, or the file it runs from, is called `git` or begins with `git-`,
 and the real git lies at `/run/tenter/git`.
 
-It does what the shim in Go does, and sends the git guard a request in the same form.
-These things differ:
-
-- In its own lines, a character outside ASCII is escaped, as in all that this program prints.
+- It sends the git guard a request of options that it has read itself.
+  The guard refuses an option that is not on its own list, since an agent can send a request without the shim.
 - `INT`, `QUIT`, `TERM` and `HUP` stay ignored for git when the shim was started to ignore them.
-  In Go that holds for `INT` and `HUP` alone.
-- An empty list in a request is `[]`, where the Go shim writes `null`;
-  the guard reads both the same.
-- A path in quotes in a `--pathspec-from-file` file is read by git's own rules;
-  the Go shim also takes other forms, such as `\x41`.
+- A path in quotes in a `--pathspec-from-file` file is read by git's own rules.
 - When nobody reads the output or the errors of the shim any longer,
-  the shim goes on, and ends with the exit code that it would have had;
-  the Go shim is ended by `SIGPIPE` when it writes there.
-- An error of the system, such as a file that cannot be read, stands in other words.
+  the shim goes on, and ends with the exit code that it would have had.
 
 ## Libraries and `unsafe`
 
@@ -307,8 +299,7 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. All are built but 8.
-The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
+The making of a tent, in `rust/src/tent`, calls these folders at fixed places:
 
 | Folder | What it is asked for |
 | --- | --- |
@@ -320,38 +311,12 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 | `terminal` | What the program reads and writes through, the copying between that and the streams outside, and the terminal of the session in the tent |
 | `ending` | The two files that a tent is told about in, and the command that this program becomes |
 
-| Piece | What it brings | Waits for |
-| --- | --- | --- |
-| 1. A fixed tent | The list, and a tent with the kinds `read`, `write` and `link`: the namespaces, the filter, Landlock for sockets, pipes, the exit code, and an end that leaves nothing | |
-| 2. Every kind of place | The other kinds, the folders held in place, the covers over sockets outside, and the check of each mount before the program starts | 1 |
-| 3. A first program that stays | It passes on signals, tells of stop, continue and end, and runs the relays | 1 |
-| 4. The way from `tenter run` and `tenter up` | `outcome_file`, `first_process_file`, `at_end` and a list without a program, and the tests of the command line against both programs | 2, 3 |
-| 5. The terminal | A terminal for the program, with job control | 4, 6 |
-| 6. The git shim | `git` | 1 |
-| 7. The git rooms | `replaces_first`, `read_only`, `orders` and `order_filter` | 4, 6 |
-| 8. The takeover, step 2 | `tenter` uses this program, and the Go code that made tents goes away | All of them, their attacks, and `v1.0.0` |
+Two things can surprise:
 
-- **The attacks on all the pieces are one piece of work**, which waits for pieces 5 and 7.
-  It tries what no test in Go already tries against this program. Only the takeover waits for it.
-- Some things are lacking, or differ from the Go code, without a refusal, since no field names them:
-  - a signal that would end a program is acted on only once `bwrap` has been given its arguments,
-    so a step before that which blocks, such as reading the list from a pipe
-    or opening a place on a file system that hangs,
-    can be ended only with `KILL`, while the Go code ends at once;
-  - a program that takes the first one's place, or that of an order, and whose file has no `#!` line, is run by `/bin/sh`,
-    since Rust's standard library then goes through the C library's `execvp`, while the Go code refuses it.
-
-### Parts to write by hand
-
-These are small, have clear answers, and teach text, slices, threads and enums in turn.
-Each is a file of its own with no `unsafe`, so a person who learns Rust can take one. No piece waits for that.
-
-| Part | Piece | How it is checked |
-| --- | --- | --- |
-| Make text safe to print | 1 | The answers of `escape.Text` for ASCII and control bytes, and a character outside ASCII, which is escaped |
-| Read the paths from `/proc/net/unix`, as `internal/sockets` does | 2 | A made-up list with line breaks and a false entry in a path |
-| Carry bytes between a port and a socket, as `internal/carry` does | 3 | Bytes come back unchanged, and a closed side stays closed |
-| Read git's words, as `door.ReadWords` does | 6 | The Go code's table of command lines |
+- A signal that would end a program is acted on only once `bwrap` has been given its arguments.
+  A step before that which blocks, such as opening a place on a file system that hangs, can be ended only with `KILL`.
+- A program that takes the first one's place, or that of an order, and whose file has no `#!` line, is run by `/bin/sh`,
+  since Rust's standard library goes through the C library's `execvp`.
 
 ## Tests
 
@@ -366,9 +331,6 @@ These tests run the program that Cargo builds for them, and make real tents with
   Both sides read them, and a test in Go fails when Go writes anything else.
 
 **The tests of `tenter` stay in Go.**
-Those that make a tent run once with the Go code and once with this program, through `EachMaker` in `internal/tenttest`.
-Those that make no other tent than the small one of `tenter up`, and test something else, do not run once with each.
-The test builds the release program with Cargo, and fails without it.
-The run with this program fails when the Go code made a tent or a git room.
+`internal/tenttest` builds the release program with Cargo for them, and they fail without it.
 
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.

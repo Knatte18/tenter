@@ -11,7 +11,7 @@ import (
 	"syscall"
 
 	"github.com/Knatte18/tenter/internal/door"
-	"github.com/Knatte18/tenter/internal/tent"
+	"github.com/Knatte18/tenter/internal/place"
 )
 
 // askGuard sends each request to the git guard on a connection of its own.
@@ -23,7 +23,7 @@ func askGuard(arguments []string) error {
 		if err != nil {
 			return err
 		}
-		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: tent.SocketFolder + "/door", Net: "unix"})
+		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: place.SocketFolder + "/door", Net: "unix"})
 		if err != nil {
 			return err
 		}

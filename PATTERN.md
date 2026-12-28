@@ -4,13 +4,13 @@
 
 ## Commands
 
-- `PATTERN-cobra` — every command: it is in the one Cobra tree in `internal/cli`, the only package that imports Cobra, and has a one-line help text, as `internal/cli/commands_test.go` tests. What tenter is started for in a tent or a camp runs before Cobra. Errors are plain text. (test)
+- `PATTERN-cobra` — every command: it is in the one Cobra tree in `internal/cli`, the only package that imports Cobra, and has a one-line help text, as `internal/cli/commands_test.go` tests. What tenter is started for in a camp, or when a tent is gone, runs before Cobra. Errors are plain text. (test)
 
 ## What a tent opens
 
 - `PATTERN-closed-until-opened` — anything a tent of a camp can reach: only the policy and the packs it uses open it. Code opens nothing on its own beyond [what every tent has](docs/design/camp.md#what-every-tent-has) and [the camp's `_tenter`](docs/design/paths.md#tenters-own-folders).
 - `PATTERN-general` — Go code outside the tests: what one program needs, such as Claude, lies in a pack. Go code may know only git, the programs tenter itself starts, the protected names in `internal/policy`, the list of shipped packs in `internal/packs`, and names in help and examples.
-- `PATTERN-decide-then-build` — making a tent of a camp: `internal/compile` makes the finished list from the policy and its packs, and starts no program. `internal/tent`, or the program in `rust/`, builds what the list says, never reads the policy, and decides nothing about what is open. (test)
+- `PATTERN-decide-then-build` — making a tent of a camp: `internal/compile` makes the finished list from the policy and its packs, and starts no program. The program in `rust/` builds what the list says, never reads the policy, and decides nothing about what is open. (test)
 
 ## What runs unseen
 
@@ -18,7 +18,7 @@
 
 ## Secrets and text
 
-- `PATTERN-secrets-and-text` — real keys and text from an agent: a real key that the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through `internal/escape` before it stands in what tenter itself prints or writes in a file for someone to read. The network log instead has a question mark for each sign that is not visible ASCII or a space.
+- `PATTERN-secrets-and-text` — real keys and text from an agent: a real key that the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through `internal/escape` before it stands in what tenter itself prints or writes in a file for someone to read, and through `rust/src/escape.rs` before the program in `rust/` prints it. The network log instead has a question mark for each sign that is not visible ASCII or a space.
 
 ## Tests
 

@@ -129,7 +129,9 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("the live tents are %+v, %v, and Replace cannot serve %+v; want the one with its list, and none",
 			everywhere, err, again.Unserved)
 	}
-	if err := own.SetFirstProcess(os.Getpid()); err != nil {
+	const started = 7
+	written := fmt.Sprintf(`{"first_process":%d,"first_process_start":%d}`, os.Getpid(), started)
+	if err := os.WriteFile(own.HandedFiles().FirstProcess, []byte(written), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var refused *camp.LiveTentsError
@@ -141,10 +143,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("Find after a refused MarkStopping = %+v, %v; want %+v", found, err, want)
 	}
 	live := refused.Tents
-	if live[0].FirstProcessStart == 0 {
-		t.Error("the live tent has no start time")
-	}
-	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), live[0].FirstProcessStart
+	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), started
 	if live[0] != tent {
 		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
 	}

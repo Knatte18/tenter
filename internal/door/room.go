@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,11 +20,11 @@ import (
 
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/filter"
+	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/repo"
 	"github.com/Knatte18/tenter/internal/safepath"
-	"github.com/Knatte18/tenter/internal/tent"
 )
 
 // Where the files that the guard makes for git lie in a room.
@@ -56,7 +57,7 @@ type room struct {
 	// places are those of the asking tent, without its programs and without anything open for writing.
 	places []place.Place
 	// questions is the room that every git which changes nothing runs in.
-	questions questionRoom
+	questions *questionRoom
 	// covers hide the other repositories in the checkout from the git that does the command. None lies in another.
 	covers []place.Place
 	// known holds the files that git knows, sorted and as seen from the top folder.
@@ -245,29 +246,15 @@ func (room *room) withGitFolders(places []place.Place, kind place.Kind) []place.
 	return places
 }
 
-// ending says how a room of the Go code is ended before git has ended by itself, and what is done before git is started.
-type ending struct {
-	// asked asks git to end when it is closed.
-	asked <-chan struct{}
-	// killed kills the room when it is closed.
-	killed <-chan struct{}
-	// made gets the number that the first process has outside.
-	made func(firstProcess int) error
-}
-
 // run runs git in the room for questions, or in a room of its own when it changes something.
 // It ends git when ctx is done.
 func (room *room) run(ctx context.Context, one run) (outcome, error) {
 	if !one.changes {
 		return room.question(ctx, one)
 	}
-	// The folder stays empty for a room that the Go code makes.
-	var folder string
-	if room.maker.isSet() {
-		var err error
-		if folder, err = room.maker.newFolder(); err != nil {
-			return outcome{}, err
-		}
+	folder, err := room.maker.newFolder()
+	if err != nil {
+		return outcome{}, err
 	}
 	noted, err := room.notes.begin(room.checkout, folder)
 	if err != nil {
@@ -276,20 +263,7 @@ func (room *room) run(ctx context.Context, one run) (outcome, error) {
 	// After a fault below, git counts as cut off.
 	isCutOff := true
 	defer func() { noted.end(isCutOff) }()
-	if room.maker.isSet() {
-		did, err := room.startWithMaker(ctx, folder, one)
-		// After an error, git was never started.
-		isCutOff = err == nil && leftItsLocks(did.code)
-		return did, err
-	}
-	killed, stop := doneAfter(ctx, graceAfterAsking)
-	defer stop()
-	did, err := room.start(one, ending{asked: ctx.Done(), killed: killed, made: func(firstProcess int) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return noted.addFirstProcess(firstProcess)
-	}})
+	did, err := room.start(ctx, folder, one)
 	// After an error, git was never started.
 	isCutOff = err == nil && leftItsLocks(did.code)
 	return did, err
@@ -304,52 +278,50 @@ func leftItsLocks(code int) bool {
 	return signal > 0 && signal <= highestSignal && !slices.Contains(removedAt, signal)
 }
 
-// doneAfter returns a channel that is closed when ctx has been done for as long as wait. stop must be called.
-func doneAfter(ctx context.Context, wait time.Duration) (late <-chan struct{}, stop func()) {
-	waited, end := context.WithCancel(context.Background())
-	stopWaiting := context.AfterFunc(ctx, func() {
-		select {
-		case <-time.After(wait):
-			end()
-		case <-waited.Done():
-		}
-	})
-	return waited.Done(), func() {
-		stopWaiting()
-		end()
-	}
-}
-
-// inputFor returns what the room for the git that does the command is made from, but for what git reads and writes.
-func (room *room) inputFor(one run) tent.Input {
+// inputFor returns what the room for the git that does the command is made from.
+func (room *room) inputFor(one run) handover.Input {
 	input := room.inputWith(room.placesFor(one))
 	input.Filter = filter.BytesWithoutProcesses()
 	input.List.StartFolder = room.startFolder(one)
 	input.List.Environment = append(room.environment(one), one.variables...)
-	input.Program = tent.Program{Name: gitName, Path: room.git, Arguments: one.arguments, ReplacesFirst: true}
+	input.Program = &handover.Program{Name: gitName, Path: room.git, Arguments: one.arguments}
+	input.ReplacesFirst = true
 	return input
 }
 
-// start starts git in a room of its own that the Go code makes, and returns when that is gone.
-func (room *room) start(one run, ending ending) (outcome, error) {
-	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
-	input := room.inputFor(one)
-	input.Input, input.Output, input.Errors = bytes.NewReader(one.input), output, errorsOutput
-	input.Made, input.Asked, input.Ended = ending.made, ending.asked, ending.killed
-	code, err := tent.Run(input)
+// start runs git in a room of its own, which has the folder given, and returns when that room is gone.
+// It asks git to end when ctx is done.
+func (room *room) start(ctx context.Context, folder string, one run) (outcome, error) {
+	list, err := handover.ListOf(room.inputFor(one))
 	if err != nil {
-		return outcome{}, runError(err)
+		return outcome{}, couldNotRun(err)
 	}
-	return outcomeOf(code, output, errorsOutput), nil
+	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
+	command := room.maker.command(ctx, folder)
+	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
+	command.Stdin, command.Stdout, command.Stderr = bytes.NewReader(one.input), output, errorsOutput
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := startMaking(command, folder, list); err != nil {
+		return outcome{}, couldNotRun(err)
+	}
+	ended := command.Wait()
+	went, err := howItWent(folder, errorsOutput.kept, ended)
+	if err != nil {
+		return outcome{}, err
+	}
+	did := outcomeOf(went.Code, output, errorsOutput)
+	did.isCut = did.isCut || went.LostOutput != nil
+	return did, nil
 }
 
 // inputWith returns what a room with places is made from, but for its filter and what runs in it.
-func (room *room) inputWith(places []place.Place) tent.Input {
-	return tent.Input{
+func (room *room) inputWith(places []place.Place) handover.Input {
+	return handover.Input{
 		Bwrap:       room.bwrap,
 		List:        place.List{Places: places, Home: room.asking.Home},
 		SystemLinks: compile.SystemLinks,
-		User:        tent.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
+		User:        handover.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
 	}
 }
 
@@ -359,15 +331,6 @@ func (room *room) startFolder(one run) string {
 		return room.folder
 	}
 	return one.folder
-}
-
-// runError returns the error for a git that the Go code did not run because of err.
-func runError(err error) error {
-	if replaced := (*tent.ReplacedError)(nil); errors.As(err, &replaced) {
-		// The camp daemon lives on, so running the command again would fail the same way.
-		return errors.New("tenter was replaced since the camp was started: someone outside the tent must run tenter up")
-	}
-	return couldNotRun(err)
 }
 
 // couldNotRun returns the error for a git that was not run because of err.

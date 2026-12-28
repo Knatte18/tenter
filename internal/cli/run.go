@@ -17,21 +17,19 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
-	"github.com/Knatte18/tenter/internal/inside"
+	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 	"github.com/Knatte18/tenter/internal/safepath"
-	"github.com/Knatte18/tenter/internal/tent"
-	"github.com/Knatte18/tenter/internal/terminal"
 )
 
 // errNoWriteFolder refuses a --write that names no folder.
 var errNoWriteFolder = errors.New("--write needs a folder, as in tenter run --write ./docs claude")
 
-// newRun returns the command tenter run, which writes the exit code of the program to code.
-func (p program) newRun(code *int) *cobra.Command {
+// newRun returns the command tenter run.
+func (p program) newRun() *cobra.Command {
 	var onlyWrite []string
 	command := &cobra.Command{
 		Use:   "run [--write <folder>]... <program> [argument]...",
@@ -50,8 +48,7 @@ It is 125 when tenter could not start the program.`,
 			if err != nil {
 				return err
 			}
-			*code, err = p.runProgram(asked)
-			return err
+			return p.runProgram(asked)
 		},
 	}
 	command.Flags().StringArrayVar(&onlyWrite, "write", nil,
@@ -69,41 +66,38 @@ type runArguments struct {
 	rest []string
 }
 
-// runProgram runs a program in a tent of its own, and returns the program's exit code.
-// An error means that the program was never started.
-func (p program) runProgram(asked runArguments) (int, error) {
-	handOverSignals := p.catchSignals()
+// runProgram runs a program in a tent of its own, by turning this process into the one that makes the tent.
+// It returns only when that fails, and the program was then never started.
+func (p program) runProgram(asked runArguments) error {
+	p.catchSignals()
 	folder, found, err := p.settledCamp()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	ready, err := p.prepareList(asked.onlyWrite, folder, found)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	list := ready.list
 
 	content, err := list.Encode()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
 		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix(),
 			Bwrap: ready.started.bwrap, Git: ready.started.git, Maker: p.settings.TentMaker.Path}, content,
 		func(settled []byte) error { return checkSettled(list.Logins, settled) })
 	if err != nil {
-		return 0, explainState(err)
+		return explainState(err)
 	}
 	defer p.removeRecord(own)
 
 	input, err := p.readyTent(asked, ready, own, found)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if p.settings.TentMaker.isSet() {
-		return 0, p.becomeMaker(input, own)
-	}
-	return p.runInTent(input, own, handOverSignals())
+	return p.becomeMaker(input, own)
 }
 
 // removeRecord removes the record of a tent that is gone, and tells the user when that fails.
@@ -114,53 +108,29 @@ func (p program) removeRecord(own *camp.OwnTent) {
 }
 
 // readyTent has the tent served, tells what has changed since the last one, and makes the folders that are missing.
-// It returns what the tent is made from, but for its input and output.
-func (p program) readyTent(asked runArguments, ready preparedList, own *camp.OwnTent, found camp.Camp) (tent.Input, error) {
+// It returns what the tent is made from.
+func (p program) readyTent(asked runArguments, ready preparedList, own *camp.OwnTent, found camp.Camp) (handover.Input, error) {
 	if err := p.askToBeServed(own, found.TenterFolder); err != nil {
-		return tent.Input{}, err
+		return handover.Input{}, err
 	}
 	if err := p.noteChanges(found.TenterFolder, ready.files); err != nil {
-		return tent.Input{}, err
+		return handover.Input{}, err
 	}
 	list := ready.list
 	for _, missing := range list.FoldersToMake {
 		if err := safepath.MakeFolder(missing.Path); err != nil {
-			return tent.Input{}, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
+			return handover.Input{}, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
 		}
 	}
 	input, err := p.tentInput(list, ready.started, found)
 	if err != nil {
-		return tent.Input{}, err
+		return handover.Input{}, err
 	}
-	input.Program = tent.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
+	input.Program = &handover.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
 	input.SocketFolder = own.SocketFolder()
 	input.Relays = relaysFor(list)
 	input.Certificates, err = certificatesFor(list, own.CampFolder())
 	return input, err
-}
-
-// runInTent makes the tent of input in this process, runs its program and returns the program's exit code.
-// It tells the user what must be known when the tent is gone. signals gives the signals for the program.
-func (p program) runInTent(input tent.Input, own *camp.OwnTent, signals <-chan os.Signal) (int, error) {
-	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
-	input.Input, input.Output, input.Errors = p.input, output, errorOutput
-	input.Made = own.SetFirstProcess
-	input.FreesMemory = true
-	input.Outer = terminal.Look(p.input, p.output, p.errors)
-	input.Signals, input.Stop = signals, stopSelf
-	defer keepWhenPipesBreak()()
-	code, err := tent.Run(input)
-	if err != nil {
-		return code, explainStart(err, input.List)
-	}
-	for _, written := range []*outsideWriter{output, errorOutput} {
-		// A reader that is gone is an ordinary end.
-		if written.err != nil && !errors.Is(written.err, syscall.EPIPE) {
-			p.warnOfLostOutput(written.err)
-		}
-	}
-	p.noteMade(input.List, signals)
-	return code, nil
 }
 
 // warnOfLostOutput says that a part of the program's output is lost, and why.
@@ -174,11 +144,11 @@ func (p program) warnOfLostOutput(err error) {
 
 // relaysFor returns the ports in the tent that lead to the proxy:
 // one for ordinary requests, and one for each entry that has a port of its own.
-func relaysFor(list place.List) []inside.Relay {
-	relays := []inside.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
+func relaysFor(list place.List) []handover.Relay {
+	relays := []handover.Relay{{Port: place.ProxyPort, Socket: proxy.SocketName}}
 	for _, entry := range list.Entries {
 		if entry.Trust == "" {
-			relays = append(relays, inside.Relay{Port: entry.LocalPort, Socket: proxy.EntrySocketName(entry)})
+			relays = append(relays, handover.Relay{Port: uint16(entry.LocalPort), Socket: proxy.EntrySocketName(entry)})
 		}
 	}
 	return relays
@@ -307,7 +277,7 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 		return preparedList{}, err
 	}
 	defer records.Release()
-	started, err := findStartedPrograms()
+	started, err := p.findStartedPrograms()
 	if err != nil {
 		return preparedList{}, err
 	}
@@ -366,7 +336,7 @@ func pathOf(name string, list place.List) string {
 
 // explainStart adds the reason and what the user can do to an error from a tent that did not start its program.
 func explainStart(err error, list place.List) error {
-	var notFound *tent.NotFoundError
+	var notFound *handover.NotFoundError
 	if errors.As(err, &notFound) {
 		switch compile.WhyAbsent(list, notFound.Name, os.Getenv("PATH")) {
 		case compile.NotListed:
@@ -376,13 +346,13 @@ func explainStart(err error, list place.List) error {
 		}
 		return fmt.Errorf("%w: it is neither listed under commands nor found in PATH on this machine", err)
 	}
-	if errors.As(err, new(*tent.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
+	if errors.As(err, new(*handover.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
 		return fmt.Errorf("%w: the tent does not open it, or lacks the program that its first line names", err)
 	}
 	if explained := explainBwrap(err); explained != err {
 		return explained
 	}
-	if errors.As(err, new(*tent.MisplacedError)) || errors.As(err, new(*tent.BwrapError)) {
+	if errors.As(err, new(*handover.MisplacedError)) || errors.As(err, new(*handover.BwrapError)) {
 		return fmt.Errorf("%w: something may have changed a folder while the tent was made, so run the command again. "+
 			"An empty file or folder, or a link, can then have been left on the real disk, in any place you can write", err)
 	}

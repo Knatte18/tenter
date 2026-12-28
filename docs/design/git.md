@@ -20,7 +20,8 @@ In the tent, `git` is a small program of tenter's, the git shim, in place of the
 
 A command that must change a locked `.git`, such as `git merge` or `git switch`, fails in the tent.
 This lock is what protects the repository.
-The shim is tenter's own file, mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
+The shim is the file [`tenter-tent`](rust.md#the-git-shim),
+mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
 The real git lies at `/run/tenter/git`, and an agent that starts it there gains nothing, since the lock is the same.
 
 When a command that the shim waited for fails and `.git` is locked,
@@ -49,7 +50,7 @@ The git door is the whole way out of the tent for `git add` and `git commit`, an
 - **The git shim** stands where `git` is in the tent, and sends the two commands out.
 - **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
-- **A git room** is a small tent that the guard runs git in.
+- **A git room** is a small tent that the guard runs git in. [`tenter-tent`](rust.md#the-git-rooms) makes it.
 
 **The guard makes two rooms for each command**, and both are gone when the command is over:
 
