@@ -34,12 +34,18 @@ func TestRunFromATerminal(t *testing.T) {
 		trap 'echo interrupted $((1+1))' INT
 		test -t 0 && test -t 1 && test ! -t 2 || echo wrong streams
 		stty size
+		line=
 		while :; do
 			# A signal right before the read is seen only when the read ends.
-			read -r -t 0.1 line || continue
+			# A read that times out may have taken the start of a line, which the next one goes on from.
+			part=
+			read -r -t 0.1 part; status=$?
+			line=$line$part
+			test $status = 0 || continue
 			test "$line" != end || break
 			echo "<$line>"
 			test "$line" != fetch || `+strings.Join(tenttest.Attack(t, "fetch", "http://open.test/"), " ")+`
+			line=
 		done
 		echo problem >&2
 		exit 3`)

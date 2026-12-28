@@ -1,0 +1,213 @@
+//! Turns the bytes of a policy or a pack into typed lines, each with its file and line number.
+//!
+//! It refuses what breaks a rule of form, and it reads no file and looks up no path.
+//! A path line keeps its text as written until it is resolved with the variables and the home folder of a run.
+
+mod entries;
+mod paths;
+mod spacing;
+mod values;
+mod yaml;
+
+use std::sync::Arc;
+
+pub use entries::{AddedHeader, Entry, Login, Request};
+pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};
+pub use values::{Address, Variable};
+use yaml::Node;
+
+/// A place in a policy or a pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Position {
+    /// The file under the name that it was read by.
+    pub file: Arc<[u8]>,
+    /// Counts from 1.
+    pub line: usize,
+}
+
+impl Position {
+    /// Returns an error that gives `reason` for refusing what stands at the position.
+    pub fn refuse(&self, reason: impl Into<Vec<u8>>) -> LineError {
+        LineError {
+            position: self.clone(),
+            reason: reason.into(),
+        }
+    }
+}
+
+/// Says which line of which file breaks a rule, and why.
+/// The reason can hold any byte that the file, a variable or a path holds, so it is not safe to print as it is.
+#[derive(Debug)]
+pub struct LineError {
+    pub position: Position,
+    pub reason: Vec<u8>,
+}
+
+/// A policy that keeps the rules of form.
+#[derive(Debug)]
+pub struct Policy {
+    pub path: PathLine,
+    pub packs: Vec<Name>,
+    pub lines: Lines,
+}
+
+/// What a policy and a pack can both list, each in the order of the file.
+#[derive(Debug, Default)]
+pub struct Lines {
+    pub write: Vec<PathLine>,
+    pub read: Vec<PathLine>,
+    pub sockets: Vec<PathLine>,
+    pub exclude: Vec<PathLine>,
+    pub scripts: Vec<PathLine>,
+    pub commands: Vec<Name>,
+    pub network: Vec<Address>,
+    pub entries: Vec<Entry>,
+    /// Where the policy opens every address, when it does.
+    pub every_address: Option<Position>,
+    pub env: Vec<Variable>,
+    pub files: Vec<PutInFile>,
+}
+
+/// The name of a pack or a program.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Name {
+    pub position: Position,
+    pub text: String,
+}
+
+/// Returns the lines of the policy in `content`. `file` is the name that the policy has in positions and errors.
+/// Variables in path lines are not looked up.
+pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
+    let reader = Reader::new(file, false);
+    let mut path = None;
+    let mut packs = Vec::new();
+    let mut lines = Lines::default();
+    for (key, value) in &reader.pairs(content)? {
+        match key.text() {
+            "path" => path = Some(reader.path_line(Key::Path, value)?),
+            "packs" => packs = reader.pack_names(value)?,
+            _ => reader.add_line(&mut lines, key, value)?,
+        }
+    }
+    let path = path.ok_or_else(|| {
+        let start = reader.position(1);
+        start.refuse("the policy has no path line, such as path: ..")
+    })?;
+    Ok(Policy { path, packs, lines })
+}
+
+/// Returns the lines of the pack in `content`. `file` is the name that the pack has in positions and errors.
+/// Variables in path lines are not looked up.
+pub fn read_pack(file: &[u8], content: &[u8]) -> Result<Lines, LineError> {
+    let reader = Reader::new(file, true);
+    let mut lines = Lines::default();
+    for (key, value) in &reader.pairs(content)? {
+        if let word @ ("path" | "packs") = key.text() {
+            let reason = format!("only the policy can have a {word} line, not a pack");
+            return Err(reader.refuse(key, reason));
+        }
+        reader.add_line(&mut lines, key, value)?;
+    }
+    Ok(lines)
+}
+
+/// Makes typed lines of one file.
+struct Reader {
+    file: Arc<[u8]>,
+    is_pack: bool,
+}
+
+impl Reader {
+    /// Returns what reads the file with the name.
+    fn new(file: &[u8], is_pack: bool) -> Self {
+        Self {
+            file: file.into(),
+            is_pack,
+        }
+    }
+
+    /// Returns the position of a line in the file.
+    fn position(&self, line: usize) -> Position {
+        Position {
+            file: Arc::clone(&self.file),
+            line,
+        }
+    }
+
+    /// Returns the position of the node.
+    fn at(&self, node: &Node) -> Position {
+        self.position(node.line)
+    }
+
+    /// Returns an error that names the line of the node.
+    fn refuse(&self, node: &Node, reason: impl Into<Vec<u8>>) -> LineError {
+        self.at(node).refuse(reason)
+    }
+
+    /// Adds what one key lists to the lines.
+    fn add_line(&self, lines: &mut Lines, key: &Node, value: &Node) -> Result<(), LineError> {
+        match key.text() {
+            "write" => lines.write = self.path_lines(Key::Write, value)?,
+            "read" => lines.read = self.path_lines(Key::Read, value)?,
+            "sockets" => lines.sockets = self.path_lines(Key::Sockets, value)?,
+            "exclude" => lines.exclude = self.path_lines(Key::Exclude, value)?,
+            "scripts" => lines.scripts = self.path_lines(Key::Scripts, value)?,
+            "commands" => lines.commands = self.commands(value)?,
+            "network" => self.add_network(lines, value)?,
+            "env" => lines.env = self.variables(value)?,
+            "files" => lines.files = self.put_in_files(value)?,
+            unknown => return Err(self.refuse(key, format!("unknown key {unknown}"))),
+        }
+        Ok(())
+    }
+
+    /// Returns the packs that a list names.
+    fn pack_names(&self, value: &Node) -> Result<Vec<Name>, LineError> {
+        self.names("packs", value, |name| {
+            let is_name = name.starts_with(|first: char| first.is_ascii_alphanumeric())
+                && has_only(name, "-_.");
+            (!is_name).then(|| {
+                format!(
+                    "{name} cannot be the name of a pack: use letters, digits, '-', '_' and '.'"
+                )
+            })
+        })
+    }
+
+    /// Returns the programs that a list names.
+    fn commands(&self, value: &Node) -> Result<Vec<Name>, LineError> {
+        self.names("commands", value, |name| {
+            let is_wrong =
+                matches!(name, "" | "." | "..") || name.contains(['/', '*']) || name.contains("${");
+            is_wrong.then(|| {
+                format!("commands takes the bare names of programs, such as git, and not {name}")
+            })
+        })
+    }
+
+    /// Returns the names listed under `key`. `fault_of` says why a name is refused, and nothing for a right one.
+    fn names(
+        &self,
+        key: &str,
+        value: &Node,
+        fault_of: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<Name>, LineError> {
+        let named = self.entries(key, value)?.iter().map(|entry| {
+            let text = entry.text();
+            match fault_of(text) {
+                Some(fault) => Err(self.refuse(entry, fault)),
+                None => Ok(Name {
+                    position: self.at(entry),
+                    text: text.to_owned(),
+                }),
+            }
+        });
+        named.collect()
+    }
+}
+
+/// Reports whether the text holds nothing but ASCII letters, digits and the signs in `others`.
+fn has_only(text: &str, others: &str) -> bool {
+    text.chars()
+        .all(|sign| sign.is_ascii_alphanumeric() || others.contains(sign))
+}

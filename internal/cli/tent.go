@@ -65,14 +65,21 @@ func (p program) findStartedPrograms() (startedPrograms, error) {
 	} else if errors.Is(bwrapErr, exec.ErrNotFound) {
 		bwrapErr = errors.New("tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap")
 	}
-	maker := p.settings.TentMaker.Path
-	_, makerErr := os.Stat(maker)
-	if makerErr == nil {
-		found.maker = maker
-	} else if errors.Is(makerErr, fs.ErrNotExist) {
-		makerErr = fmt.Errorf("tenter makes tents with %s, and there is no such file: install it from the same version as tenter", maker)
-	}
+	maker, makerErr := p.findMaker()
+	found.maker = maker
 	return found, cmp.Or(bwrapErr, makerErr)
+}
+
+// findMaker returns the full path of the program that makes the tents, when it lies where it must.
+func (p program) findMaker() (string, error) {
+	maker := p.settings.TentMaker.Path
+	_, err := os.Stat(maker)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("tenter makes tents with %s, and there is no such file: install it from the same version as tenter", maker)
+	} else if err != nil {
+		return "", err
+	}
+	return maker, nil
 }
 
 // tentInput returns what a tent with the places of list is made from, but for its program and its way out.
@@ -116,9 +123,11 @@ func (p program) gitConfig(git, home, folder string) string {
 	return settings.Config()
 }
 
-// tryTent makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
-// It tells the user when the policy and packs in used give no tent.
-func (p program) tryTent(used *sources, found camp.Camp) error {
+// tryTent has the program in Rust check the camp's path.
+// It then makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
+// lock must be the one on .tenter, for one writer.
+// When the policy and packs in used give no tent, it tells the user and starts no program.
+func (p program) tryTent(used *sources, found camp.Camp, lock *camp.Lock) error {
 	started, err := p.findStartedPrograms()
 	if err != nil {
 		return err
@@ -132,6 +141,9 @@ func (p program) tryTent(used *sources, found camp.Camp) error {
 	if err != nil {
 		p.warn("tenter has not tried whether this machine can make tents, since this policy gives none here: %v", err)
 		return nil
+	}
+	if err := p.checkPath(found, lock); err != nil {
+		return err
 	}
 	// Such a line stops every program, but says nothing about where bwrap lies, so the machine is still tried.
 	if err := place.CheckOwnPlaces(list); err != nil {

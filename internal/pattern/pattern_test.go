@@ -236,6 +236,7 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 			"base64",
 			"landlock",
 			"rustix",
+			"saphyr-parser",
 			"seccompiler",
 			"serde",
 			"serde_json",

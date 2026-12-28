@@ -130,7 +130,7 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 	if err := used.readPacks(tenterFolder); err != nil {
 		return preparedCamp{}, err
 	}
-	if err := p.tryTent(used, camp.Camp{TenterFolder: tenterFolder, Path: path}); err != nil {
+	if err := p.tryTent(used, camp.Camp{TenterFolder: tenterFolder, Path: path}, records.Lock); err != nil {
 		return preparedCamp{}, err
 	}
 	settled, err := p.settledLogins(tenterFolder)

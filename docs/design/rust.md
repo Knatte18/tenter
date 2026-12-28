@@ -4,7 +4,8 @@ Part of [the design](README.md).
 
 `tenter-tent` is a program of its own, in `rust/`.
 It makes a tent from the finished list, sets its locks, and runs what lives in the tent.
-Go keeps the policy, the finished list, the camp daemon, the proxy and the git guard.
+It also reads the policy to [check the camp's path](#what-go-asks-for).
+Go keeps the finished list, the camp daemon, the proxy and the git guard, and reads the policy and the packs for the list.
 
 In `v1.0.0`, `tenter` makes the tents itself, in Go.
 [The first measurement](../research/rust-tent-memory.md) shows how much less memory this program holds
@@ -26,9 +27,11 @@ A release holds both files, from the same commit and side by side in one folder.
 
 ## Which side does what
 
-Go decides and Rust builds.
-Whatever says what a tent holds is decided in Go. Rust keeps only how it is done:
+For a tent, Go decides and Rust builds.
+Whatever says what a tent holds is decided in Go. The code in Rust that makes the tent keeps only how it is done:
 it never reads a policy, it widens nothing, and what it cannot do as the list says, it refuses.
+The code in Rust that reads a policy lies in modules of its own.
+It starts no program, and the code that makes a tent does not call it.
 
 **Go checks, before it writes the list:**
 
@@ -206,6 +209,67 @@ The command gets the exit code as its last argument, and the environment, the fo
 and the open files that Rust was started with.
 When it cannot be started, Rust says so and ends with the exit code itself.
 
+## What Go asks for
+
+Go asks Rust for what has moved there, with one word for each thing:
+
+| Command | What it answers |
+| --- | --- |
+| `tenter-tent path-of-the-camp <lock>` | The looked-up path that the policy settles for the camp. `tenter up` works the path out itself too, and stops when Rust refuses the policy or names another path |
+
+- **Go asks only when no agent can replace the program**, since it runs outside the tents.
+  Go makes the finished list first, which says so.
+  When the policy gives no list, `tenter up` says why, and starts neither `tenter-tent` nor `bwrap`.
+  No tent can then be made in the camp's folder, and what only Rust refuses is not found.
+- **The question is one JSON object on input, and the answer one on output**, under [the rules of the list](#the-list)
+  for bytes and for what is unknown or missing.
+  They have no version, so a `tenter-tent` that does not fit is told by a wrong form.
+- **`<lock>` is the number of an open file**: the lock on `.tenter`, which Go holds and hands over.
+  Rust holds the same lock by it and takes none of its own, so nobody changes the policy between the question and the start.
+- **The process has the folder and the variables of the `tenter` that starts it.**
+- **It ends with the `tenter` that asks.** The kernel kills it when that process ends, or the thread that started it.
+  `Ctrl-C`, `Ctrl-Z` and `fg` reach both.
+  When `INT`, `TERM` or `HUP` has ended Rust first, Go ends by the same signal, and names no fault.
+  At `QUIT` Go ends as it does at any other time, with the stacks of its goroutines and the exit code 2.
+- **It ends with 0 when it has answered, also with a refusal.** Otherwise it ends with 125 and writes why, as for a list.
+- **No word but the one for the first program does anything in a tent.** Rust knows a tent by `/etc/tenter`.
+
+The question about the path has one field, `tenter_folder`, the looked-up path of `_tenter`.
+Exactly one of the two fields of the answer is there, and the other is `null`:
+
+| Field | What it holds |
+| --- | --- |
+| `settled` | `path`, and the `position` of the policy's `path` line |
+| `refusal` | `text`, and the `position` of the line to blame, or `null` when it is the whole file |
+
+A `position` has `file` and `line`.
+A `text` holds the bytes themselves, which Go makes safe before it prints them.
+
+### What YAML may hold
+
+`rust/src/policy` reads a policy and a pack.
+Readers of YAML differ in what they take for the end of a line, and a line that one of them sees could be lost in another.
+Rust therefore refuses these, with the file and the line, before it looks at anything else:
+
+- the signs U+0085, U+2028 and U+2029, which end a line in some readers;
+- a byte order mark, U+FEFF, anywhere but at the start of the file;
+- a control character, but for the tab and the ends of lines;
+- a file that is not UTF-8, such as one in UTF-16.
+
+Go reads the policy and the packs for the list, and does not refuse all of these.
+So a policy that is changed after `tenter up`, and any pack, can still hold such a sign.
+
+Where the library for YAML refuses what Go takes, the reader takes it too:
+
+- A list or map in brackets and a text in quotes may go on at any indentation,
+  and a comment may follow a bracket, a comma or a quote directly.
+  The reader adds spaces to a copy of the file until the library takes it, which changes no meaning and no line.
+  It reads at most 32 MiB again for one file.
+- A lone `!` tag says nothing about what follows it.
+
+An empty value in braces, as in `{via:` with `}` on the next line, is refused on the line of its colon,
+where Go names the line of what follows.
+
 ## The finished list in its file
 
 Each tent's folder in the camp has a file `list`, with [the finished list](plan.md#how-a-tent-is-made) that the policy gave.
@@ -267,7 +331,7 @@ No command, option, variable or file changes it.
   That `tenter` gives the advice and the warnings, names new protected names, removes the record,
   and ends with the exit code that it was given.
   It changes nothing unless the open file with that number is the tent's own lock file and holds the lock.
-- **`tenter up` starts it as a child** to try whether the machine can make tents, with a list without a program.
+- **`tenter up` starts it as a child** to [check the camp's path](#what-go-asks-for), and then to try whether the machine can make tents, with a list without a program.
   The files of the try lie in a folder of its own beside the camps, with a lock.
   The next `tenter up` removes such a folder when nobody holds the lock.
 - **The tent's record** holds the full path of the program that made the tent.
@@ -331,6 +395,7 @@ The owner of the repository has said yes to these, and [`PATTERN.md`](../../PATT
 
 | Library | Why |
 | --- | --- |
+| `saphyr-parser` | Read YAML with the line of each part, and with the anchors and tags that a policy may not have |
 | `serde`, `serde_json` | Read the list, and refuse what is unknown or comes twice |
 | `base64` | Bytes in the list |
 | `rustix` | Kernel calls without `unsafe` |
@@ -346,8 +411,12 @@ Each block has its reason beside it.
 ## The pieces
 
 The crate is a library and a main file.
-`rust/src/main.rs` only hands the library's one function, `run`, what differs between a release and a test.
+`rust/src/main.rs` only hands the library's function `run` what differs between a release and a test.
 That is nothing yet but the arguments of the process.
+The library also shows its module `policy`, so that the tests can read packs, which no word asks for yet.
+
+`rust/src/asked.rs` reads a question and writes its answer, `rust/src/camp_path.rs` settles the camp's path,
+and `rust/src/policy` holds the rules of a policy and a pack.
 
 The making of a tent, in `rust/src/tent`, calls these folders at fixed places:
 
@@ -386,6 +455,8 @@ Until part 4, Go starts `tenter-tent` with one word for each thing that has move
 
 What stands in both languages is kept small, since each such thing can come to differ.
 Whoever moves something compares every file, socket, pipe, argument and rule that both then hold with these two tables.
+Within a part more can stand in both.
+So do the rules of a policy and a pack, in `internal/policy` and `rust/src/policy`, until part 1 is done.
 
 **For good:**
 
@@ -436,10 +507,11 @@ and neither depends on how the other does it.
 The folder `examples` holds one example of each form in the first table,
 and of each one in the second that is a file or a message of its own.
 Tests on both sides read them, so that neither side changes a form alone.
-It has these so far, and only Go reads them yet:
+It has these so far. Both sides read the first, and only Go the others yet:
 
 | Example | What it is |
 | --- | --- |
+| `path-of-the-camp.json` | [The question](#what-go-asks-for) about the camp's path, and an answer of each sort |
 | `finished-list.json`, `settled-logins.json` | The two forms as they are written now, with names that are not UTF-8. The space between the parts is for the reader |
 | `v1.1.0` | A tent's record, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
 
@@ -447,7 +519,7 @@ What passes between Go and `tenter-tent` today has its examples in `internal/han
 
 ## Tests
 
-**A test that starts `tenter-tent` itself with a list is written in Rust**, in `rust/tests`.
+**A test that starts `tenter-tent` itself with a list or a question is written in Rust**, in `rust/tests`.
 It follows [the rules for all tests](tests.md): each attack is run in the tent and again where the lock is missing.
 These tests run the program that Cargo builds for them, and make real tents with `bwrap`.
 

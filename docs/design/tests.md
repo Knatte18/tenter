@@ -136,7 +136,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent | Run it outside, and print its `--help` in both places |
+| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or read a policy there | Run it outside, and print its `--help` in both places |
 
 ### Network and logins, step 3
 
@@ -214,6 +214,9 @@ From step 2:
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
+- `tenter up` and the `tenter-tent` that it asks about the policy end together, whichever of them a signal reaches.
+  `Ctrl-Z` and `fg` in a terminal stop and continue both.
+  Another `tenter up` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
 
 From step 3:
 

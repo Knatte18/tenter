@@ -381,6 +381,29 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		t.Error("the signal from outside did nothing; want it to end the process")
 	}
 
+	// The first program in a tent is the file that makes the tents, and does nothing else there that it does outside.
+	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "maker"))
+	for _, word := range []string{"make", "path-of-the-camp", "unknown"} {
+		const isTent = "this is a tent"
+		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
+		if got.Code != 125 || !strings.Contains(got.Errors, isTent) {
+			t.Errorf("tenter-tent %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, isTent)
+		}
+		outside := exec.Command(maker, word, "/none")
+		wantCode, wantOutput := 125, ""
+		// This word needs no more than an open file and a question, so here it is shown to work.
+		if word == "path-of-the-camp" {
+			outside = exec.Command(maker, word, "3")
+			outside.ExtraFiles = []*os.File{openFile}
+			outside.Stdin = strings.NewReader(`{"tenter_folder":"` + inBase64(filepath.Join(project.Folder, "_tenter")) + `"}`)
+			wantCode, wantOutput = 0, `"refusal":null`
+		}
+		got = tenttest.Run(t, outside)
+		if got.Code != wantCode || !strings.Contains(got.Output, wantOutput) || strings.Contains(got.Errors, isTent) {
+			t.Errorf("tenter-tent %s outside ended with %d and said %q and %q; want %d, %q and no tent", word, got.Code, got.Output, got.Errors, wantCode, wantOutput)
+		}
+	}
+
 	// The built program refuses every command in a tent. Here it gets past that, and still finds no camp.
 	nested := project.Command("run", "true")
 	got = tenttest.Run(t, project.Command(append([]string{"run"}, nested.Args...)...))

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -156,21 +155,17 @@ func (p program) tryWithMaker(input handover.Input) (err error) {
 // runMaker has the program at path make the tent of the list in file, and returns what it wrote when it has ended.
 // The program is killed when this process ends.
 func runMaker(path, file string) (said string, err error) {
-	// The kernel kills it with the thread that started it, not with the process.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	var written bytes.Buffer
 	command := exec.Command(path, makeWord, file)
 	command.Stdout, command.Stderr = &written, &written
-	command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	err = command.Run()
-	return strings.TrimPrefix(strings.TrimSpace(written.String()), "tenter: error: "), err
+	err = runBound(command)
+	return written.String(), err
 }
 
 // whyNothingTold returns what a program wrote about its failure as an error, or how it ended when it wrote nothing.
 func whyNothingTold(said string, ended error) error {
-	if said != "" {
-		return errors.New(said)
+	if reason := strings.TrimPrefix(strings.TrimSpace(said), "tenter: error: "); reason != "" {
+		return errors.New(reason)
 	}
 	if ended != nil {
 		return ended

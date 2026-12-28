@@ -1,0 +1,422 @@
+//! Tests which policies and packs are refused and on which line, and what the others become.
+
+use tenter_tent::policy::{
+    AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, Path, PathForm,
+    PathLine, Position, Request, Variable, read_pack, read_policy,
+};
+
+/// The name of the file that is read, in every position.
+const FILE: &[u8] = b"the-file";
+
+/// Which of the two sorts of file a case is.
+#[derive(Clone, Copy)]
+enum Sort {
+    Policy,
+    Pack,
+}
+
+/// Returns the path that the line names with the home folder `/home/me`
+/// and the variables `SHARED`, `EMPTY`, `WORD` and `STAR`.
+fn resolve(line: &PathLine) -> Result<Path, LineError> {
+    line.resolve(&Environment {
+        home: b"/home/me",
+        variable: &|name| match name {
+            "SHARED" => Some(b"/data/".to_vec()),
+            "EMPTY" => Some(Vec::new()),
+            "WORD" => Some(b"docs".to_vec()),
+            "STAR" => Some(b"/data/*".to_vec()),
+            _ => None,
+        },
+    })
+}
+
+/// Returns every path line in the lines.
+fn path_lines(lines: &Lines) -> Vec<&PathLine> {
+    let listed = [
+        &lines.write,
+        &lines.read,
+        &lines.exclude,
+        &lines.scripts,
+        &lines.sockets,
+    ];
+    let places = lines.files.iter().map(|file| &file.place);
+    listed.into_iter().flatten().chain(places).collect()
+}
+
+/// Reads the content, and resolves each of its path lines.
+fn read_and_resolve(sort: Sort, content: &[u8]) -> Result<(), LineError> {
+    let lines = match sort {
+        Sort::Pack => read_pack(FILE, content)?,
+        Sort::Policy => {
+            let policy = read_policy(FILE, content)?;
+            resolve(&policy.path)?;
+            policy.lines
+        }
+    };
+    path_lines(&lines)
+        .into_iter()
+        .try_for_each(|line| resolve(line).map(drop))
+}
+
+/// Checks that the content is refused on the line, for a reason that holds the text.
+fn check_refused(name: &str, sort: Sort, content: &[u8], line: usize, reason: &str) {
+    let refusal = read_and_resolve(sort, content).expect_err(name);
+    let said = String::from_utf8(refusal.reason).unwrap();
+    assert_eq!(&*refusal.position.file, FILE, "{name}");
+    assert_eq!(refusal.position.line, line, "{name}: {said}");
+    assert!(said.contains(reason), "{name}: {said}");
+}
+
+/// Returns the position of a line in the file.
+fn at(line: usize) -> Position {
+    Position {
+        file: FILE.into(),
+        line,
+    }
+}
+
+/// Returns the texts as a list of names holds them.
+fn texts(all: &[&str]) -> Vec<String> {
+    all.iter().map(|&text| text.to_owned()).collect()
+}
+
+#[test]
+#[rustfmt::skip]
+fn refuses_a_wrong_line_with_file_and_line() {
+    use Sort::{Pack, Policy};
+    let cases = [
+        ("unknown key", Policy, "path: ..\nexlude: [.env]", 2, "exlude"),
+        ("key given twice", Policy, "path: ..\nread: [.]\nread: [.]", 3, "twice, first on line 2"),
+        ("file given twice", Policy, "path: ..\nfiles:\n  /a: a\n  /a: b", 4, "twice"),
+        ("text for a list", Policy, "path: ..\nwrite: .", 2, "list"),
+        ("list for a text", Policy, "path: [..]", 1, "path"),
+        ("list in a list", Policy, "path: ..\nread:\n  - .\n  - [.]", 4, "read"),
+        ("nothing for a list", Policy, "path: ..\nread:", 2, "list"),
+        ("nothing in a list", Policy, "path: ..\nread:\n  - .\n  -", 4, "empty value"),
+        ("tilde alone", Policy, "path: ..\nread: [~]", 2, "quotes"),
+        ("file without a map", Policy, "- path: ..", 1, "lines"),
+        ("anchor and alias", Policy, "path: ..\nread: &a [.]\nwrite: *a", 2, "an anchor, &a,"),
+        ("alias", Policy, "path: ..\nread: [*pem]", 2, "an alias, *pem,"),
+        ("tag", Policy, "path: ..\nread: [!!binary Lg==]", 2, "a tag, !!binary,"),
+        ("anchor after a lone tag", Policy, "path: ..\nread: [! &a ./x]", 2, "an anchor, &a,"),
+        ("zero byte", Policy, "path: ..\nread: [\"/a\\0b\"]", 2, "zero"),
+        ("second document", Policy, "path: ..\n---\npath: ..", 2, "second document"),
+        ("broken third document", Policy, "path: ..\n---\npath: ..\n---\nread: [", 2, "second document"),
+        ("line after added spaces", Policy, "path: ..\nread: [\n\"docs\"\n]", 3, "bare"),
+        ("tab as indentation", Policy, "path: ..\nfiles:\n  /a:\n\t/b: b", 4, "YAML"),
+        ("broken YAML", Policy, "path: ..\nread: [.]\nwrite: \"", 3, "YAML"),
+        ("broken YAML before empty lines", Policy, "path: ..\nread: [.\n\n\n", 2, "YAML"),
+        ("key indented too far", Policy, "# a\npath: ..\nread: [.]\n  write: [.]", 4, "YAML"),
+        ("no path", Policy, "read: [.]", 1, "path"),
+        ("nothing at all", Policy, "", 1, "path"),
+        ("path as a bare name", Policy, "path: webshop", 1, "webshop"),
+        ("path with a star", Policy, "path: ../*", 1, "*"),
+        ("path from the start folder", Policy, "path: /a/${folder-as-name}", 1, "folder-as-name"),
+
+        ("missing variable", Policy, "path: ..\nread: ['${env:MISSING}/prices']", 2, "MISSING"),
+        ("empty variable", Policy, "path: ..\nread: ['${env:EMPTY}/prices']", 2, "EMPTY"),
+        ("variable without a full path", Policy, "path: ..\nread: ['${env:WORD:-/a}']", 2, "WORD"),
+        ("variable with a star", Policy, "path: ..\nread: ['${env:STAR}']", 2, "STAR"),
+        ("variable inside a path", Policy, "path: ..\nread: ['/a/${env:SHARED}']", 2, "first"),
+        ("variable grown to another name", Policy, "path: ..\nread: ['${env:SHARED}x']", 2, "follow"),
+        ("variable in a value", Policy, "path: ..\nenv: ['A=${env:SHARED}']", 2, "paths"),
+        ("unknown word", Policy, "path: ..\nread: ['/a/${repository}']", 2, "${"),
+
+        ("bare name under write", Policy, "path: ..\nwrite: [docs]", 2, "./docs"),
+        ("bare name under read", Policy, "path: ..\nread: [.vscode]", 2, "bare"),
+        ("name without ./", Policy, "path: ..\nread: [docs/a]", 2, "./"),
+        ("path that leads out", Policy, "path: ..\nwrite: [./../other]", 2, ".."),
+        ("another user's home", Policy, "path: ..\nread: [~root/a]", 2, "~"),
+        ("bare .git", Policy, "path: ..\nwrite: [., .git]", 2, ".git"),
+        ("path into a .git", Policy, "path: ..\nwrite:\n  - .\n  - /srv/a/.git/hooks", 4, ".git"),
+        ("default that is a .git", Policy, "path: ..\nwrite: ['${env:MISSING:-/a/.git/}']", 2, ".git"),
+        ("path into a protected name", Policy, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"),
+
+        ("login without via", Policy, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "one of via and trust"),
+        ("login without allow", Policy, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "needs allow"),
+        ("login with trust and without allow", Pack, "network:\n  - address: a.example.com\n    trust: A\n    login: {file: ~/a, key: a}", 4, "needs allow"),
+        ("login alone", Pack, "network:\n  - address: a.example.com\n    login: {file: ~/a, key: a}", 3, "needs allow"),
+        ("allow alone in a pack", Pack, "network:\n  - address: a.example.com\n    allow: [GET /]", 3, "needs via"),
+        ("via without allow", Pack, "network: [{address: a.example.com, via: A}]", 1, "needs allow"),
+        ("trust alone", Pack, "network:\n  - address: a.example.com\n    trust: A", 3, "needs login"),
+        ("trust and allow without login", Pack, "network:\n  - address: a.example.com\n    allow: [GET /]\n    trust: A", 4, "needs login"),
+        ("trust and via with all else", Pack, "network:\n  - address: a.example.com\n    via: A\n    trust: B\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 4, "cannot stand together"),
+        ("trust and via without login", Pack, "network:\n  - address: a.example.com\n    via: A\n    trust: B\n    allow: [GET /]", 4, "cannot stand together"),
+        ("address alone in a map", Pack, "network: [{address: a.example.com}]", 1, "written alone"),
+        ("rules without an address", Pack, "network: [{via: A, allow: [GET /]}]", 1, "address line"),
+        ("variable tenter sets under via", Pack, "network: [{address: a.example.com, via: HTTP_PROXY, allow: [GET /]}]", 1, "sets HTTP_PROXY"),
+        ("variable tenter sets under trust", Pack, "network:\n  - address: a.example.com\n    trust: PATH", 3, "sets PATH"),
+        ("no request under allow", Pack, "network: [{address: a.example.com, via: A, allow: []}]", 1, "lists no request"),
+        ("false key", Policy, "path: ..\nenv: ['KEY=${false-key}']", 2, "a line under files"),
+        ("address of via", Policy, "path: ..\nenv: ['URL=${via:A}/v1']", 2, "a line under files"),
+        ("address without a dot", Policy, "path: ..\nnetwork: [com]", 2, "dot"),
+        ("address that is a number", Policy, "path: ..\nnetwork: [nrk.no, 127.1]", 2, "ends in a number"),
+        ("address as a link", Policy, "path: ..\nnetwork: ['https://nrk.no']", 2, "https"),
+        ("port out of range", Policy, "path: ..\nnetwork: ['nrk.no:65536']", 2, "port"),
+        ("port with a sign", Policy, "path: ..\nnetwork: ['nrk.no:+443']", 2, "port"),
+
+        ("program as a path", Policy, "path: ..\ncommands: [/usr/bin/go]", 2, "commands"),
+        ("pack as a path", Policy, "path: ..\npacks: [../go]", 2, "pack"),
+        ("variable tenter sets", Policy, "path: ..\nenv: [PATH=/a]", 2, "PATH"),
+        ("file from elsewhere", Policy, "path: ..\nfiles:\n  /etc/a: ../a", 3, "../a"),
+
+        ("path in a pack", Pack, "read: [/a]\npath: ..", 2, "path"),
+        ("pack in a pack", Pack, "packs: [go]", 1, "packs"),
+        ("relative path in a pack", Pack, "read: [./a]", 1, "relative"),
+        ("protected name in a pack", Pack, "write: [.vscode]", 1, "protects"),
+        ("every address in a pack", Pack, "network: all", 1, "every address"),
+    ];
+    for (name, sort, content, line, reason) in cases {
+        check_refused(name, sort, content.as_bytes(), line, reason);
+    }
+
+    // Each is an address with rules on line 2, with its one request and what stands under its login, if anything.
+    let entries = [
+        ("CONNECT", "CONNECT /", "", "never let through"),
+        ("TRACE", "TRACE /", "", "never let through"),
+        ("star in a part", "GET /a*", "", "one whole part"),
+        ("method alone", "GET", "", "a path"),
+        ("encoded sign", "GET /a%2Fb", "", "a path"),
+        ("dots", "GET /a/../b", "", "..,"),
+        ("two dots before a semicolon", "GET /v1/..;/x", "", "before a ;"),
+        ("dot before a parameter", "GET /v1/.;a=b/x", "", "before a ;"),
+        ("nothing before a semicolon", "GET /;x", "", "before a ;"),
+        ("renewing a key without an end", "GET /", "file: ~/a, key: a, renew: b", "needs expires"),
+        ("renewing with nothing", "GET /", "file: ~/a, key: a, expires: b, renew: ' '", "needs a command"),
+        ("renewing with a relative path", "GET /", "file: ~/a, key: a, expires: b, renew: ./b c", "full path"),
+        ("renewing with a variable", "GET /", "file: ~/a, key: a, expires: b, renew: 'b ${env:C}'", "without a shell"),
+        ("login file as a bare name", "GET /", "file: login.json, key: a", "./login.json"),
+        ("login file with a star", "GET /", "file: ~/*.json, key: a", "one file"),
+        ("login without a key", "GET /", "file: ~/a", "both file and key"),
+        ("key with an empty name", "GET /", "file: ~/a, key: a..b", "one dot"),
+        ("key in Host", "GET /", "file: ~/a, key: a, header: host", "Host"),
+        ("added header that frames", "GET /", "file: ~/a, key: a, adds: {content-length: b}", "Content-Length"),
+        ("added header of the key", "GET /", "file: ~/a, key: a, adds: {authorization: b}", "gets the key"),
+        ("added header given twice", "GET /", "file: ~/a, key: a, adds: {X-A: b, x-a: c}", "twice"),
+    ];
+    for (name, request, login, reason) in entries {
+        let login = if login.is_empty() { String::new() } else { format!(", login: {{{login}}}") };
+        let content = format!("path: ..\nnetwork: [{{address: a.example.com, via: A, allow: ['{request}']{login}}}]");
+        check_refused(name, Policy, content.as_bytes(), 2, reason);
+    }
+}
+
+#[test]
+fn refuses_text_that_readers_of_yaml_take_in_different_ways() {
+    // A reader that ends the line at the sign takes what follows it for a line of the policy.
+    for sign in [
+        '\0', '\u{7}', '\u{1b}', '\u{7f}', '\u{85}', '\u{9f}', '\u{2028}', '\u{2029}', '\u{feff}',
+        '\u{fffe}',
+    ] {
+        let name = format!("U+{:04X}", u32::from(sign));
+        let content = format!("path: ..\n# a{sign}exclude: [.env]\nread: [.]");
+        check_refused(&name, Sort::Policy, content.as_bytes(), 2, &name);
+        check_refused(&name, Sort::Pack, content.as_bytes(), 2, &name);
+    }
+    let utf_16: Vec<u8> = "\u{feff}path: .."
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    check_refused("UTF-16", Sort::Policy, &utf_16, 1, "save the file as UTF-8");
+    let broken = b"path: ..\nread: [\"\xff\"]";
+    check_refused("not UTF-8", Sort::Policy, broken, 2, "not UTF-8");
+
+    let usual = "\u{feff}path: ..\r\nread: [./æ,\t\"./\\L\"]\r\n";
+    let policy = read_policy(FILE, usual.as_bytes()).unwrap();
+    let read: Vec<&str> = policy.lines.read.iter().map(|line| &*line.text).collect();
+    assert_eq!(read, ["./æ", "./\u{2028}"]);
+
+    // Each lists the one path ./a under read.
+    let spaced = [
+        ("lone tag", "path: ..\nread: [! ./a]"),
+        ("closed at the key", "path: ..\nread: [\n  \"./a\"\n]"),
+        (
+            "empty list closed at the key",
+            "path: ..\nread: [./a]\nwrite: [\n]",
+        ),
+        ("unquoted at the key", "path: ..\nread: [\n./a\n]"),
+        ("indented with tabs", "path: ..\nread: [\n\t\"./a\"\n\t]"),
+        ("quoted text goes on", "path: ..\r\nread: [\"./\\\r\na\"]"),
+        (
+            "quoted text goes on after a tab",
+            "path: ..\nread: ['./a', \"./\\\n\ta\"]",
+        ),
+        (
+            "comments without a space",
+            "path: ..\nread: [# æ\n./a,# ø\n]# å",
+        ),
+    ];
+    for (name, content) in spaced {
+        let policy = read_policy(FILE, content.as_bytes()).expect(name);
+        let mut read: Vec<&str> = policy.lines.read.iter().map(|line| &*line.text).collect();
+        read.dedup();
+        assert_eq!(read, ["./a"], "{name}");
+    }
+
+    let nested = "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    allow: [\n\"GET /\"\n    ]";
+    let policy = read_policy(FILE, nested.as_bytes()).unwrap();
+    assert_eq!(policy.lines.entries[0].allow[0].path, "/");
+}
+
+#[test]
+fn makes_typed_lines_of_a_policy() {
+    let content = r#"path: ${env:MISSING:-..}
+packs: [go, my-pack]
+write: [., .vscode, ~/.claude]
+read:
+  - ${env:SHARED}/prices
+  - "${env:EMPTY:-~/shared}/prices"
+exclude: [.env, "*.pem", private/, ./a//b/]
+scripts: [./scripts]
+commands: [git, "[", true]
+network: [NRK.no, "example.com:8443"]
+env: [EDITOR, "A=b=${folder-as-name}"]
+files:
+  ~/.example/login.json: login/./a.json
+sockets: ["${env:SHARED}/service"]
+"#;
+    let policy = read_policy(FILE, content.as_bytes()).unwrap();
+    let lines = &policy.lines;
+
+    let mut all = path_lines(lines);
+    all.insert(0, &policy.path);
+    let paths: Vec<(usize, Path)> = all
+        .into_iter()
+        .map(|line| (line.position.line, resolve(line).unwrap()))
+        .collect();
+    let want = [
+        (1, PathForm::Relative, "..", false),
+        (3, PathForm::Relative, ".", false),
+        (3, PathForm::Bare, ".vscode", false),
+        (3, PathForm::Full, "/home/me/.claude", false),
+        (5, PathForm::Full, "/data/prices", false),
+        (6, PathForm::Full, "/home/me/shared/prices", false),
+        (7, PathForm::Bare, ".env", false),
+        (7, PathForm::Bare, "*.pem", false),
+        (7, PathForm::Bare, "private", true),
+        (7, PathForm::Relative, "a/b", true),
+        (8, PathForm::Relative, "scripts", false),
+        (14, PathForm::Full, "/data/service", false),
+        (13, PathForm::Full, "/home/me/.example/login.json", false),
+    ]
+    .map(|(line, form, text, is_folder)| {
+        let text = text.into();
+        let path = Path {
+            form,
+            text,
+            is_folder,
+        };
+        (line, path)
+    });
+    assert_eq!(paths, want);
+
+    let name = |line, text: &str| Name {
+        position: at(line),
+        text: text.to_owned(),
+    };
+    assert_eq!(policy.packs, [name(2, "go"), name(2, "my-pack")]);
+    let commands = [name(9, "git"), name(9, "["), name(9, "true")];
+    assert_eq!(lines.commands, commands);
+    let hosts = [address(10, "nrk.no", 443), address(10, "example.com", 8443)];
+    assert_eq!(lines.network, hosts);
+    let variable = |name: &str, value: Option<&str>| Variable {
+        position: at(11),
+        name: name.to_owned(),
+        value: value.map(str::to_owned),
+    };
+    let variables = [
+        variable("EDITOR", None),
+        variable("A", Some("b=${folder-as-name}")),
+    ];
+    assert_eq!(lines.env, variables);
+    assert_eq!(lines.files[0].source, "login/a.json");
+    assert_eq!(lines.every_address, None);
+
+    let open = read_policy(FILE, b"path: /a\nnetwork: all").unwrap();
+    assert_eq!(open.lines.every_address, Some(at(2)));
+}
+
+/// Returns the address that a line of the file names.
+fn address(line: usize, host: &str, port: u16) -> Address {
+    Address {
+        position: at(line),
+        host: host.to_owned(),
+        port: port.try_into().unwrap(),
+    }
+}
+
+#[test]
+fn makes_typed_lines_of_addresses_with_rules() {
+    let content = "network:
+  - nrk.no
+  - address: API.example.com
+    via: API_URL
+    allow: [POST /v1/run, GET /v1/items/*/content]
+  - address: login.example.com:8443
+    via: LOGIN_URL
+    allow: [GET /]
+    login:
+      file: ~/.example/login.json
+      key: tokens.access
+      header: x-goog-api-key
+      adds: {x-account: tokens.account}
+  - {address: plain.example.com, trust: SSL_CERT_FILE, allow: [GET /], login: {file: /a, key: b, expires: c.d, renew: tool  -p ok}}
+";
+    let lines = read_pack(FILE, content.as_bytes()).unwrap();
+    assert_eq!(lines.network, [address(2, "nrk.no", 443)]);
+
+    let request = |method: &str, path: &str| Request {
+        method: method.to_owned(),
+        path: path.to_owned(),
+    };
+    let file = |line, text: &str| PathLine {
+        position: at(line),
+        key: Key::File,
+        text: text.to_owned(),
+        is_in_pack: true,
+    };
+    let want = [
+        Entry {
+            address: address(3, "api.example.com", 443),
+            variable: Some("API_URL".to_owned()),
+            trust: None,
+            allow: vec![
+                request("POST", "/v1/run"),
+                request("GET", "/v1/items/*/content"),
+            ],
+            login: None,
+        },
+        Entry {
+            address: address(6, "login.example.com", 8443),
+            variable: Some("LOGIN_URL".to_owned()),
+            trust: None,
+            allow: vec![request("GET", "/")],
+            login: Some(Login {
+                file: file(10, "~/.example/login.json"),
+                key: texts(&["tokens", "access"]),
+                header: "X-Goog-Api-Key".to_owned(),
+                adds: vec![AddedHeader {
+                    name: "X-Account".to_owned(),
+                    field: texts(&["tokens", "account"]),
+                }],
+                expires: None,
+                renew: None,
+            }),
+        },
+        Entry {
+            address: address(14, "plain.example.com", 443),
+            variable: None,
+            trust: Some("SSL_CERT_FILE".to_owned()),
+            allow: vec![request("GET", "/")],
+            login: Some(Login {
+                file: file(14, "/a"),
+                key: texts(&["b"]),
+                header: "Authorization".to_owned(),
+                adds: Vec::new(),
+                expires: Some(texts(&["c", "d"])),
+                renew: Some(texts(&["tool", "-p", "ok"])),
+            }),
+        },
+    ];
+    assert_eq!(lines.entries, want);
+}

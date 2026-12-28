@@ -1,6 +1,6 @@
 [package]
 name = "tenter-tent"
-description = "Makes a tent from the finished list that tenter hands over"
+description = "Makes a tent from the finished list that tenter hands over, and reads the policy for it"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
@@ -11,6 +11,7 @@ publish = false
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 landlock = "0.4.8"
 rustix = { version = "1.1.7", features = ["event", "fs", "net", "process", "pty", "termios"] }
+saphyr-parser = "0.5.0"
 seccompiler = "0.5.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

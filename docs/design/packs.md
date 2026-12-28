@@ -23,6 +23,9 @@ The **policy** is written with the same lines, for what only this project needs,
   To change or remove anything else, edit the pack.
 - A pack cannot name another pack.
 - A key tenter does not know, a key given twice, and an anchor or alias, YAML's `&` and `*`, stop the start.
+- A policy is saved as UTF-8.
+  `tenter up` refuses [signs that readers of YAML take in different ways](rust.md#what-yaml-may-hold),
+  and names the line and the sign, since an editor may not show it.
 - Addresses and programs from all the files are added together, so several packs may name the same program, such as `jq`.
   Two different values for one variable, or two different sets of rules for one address, stop the start.
   So does a plain line for an address that has rules.
