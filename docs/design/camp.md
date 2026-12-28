@@ -224,6 +224,9 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
 - **Signals reach the program.** `tenter run` passes on `INT`, `TERM`, `HUP`, `QUIT`, `USR1`, `USR2` and `TSTP`,
   and lives until the program ends.
   `Ctrl-Z` stops the program and `tenter run` with it, and `fg` continues both.
+  A `HUP` also continues what is stopped in the program's process group, so that the program can act on it.
+  When nobody is left who could continue a stopped `tenter run`, as when its shell is killed,
+  the program is continued and gets a `HUP`.
   A run that is started with `&` goes on in the background.
 - **At the end, tenter names the [protected names](paths.md#names-tenter-protects) that were made during the run**,
   such as a new `test/repo/.git`, so that you can look at them.

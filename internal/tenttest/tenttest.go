@@ -35,8 +35,13 @@ const sessionPathVariable = "TENTTEST_SESSION_PATH"
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else:
 // tenter itself, what tenter starts itself as in a tent or for a camp, git in a tent, or the attacking program.
+// Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == enderWord {
+		endLeftovers(os.Stdin)
+		os.Exit(0)
+	}
 	shim.RunWhenAsked(os.Args)
 	inside.RunWhenAsked(os.Args)
 	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(gitLimits(os.Args)))
@@ -50,7 +55,7 @@ func Main(m *testing.M) {
 		}
 		os.Exit(cli.Run(settings(userNumber, os.Args[3], os.Args[4]), os.Args[5:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	os.Exit(runTests(m))
 }
 
 // settings returns the settings of a tenter whose machine lies in the folder machine.
@@ -117,6 +122,9 @@ func NewProject(t *testing.T) *Project {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := fmt.Fprintln(machines, project.Machine); err != nil {
+		t.Fatal(err)
 	}
 	// A daemon that finds its camp gone writes in the project, which could then not be removed.
 	t.Cleanup(func() { project.endPrograms(t) })

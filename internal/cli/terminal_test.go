@@ -47,16 +47,20 @@ func TestRunFromATerminal(t *testing.T) {
 	// Only a stop of the whole process group reaches the shell that runs this.
 	project.Write(t, "outside.sh", "$TENTER bash in-tent.sh 2> errors.txt; echo code $?")
 
-	terminal := tenttest.NewTerminal(t, 40, 100)
 	// An empty argument would be lost when the shell splits TENTER into words.
 	project.WhenOpened = ":"
-	command := project.Command("run")
-	shell := exec.Command("sh", "-c", "exec "+plainBash)
-	shell.Dir = command.Dir
-	shell.Env = append(command.Env, "TENTER="+strings.Join(command.Args, " "))
-	terminal.Start(t, shell)
-	terminal.Type(t, "echo shell $((1+1))\r")
-	terminal.WaitFor(t, "shell 2")
+	startShell := func() (*tenttest.Terminal, *exec.Cmd) {
+		terminal := tenttest.NewTerminal(t, 40, 100)
+		command := project.Command("run")
+		shell := exec.Command("sh", "-c", "exec "+plainBash)
+		shell.Dir = command.Dir
+		shell.Env = append(command.Env, "TENTER="+strings.Join(command.Args, " "))
+		terminal.Start(t, shell)
+		terminal.Type(t, "echo shell $((1+1))\r")
+		terminal.WaitFor(t, "shell 2")
+		return terminal, shell
+	}
+	terminal, _ := startShell()
 	before := terminal.Settings(t)
 
 	terminal.Type(t, "sh outside.sh\r")
@@ -138,11 +142,70 @@ func TestRunFromATerminal(t *testing.T) {
 	terminal.Type(t, "$TENTER sh hangup.sh\r")
 	terminal.WaitFor(t, "ready 2")
 	terminal.HangUp(t)
+	waitForFile(t, filepath.Join(project.Folder, "saved"))
+
+	terminal, shell := startShell()
+	// The hangup reaches a process that is stopped while the program itself runs.
+	project.Write(t, "waiting.sh", `
+		trap : HUP
+		sh -c 'kill -STOP $$' &
+		# The hangup would end a program that looks, so the shell itself does.
+		isStopped() { state=; read -r state < /proc/$!/stat; case $state in *') T '*) ;; *) false ;; esac; }
+		until isStopped; do sleep 0.01; done
+		echo ready $((1+1))
+		while isStopped; do sleep 0.01; done
+		echo > acted`)
+	terminal.Type(t, "$TENTER sh waiting.sh\r")
+	terminal.WaitFor(t, "ready 2")
+	// A shell that is killed leaves only the kernel to send the hangup.
+	if err := shell.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitForFile(t, filepath.Join(project.Folder, "acted"))
+
+	// The shell ends while tenter run is about to stop, which goes wrong only at some of these moments.
+	// Many that stop at once make each of them slower to stop, and so the moment longer.
+	for round := range 5 {
+		var terminals [12]*tenttest.Terminal
+		var shells [len(terminals)]*exec.Cmd
+		for i := range terminals {
+			terminals[i], shells[i] = startShell()
+			terminals[i].Type(t, "$TENTER sh -c 'echo ready $((1+1)); exec cat'\r")
+		}
+		for _, terminal := range terminals {
+			terminal.WaitFor(t, "ready 2")
+		}
+		for _, terminal := range terminals {
+			terminal.Type(t, "\x1a")
+		}
+		time.Sleep(time.Duration(round) * 500 * time.Microsecond)
+		for _, shell := range shells {
+			if err := shell.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(project.Folder, "saved")); err == nil {
+		left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(left) == 0 {
 			break
 		} else if time.Now().After(deadline) {
-			t.Fatalf("the program did not go on after the hangup of its terminal: %v", err)
+			t.Fatalf("%d tents are left after their shells were killed", len(left))
+		}
+	}
+}
+
+// waitForFile waits until there is a file at path.
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("a program did not go on until it made its file: %v", err)
 		}
 	}
 }

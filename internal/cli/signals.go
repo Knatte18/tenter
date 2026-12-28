@@ -99,10 +99,15 @@ func setAction(signal syscall.Signal, action signalAction) (before signalAction)
 // stopSelf stops this process as SIGTSTP does, and returns when it has been continued.
 // With wholeGroup it first stops the rest of the process group, as the key Ctrl-Z does.
 // It returns at once when nobody could continue the process, since the kernel does not stop it then.
+// When the last one who could continue it ends meanwhile, it returns too, and the process gets SIGHUP.
 func stopSelf(wholeGroup bool) {
 	// A signal to one's own thread works before the call returns.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	parent := os.Getppid()
+	// The kernel hangs up and continues a stopped group that nobody else can continue, but only looks as a shell ends.
+	// A process with many threads can still be on its way to a stop then, and would stay stopped for good.
+	defer continueWhenParentEnds()()
 	stopAction := setAction(syscall.SIGTSTP, ignoring)
 	if wholeGroup {
 		// This process is always in its own group, so there is someone to signal.
@@ -111,7 +116,19 @@ func stopSelf(wholeGroup bool) {
 	setAction(syscall.SIGTSTP, signalAction{})
 	// The signal that continues this process must not be passed on later, when the program may have stopped again.
 	continueAction := setAction(syscall.SIGCONT, signalAction{})
-	_ = syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
+	isHungUp := false
+	for !isHungUp {
+		_ = syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
+		now := os.Getppid()
+		if now == parent {
+			break
+		}
+		// A shell can still continue the group when only a script between them has ended.
+		parent, isHungUp = now, isGroupOrphaned()
+	}
 	setAction(syscall.SIGCONT, continueAction)
 	setAction(syscall.SIGTSTP, stopAction)
+	if isHungUp {
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGHUP)
+	}
 }

@@ -2,7 +2,7 @@
 
 ```yaml
 status:   open
-outcome:  open; the five questions gave nothing against tagging v1.0.0, and one leftover tent is unexplained
+outcome:  open; the five questions gave nothing against tagging v1.0.0, and a fault that can leave a tent behind is mended
 date:     2026-12-28
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, 12 processors
 setting:  kernel.apparmor_restrict_unprivileged_userns = 0
@@ -14,7 +14,7 @@ method:   `tenter down` on a camp of an older build, the tests of internal/realc
           and `--output-format json`, which names the model that answered
 ```
 
-**The five questions gave nothing against tagging `v1.0.0`, but one leftover tent is unexplained.**
+**The five questions gave nothing against tagging `v1.0.0`. A tent that was left led to a fault, mended after the trial.**
 An Opus session with the owner's own Claude setup did ordinary work in a tent, no request was refused for its size,
 and the tests with the real Claude passed.
 
@@ -55,10 +55,15 @@ was still running after the trial, which it is no part of.
 that the outer `tenter run` process slept, that its terminal and test folder were deleted,
 and that the shell in the tent was stopped (state `T`) with a hangup (`SIGHUP`) pending that it had not acted on
 (`ShdPnd: 0000000000010001`).
-This may be a fault: a tent whose program is stopped when its terminal goes away may live on.
-That is not proven, and it was not tried on purpose.
+Tried on purpose after the trial, it was a fault:
+when the shell was killed, `tenter run` passed on the hangup and nothing that continued a stopped process in the tent.
+A `tenter run` that was about to stop as its shell ended could also stay stopped for good.
+Both are mended.
+The first fault gives the state that was seen, but how this tent came into it was not found out.
 Three camp daemons started by the test binary of `internal/cli` were running too,
 two since 2026-12-26 and one since 2026-12-27, all older than the trial, with their test folders still there.
-What left them behind was not looked into, and no process was ended.
+A test run that was killed then cleaned up nothing and left daemons in this way,
+which fits their test folders still being there.
+No process was ended.
 
 **Not tried:** a person typing in the terminal with their own setup, and the renewal of a login.

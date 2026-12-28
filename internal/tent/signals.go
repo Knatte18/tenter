@@ -79,6 +79,10 @@ func (made *tent) waitUntilEnded(input Input) (code int, isKnown bool) {
 				made.streams.TakeTerminal()
 			}
 			made.signalProgram(got)
+			if got == syscall.SIGHUP {
+				// A process that is stopped acts on no hangup, and once the shell outside is gone, nothing continues it.
+				made.signalProgram(syscall.SIGCONT)
+			}
 		case message, isOpen := <-messages:
 			if !isOpen {
 				return 0, false

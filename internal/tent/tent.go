@@ -92,6 +92,7 @@ type Input struct {
 	Signals <-chan os.Signal
 	// Stop stops this process as SIGTSTP does, and returns when it has been continued.
 	// With wholeGroup it first stops the rest of the process group, as the key Ctrl-Z does.
+	// It also returns when nobody is left who could continue this process, which then gets SIGHUP.
 	// It must be set when Signals is.
 	Stop func(wholeGroup bool)
 }

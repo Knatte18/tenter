@@ -50,6 +50,8 @@ The tests start tents, so they run outside the tents.
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
   Only the tests with the real Claude use a file of yours, the login, and they never write in it.
 - Its servers get a free port from the system.
+- A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
+  A process beside it waits for its end, and then kills those that work for its projects.
 - Nothing waits for time to pass, with eight exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
@@ -58,8 +60,10 @@ The tests start tents, so they run outside the tents.
   the time that a command gets from the git guard before it is stopped,
   the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
-  and the short pauses of programs in the terminal tests,
-  such as the one in which a tent that dies of a hangup would take its program along.
+  and the short pauses in the terminal tests:
+  those of programs, such as the one in which a tent that dies of a hangup would take its program along,
+  and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
+  which picks the moment a shell ends at.
   All eight are real, since they wait for real processes, folders and connections.
   The tests shorten the first five,
   and leave the sixth and the seventh as they are, since those times are constants.
@@ -111,6 +115,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Make a new namespace, mount a folder, or use the processor's other sets of call numbers | Start programs, threads and pipes |
 | Type into the terminal outside | Use the terminal, `Ctrl-C`, `Ctrl-Z` with `fg`, and the window's size, and find the terminal's settings unchanged after |
 | Live on after the program ends, also with `setsid`, and when `tenter run` is killed | Run in the background until then |
+| Stay stopped for good when the shell outside is gone | Go on after a hangup that the program catches |
 | Read a variable or an open file from outside | Read a variable under `env`, and use input and output through pipes |
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
