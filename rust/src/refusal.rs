@@ -15,6 +15,11 @@ impl Refusal {
         Self { reason }
     }
 
+    /// Returns a refusal that says what failed and why. Text from a list must already be safe to print in both.
+    pub fn because(what: &str, reason: impl fmt::Display) -> Self {
+        Self::new(format!("{what}: {reason}"))
+    }
+
     /// Returns the refusal of a part of the list that is right, but that this program has no code for.
     /// The part is named as in "the field `git`".
     pub fn unbuilt(part: &str) -> Self {

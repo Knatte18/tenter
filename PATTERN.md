@@ -24,6 +24,10 @@
 
 - `PATTERN-attacked-locks` — every lock: a test tries to break it, and shows that [the same attack succeeds without it](docs/design/tests.md#how-a-test-is-made). A test that cannot run fails, and is never skipped.
 
+## Rust
+
+- `PATTERN-unsafe-in-one-file` — Rust code: `unsafe` stands only in `rust/src/kernel.rs`, with its reason beside each block. It is for calls between fork and exec, taking over an open file by its number, and setting what a signal does or blocking one in a thread.
+
 ## Libraries
 
 - `PATTERN-few-dependencies` — a new library, in Go or in Rust: it needs a yes from the owner of the repository. The tests hold the lists of the direct ones. (test)

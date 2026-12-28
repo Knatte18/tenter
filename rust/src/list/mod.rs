@@ -11,7 +11,7 @@ use std::num::NonZeroU16;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{IgnoredAny, IntoDeserializer, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::escape;
 use crate::refusal::Refusal;
@@ -26,10 +26,6 @@ const VERSION: u64 = 1;
 /// No readable one hides what each tent has of its own.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "a tent is not made yet, so nothing reads some of the fields"
-)]
 pub struct List {
     #[serde(rename = "version")]
     _version: IgnoredAny,
@@ -99,7 +95,7 @@ pub enum Kind {
     /// Can be read whatever lies around it, and not changed.
     Locked,
     /// A symbolic link that holds the target, which is never empty.
-    Link(#[expect(dead_code, reason = "no link is made yet")] Text),
+    Link(Text),
     /// A file with this content, of which the tent has a copy of its own.
     PutIn(#[expect(dead_code, reason = "no file is put in yet")] Bytes),
     /// An empty folder that can be read, in the place of the real one.
@@ -126,25 +122,22 @@ impl Kind {
 /// A small file that tenter writes in the tent, and that nobody can change there.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "no file is written yet")]
 pub struct File {
     pub path: FullPath,
     pub content: Bytes,
 }
 
 /// An environment variable of the tent. Its name is not empty and holds no `=`.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "no program is started yet")]
 pub struct Variable {
     pub name: Text,
     pub value: Text,
 }
 
 /// What a tent is made for.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "no program is started yet")]
 pub struct Program {
     pub name: Text,
     /// Full, or seen from the start folder. Without it, the name is looked up in the search path.

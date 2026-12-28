@@ -4,6 +4,9 @@
 
 mod ending;
 mod escape;
+mod first;
+mod kernel;
+mod limit;
 mod list;
 mod make;
 mod places;
@@ -11,6 +14,7 @@ mod refusal;
 mod rooms;
 mod shim;
 mod stay;
+mod tent;
 mod terminal;
 
 use std::env;
@@ -29,6 +33,7 @@ fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     let made = match arguments.as_slice() {
         [word, list] if word == "make" => make::make(Path::new(list)),
+        [word, socket] if word == first::WORD => Ok(first::run(socket)),
         _ => Err(Refusal::new("usage: tenter-tent make <list>")),
     };
     made.unwrap_or_else(|refusal| {

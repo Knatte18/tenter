@@ -9,6 +9,8 @@ Go keeps the policy, the finished list, the camp daemon, the proxy and the git d
 - **Step 1** builds it [piece by piece](#the-pieces). `tenter` does not use it, and a release does not hold it.
 - **Step 2**, after `v1.0.0`, lets it take over from the Go code, once it stops every attack that the Go code stops.
 
+[The first measurement](../research/rust-tent-memory.md) shows how much less memory it holds than `tenter run` while a tent lives.
+
 **Before step 2, no tent of this program is a lock to trust.**
 A piece can lack a lock that a later one brings. Only tests run it until then.
 
@@ -106,7 +108,8 @@ These rules hold too, and Rust checks them all:
 - There is no program when there are orders.
 - A program that takes the place of the first one has a full path.
 
-The filters are made only in Go, so there is no copy that can drift.
+The filters are made only in Go.
+The one copy, for the tests in Rust, is compared by a test in Go.
 Rust knows nothing of users, explanations, certificates or git settings: they are small files like any other.
 
 ### Places
@@ -167,8 +170,16 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone.
+Each piece lands alone. Piece 1 is built.
 Pieces 2 to 7 have a folder each in `rust/src`, which refuses the fields and kinds of its piece until that is built.
+The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
+
+| Folder | What it is asked for |
+| --- | --- |
+| `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts |
+| `shim` | The mounts of the shim and the real git |
+| `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
+| `terminal` | What the program reads and writes through |
 
 | Piece | What it brings | Waits for |
 | --- | --- | --- |
@@ -181,11 +192,16 @@ Pieces 2 to 7 have a folder each in `rust/src`, which refuses the fields and kin
 | 7. The git rooms | `replaces_first`, `read_only`, `orders` and `order_filter` | 4, 6 |
 | 8. The takeover, step 2 | `tenter` uses this program, and the Go code that made tents goes away | All of them, their attacks, and `v1.0.0` |
 
-- **The attacks on a piece are work of their own**, which waits for that piece.
-  Of the later pieces, only the takeover waits for them.
-- Some things are lacking without a refusal, since no field names them:
-  - before piece 2, the folders between a `write` place and a place in it are not held, and sockets outside are not covered;
-  - before piece 5, a run from a terminal gets pipes.
+- **The attacks on all the pieces are one piece of work**, which waits for pieces 5 and 7.
+  It tries what no test in Go already tries against this program. Only the takeover waits for it.
+- Some things are lacking, or differ from the Go code, without a refusal, since no field names them:
+  - before piece 2, the folders between a `write` place and a place in it are not held, sockets outside are not covered,
+    and no mount is checked before the program starts;
+  - before piece 3, the first program becomes the program, and signals are not passed on:
+    one that ends `tenter-tent` ends the tent with it;
+  - before piece 5, a run from a terminal gets pipes;
+  - a program file without a `#!` line is run by `/bin/sh`,
+    since Rust's standard library starts programs through the C library's `execvp`, while the Go code refuses it.
 
 ### Parts to write by hand
 
@@ -201,7 +217,16 @@ Each is a file of its own with no `unsafe`, so a person who learns Rust can take
 
 ## Tests
 
-The tests in Rust cover only the reading and refusing of lists, and the parsers.
-They read the lists in `internal/handover/testdata`, and the Go tests check that Go writes exactly those.
-Everything that makes a tent is tested from Go, [as for the Go code](tests.md), with the release build.
+**A test that starts `tenter-tent` itself with a list is written in Rust**, in `rust/tests`.
+It follows [the rules for all tests](tests.md): each attack is run in the tent and outside it.
+These tests run the program that Cargo builds for them, and make real tents with `bwrap`.
+
+- `rust/tests/lists` writes lists by hand. `rust/tests/tents` makes throwaway folders, and tents of them.
+- Each `tenter-tent` that could outlive the test run is started by `setpriv --pdeathsig`,
+  so the kernel ends it, and its tent, when the test run is killed.
+- The files in `internal/handover/testdata` tie the two sides together: lists as Go writes them, and the system call filter.
+  Both sides read them, and a test in Go fails when Go writes anything else.
+
+The tests of `tenter` stay in Go, and from piece 4 they run with both programs. They use the release build.
+
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.

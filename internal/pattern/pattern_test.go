@@ -237,6 +237,8 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 		}},
 		{"rust/Cargo.toml", rustLibraries, []string{
 			"base64",
+			"landlock",
+			"rustix",
 			"serde",
 			"serde_json",
 		}},

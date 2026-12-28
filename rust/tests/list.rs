@@ -1,55 +1,16 @@
 //! Hands lists to the program, and looks at which it refuses and why.
 
+mod lists;
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+
+use lists::{place, raw, right_list};
 
 /// A case of a list: its name, the change that makes it from the right list, and a part of the reason it is refused with.
 type Case = (&'static str, fn(&mut Value), &'static str);
-
-/// Returns the text in the form that a list has it in.
-fn raw(text: impl AsRef<[u8]>) -> Value {
-    json!(STANDARD.encode(text))
-}
-
-/// Returns a place without a target and a content.
-fn place(path: impl AsRef<[u8]>, kind: &str) -> Value {
-    json!({"path": raw(path), "kind": kind, "target": null, "content": null})
-}
-
-/// Returns a list that breaks no rule and holds nothing but what a fixed tent needs.
-fn right_list() -> Value {
-    json!({
-        "version": 1,
-        "bwrap": raw("/usr/bin/bwrap"),
-        "filter": raw([6, 0, 0, 0, 0, 0, 0xff, 0x7f]),
-        "places": [
-            {"path": raw("/bin"), "kind": "link", "target": raw("usr/bin"), "content": null},
-            place("/p", "write"),
-            place(b"/p/\xff", "read"),
-            place("/p-old", "read"),
-        ],
-        "home": raw("/home/me"),
-        "files": [{"path": raw("/etc/passwd"), "content": raw("")}],
-        "environment": [{"name": raw("EDITOR"), "value": raw("")}],
-        "search_path": [raw("/usr/bin")],
-        "start_folder": raw("/p"),
-        "program": {"name": raw("true"), "path": null, "arguments": [raw("")]},
-        "socket_folder": null,
-        "relays": [],
-        "outcome_file": null,
-        "first_process_file": null,
-        "at_end": null,
-        "git": null,
-        "replaces_first": false,
-        "read_only": false,
-        "orders": null,
-        "order_filter": null,
-    })
-}
 
 /// Returns what the program writes about a list that it makes no tent from.
 fn refusal_of(list: &str) -> String {
@@ -413,8 +374,12 @@ fn refuses_by_name_what_is_not_built() {
 
 #[test]
 fn takes_every_right_list() {
+    // The places are opened only after the whole list is checked, and this one is on no machine.
     let refusal = refusal_of(&right_list().to_string());
-    assert_eq!(refusal, "tenter-tent cannot make a tent yet\n");
+    assert!(
+        refusal.contains("the place /p cannot be opened"),
+        "{refusal}"
+    );
 
     // The tests of the Go side pin that it writes these. What is not built is refused only after the whole list is checked.
     let written_by_go = [

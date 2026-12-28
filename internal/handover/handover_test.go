@@ -1,17 +1,30 @@
-// handover_test.go compares what is written with the lists in testdata, which the tests of the Rust program read too.
+// handover_test.go compares what Go writes with the files in testdata, which the tests of the Rust program read too.
 
 package handover_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
 )
+
+func TestTentsOfTheRustTestsHaveTheRealFilter(t *testing.T) {
+	t.Parallel()
+	kept, err := os.ReadFile(filepath.Join("testdata", "filter.base64"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := base64.StdEncoding.EncodeToString(filter.Bytes()) + "\n"; string(kept) != want {
+		t.Errorf("filter.base64 is not the filter that Go makes; write this in it:\n%s", want)
+	}
+}
 
 func TestListIsWrittenInTheAgreedForm(t *testing.T) {
 	t.Parallel()

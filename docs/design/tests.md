@@ -40,7 +40,8 @@ Without it, a misspelled path would look like a lock that holds.
 | **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
 | **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
-The program in Rust also has [tests of its own](rust.md#tests) for reading and refusing a list.
+The program in Rust has [tests of its own](rust.md#tests), written in Rust.
+They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -54,6 +55,7 @@ The tests start tents, so they run outside the tents.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
   A process beside it waits for its end, and then kills those that work for its projects.
+  In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
 - Nothing waits for time to pass, with eight exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,

@@ -1,0 +1,117 @@
+//! The first program in a tent. It waits until the tent is checked from outside, sets the locks on itself,
+//! and then does what the start message says.
+
+mod messages;
+mod sockets;
+
+use std::convert::Infallible;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use rustix::fs::{Access, access};
+use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+
+use crate::list::{FullPath, Program};
+use crate::{kernel, limit};
+pub use messages::{Message, Role, Start};
+use sockets::SocketLock;
+
+/// The first argument that makes this program's file run as the first program in a tent.
+/// The number of the open socket to whoever made the tent follows it.
+pub const WORD: &str = "first-program-in-the-tent";
+
+/// Runs as the first program in a tent, with the socket that has the number. It returns only when that fails.
+pub fn run(socket: &OsStr) -> ExitCode {
+    // An error here ends the socket, which tells the one outside.
+    match follow(socket) {
+        Ok(never) => match never {},
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// Does what comes on the socket. It gives an error once it has said why no program was started, or cannot say it.
+fn follow(socket: &OsStr) -> io::Result<Infallible> {
+    kernel::keep_open_files()?;
+    // Nothing that the program starts may read the memory or the open files of this process.
+    set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+    let number = socket.to_str().and_then(|number| number.parse().ok());
+    let socket = kernel::take_open_file(number.ok_or(io::ErrorKind::InvalidInput)?)?;
+    let socket = UnixStream::from(socket);
+    Message::Ready.send(&socket)?;
+    let start = Start::read(&socket)?;
+    let fault = match start.role {
+        Role::Becomes => become_program(&start, &socket),
+    };
+    fault.send(&socket)?;
+    Err(io::ErrorKind::Other.into())
+}
+
+/// Turns this process into the program, and returns why when that fails.
+fn become_program(start: &Start, socket: &UnixStream) -> Message {
+    match sockets::close_those_outside() {
+        Ok(SocketLock::Set) => {}
+        // The tent starts all the same on a Linux that is too old, and has the locks that are left.
+        Ok(SocketLock::Missing) => {}
+        Err(error) => return Message::not_started(&error),
+    }
+    let Some(program) = &start.program else {
+        return Message::NotFound;
+    };
+    let Some(path) = path_of(program, &start.search_path) else {
+        return Message::NotFound;
+    };
+    let folder = Path::new(OsStr::from_bytes(start.start_folder.as_bytes()));
+    let prepared = std::env::set_current_dir(folder)
+        .and_then(|()| limit::set_soft(start.open_files))
+        .and_then(|()| Message::Becoming.send(socket));
+    if let Err(error) = prepared {
+        return Message::not_started(&error);
+    }
+    let variables = start.environment.iter().map(|variable| {
+        let name = OsStr::from_bytes(variable.name.as_bytes());
+        (name, OsStr::from_bytes(variable.value.as_bytes()))
+    });
+    let arguments = program.arguments.iter();
+    let error = Command::new(path)
+        .arg0(OsStr::from_bytes(program.name.as_bytes()))
+        .args(arguments.map(|argument| OsStr::from_bytes(argument.as_bytes())))
+        .env_clear()
+        .env("PATH", joined(&start.search_path))
+        .envs(variables)
+        .exec();
+    Message::not_started(&error)
+}
+
+/// Returns where the program lies, full or seen from the start folder, or nothing when no folder has it.
+fn path_of(program: &Program, search_path: &[FullPath]) -> Option<PathBuf> {
+    let Some(path) = &program.path else {
+        return find_program(search_path, program.name.as_bytes());
+    };
+    let path = PathBuf::from(OsString::from_vec(path.as_bytes().to_vec()));
+    if path.as_os_str().as_bytes().contains(&b'/') {
+        return Some(path);
+    }
+    // A bare name would be looked up in PATH.
+    Some(Path::new(".").join(path))
+}
+
+/// Returns the first program with the name in the folders.
+fn find_program(folders: &[FullPath], name: &[u8]) -> Option<PathBuf> {
+    folders.iter().find_map(|folder| {
+        let path = [folder.as_bytes(), b"/", name].concat();
+        let path = PathBuf::from(OsString::from_vec(path));
+        let is_program = path.is_file() && access(&path, Access::EXEC_OK).is_ok();
+        is_program.then_some(path)
+    })
+}
+
+/// Returns the folders as the variable `PATH` holds them.
+fn joined(folders: &[FullPath]) -> OsString {
+    let folders: Vec<&[u8]> = folders.iter().map(FullPath::as_bytes).collect();
+    OsString::from_vec(folders.join(&b':'))
+}

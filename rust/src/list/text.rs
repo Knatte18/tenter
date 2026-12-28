@@ -3,7 +3,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::Error;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Any bytes, such as the content of a file.
 pub struct Bytes(Vec<u8>);
@@ -15,6 +15,11 @@ pub struct Text(Vec<u8>);
 pub struct FullPath(Vec<u8>);
 
 impl Bytes {
+    /// Returns the bytes themselves.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     /// Reports whether there are none.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -73,6 +78,18 @@ impl<'de> Deserialize<'de> for Text {
             return Err(D::Error::custom("a text holds a zero byte"));
         }
         Ok(Self(text))
+    }
+}
+
+impl Serialize for Text {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.0))
+    }
+}
+
+impl Serialize for FullPath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.0))
     }
 }
 
