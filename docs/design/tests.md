@@ -79,6 +79,14 @@ where the part that looks up names, the part that connects and the certificates 
 The program you run has no setting for this, since such a setting would be a way out.
 The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
 
+### A change while a tent is made
+
+Some attacks change a folder after tenter has opened it and before `bwrap` mounts it.
+Such a test puts a stand-in for `bwrap` first in `PATH`: a script that makes the change, and then becomes the real `bwrap`.
+The program you run has no hook for this.
+The git guard makes its rooms with the same `bwrap`,
+so the stand-in is put in place after `tenter up`, and such a test commits nothing.
+
 ## What is tested
 
 The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by hand and has no tests.

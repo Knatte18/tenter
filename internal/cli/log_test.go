@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
 func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']")
+	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
 	tent, fetch := startFetcher(t, project)
 	records := filepath.Join(project.Folder, ".tenter")
@@ -38,8 +40,8 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 		t.Helper()
 		command := exec.Command("sh", "-ec", script)
 		command.Dir = project.Folder
-		if got := run(t, command); got.code != 0 {
-			t.Fatalf("%s: %s", script, got.errors)
+		if got := tenttest.Run(t, command); got.Code != 0 {
+			t.Fatalf("%s: %s", script, got.Errors)
 		}
 	}
 	mustServe := func(when string) {
@@ -104,7 +106,7 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	if printed := shows("with a camp daemon", []string{"list"}); printed != wantList {
 		t.Errorf("tenter list printed\n%s; want the oldest tent first, and no crash:\n%s", printed, wantList)
 	}
-	killProgram(t, project)
+	project.KillProgram(t)
 	if printed := shows("without a camp daemon", []string{"list"}, "has crashed"); !strings.HasSuffix(printed, "\n"+wantList) {
 		t.Errorf("without a camp daemon, tenter list printed\n%s; want it to end with\n%s", printed, wantList)
 	}

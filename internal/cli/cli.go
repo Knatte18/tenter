@@ -38,8 +38,6 @@ type Settings struct {
 	TentMark string
 	// LingerFolder holds a file for each user whose programs may outlive the last login.
 	LingerFolder string
-	// Opened is called between opening what a tent mounts and mounting it. It must be set.
-	Opened func()
 	// AskedWait is how long tenter waits for a program that it has asked to end, before it kills it.
 	AskedWait time.Duration
 	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.

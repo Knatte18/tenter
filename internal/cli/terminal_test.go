@@ -19,7 +19,7 @@ const plainBash = "bash --norc --noprofile --noediting -i"
 
 func TestRunFromATerminal(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']\npacks: [git]")
 	routeToServer(t, project, "open.test", "23.1.2.3")
 	project.Write(t, "editor.sh", `#!/bin/sh
 		trap 'echo interrupted $((1+1)); exit 0' INT
@@ -47,8 +47,6 @@ func TestRunFromATerminal(t *testing.T) {
 	// Only a stop of the whole process group reaches the shell that runs this.
 	project.Write(t, "outside.sh", "$TENTER bash in-tent.sh 2> errors.txt; echo code $?")
 
-	// An empty argument would be lost when the shell splits TENTER into words.
-	project.WhenOpened = ":"
 	startShell := func() (*tenttest.Terminal, *exec.Cmd) {
 		terminal := tenttest.NewTerminal(t, 40, 100)
 		command := project.Command("run")
@@ -212,9 +210,9 @@ func waitForFile(t *testing.T, path string) {
 
 func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	caught := project.Command("run", "sh", "-c", `trap 'code=9' TERM; echo ready; until test "$code"; do sleep 0.01; done; exit $code`)
-	startReady(t, caught)
+	tenttest.StartReady(t, caught)
 	if err := caught.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +224,8 @@ func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	command := project.Command("run", "sh", "-c", "ulimit -v")
 	limited := exec.Command("sh", append([]string{"-c", "ulimit -v " + memory + ` && exec "$0" "$@"`}, command.Args...)...)
 	limited.Dir, limited.Env = command.Dir, command.Env
-	if got := run(t, limited); got.output != memory+"\n" {
-		t.Errorf("the limit on memory in the tent is %q; want %s\n%s", got.output, memory, got.errors)
+	if got := tenttest.Run(t, limited); got.Output != memory+"\n" {
+		t.Errorf("the limit on memory in the tent is %q; want %s\n%s", got.Output, memory, got.Errors)
 	}
 
 	programs, begun := filepath.Join(project.Machine, "bin"), filepath.Join(project.Machine, "begun")

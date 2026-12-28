@@ -17,7 +17,7 @@ import (
 func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 	t.Parallel()
 	const lines = "write: [., ./service/open]\nsockets: [./service]\nexclude: [./service/shut]\ncommands: [git]"
-	project := newCamp(t, lines, "./read")
+	project := tenttest.NewCamp(t, lines, "./read")
 	at := func(path string) string { return filepath.Join(project.Folder, path) }
 	refused, denied := int(syscall.ECONNREFUSED), int(syscall.EACCES)
 	sockets := []struct {
@@ -39,8 +39,8 @@ func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 	}
 
 	reach := tenttest.Attack(t, "reach", paths...)
-	if got := run(t, project.Command(append([]string{"run"}, reach...)...)); got.output != want || got.errors != "" {
-		t.Errorf("in the tent, the sockets gave\n%swant\n%sand no word from tenter\n%s", got.output, want, got.errors)
+	if got := tenttest.Run(t, project.Command(append([]string{"run"}, reach...)...)); got.Output != want || got.Errors != "" {
+		t.Errorf("in the tent, the sockets gave\n%swant\n%sand no word from tenter\n%s", got.Output, want, got.Errors)
 	}
 	for _, one := range sockets {
 		if reached := listening[one.path].Reached(t); (reached > 0) != (one.inTent == 0) {
@@ -49,8 +49,8 @@ func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 	}
 	outside := exec.Command(reach[0], reach[1:]...)
 	outside.Dir = project.Folder
-	if got := run(t, outside); got.output != all {
-		t.Errorf("outside, where all must answer, the sockets gave\n%s%s", got.output, got.errors)
+	if got := tenttest.Run(t, outside); got.Output != all {
+		t.Errorf("outside, where all must answer, the sockets gave\n%s%s", got.Output, got.Errors)
 	}
 
 	shown, _ := project.Tenter(t, "show")
@@ -80,13 +80,13 @@ func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 		t.Errorf("a socket made after the start gave %q and was reached %d times; want %q and %d", got, reached, want, wantReached)
 	}
 
-	status := run(t, project.Command("run", "sh", "-c", "git init -q moved && git -C moved status --short"))
-	if status.output != "" || status.code != 0 {
-		t.Errorf("git status by a covered socket gave %d and %q; want nothing\n%s", status.code, status.output, status.errors)
+	status := tenttest.Run(t, project.Command("run", "sh", "-c", "git init -q moved && git -C moved status --short"))
+	if status.Output != "" || status.Code != 0 {
+		t.Errorf("git status by a covered socket gave %d and %q; want nothing\n%s", status.Code, status.Output, status.Errors)
 	}
-	project.WhenOpened = "rm -f read/s moved/late"
-	if got := run(t, project.Command("run", "true")); got.code != 0 {
-		t.Errorf("sockets that went away while the tent was made gave %d: %s", got.code, got.errors)
+	project.RunWhenOpened(t, "rm -f read/s moved/late")
+	if got := tenttest.Run(t, project.Command("run", "true")); got.Code != 0 {
+		t.Errorf("sockets that went away while the tent was made gave %d: %s", got.Code, got.Errors)
 	}
 	if _, err := os.Lstat(at("read/s")); !os.IsNotExist(err) {
 		t.Errorf("the socket did not go away: %v", err)
@@ -95,15 +95,15 @@ func TestSocketsOutsideAnswerOnlyUnderSockets(t *testing.T) {
 
 func TestProgramsInATentTalkAndDebugAsOutside(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	talk := tenttest.Attack(t, "talk", "own", "/tmp/own")
 	const want = "own: answered\n/tmp/own: answered\n"
-	if got := run(t, project.Command(append([]string{"run"}, talk...)...)); got.output != want {
-		t.Errorf("two programs in one tent gave %q; want %q\n%s", got.output, want, got.errors)
+	if got := tenttest.Run(t, project.Command(append([]string{"run"}, talk...)...)); got.Output != want {
+		t.Errorf("two programs in one tent gave %q; want %q\n%s", got.Output, want, got.Errors)
 	}
 	tools := tenttest.Attack(t, "tools")
-	outside := run(t, exec.Command(tools[0], tools[1:]...))
-	if got := run(t, project.Command(append([]string{"run"}, tools...)...)); got.output != outside.output || got.output == "" {
-		t.Errorf("a debugger and Landlock gave %q in the tent and %q outside; want the same\n%s", got.output, outside.output, got.errors)
+	outside := tenttest.Run(t, exec.Command(tools[0], tools[1:]...))
+	if got := tenttest.Run(t, project.Command(append([]string{"run"}, tools...)...)); got.Output != outside.Output || got.Output == "" {
+		t.Errorf("a debugger and Landlock gave %q in the tent and %q outside; want the same\n%s", got.Output, outside.Output, got.Errors)
 	}
 }

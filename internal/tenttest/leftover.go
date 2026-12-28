@@ -98,7 +98,7 @@ func killWorkers(folders []string) (wasAny bool) {
 // It returns nothing for any other process, also for one that renews a login, which ends by itself in time.
 func workplace(arguments []string) string {
 	const ofDaemon = 4
-	if len(arguments) > ofDaemon && arguments[1] == tenterWord {
+	if len(arguments) >= ofDaemon && arguments[1] == tenterWord {
 		return arguments[3]
 	}
 	if len(arguments) == ofDaemon {

@@ -82,7 +82,7 @@ network:
     allow: [POST /]
     login: {file: ~/login.json, key: token, expires: end, renew: `+renew+`}
 files: {~/.false: login}`)
-	mustRun(t, project, "up", "--yes")
+	project.MustRun(t, "up", "--yes")
 }
 
 // besides returns a project in the folder name beside another, on the same machine and with the same home.
@@ -170,16 +170,16 @@ until [ -e "$HOME/go" ]; do sleep 0.1; done
 `+writeRenewed)
 		writeLogin(t, project, -time.Hour)
 		startRenewing(t, project, "renewer", "", "")
-		startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+		tenttest.StartReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
 		waitForText(t, project.Home+"/runs", "run")
-		mustRun(t, project, "up")
-		mustRun(t, project, "down", "--yes")
+		project.MustRun(t, "up")
+		project.MustRun(t, "down", "--yes")
 		if err := os.WriteFile(project.Home+"/go", nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		waitForText(t, project.Home+"/login.json", "renewed")
 		for _, lock := range project.LoginLocks(t) {
-			waitForLock(t, lock)
+			tenttest.WaitForLock(t, lock)
 		}
 		if runs := waitForText(t, project.Home+"/runs", "run"); runs != "run\n" {
 			t.Errorf("the login was renewed with %q; want the one run from before tenter up and down", runs)
@@ -200,7 +200,7 @@ setsid sh -c 'echo $$ > "$HOME/left"; while :; do sleep 1; done' &
 while :; do sleep 1; done`)
 		writeLogin(t, project, -time.Hour)
 		startRenewing(t, project, "renewer", "", "")
-		startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+		tenttest.StartReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
 		said := waitForText(t, filepath.Join(project.Folder, ".tenter", "faults"), "did not get a later end")
 		if want := `home\x1b[2J` + "\n    2000-01-01T00:00:00Z false/login.json did not get a later end"; !strings.Contains(said, want) {
 			t.Errorf("the file of faults holds %q; want %q in it", said, want)
@@ -260,10 +260,10 @@ func TestRenewFindsNoProgramThatAnAgentCouldHaveWritten(t *testing.T) {
 			if tt.othersWrite != "" {
 				other := besides(t, project, "other")
 				startRenewing(t, other, "renewer", tt.othersWrite, "")
-				startReady(t, other.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+				tenttest.StartReady(t, other.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
 			}
 			startRenewing(t, project, "renewer", tt.write, tt.first)
-			startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+			tenttest.StartReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
 			writeLogin(t, project, -time.Hour)
 			waitForText(t, project.Home+"/login.json", "renewed")
 			if helped := waitForText(t, project.Home+"/helped", "\n"); helped != tt.want+"\n" {
@@ -295,7 +295,7 @@ func TestOnlyASettledLoginOfTheNewestTentIsRenewed(t *testing.T) {
 	faults := filepath.Join(project.Folder, ".tenter", "faults")
 	startWaiting := func() *exec.Cmd {
 		tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
-		startReady(t, tent)
+		tenttest.StartReady(t, tent)
 		return tent
 	}
 	writeLogin(t, project, time.Hour)
@@ -307,7 +307,7 @@ func TestOnlyASettledLoginOfTheNewestTentIsRenewed(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", strings.Replace(string(policy), "renewer wrong", "renewer right", 1))
 	hasOld := fmt.Sprintf("which process %d runs", old.Process.Pid)
-	if said := mustRun(t, project, "up", "--yes"); !strings.Contains(said, hasOld+", still has the old login") {
+	if said := project.MustRun(t, "up", "--yes"); !strings.Contains(said, hasOld+", still has the old login") {
 		t.Errorf("tenter up said %q; want the tent with the old login named", said)
 	}
 	writeLogin(t, project, -time.Hour)
@@ -320,7 +320,7 @@ func TestOnlyASettledLoginOfTheNewestTentIsRenewed(t *testing.T) {
 
 	newest := startWaiting()
 	// The next program tries at once, whatever the one before has tried.
-	mustRun(t, project, "up")
+	project.MustRun(t, "up")
 	waitForText(t, project.Home+"/login.json", "renewed")
 
 	record, _ := recordOf(t, project, newest)
@@ -335,7 +335,7 @@ func TestOnlyASettledLoginOfTheNewestTentIsRenewed(t *testing.T) {
 	}
 	want := fmt.Sprintf("which process %d runs, in the camp of %s, does not say where its agent can write",
 		newest.Process.Pid, filepath.Join(project.Folder, "_tenter"))
-	if said := mustRun(t, project, "up"); !strings.Contains(said, want) {
+	if said := project.MustRun(t, "up"); !strings.Contains(said, want) {
 		t.Errorf("tenter up said %q; want %q in it", said, want)
 	}
 	writeLogin(t, project, -time.Hour)

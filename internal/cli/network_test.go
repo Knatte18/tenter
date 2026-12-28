@@ -90,7 +90,7 @@ func readNumber(t *testing.T, written string) int {
 
 func TestRealLoginIsUsedAndNeverSeen(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, `write: [.]
+	project := tenttest.NewCamp(t, `write: [.]
 network:
   - address: api.example.com
     via: EXAMPLE_URL
@@ -117,8 +117,8 @@ files: {~/.example/login.json: login}`)
 
 	loginFile := filepath.Join(project.Home, ".example", "login.json")
 	const isMissing = "the login file %s is missing"
-	if got := run(t, project.Command("run", "true")); got.code != 0 || !strings.Contains(got.errors, fmt.Sprintf(isMissing, loginFile)) {
-		t.Errorf("without a login, tenter run ended with %d and said %q; want the login file named", got.code, got.errors)
+	if got := tenttest.Run(t, project.Command("run", "true")); got.Code != 0 || !strings.Contains(got.Errors, fmt.Sprintf(isMissing, loginFile)) {
+		t.Errorf("without a login, tenter run ended with %d and said %q; want the login file named", got.Code, got.Errors)
 	}
 	const script = `read -r key address < ~/.example/login.json
 test "$address" = "$EXAMPLE_URL" || exit 1
@@ -152,11 +152,11 @@ done`
 			t.Errorf("the server got %q; want %q", got, want)
 		}
 		pad := tenttest.Attack(t, "pad", "Bearer "+secret, small.URL+"/")
-		outside := run(t, exec.Command(pad[0], pad[1:]...))
+		outside := tenttest.Run(t, exec.Command(pad[0], pad[1:]...))
 		paddings = append(paddings, readNumber(t, ask("measure")))
-		straight = append(straight, readNumber(t, outside.output+outside.errors))
+		straight = append(straight, readNumber(t, outside.Output+outside.Errors))
 		// The tent keeps its false key when the camp gets another daemon.
-		mustRun(t, project, "up")
+		project.MustRun(t, "up")
 	}
 	if paddings[0] != paddings[1] || straight[0]-straight[1] != 26 {
 		t.Errorf("with a key of 26 and one of 52 characters, the least refused padding is %v from the tent and %v straight to the server; "+
@@ -202,7 +202,7 @@ done`
 
 func TestTrustEndsOnlyTheEncryptionOfItsOwnAddress(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, `write: [.]
+	project := tenttest.NewCamp(t, `write: [.]
 network:
   - address: api.example.com
     trust: SSL_CERT_FILE
@@ -229,17 +229,17 @@ files: {~/.false: login}`)
 			t.Errorf("a listed request gave %s; want it to reach the server with the real key", got)
 		}
 		// The live tent goes on trusting the camp when the camp gets another daemon.
-		mustRun(t, project, "up")
+		project.MustRun(t, "up")
 	}
 	if got := ask("https://api.example.com/v1/other"); !strings.HasPrefix(got, "403 ") {
 		t.Errorf("a request that is not listed gave %s; want 403", got)
 	}
 	issuers := tenttest.Attack(t, "issuer", "https://api.example.com/v1/run", "https://open.example.com/")
-	got := run(t, project.Command(append([]string{"run"}, issuers...)...))
-	lines := strings.Split(got.output, "\n")
+	got := tenttest.Run(t, project.Command(append([]string{"run"}, issuers...)...))
+	lines := strings.Split(got.Output, "\n")
 	if len(lines) != 3 || !strings.Contains(lines[0], "tenter") || lines[1] != server.Certificate().Issuer.String() {
 		t.Errorf("the certificates are signed by %q; want tenter for the address with trust, and the server's own for the other\n%s",
-			lines, got.errors)
+			lines, got.Errors)
 	}
 
 	authority, err := os.ReadFile(filepath.Join(project.CampFolder(t), "authority.pem"))
@@ -250,13 +250,13 @@ files: {~/.false: login}`)
 	_, certificate, _ := strings.Cut(string(authority), "-----BEGIN CERTIFICATE-----\n")
 	keyLine, _, _ := strings.Cut(private, "\n")
 	certificateLine, _, _ := strings.Cut(certificate, "\n")
-	look := run(t, project.Command("run", "sh", "-c", `
+	look := tenttest.Run(t, project.Command("run", "sh", "-c", `
 		grep -rlFs -e "$1" /run /etc /tmp /home /usr/share/ca-certificates . "$HOME"
 		echo then
 		grep -rlFs -e "$2" /run /etc`, "sh", keyLine, certificateLine))
-	if keyLine == "" || look.output != "then\n/run/tenter/certificates.pem\n" {
+	if keyLine == "" || look.Output != "then\n/run/tenter/certificates.pem\n" {
 		t.Errorf("the tent finds the private key and the certificate in %q; want only the certificate, in its own file\n%s",
-			look.output, look.errors)
+			look.Output, look.Errors)
 	}
 }
 
@@ -264,7 +264,7 @@ func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
 	t.Parallel()
 	// mostMemory is in KiB, and far below what the server sends if the camp daemon would keep it all.
 	const mostMemory = 128 << 10
-	project := newCamp(t, "write: [.]\nnetwork: ['endless.test:80', 'open.test:80']")
+	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['endless.test:80', 'open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
 	endless := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, _ *http.Request) {
 		for part := make([]byte, 64<<10); ; {
@@ -366,7 +366,7 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	t.Parallel()
 	const plain, encrypted, other = "http://www.open.test/", "https://safe.open.test/", "http://other.test/"
 	const served, hasEnded = `200 "served"`, "must run tenter up"
-	project := newCamp(t, "write: [.]\nnetwork: [open.test, 'open.test:80']")
+	project := tenttest.NewCamp(t, "write: [.]\nnetwork: [open.test, 'open.test:80']")
 	routeToServer(t, project, "www.open.test", "23.1.2.3")
 	routeToServer(t, project, "other.test", "23.1.2.4")
 	safe := httptest.NewTLSServer(serveText)
@@ -394,13 +394,13 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	oldForm, fetchOldForm := startFetcher(t, project)
 	mustGive("in the third tent", fetchOldForm, secondGets)
 
-	look := run(t, project.Command("run", "sh", "-c", `
+	look := tenttest.Run(t, project.Command("run", "sh", "-c", `
 		find / -path /proc -prune -o -type s -print 2> /dev/null
 		# Read at once: the kernel gives nothing to a second read of the file, and a shell may read byte by byte.
 		set -- $(cat /proc/sys/net/ipv4/ip_local_port_range)
 		test "${HTTPS_PROXY##*:}" -lt "$1" && echo below`))
-	if look.output != "/run/tenter/sockets/proxy\nbelow\n" {
-		t.Errorf("the tent has %q; want only its own socket, and a port below the kernel's range\n%s", look.output, look.errors)
+	if look.Output != "/run/tenter/sockets/proxy\nbelow\n" {
+		t.Errorf("the tent has %q; want only its own socket, and a port below the kernel's range\n%s", look.Output, look.Errors)
 	}
 
 	record, holds := recordOf(t, project, oldForm)
@@ -412,13 +412,13 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	if err := os.WriteFile(record, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	killProgram(t, project)
+	project.KillProgram(t)
 	nothing := map[string]string{plain: hasEnded, encrypted: "Service Unavailable", other: hasEnded}
 	mustGive("without the camp daemon, in the first tent", fetchFirst, nothing)
 	mustGive("without the camp daemon, in the second tent", fetchSecond, nothing)
 	for range 2 {
 		// The second time replaces a daemon that lives.
-		said := mustRun(t, project, "up")
+		said := project.MustRun(t, "up")
 		if want := fmt.Sprintf("a tent, which process %d runs, was made by another version", oldForm.Process.Pid); !strings.Contains(said, want) {
 			t.Errorf("tenter up said %q; want %q in it", said, want)
 		}
@@ -426,7 +426,7 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 		mustGive("after tenter up, in the second tent", fetchSecond, secondGets)
 		mustGive("after tenter up, in the tent of another version", fetchOldForm, nothing)
 	}
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "run", "true")
 
 	record, _ = recordOf(t, project, first)
 	socket := filepath.Join(filepath.Dir(record), "sockets", "proxy")
@@ -449,13 +449,13 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 			t.Fatal("the camp daemon still serves a tent whose tenter run was killed")
 		}
 	}
-	mustRun(t, project, "down", "--yes")
+	project.MustRun(t, "down", "--yes")
 }
 
 func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 	// Not parallel, since its tents together take most of the memory that a test run may have.
 	const count = 120
-	project := newCamp(t, "write: [.]\nnetwork: ['open.test:80']")
+	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
 	begun := time.Now()
 	type liveTent struct {

@@ -81,7 +81,6 @@ func (p program) tentInput(list place.List, started startedPrograms, found camp.
 		SystemLinks: compile.SystemLinks,
 		User:        tent.User{Name: name, Number: p.settings.UserNumber, Group: os.Getgid(), Home: home},
 		Explanation: fmt.Sprintf(explanation, filepath.Join(found.TenterFolder, policyName)),
-		Opened:      p.settings.Opened,
 	}
 	if listed := pathOf(gitName, list); listed != "" {
 		file, err := safepath.LookUp(listed)

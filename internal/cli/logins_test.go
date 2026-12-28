@@ -19,7 +19,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
     via: EXAMPLE_URL
     allow: [GET /first]
     login: {file: ~/login.json, key: token}`
-	project := newCamp(t, "write: [.]\nenv: [MODE=a]\nnetwork:\n  - open.example.com"+entry)
+	project := tenttest.NewCamp(t, "write: [.]\nenv: [MODE=a]\nnetwork:\n  - open.example.com"+entry)
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	content, err := os.ReadFile(policyFile)
 	if err != nil {
@@ -34,10 +34,10 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 		project.Write(t, "_tenter/policy.yaml", strings.Replace(string(content), old, new, 1))
 	}
 	notSettled := policyFile + ": the login for api.example.com:443"
-	mustRun(t, project, "up")
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "up")
+	project.MustRun(t, "run", "true")
 	tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
-	startReady(t, tent)
+	tenttest.StartReady(t, tent)
 
 	for _, changed := range []struct{ old, new string }{
 		{"[GET /first]", "[GET /first, GET /second]"}, {"key: token", "key: other"},
@@ -53,7 +53,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 		t.Error("a refused tenter up replaced the camp daemon")
 	}
 	change(entry, "")
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "run", "true")
 
 	terminal := tenttest.NewTerminal(t, 40, 400)
 	change("/first", "/second")
@@ -71,7 +71,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	terminal.Start(t, project.Command("up"))
 	terminal.WaitFor(t, "[y/N]")
 	change("/first", "/first")
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "run", "true")
 	// The user has not seen this one, so it is asked about before anything is settled.
 	change("/first", "/third")
 	terminal.Type(t, "y\r")
@@ -80,14 +80,14 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	mustRefuse(t, project, notSettled, "run", "true")
 	terminal.Type(t, "y\r")
 	terminal.WaitFor(t, "has a new camp daemon")
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "run", "true")
 
 	change("MODE=a", "MODE=b")
-	if said := mustRun(t, project, "up", "--yes"); !strings.Contains(said, "env: MODE=b") || !strings.Contains(said, hasOld) {
+	if said := project.MustRun(t, "up", "--yes"); !strings.Contains(said, "env: MODE=b") || !strings.Contains(said, hasOld) {
 		t.Errorf("tenter up --yes said %q; want the changed line and the tent with the old login", said)
 	}
-	mustRun(t, project, "run", "true")
-	if said := mustRun(t, project, "up"); strings.Contains(said, "env: MODE=b") {
+	project.MustRun(t, "run", "true")
+	if said := project.MustRun(t, "up"); strings.Contains(said, "env: MODE=b") {
 		t.Errorf("tenter up said %q; want nothing about logins that are settled", said)
 	}
 }

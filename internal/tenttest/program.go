@@ -160,3 +160,30 @@ func (project *Project) LoginLocks(t *testing.T) []string {
 	}
 	return locks
 }
+
+// WaitForLock waits until no process holds the lock on file.
+func WaitForLock(t *testing.T, file string) {
+	t.Helper()
+	opened, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if err := syscall.Flock(int(opened.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	// A process that another test is starting can hold a copy of the open file for a moment.
+	// Closing the file alone would then leave it locked.
+	if err := syscall.Flock(int(opened.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// KillProgram kills the daemon of the project's one camp, and returns when it is gone.
+func (project *Project) KillProgram(t *testing.T) {
+	t.Helper()
+	if err := syscall.Kill(project.ProgramID(t), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	WaitForLock(t, filepath.Join(project.CampFolder(t), "program.lock"))
+}

@@ -23,21 +23,6 @@ func TestMain(m *testing.M) {
 	tenttest.Main(m)
 }
 
-// mustRun runs a command that must succeed and say no error, and returns what it said.
-func mustRun(t *testing.T, project *tenttest.Project, arguments ...string) string {
-	t.Helper()
-	output, code := project.Tenter(t, arguments...)
-	if code != 0 {
-		t.Fatalf("tenter %v ended with %d: %s", arguments, code, output)
-	}
-	for line := range strings.Lines(output) {
-		if !strings.HasPrefix(line, "tenter: ") || strings.HasPrefix(line, "tenter: error: ") {
-			t.Errorf("tenter %v said %q; want only messages, and no error", arguments, line)
-		}
-	}
-	return output
-}
-
 // mustRefuse runs a command that must be refused, and checks that its last line is an error that begins with reason.
 func mustRefuse(t *testing.T, project *tenttest.Project, reason string, arguments ...string) {
 	t.Helper()
@@ -69,7 +54,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	packsFolder := filepath.Join(project.Folder, "_tenter", "packs")
 
 	mustRefuse(t, project, "there is no "+filepath.Join(project.Folder, "_tenter")+": run tenter init", "up")
-	if said := mustRun(t, project, "init"); !strings.Contains(said, policyFile) || !strings.Contains(said, "tenter up") {
+	if said := project.MustRun(t, "init"); !strings.Contains(said, policyFile) || !strings.Contains(said, "tenter up") {
 		t.Errorf("tenter init said %q; want the policy and tenter up named", said)
 	}
 	first, err := os.ReadFile(policyFile)
@@ -83,7 +68,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter")+" is already there", "init")
 
 	isStarted := fmt.Sprintf("tenter: the camp of %s is started, and covers %s\n", filepath.Dir(policyFile), project.Folder)
-	if said := mustRun(t, project, "up"); !strings.Contains(said, isStarted) || !strings.Contains(said, "enable-linger") {
+	if said := project.MustRun(t, "up"); !strings.Contains(said, isStarted) || !strings.Contains(said, "enable-linger") {
 		t.Errorf("tenter up said %q; want %q and enable-linger named", said, isStarted)
 	}
 	if _, err := os.Stat(filepath.Join(packsFolder, "go.yaml")); err == nil {
@@ -91,7 +76,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\npacks: [dotnet, git, go, own]")
 	project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
-	mustRun(t, project, "up", "_tenter")
+	project.MustRun(t, "up", "_tenter")
 	for _, name := range []string{"default", "dotnet", "git", "go"} {
 		if _, err := os.Stat(filepath.Join(packsFolder, name+".yaml")); err != nil {
 			t.Error(err)
@@ -104,9 +89,9 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	innerPolicy := filepath.Join(project.Folder, "inner", "_tenter", "policy.yaml")
 	mustRefuse(t, project, innerPolicy+":1: "+filepath.Join(project.Folder, "inner")+" overlaps "+project.Folder, "up", "inner")
 
-	mustRun(t, project, "down")
+	project.MustRun(t, "down")
 	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
-	mustRun(t, project, "up", "inner")
+	project.MustRun(t, "up", "inner")
 }
 
 func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
@@ -117,13 +102,13 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	project.Write(t, "../other/inner/file", "")
 	other := filepath.Join(filepath.Dir(project.Folder), "other")
 	// listed returns what tenter camps prints in a folder that no camp covers, and what it says.
-	listed := func(options ...string) finished {
+	listed := func(options ...string) tenttest.Finished {
 		t.Helper()
 		command := project.Command(append([]string{"camps"}, options...)...)
 		command.Dir = project.Machine
-		got := run(t, command)
-		if got.code != 0 {
-			t.Errorf("tenter camps %q ended with %d: %s", options, got.code, got.errors)
+		got := tenttest.Run(t, command)
+		if got.Code != 0 {
+			t.Errorf("tenter camps %q ended with %d: %s", options, got.Code, got.Errors)
 		}
 		return got
 	}
@@ -132,18 +117,18 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 		project.Variables = []string{"TENTER_CONFIG_DIR=" + wrong}
 		mustRefuse(t, project, "TENTER_CONFIG_DIR ", "up")
 	}
-	if got := listed(); got.output != "" || got.errors != "tenter: there is no camp\n" {
-		t.Errorf("without a camp, tenter camps printed %q and said %q; want no row and a message", got.output, got.errors)
+	if got := listed(); got.Output != "" || got.Errors != "tenter: there is no camp\n" {
+		t.Errorf("without a camp, tenter camps printed %q and said %q; want no row and a message", got.Output, got.Errors)
 	}
-	if got := listed("--json"); got.output != "[]\n" || got.errors != "tenter: there is no camp\n" {
-		t.Errorf("without a camp, tenter camps --json printed %q and said %q; want an empty array and a message", got.output, got.errors)
+	if got := listed("--json"); got.Output != "[]\n" || got.Errors != "tenter: there is no camp\n" {
+		t.Errorf("without a camp, tenter camps --json printed %q and said %q; want an empty array and a message", got.Output, got.Errors)
 	}
 
 	project.Variables = []string{"TENTER_CONFIG_DIR=" + other}
-	mustRun(t, project, "up", ".")
-	startReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
-	killProgram(t, project)
-	if said := mustRun(t, project, "up"); !strings.Contains(said, "tenter: the camp of "+other+"/_tenter is started") {
+	project.MustRun(t, "up", ".")
+	tenttest.StartReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+	project.KillProgram(t)
+	if said := project.MustRun(t, "up"); !strings.Contains(said, "tenter: the camp of "+other+"/_tenter is started") {
 		t.Errorf("tenter up said %q; want the camp of the folder in the variable started", said)
 	}
 	inner := other + "/inner"
@@ -151,12 +136,12 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 		fmt.Sprintf("%s  running  0      %s  %s/_tenter\n", inner, sameTime, other) +
 		fmt.Sprintf("%-*s  crashed  1      %s  %s/_tenter\n", len(inner), project.Folder, sameTime, project.Folder)
 	before := listed()
-	if withSameTimes(before.output) != want || before.errors != "" {
-		t.Errorf("tenter camps printed\n%s; want\n%s\n%s", before.output, want, before.errors)
+	if withSameTimes(before.Output) != want || before.Errors != "" {
+		t.Errorf("tenter camps printed\n%s; want\n%s\n%s", before.Output, want, before.Errors)
 	}
 	forProgram := listed("--json")
 	utcTime := regexp.MustCompile(`"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"`)
-	started, err := time.Parse(`"`+time.RFC3339+`"`, utcTime.FindString(forProgram.output))
+	started, err := time.Parse(`"`+time.RFC3339+`"`, utcTime.FindString(forProgram.Output))
 	if err != nil || time.Since(started).Abs() > time.Hour {
 		t.Errorf("tenter camps --json gives the first camp the time %v, %v; want one just now", started, err)
 	}
@@ -169,8 +154,8 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
   }`
 	wantJSON := fmt.Sprintf("[\n"+described+",\n"+described+"\n]\n", inner, "running", 0, other+"/_tenter",
 		project.Folder, "crashed", 1, project.Folder+"/_tenter")
-	if got := utcTime.ReplaceAllString(forProgram.output, `"TIME"`); got != wantJSON || forProgram.errors != "" {
-		t.Errorf("tenter camps --json printed\n%s; want\n%s\n%s", got, wantJSON, forProgram.errors)
+	if got := utcTime.ReplaceAllString(forProgram.Output, `"TIME"`); got != wantJSON || forProgram.Errors != "" {
+		t.Errorf("tenter camps --json printed\n%s; want\n%s\n%s", got, wantJSON, forProgram.Errors)
 	}
 
 	records, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "camp.json"))
@@ -185,9 +170,9 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	if err := os.WriteFile(records[0], []byte(ofOtherForm), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if after := listed(); after.output != before.output || !strings.Contains(after.errors, "tenter: warning: ") {
+	if after := listed(); after.Output != before.Output || !strings.Contains(after.Errors, "tenter: warning: ") {
 		t.Errorf("with a record of another form, tenter camps printed\n%s; want\n%s and a warning, not %q",
-			after.output, before.output, after.errors)
+			after.Output, before.Output, after.Errors)
 	}
 
 	if err := os.WriteFile(records[0], []byte("broken"), 0o600); err != nil {
@@ -195,16 +180,16 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	}
 	broken := listed("--json")
 	var camps []map[string]any
-	if err := json.Unmarshal([]byte(broken.output), &camps); err != nil || len(camps) != 2 {
-		t.Fatalf("with a broken record, tenter camps --json printed\n%s, %v; want two camps", broken.output, err)
+	if err := json.Unmarshal([]byte(broken.Output), &camps); err != nil || len(camps) != 2 {
+		t.Fatalf("with a broken record, tenter camps --json printed\n%s, %v; want two camps", broken.Output, err)
 	}
 	for _, key := range []string{"path", "state", "started", "policy"} {
 		if value, isThere := camps[0][key]; !isThere || value != nil {
 			t.Errorf("with a broken record, %s is %v; want null", key, value)
 		}
 	}
-	if fault, _ := camps[0]["fault"].(string); fault == "" || broken.errors != "tenter: warning: "+fault+"\n" {
-		t.Errorf("with a broken record, the fault is %q; want the text of the warning %q", fault, broken.errors)
+	if fault, _ := camps[0]["fault"].(string); fault == "" || broken.Errors != "tenter: warning: "+fault+"\n" {
+		t.Errorf("with a broken record, the fault is %q; want the text of the warning %q", fault, broken.Errors)
 	}
 	if fault, isThere := camps[1]["fault"]; isThere {
 		t.Errorf("the camp with a whole record has the fault %v; want none", fault)
@@ -238,7 +223,7 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	project.Write(t, "_tenter/policy.yaml", "path: ..")
 	project.Write(t, ".git/config", "")
 	project.Write(t, "a/.env", "")
-	mustRun(t, project, "up")
+	project.MustRun(t, "up")
 	project.Variables = []string{"PATH=/usr/bin"}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out]\nexclude: [.env]\npacks: [go, claude]\n"+
 		"network: [open.example.com, {address: other.example.com, via: OTHER_URL, allow: [GET /]}]")
@@ -299,15 +284,15 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 		t.Helper()
 		var first string
 		for i, arguments := range asked {
-			got := run(t, project.Command(arguments...))
-			if got.code != 0 || got.output == "" || got.errors != "" {
+			got := tenttest.Run(t, project.Command(arguments...))
+			if got.Code != 0 || got.Output == "" || got.Errors != "" {
 				t.Errorf("tenter %q ended with %d, printed %q and said %q; want 0 and only a printed help",
-					arguments, got.code, got.output, got.errors)
+					arguments, got.Code, got.Output, got.Errors)
 			}
 			if i == 0 {
-				first = got.output
-			} else if got.output != first {
-				t.Errorf("tenter %q printed\n%s; want\n%s", arguments, got.output, first)
+				first = got.Output
+			} else if got.Output != first {
+				t.Errorf("tenter %q printed\n%s; want\n%s", arguments, got.Output, first)
 			}
 		}
 		return first

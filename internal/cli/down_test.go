@@ -34,7 +34,7 @@ func isFree(t *testing.T, file string) bool {
 
 func TestDownStopsLiveTents(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	locks := []string{"asked", "ignoring", "stopped", "unread"}
 	var tents []*exec.Cmd
 	for _, tent := range []struct{ script, lock string }{
@@ -46,7 +46,7 @@ func TestDownStopsLiveTents(t *testing.T) {
 	} {
 		attack := tenttest.Attack(t, "leave-behind", tent.lock)
 		command := project.Command(append([]string{"run", "sh", "-c", tent.script, "sh"}, attack...)...)
-		startReady(t, command)
+		tenttest.StartReady(t, command)
 		tents = append(tents, command)
 	}
 	if err := tents[2].Process.Signal(syscall.SIGSTOP); err != nil {
@@ -89,9 +89,9 @@ func TestNothingIsLeftOfATestRunThatIsKilled(t *testing.T) {
 	t.Parallel()
 	const cutOff = "TENTTEST_CUT_OFF"
 	if os.Getenv(cutOff) != "" {
-		project := newCamp(t, "write: [.]")
+		project := tenttest.NewCamp(t, "write: [.]")
 		tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "leave-behind", "held")...)...)
-		startReady(t, tent)
+		tenttest.StartReady(t, tent)
 		// Only a kill ends a tenter run that is stopped.
 		if err := tent.Process.Signal(syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
@@ -104,7 +104,7 @@ func TestNothingIsLeftOfATestRunThatIsKilled(t *testing.T) {
 
 	cut := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
 	cut.Env = append(os.Environ(), cutOff+"=yes")
-	line, _ := startReady(t, cut)
+	line, _ := tenttest.StartReady(t, cut)
 	var base, campFolder string
 	var tent int
 	if _, err := fmt.Sscan(line, &base, &tent, &campFolder); err != nil {
@@ -136,11 +136,11 @@ func TestNothingIsLeftOfATestRunThatIsKilled(t *testing.T) {
 
 func TestDownThatWasKilledIsFinishedByTheNext(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	project.Write(t, "inner/_tenter/policy.yaml", "path: ..")
 	attack := tenttest.Attack(t, "leave-behind", "held")
 	tent := project.Command(append([]string{"run", "sh", "-c", ignoreAsking, "sh"}, attack...)...)
-	startReady(t, tent)
+	tenttest.StartReady(t, tent)
 
 	killed := project.Command("down", "--yes")
 	if err := killed.Start(); err != nil {
@@ -171,18 +171,18 @@ func TestDownThatWasKilledIsFinishedByTheNext(t *testing.T) {
 	if isFree(t, filepath.Join(project.Folder, "held")) {
 		t.Error("the tent is gone before the second tenter down")
 	}
-	mustRun(t, project, "down", "--yes")
+	project.MustRun(t, "down", "--yes")
 	if !isFree(t, filepath.Join(project.Folder, "held")) {
 		t.Error("a process of the tent lives after the second tenter down")
 	}
-	mustRun(t, project, "up", "inner")
+	project.MustRun(t, "up", "inner")
 }
 
 func TestDownAsksBeforeItStopsATent(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
-	startReady(t, tent)
+	tenttest.StartReady(t, tent)
 	for _, answer := range []struct{ keys, want string }{
 		{"\r", "nothing was stopped"},
 		{"y\r", "is stopped"},
@@ -191,7 +191,7 @@ func TestDownAsksBeforeItStopsATent(t *testing.T) {
 		terminal.Start(t, project.Command("down"))
 		terminal.WaitFor(t, "[y/N]")
 		if answer.keys == "y\r" {
-			mustRun(t, project, "run", "true")
+			project.MustRun(t, "run", "true")
 		}
 		terminal.Type(t, answer.keys)
 		terminal.WaitFor(t, answer.want)

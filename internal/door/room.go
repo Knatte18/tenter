@@ -329,7 +329,6 @@ func (room *room) inputWith(places []place.Place) tent.Input {
 		List:        place.List{Places: places, Home: room.asking.Home},
 		SystemLinks: compile.SystemLinks,
 		User:        tent.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
-		Opened:      func() {},
 	}
 }
 

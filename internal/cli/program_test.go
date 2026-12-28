@@ -21,15 +21,6 @@ import (
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
-// killProgram kills the daemon of the project's one camp, and returns when it is gone.
-func killProgram(t *testing.T, project *tenttest.Project) {
-	t.Helper()
-	if err := syscall.Kill(project.ProgramID(t), syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
-	waitForLock(t, filepath.Join(project.CampFolder(t), "program.lock"))
-}
-
 // waitForBlockedProcess returns when the process with the number given waits for a lock on a file.
 func waitForBlockedProcess(t *testing.T, number int) {
 	t.Helper()
@@ -52,7 +43,7 @@ func waitForBlockedProcess(t *testing.T, number int) {
 
 func TestCampNeedsItsDaemon(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	campFolder, first := project.CampFolder(t), project.ProgramID(t)
 	hasCrashed := "the camp of " + filepath.Join(project.Folder, "_tenter") + " has crashed: run tenter up"
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
@@ -70,7 +61,7 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	}
 
 	tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
-	_, endInput := startReady(t, tent)
+	_, endInput := tenttest.StartReady(t, tent)
 	policy, err := os.ReadFile(policyFile)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +73,7 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", string(policy))
 
-	mustRun(t, project, "up")
+	project.MustRun(t, "up")
 	if project.ProgramID(t) == first {
 		t.Error("tenter up left the old daemon")
 	}
@@ -106,7 +97,7 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Errorf("tenter run of a camp being replaced ended with %v; want it to wait", err)
 	}
 
-	killProgram(t, project)
+	project.KillProgram(t)
 	mustRefuse(t, project, hasCrashed, "run", "true")
 	if said, code := project.Tenter(t, "show"); code != 0 {
 		t.Errorf("tenter show in a crashed camp ended with %d: %s", code, said)
@@ -121,23 +112,23 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustRefuse(t, project, hasCrashed, "run", "true")
-	if said := mustRun(t, project, "up"); !strings.Contains(said, "tenter: warning: the camp of "+filepath.Dir(policyFile)+" had crashed") {
+	if said := project.MustRun(t, "up"); !strings.Contains(said, "tenter: warning: the camp of "+filepath.Dir(policyFile)+" had crashed") {
 		t.Errorf("tenter up of a crashed camp said %q; want a warning that says so", said)
 	}
-	mustRun(t, project, "run", "true")
+	project.MustRun(t, "run", "true")
 	if err := errors.Join(endInput(), tent.Wait()); err != nil {
 		t.Errorf("the tent from before ended with %v; want it to have lived on", err)
 	}
 
-	killProgram(t, project)
-	mustRun(t, project, "down")
-	mustRun(t, project, "up")
+	project.KillProgram(t)
+	project.MustRun(t, "down")
+	project.MustRun(t, "up")
 	last, err := os.Open(filepath.Join(campFolder, "program.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer last.Close()
-	mustRun(t, project, "down")
+	project.MustRun(t, "down")
 	if err := syscall.Flock(int(last.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Errorf("the daemon lives after tenter down: %v", err)
 	}
@@ -165,7 +156,7 @@ func TestDaemonEndsWithTheFolderOfItsCamp(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			project := newCamp(t, "write: [.]")
+			project := tenttest.NewCamp(t, "write: [.]")
 			campFolder := project.CampFolder(t)
 			lock, err := os.Open(filepath.Join(campFolder, "program.lock"))
 			if err != nil {
@@ -174,8 +165,8 @@ func TestDaemonEndsWithTheFolderOfItsCamp(t *testing.T) {
 			t.Cleanup(func() { lock.Close() })
 			script := exec.Command("sh", "-ec", tt.script)
 			script.Dir, script.Env = project.Folder, append(os.Environ(), "CAMP="+campFolder)
-			if got := run(t, script); got.code != 0 {
-				t.Fatal(got.errors)
+			if got := tenttest.Run(t, script); got.Code != 0 {
+				t.Fatal(got.Errors)
 			}
 			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)

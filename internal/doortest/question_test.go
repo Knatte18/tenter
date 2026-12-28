@@ -1,6 +1,6 @@
 // question_test.go tests the room where git answers the git guard's questions, with an attacking program in git's place.
 
-package cli_test
+package doortest_test
 
 import (
 	"crypto/rand"
@@ -90,7 +90,7 @@ func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nexclude: [closed.txt, ./near/shut]\npacks: [git]\nread: ["+
 		strings.Join(quoted, ", ")+"]\n")
-	mustRun(t, project, "up", "--yes")
+	project.MustRun(t, "up", "--yes")
 
 	writes := []string{"files"}
 	for _, folder := range []string{near, far, "/", "/tmp", project.Home, "/dev", "/dev/shm", "/run/tenter"} {
@@ -180,18 +180,18 @@ func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
 	free := func(name string, arguments ...string) string {
 		t.Helper()
 		words := tenttest.Attack(t, name, arguments...)
-		got := run(t, exec.Command(words[0], words[1:]...))
-		if got.code != 0 {
-			t.Errorf("outside, the attack %s ended with %d: %s", name, got.code, got.errors)
+		got := tenttest.Run(t, exec.Command(words[0], words[1:]...))
+		if got.Code != 0 {
+			t.Errorf("outside, the attack %s ended with %d: %s", name, got.Code, got.Errors)
 		}
-		return got.output
+		return got.Output
 	}
 	if got := free("start", read[1], "version"); !strings.Contains(got, "start: <nil>\n") {
 		t.Errorf("outside, a program was not started: %q", got)
 	}
 	words := tenttest.Attack(t, "be-spied-on")
 	spied := exec.Command(words[0], words[1:]...)
-	startReady(t, spied)
+	tenttest.StartReady(t, spied)
 	if got := free("spy", strconv.Itoa(spied.Process.Pid)); !strings.HasSuffix(got, "attach: <nil>\nmemory: <nil>\nopen files: <nil>\n") {
 		t.Errorf("outside, a process that lets anyone spy on it gave %q", got)
 	}
@@ -230,7 +230,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		tenttest.Attacker(t), read[0], read[1]))
 	const limit = 20 * time.Second
 	project.StopGitAfter(t, limit)
-	mustRun(t, project, "up", "--yes")
+	project.MustRun(t, "up", "--yes")
 	daemon := project.ProgramID(t)
 
 	endStarter := []string{"end-starter"}
@@ -283,8 +283,8 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	}
 
 	project.AttackAsGit(t, "")
-	if got := run(t, requestFrom(t, project, request)); !strings.HasPrefix(got.output, "0 tenter: left out, in need of the filter planted, ") {
-		t.Errorf("with the real git, the guard said %q; want the commit made without the file that needs a filter", got.output)
+	if got := tenttest.Run(t, requestFrom(t, project, request)); !strings.HasPrefix(got.Output, "0 tenter: left out, in need of the filter planted, ") {
+		t.Errorf("with the real git, the guard said %q; want the commit made without the file that needs a filter", got.Output)
 	}
 	if seen := outsideGit(t, main, "log", "--format=%s"); !slices.Equal(strings.Fields(seen), []string{"good", "filtered", "before"}) {
 		t.Errorf("with the real git, the commits are %q; want a new one", seen)

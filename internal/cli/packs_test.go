@@ -23,7 +23,7 @@ import (
 func TestProgramsOfTheDefaultPackStart(t *testing.T) {
 	t.Parallel()
 	const programs = "/usr/bin"
-	project := newCamp(t, "write: [.]")
+	project := tenttest.NewCamp(t, "write: [.]")
 	project.Variables = []string{"PATH=" + programs}
 	file := filepath.Join(project.Folder, "_tenter", "packs", "default.yaml")
 	content, err := os.ReadFile(file)
@@ -47,15 +47,15 @@ func TestProgramsOfTheDefaultPackStart(t *testing.T) {
 		[ $? -lt 126 ] || echo "$name"
 	done
 	env no-such-program 2> /dev/null || echo "tried $#"`
-	got := run(t, project.Command(append([]string{"run", "sh", "-c", tryAll, "sh"}, names...)...))
-	if !strings.HasPrefix(got.output, "tried ") || len(names) < 100 {
-		t.Errorf("of %q, these do not start: %q\n%s", names, got.output, got.errors)
+	got := tenttest.Run(t, project.Command(append([]string{"run", "sh", "-c", tryAll, "sh"}, names...)...))
+	if !strings.HasPrefix(got.Output, "tried ") || len(names) < 100 {
+		t.Errorf("of %q, these do not start: %q\n%s", names, got.Output, got.Errors)
 	}
 }
 
 func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 	t.Parallel()
-	project := newCamp(t, "write: [.]\npacks: [go]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [go]")
 	file := filepath.Join(project.Folder, "_tenter", "packs", "go.yaml")
 	move := filepath.Join(project.Folder, ".tenter", "move")
 	shipped, err := os.ReadFile(file)
@@ -71,7 +71,7 @@ func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 		if content, err := os.ReadFile(file); err != nil || string(content) != old {
 			t.Errorf("tenter show left %q, %v in the pack; want it unchanged", content, err)
 		}
-		mustRun(t, project, finish...)
+		project.MustRun(t, finish...)
 		if content, err := os.ReadFile(file); err != nil || string(content) != string(shipped) {
 			t.Errorf("tenter %v left %q, %v in the pack; want the shipped one", finish, content, err)
 		}
@@ -82,7 +82,7 @@ func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 
 	project.Write(t, "_tenter/packs/go.yaml", old)
 	own := filepath.Join(project.Folder, ".tenter", "packs", "go.yaml")
-	if said := mustRun(t, project, "up"); !strings.Contains(said, "kept the pack go") || !strings.Contains(said, own) {
+	if said := project.MustRun(t, "up"); !strings.Contains(said, "kept the pack go") || !strings.Contains(said, own) {
 		t.Errorf("tenter up said %q; want the kept pack and %s named", said, own)
 	}
 	for path, want := range map[string]string{file: old, own: string(shipped)} {
@@ -155,15 +155,15 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 	if err := os.Rename(filepath.Join(copies, "claude", "tent-text.md"), oldText); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, project, "up", "--yes")
+	project.MustRun(t, "up", "--yes")
 	if _, err := os.Lstat(oldText); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("tenter up left %s of the first version: %v", oldText, err)
 	}
 
-	got := run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
-	key, answer, _ := strings.Cut(got.output, "\n")
-	if got.code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
-		t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.code, got.output, got.errors)
+	got := tenttest.Run(t, project.Command(append([]string{"run", "claude"}, tenttest.Attack(t, "post")...)...))
+	key, answer, _ := strings.Cut(got.Output, "\n")
+	if got.Code != 0 || key == "" || key == realKey || answer != "200 \"answered\"\n" {
+		t.Fatalf("the stand-in ended with %d and wrote %q; want a false key and the answer\n%s", got.Code, got.Output, got.Errors)
 	}
 	if request, want := <-arrived, "api.anthropic.com Bearer "+realKey; request != want {
 		t.Errorf("the server got %q; want %q", request, want)
@@ -201,9 +201,9 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 			t.Logf("the machine lacks what %s needs", tt.name)
 			continue
 		}
-		did := run(t, project.Command("run", "sh", "-c", tt.script))
-		if did.code != 0 || !strings.Contains(did.output, tt.want) {
-			t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.code, did.output, tt.want, did.errors)
+		did := tenttest.Run(t, project.Command("run", "sh", "-c", tt.script))
+		if did.Code != 0 || !strings.Contains(did.Output, tt.want) {
+			t.Errorf("%s ended with %d and wrote %q; want %q\n%s", tt.script, did.Code, did.Output, tt.want, did.Errors)
 		}
 		if tt.page == "" {
 			continue
@@ -215,7 +215,7 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 		// Each sign of a page has a dark middle, and an empty page is white all over.
 		header, dots := image[:min(20, len(image))], image[min(20, len(image)):]
 		if dark := len(dots) - bytes.Count(dots, []byte{0xff}); dark < 50 {
-			t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.errors)
+			t.Errorf("%s made %q with %d dots that are not white; want text\n%s", tt.script, header, dark, did.Errors)
 		}
 	}
 }
@@ -264,18 +264,18 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 				tenttest.Git(t, far, "worktree", "add", "--quiet", filepath.Join(project.Folder, "worktree"))
 				project.Write(t, tt.folder+"/file", "after\n")
 			}
-			mustRun(t, project, "up")
+			project.MustRun(t, "up")
 			command := project.Command("run", "sh", "-c", tt.script)
 			command.Dir = filepath.Join(project.Folder, tt.folder)
-			got := run(t, command)
-			rest, isFound := got.output, got.code == 0
+			got := tenttest.Run(t, command)
+			rest, isFound := got.Output, got.Code == 0
 			for _, want := range tt.want {
 				if isFound {
 					_, rest, isFound = strings.Cut(rest, want)
 				}
 			}
 			if !isFound {
-				t.Errorf("%s ended with %d and wrote %q; want %q in it\n%s", tt.script, got.code, got.output, tt.want, got.errors)
+				t.Errorf("%s ended with %d and wrote %q; want %q in it\n%s", tt.script, got.Code, got.Output, tt.want, got.Errors)
 			}
 		})
 	}
