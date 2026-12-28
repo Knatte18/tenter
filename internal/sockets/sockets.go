@@ -5,7 +5,6 @@ package sockets
 import (
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -15,9 +14,6 @@ import (
 
 // listFile holds the kernel's list of the sockets in this process's own network.
 const listFile = "/proc/net/unix"
-
-// entryStart matches what stands before the path in an entry of the list.
-var entryStart = regexp.MustCompile(`(?m)^[0-9a-f]+: [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{4} [0-9A-F]{2} +[0-9]+(?: |$)`)
 
 // Covered returns the looked-up paths of the sockets that a tent with list must cover, sorted.
 // They are those that lie there now, in a folder that the list opens, and that no line under sockets opens.
@@ -45,19 +41,106 @@ func Covered(list place.List) ([]string, error) {
 // boundPaths returns each full path in the kernel's list once.
 func boundPaths(content string) []string {
 	var paths []string
-	entries := entryStart.FindAllStringIndex(content, -1)
-	for i, entry := range entries {
+	starts := entryStarts(content)
+	for i, start := range starts {
 		end := len(content)
-		if i+1 < len(entries) {
-			end = entries[i+1][0]
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
 		}
 		// The kernel writes a path as it is, so it can go over several lines.
-		if path := strings.TrimSuffix(content[entry[1]:end], "\n"); strings.HasPrefix(path, "/") {
+		if path := strings.TrimSuffix(content[start[1]:end], "\n"); strings.HasPrefix(path, "/") {
 			paths = append(paths, path)
 		}
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths)
+}
+
+// entryStarts returns the start of each line that opens an entry of the kernel's list.
+// With each start it returns the offset where that entry's path begins.
+// A later line of the same shape opens an entry of its own, even where it stands inside a path.
+// A path that holds such a line is therefore split, as a search by pattern over the whole list splits it.
+func entryStarts(content string) [][2]int {
+	var starts [][2]int
+	for offset := 0; offset < len(content); {
+		line := content[offset:]
+		if newline := strings.IndexByte(line, '\n'); newline >= 0 {
+			line = line[:newline]
+		}
+		if path, opens := entryPrefix(line); opens {
+			starts = append(starts, [2]int{offset, offset + path})
+		}
+		offset += len(line) + 1
+	}
+	return starts
+}
+
+// entryPrefix reports whether line opens an entry of the kernel's list, and returns where its path begins.
+// A line opens an entry when it holds the fields that stand before a path in the kernel's list:
+// a lowercase-hex number and a colon, then four hexadecimal fields, a one-byte field and the inode.
+// The path begins after the space that follows the inode, or at the line's end when the inode ends the line.
+func entryPrefix(line string) (int, bool) {
+	i := 0
+	for i < len(line) && isLowerHex(line[i]) {
+		i++
+	}
+	if i == 0 || !strings.HasPrefix(line[i:], ": ") {
+		return 0, false
+	}
+	i += len(": ")
+	for _, width := range [...]int{8, 8, 8, 4} {
+		if !isUpperHexRun(line[i:], width) {
+			return 0, false
+		}
+		i += width
+		if i >= len(line) || line[i] != ' ' {
+			return 0, false
+		}
+		i++
+	}
+	if !isUpperHexRun(line[i:], 2) {
+		return 0, false
+	}
+	i += 2
+	beforeSpaces := i
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	if i == beforeSpaces {
+		return 0, false
+	}
+	beforeInode := i
+	for i < len(line) && '0' <= line[i] && line[i] <= '9' {
+		i++
+	}
+	if i == beforeInode {
+		return 0, false
+	}
+	if i == len(line) {
+		return i, true
+	}
+	if line[i] == ' ' {
+		return i + 1, true
+	}
+	return 0, false
+}
+
+// isUpperHexRun reports whether the first n bytes of s are each a digit 0 to 9 or an uppercase letter A to F.
+func isUpperHexRun(s string, n int) bool {
+	if len(s) < n {
+		return false
+	}
+	for i := range n {
+		if c := s[i]; !('0' <= c && c <= '9') && !('A' <= c && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// isLowerHex reports whether b is a digit 0 to 9 or a lowercase letter a to f.
+func isLowerHex(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b && b <= 'f'
 }
 
 // shows reports whether a tent with list holds the real file at a looked-up path.
