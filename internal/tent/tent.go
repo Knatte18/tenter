@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -79,6 +80,9 @@ type Input struct {
 	// Opened is called when what the tent mounts is opened, and before any of it is mounted. It must be set.
 	// It can be called several times, once for each time that the tent is made anew.
 	Opened func()
+	// FreesMemory gives the memory that this process no longer uses back to the system before the tent is made.
+	// It costs a garbage collection of the whole process, and is meant for one that then only waits for this tent.
+	FreesMemory bool
 	// Made is called when the tent is made and before the program is started.
 	// It gets the number that the tent's first process has outside. An error stops the start.
 	Made func(firstProcess int) error
@@ -302,6 +306,11 @@ func begin(input Input) (made *tent, err error) {
 		return nil, err
 	}
 	input.Opened()
+	if input.FreesMemory {
+		// Go keeps much of the memory that it has freed, to use it again.
+		// A process that only waits from here on would hold that for nothing.
+		debug.FreeOSMemory()
+	}
 	// bwrap mounts nothing until it has read its arguments.
 	_, err = io.WriteString(ends.arguments, strings.Join(text, "\x00")+"\x00")
 	ends.arguments.Close()

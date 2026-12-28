@@ -125,6 +125,7 @@ func (p program) runProgram(asked runArguments) (int, error) {
 	output, errorOutput := &outsideWriter{to: p.output}, &outsideWriter{to: p.errors}
 	input.Input, input.Output, input.Errors = p.input, output, errorOutput
 	input.Made = own.SetFirstProcess
+	input.FreesMemory = true
 	input.Outer = terminal.Look(p.input, p.output, p.errors)
 	signals := handOverSignals()
 	input.Signals, input.Stop = signals, stopSelf
