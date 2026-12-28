@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/netlog"
 )
@@ -18,14 +20,26 @@ import (
 // timeForm is how a time is printed, in the time zone of the user.
 const timeForm = time.DateTime
 
-// showLog prints the log of the camp that covers the current folder, oldest first.
-// With --refused it prints only the addresses that were refused, each once.
-func (p program) showLog(arguments []string) error {
-	const refusedOption = "--refused"
-	onlyRefused := slices.Equal(arguments, []string{refusedOption})
-	if len(arguments) > 0 && !onlyRefused {
-		return fmt.Errorf("tenter log takes nothing but %s, and got %s", refusedOption, strings.Join(arguments, " "))
+// newLog returns the command tenter log.
+func (p program) newLog() *cobra.Command {
+	var onlyRefused bool
+	command := &cobra.Command{
+		Use:   "log",
+		Short: "show what the tents asked the network for",
+		Long: `Shows what the tents asked the network for.
+The tents are those of the camp that covers the folder you stand in.`,
+		Example: `  tenter log
+  tenter log --refused`,
+		Args: takeNothing,
+		RunE: func(*cobra.Command, []string) error { return p.showLog(onlyRefused) },
 	}
+	command.Flags().BoolVar(&onlyRefused, "refused", false, "show only the refused addresses, each once")
+	return command
+}
+
+// showLog prints the log of the camp that covers the current folder, oldest first.
+// When onlyRefused is true, it prints only the addresses that were refused, each once.
+func (p program) showLog(onlyRefused bool) error {
 	_, found, err := p.currentCamp(": tenter up starts one")
 	if err != nil {
 		return err

@@ -75,28 +75,26 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 	return code
 }
 
-// run prints the help when arguments ask for it.
-// Otherwise it checks that tenter may run here, and runs the command.
-// It returns the exit code.
+// run runs the command that arguments name, and returns the exit code.
+// Where tenter may not run, only a help or a completion script is printed, and all else is refused for that reason.
 func (p program) run(arguments []string) (int, error) {
-	if text, isAsked := askedHelp(arguments); isAsked {
-		_, err := io.WriteString(p.output, text)
-		return exitDone, err
+	refusal := p.checkMachine()
+	if refusal == nil {
+		refusal = inside.KeepFilesFromPrograms()
 	}
-	if err := p.checkMachine(); err != nil {
-		return 0, err
+	printed := &outsideWriter{to: p.output}
+	code := exitDone
+	root := newRoot(p, refusal, printed, &code)
+	root.SetArgs(arguments)
+	err := execute(root, arguments)
+	// The command gives a failed write back as its own error, or as none.
+	if printed.err != nil {
+		return 0, printed.err
 	}
-	if err := inside.KeepFilesFromPrograms(); err != nil {
-		return 0, err
+	if err != nil && refusal != nil {
+		return 0, refusal
 	}
-	if len(arguments) == 0 {
-		return 0, errors.New("name a command: " + commandsText())
-	}
-	asked, isKnown := findCommand(arguments[0])
-	if !isKnown {
-		return 0, fmt.Errorf("unknown command %s: %s", arguments[0], commandsText())
-	}
-	return asked.run(p, arguments[1:])
+	return code, err
 }
 
 // checkMachine refuses a processor, a user and a place that tenter does not run for.
@@ -130,22 +128,12 @@ func (p program) say(kind, message string) {
 	fmt.Fprintf(p.errors, "tenter: %s%s\n", kind, escape.Text(message))
 }
 
-// pathArgument returns the full path that the one argument names, or that of the current folder when there is none.
-func pathArgument(command string, arguments []string) (string, error) {
-	if len(arguments) > 1 {
-		return "", fmt.Errorf("tenter %s takes one path, and got %d arguments", command, len(arguments))
+// pathArgument returns the full path that the first argument names, or that of the current folder when there is none.
+func pathArgument(arguments []string) (string, error) {
+	if len(arguments) == 0 {
+		return filepath.Abs(".")
 	}
-	path := "."
-	if len(arguments) == 1 {
-		path = arguments[0]
-		if path == "" {
-			return "", fmt.Errorf("tenter %s got an empty path", command)
-		}
-		if path[0] == '-' {
-			return "", fmt.Errorf("tenter %s has no option %s", command, path)
-		}
-	}
-	return filepath.Abs(path)
+	return filepath.Abs(arguments[0])
 }
 
 // fullPath returns path as seen from the current folder, with every .. left in it.

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/inside"
@@ -26,6 +28,39 @@ import (
 	"github.com/Knatte18/tenter/internal/terminal"
 )
 
+// errNoWriteFolder refuses a --write that names no folder.
+var errNoWriteFolder = errors.New("--write needs a folder, as in tenter run --write ./docs claude")
+
+// newRun returns the command tenter run, which writes the exit code of the program to code.
+func (p program) newRun(code *int) *cobra.Command {
+	var onlyWrite []string
+	command := &cobra.Command{
+		Use:   "run [--write <folder>]... <program> [argument]...",
+		Short: "run the program in a new tent",
+		Long: `Runs the program in a new tent.
+The program starts in the folder you stand in, which the camp must cover.
+tenter run first copies a shipped pack in use that is missing in _tenter/packs.
+Everything after the program's name goes to the program, also --help.
+The exit code is the program's own, or 128 and the signal's number when a signal ended it.
+It is 125 when tenter could not start the program.`,
+		Example: `  tenter run bash
+  tenter run --write ./docs claude --resume`,
+		DisableFlagsInUseLine: true,
+		RunE: func(_ *cobra.Command, arguments []string) error {
+			asked, err := readRunArguments(onlyWrite, arguments)
+			if err != nil {
+				return err
+			}
+			*code, err = p.runProgram(asked)
+			return err
+		},
+	}
+	command.Flags().StringArrayVar(&onlyWrite, "write", nil,
+		"let the program change only this `folder` of the project; can be given several times")
+	command.Flags().SetInterspersed(false)
+	return command
+}
+
 // runArguments is what tenter run was asked for.
 type runArguments struct {
 	// onlyWrite holds the folders given with --write, as full paths.
@@ -37,11 +72,7 @@ type runArguments struct {
 
 // runProgram runs a program in a tent of its own, and returns the program's exit code.
 // An error means that the program was never started.
-func (p program) runProgram(arguments []string) (int, error) {
-	asked, err := readRunArguments(arguments)
-	if err != nil {
-		return 0, err
-	}
+func (p program) runProgram(asked runArguments) (int, error) {
 	handOverSignals := p.catchSignals()
 	folder, found, err := p.settledCamp()
 	if err != nil {
@@ -216,46 +247,22 @@ func (w *outsideWriter) Write(data []byte) (count int, err error) {
 	return count, err
 }
 
-// writeOption is the option of tenter run that names a folder the program can change.
-const writeOption = "--write"
-
-// beforeProgram returns those among the arguments of tenter run that stand before the program's name.
-func beforeProgram(arguments []string) []string {
-	end := 0
-	for end < len(arguments) && strings.HasPrefix(arguments[end], "-") {
-		if arguments[end] == writeOption {
-			end++
-		}
-		end++
+// readRunArguments returns what is asked for by the folders given with --write and the arguments after the options.
+func readRunArguments(folders, arguments []string) (runArguments, error) {
+	if len(arguments) == 0 || arguments[0] == "" {
+		return runArguments{}, errors.New("name a program, as in tenter run bash")
 	}
-	return arguments[:min(end, len(arguments))]
-}
-
-// readRunArguments takes the options of tenter run apart from the program and what belongs to it.
-func readRunArguments(arguments []string) (runArguments, error) {
-	var asked runArguments
-	for len(arguments) > 0 && strings.HasPrefix(arguments[0], "-") {
-		folder, isGiven := strings.CutPrefix(arguments[0], writeOption+"=")
-		if arguments[0] == writeOption && len(arguments) > 1 {
-			folder, isGiven = arguments[1], true
-			arguments = arguments[1:]
-		} else if !isGiven && arguments[0] != writeOption {
-			return runArguments{}, fmt.Errorf("tenter run has no option %s", arguments[0])
-		}
-		if !isGiven || folder == "" {
-			return runArguments{}, errors.New("--write needs a folder, as in tenter run --write ./docs claude")
+	asked := runArguments{program: arguments[0], rest: arguments[1:]}
+	for _, folder := range folders {
+		if folder == "" {
+			return runArguments{}, errNoWriteFolder
 		}
 		path, err := fullPath(folder)
 		if err != nil {
 			return runArguments{}, err
 		}
 		asked.onlyWrite = append(asked.onlyWrite, path)
-		arguments = arguments[1:]
 	}
-	if len(arguments) == 0 || arguments[0] == "" {
-		return runArguments{}, errors.New("name a program, as in tenter run bash")
-	}
-	asked.program, asked.rest = arguments[0], arguments[1:]
 	return asked, nil
 }
 

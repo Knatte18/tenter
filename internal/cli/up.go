@@ -10,8 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
+
+	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
@@ -29,13 +30,32 @@ const maxFileSize = 1 << 20
 // configVariable names the _tenter folder, or the folder around it, that a camp is started from without an argument.
 const configVariable = "TENTER_CONFIG_DIR"
 
+// newUp returns the command tenter up.
+func (p program) newUp() *cobra.Command {
+	var isSure bool
+	command := &cobra.Command{
+		Use:   "up [folder]",
+		Short: "start the camp of the project in the folder",
+		Long: `Starts the camp of the project in the folder.
+The folder is a _tenter folder, or one that holds a _tenter folder.
+Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
+A camp that is already started gets a new camp daemon, and its tents live on.
+It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
+tenter up asks before it lets the tents use a login that is new or changed.`,
+		Example: `  tenter up
+  tenter up ./shop`,
+		Args: takeOnePath,
+		RunE: func(_ *cobra.Command, arguments []string) error { return p.up(arguments, isSure) },
+	}
+	command.Flags().BoolVar(&isSure, sureName, false, "agree to the logins it shows, without asking")
+	return command
+}
+
 // up starts the camp of the _tenter folder given, or of the one in the folder given.
 // Without either, the variable for it names the folder, and else the current one holds it.
 // A camp that is already started gets a new daemon, and an error in a check leaves the old one running.
-// It asks before it lets the tents use a login that is new or changed, unless it gets --yes.
-func (p program) up(arguments []string) error {
-	isSure := slices.Contains(arguments, sureOption)
-	arguments = slices.DeleteFunc(slices.Clone(arguments), func(argument string) bool { return argument == sureOption })
+// It asks before it lets the tents use a login that is new or changed, unless isSure is true.
+func (p program) up(arguments []string, isSure bool) error {
 	tenterFolder, err := namedTenterFolder(arguments)
 	if err != nil {
 		return err
@@ -199,7 +219,7 @@ func readOrdinaryFile(file string) ([]byte, error) {
 func namedTenterFolder(arguments []string) (string, error) {
 	named := os.Getenv(configVariable)
 	if len(arguments) > 0 || named == "" {
-		folder, err := pathArgument("up", arguments)
+		folder, err := pathArgument(arguments)
 		if err != nil {
 			return "", err
 		}

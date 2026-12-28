@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -22,9 +24,25 @@ exclude: [.env]
 packs:   []      # none. You can add: claude, dotnet, git, go
 `
 
+// newInit returns the command tenter init.
+func (p program) newInit() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init [folder]",
+		Short: "make a first policy in the folder",
+		Long: `Makes a first policy in the folder.
+The policy is the file _tenter/policy.yaml, which says what the tents of the project open.
+Without a folder, it is made in the one you stand in.
+A folder that already has a _tenter is left as it is.`,
+		Example: `  tenter init
+  tenter init ./shop`,
+		Args: takeOnePath,
+		RunE: func(_ *cobra.Command, arguments []string) error { return p.init(arguments) },
+	}
+}
+
 // init makes a _tenter folder with a policy in the folder given.
 func (p program) init(arguments []string) error {
-	folder, err := pathArgument("init", arguments)
+	folder, err := pathArgument(arguments)
 	if err != nil {
 		return err
 	}

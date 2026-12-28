@@ -12,8 +12,11 @@ import (
 	"github.com/Knatte18/tenter/internal/terminal"
 )
 
-// sureOption is the option that answers yes to the question of a command.
-const sureOption = "--yes"
+// The option that answers yes to the question of a command.
+const (
+	sureName   = "yes"
+	sureOption = "--" + sureName
+)
 
 // canAsk reports whether there is a terminal to ask in.
 func (p program) canAsk() bool {

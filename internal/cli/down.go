@@ -5,20 +5,35 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/door"
 )
 
-// down stops the camp that covers the current folder, with its live tents and its daemon.
-// It asks before it stops a tent, unless it gets --yes.
-func (p program) down(arguments []string) error {
-	isSure := slices.Equal(arguments, []string{sureOption})
-	if len(arguments) > 0 && !isSure {
-		return fmt.Errorf("tenter down takes nothing but %s, and got %s", sureOption, strings.Join(arguments, " "))
+// newDown returns the command tenter down.
+func (p program) newDown() *cobra.Command {
+	var isSure bool
+	command := &cobra.Command{
+		Use:   "down",
+		Short: "stop the camp and its tents",
+		Long: `Stops the camp and its tents.
+The camp is the one that covers the folder you stand in.
+tenter down asks before it stops running tents.`,
+		Example: `  tenter down
+  tenter down --yes`,
+		Args: takeNothing,
+		RunE: func(*cobra.Command, []string) error { return p.down(isSure) },
 	}
+	command.Flags().BoolVar(&isSure, sureName, false, "stop running tents without asking")
+	return command
+}
+
+// down stops the camp that covers the current folder, with its live tents and its daemon.
+// It asks before it stops a tent, unless isSure is true.
+func (p program) down(isSure bool) error {
 	_, found, err := p.currentCamp("")
 	if err != nil {
 		return err

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/escape"
@@ -34,9 +36,23 @@ var kindTexts = map[place.Kind]string{
 	place.Sockets:      "read, and sockets",
 }
 
+// newShow returns the command tenter show.
+func (p program) newShow() *cobra.Command {
+	return &cobra.Command{
+		Use:   "show [path]",
+		Short: "show all that a tent started here would open, or whether one path is open and why",
+		Long: `Shows all that a tent started here would open, or whether one path is open and why.
+It makes no tent and changes nothing.`,
+		Example: `  tenter show
+  tenter show .env`,
+		Args: takeOnePath,
+		RunE: func(_ *cobra.Command, arguments []string) error { return p.show(arguments) },
+	}
+}
+
 // show prints the finished list, or what it says about the one path given.
 func (p program) show(arguments []string) error {
-	path, err := pathArgument("show", arguments)
+	path, err := pathArgument(arguments)
 	if err != nil {
 		return err
 	}

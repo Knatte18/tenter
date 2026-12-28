@@ -313,30 +313,29 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 		return first
 	}
 
+	overview := sameHelp([]string{"--help"}, []string{"-h"}, []string{"help"})
+	_, listed, _ := strings.Cut(overview, "\nAvailable Commands:\n")
+	listed, _, _ = strings.Cut(listed, "\n\n")
 	var names []string
-	for line := range strings.Lines(sameHelp([]string{"--help"}, []string{"-h"}, []string{"help"})) {
-		described, isCommand := strings.CutPrefix(line, "  tenter ")
-		if !isCommand {
-			continue
-		}
-		name, summary, _ := strings.Cut(described, " ")
-		if strings.TrimSpace(summary) == "" {
-			t.Errorf("tenter --help says nothing about %q", name)
-		}
-		names = append(names, name)
+	for line := range strings.Lines(listed) {
+		names = append(names, strings.Fields(line)[0])
 	}
 	if !slices.Contains(names, "run") {
 		t.Fatalf("tenter --help names the commands %q; want run among them", names)
 	}
 	for _, name := range names {
-		form, about, _ := strings.Cut(sameHelp([]string{name, "--help"}, []string{name, "-h"}), "\n\n")
-		_, details, _ := strings.Cut(about, "\n")
-		if !strings.HasPrefix(form, "tenter "+name) || strings.TrimSpace(details) == "" {
-			t.Errorf("tenter %s --help printed the form %q and the text %q; want the command and what it does", name, form, about)
+		printed := sameHelp([]string{name, "--help"}, []string{name, "-h"}, []string{"help", name})
+		if !strings.Contains(printed, "\nUsage:\n  tenter "+name) {
+			t.Errorf("tenter %s --help printed\n%s; want how the command is written", name, printed)
 		}
 	}
 	sameHelp([]string{"run", "--help"}, []string{"run", "--write", "docs", "-h", "claude"})
-	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"})
+	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"}, []string{"--help", "up"})
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		if script := sameHelp([]string{"completion", shell}); !strings.Contains(script, "__complete") {
+			t.Errorf("tenter completion %s printed\n%s; want a script that asks tenter for the words", shell, script)
+		}
+	}
 }
 
 func TestCommandsAreRefusedWithTheReason(t *testing.T) {
@@ -368,14 +367,21 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 		},
 		{
 			name:   "no command",
-			reason: "name a command: the commands are init, up, run, show, list, camps, log and down: see tenter --help",
+			reason: "name a command: tenter --help lists the commands",
 		},
 		{
 			name:      "unknown command",
 			arguments: []string{"upp"},
-			reason:    "unknown command upp: the commands are init, up, run, show, list, camps, log and down: see tenter --help",
+			reason:    "unknown command upp: did you mean up? tenter --help lists the commands",
 		},
-		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime=/tmp"},
+		{
+			name:      "unknown shell",
+			arguments: []string{"completion", "bassh"},
+			reason:    "unknown command bassh: did you mean bash? tenter completion --help lists the commands",
+		},
+		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime"},
+		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "tenter has no option --yes"},
+		{name: "option taken as another's value", arguments: []string{"--yes", "--yes", "down"}, reason: "tenter has no option --yes"},
 		{
 			name: "no runtime folder",
 			prepare: func(t *testing.T, project *tenttest.Project) {

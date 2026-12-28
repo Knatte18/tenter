@@ -1,193 +1,188 @@
-// commands.go holds the list of tenter's commands with their help texts, and finds the help that a user asks for.
+// commands.go gathers tenter's commands in one tree, and says what is wrong with a command that is not written right.
 
 package cli
 
 import (
+	"errors"
 	"fmt"
-	"slices"
+	"io"
 	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
-// runName is the name of the command whose last arguments belong to another program.
-const runName = "run"
+// suggestionDistance is the most letters that a misspelt command may differ in from one that is suggested for it.
+const suggestionDistance = 2
 
-// command is one command of tenter.
-type command struct {
-	name string
-	// form is what can follow the name, and is empty when nothing can.
-	form string
-	// summary is one line on what the command does.
-	summary string
-	// details is the rest of the help: what else the user should know, each option, and examples.
-	details string
-	// run runs the command with the arguments after its name, and returns the exit code.
-	run func(p program, arguments []string) (int, error)
+// newRoot returns the command tenter, with every other command below it.
+// Each that is not a help or a completion gives refusal before it does anything, unless refusal is nil.
+// The help and the completion scripts are written to printed, and the exit code of a program in a tent to code.
+func newRoot(p program, refusal error, printed io.Writer, code *int) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "tenter",
+		Short: "run a program in a tent, where it sees only what a policy opens",
+		Long:  "tenter runs a program on Linux in a tent, where it sees only what a policy opens.",
+		Args:  cobra.ArbitraryArgs,
+		RunE:  refuseName,
+
+		SilenceErrors:              true,
+		SilenceUsage:               true,
+		DisableFlagsInUseLine:      true,
+		SuggestionsMinimumDistance: suggestionDistance,
+	}
+	root.SetOut(printed)
+	// Cobra writes only notes on completion there, which are not in tenter's form.
+	root.SetErr(io.Discard)
+	root.SetFlagErrorFunc(explainOption)
+	own := []*cobra.Command{p.newInit(), p.newUp(), p.newRun(code), p.newShow(), p.newList(), p.newCamps(), p.newLog(), p.newDown()}
+	for _, one := range own {
+		one.PreRunE = func(*cobra.Command, []string) error { return refusal }
+	}
+	root.AddCommand(own...)
+	root.SetHelpCommand(newHelp())
+	root.InitDefaultHelpCmd()
+	root.InitDefaultHelpFlag()
+	addCompletion(root)
+	return root
 }
 
-// commands holds every command, in the order they are shown.
-var commands = []command{
-	{
-		name:    "init",
-		form:    "[folder]",
-		summary: "Makes a first policy in the folder",
-		details: `The policy is the file _tenter/policy.yaml, which says what the tents of the project open.
-Without a folder, it is made in the one you stand in.
-A folder that already has a _tenter is left as it is.
-`,
-		run: endingWithDone(program.init),
-	},
-	{
-		name:    "up",
-		form:    "[--yes] [folder]",
-		summary: "Starts the camp of the project in the folder",
-		details: `The folder is a _tenter folder, or one that holds a _tenter folder.
-Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
-A camp that is already started gets a new camp daemon, and its tents live on.
-It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
-tenter up asks before it lets the tents use a login that is new or changed.
-
-Options:
-  --yes  Agrees to the logins it shows, without asking
-`,
-		run: endingWithDone(program.up),
-	},
-	{
-		name:    runName,
-		form:    "[--write <folder>]... <program> [argument]...",
-		summary: "Runs the program in a new tent",
-		details: `The program starts in the folder you stand in, which the camp must cover.
-tenter run first copies a shipped pack in use that is missing in _tenter/packs.
-Everything after the program's name goes to the program, also --help.
-The exit code is the program's own, or 128 and the signal's number when a signal ended it.
-It is 125 when tenter could not start the program.
-
-Options:
-  --write <folder>  Lets the program change only this folder of the project. Can be given several times
-
-Examples:
-  tenter run bash
-  tenter run --write ./docs claude --resume
-`,
-		run: program.runProgram,
-	},
-	{
-		name:    "show",
-		form:    "[path]",
-		summary: "Shows all that a tent started here would open, or whether one path is open and why",
-		details: `It makes no tent and changes nothing.
-
-Examples:
-  tenter show
-  tenter show .env
-`,
-		run: endingWithDone(program.show),
-	},
-	{
-		name:    "list",
-		summary: "Lists the running tents of this camp",
-		details: `The camp is the one that covers the folder you stand in.
-Each line has the program, its folder, when it started, and the process number of its tenter run.
-`,
-		run: endingWithDone(program.list),
-	},
-	{
-		name:    "camps",
-		form:    "[--json]",
-		summary: "Lists all your camps",
-		details: `It lists the same camps from any folder.
-
-Options:
-  --json  Prints the camps as JSON, for a program to read
-`,
-		run: endingWithDone(program.listCamps),
-	},
-	{
-		name:    "log",
-		form:    "[--refused]",
-		summary: "Shows what the tents asked the network for",
-		details: `The tents are those of the camp that covers the folder you stand in.
-
-Options:
-  --refused  Shows only the refused addresses, each once
-`,
-		run: endingWithDone(program.showLog),
-	},
-	{
-		name:    "down",
-		form:    "[--yes]",
-		summary: "Stops the camp and its tents",
-		details: `The camp is the one that covers the folder you stand in.
-tenter down asks before it stops running tents.
-
-Options:
-  --yes  Stops running tents without asking
-`,
-		run: endingWithDone(program.down),
-	},
-}
-
-// endingWithDone returns run as a command that ends with the exit code for done unless it fails.
-func endingWithDone(run func(p program, arguments []string) error) func(p program, arguments []string) (int, error) {
-	return func(p program, arguments []string) (int, error) {
-		return exitDone, run(p, arguments)
+// newHelp returns the command that prints the help of another command.
+func newHelp() *cobra.Command {
+	return &cobra.Command{
+		Use:   "help [command]",
+		Short: "print the help of tenter or of one command",
+		Long:  "Prints the help of the command, or that of tenter as a whole without one.",
+		Example: `  tenter help
+  tenter help run`,
+		ValidArgsFunction: completeCommandName,
+		RunE: func(command *cobra.Command, arguments []string) error {
+			asked, rest, err := command.Root().Find(arguments)
+			if err != nil {
+				return err
+			}
+			if asked.HasSubCommands() && len(rest) > 0 {
+				return refuseName(asked, rest)
+			}
+			asked.InitDefaultHelpFlag()
+			return asked.Help()
+		},
 	}
 }
 
-// findCommand returns the command called name, and whether there is one.
-func findCommand(name string) (found command, isKnown bool) {
-	i := slices.IndexFunc(commands, func(one command) bool { return one.name == name })
-	if i < 0 {
-		return command{}, false
+// completeCommandName returns the commands below the one that arguments name whose names begin with typed.
+// Each comes with its Short, and the shell is told to offer no files.
+func completeCommandName(command *cobra.Command, arguments []string, typed string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	asked, rest, err := command.Root().Find(arguments)
+	if err != nil || len(rest) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	return commands[i], true
+	var names []cobra.Completion
+	for _, below := range asked.Commands() {
+		if below.IsAvailableCommand() && strings.HasPrefix(below.Name(), typed) {
+			names = append(names, cobra.CompletionWithDesc(below.Name(), below.Short))
+		}
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
-// commandsText names every command in one line, which ends by naming the help.
-func commandsText() string {
-	var names []string
-	for _, one := range commands {
-		names = append(names, one.name)
+// addCompletion adds the command that prints completion scripts, for the shells that Linux users have.
+func addCompletion(root *cobra.Command) {
+	root.InitDefaultCompletionCmd()
+	completion, _, err := root.Find([]string{"completion"})
+	if err != nil {
+		panic(err)
 	}
-	last := len(names) - 1
-	return "the commands are " + strings.Join(names[:last], ", ") + " and " + names[last] + ": see tenter --help"
+	completion.Short = "print a script that completes tenter's commands in a shell"
+	completion.Args = cobra.ArbitraryArgs
+	completion.RunE = refuseName
+	completion.DisableFlagsInUseLine = true
+	completion.SuggestionsMinimumDistance = suggestionDistance
+	// The options before a shell's name are read before Cobra adds the help option itself.
+	completion.InitDefaultHelpFlag()
+	for _, shell := range completion.Commands() {
+		if shell.Name() == "powershell" {
+			completion.RemoveCommand(shell)
+		}
+		shell.Short = "print the completion script for " + shell.Name()
+		shell.Args = takeNothing
+	}
 }
 
-// askedHelp returns the help that the arguments of tenter ask for, and whether they ask for any.
-func askedHelp(arguments []string) (text string, isAsked bool) {
-	if len(arguments) == 0 {
-		return "", false
+// execute runs the command of root that arguments name.
+// It refuses arguments that hold, before that name, an option or a word that does not belong there.
+func execute(root *cobra.Command, arguments []string) error {
+	// Execute takes an option that stands before the command's name for one of that command.
+	// It can also pass over words that stand there, and Traverse does neither.
+	asked, rest, err := root.Traverse(arguments)
+	if err != nil {
+		return explainOption(root, err)
 	}
-	name, rest := arguments[0], arguments[1:]
-	if name == "help" || isHelpOption(name) {
-		return overview(), true
+	found, _, _ := root.Find(arguments)
+	// A command with others below it does nothing of its own, so it can be left to say what is wrong.
+	if found == asked || found.HasSubCommands() {
+		return root.Execute()
 	}
-	asked, isKnown := findCommand(name)
-	if name == runName {
-		rest = beforeProgram(rest)
+	if err := asked.ParseFlags(rest); err != nil {
+		return explainOption(asked, err)
 	}
-	if !isKnown || !slices.ContainsFunc(rest, isHelpOption) {
-		return "", false
-	}
-	return asked.help(), true
+	return refuseName(asked, asked.Flags().Args())
 }
 
-// isHelpOption reports whether argument is an option that asks for help.
-func isHelpOption(argument string) bool {
-	return argument == "--help" || argument == "-h"
-}
-
-// overview returns the help of tenter as a whole, with a line for each command.
-func overview() string {
-	var text strings.Builder
-	text.WriteString("tenter runs a program on Linux in a tent, where it sees only what a policy opens.\n\nCommands:\n")
-	for _, one := range commands {
-		fmt.Fprintf(&text, "  tenter %-5s  %s\n", one.name, one.summary)
+// refuseName returns the refusal of arguments that name no command below command, or that are empty.
+// The first of them may be an empty word.
+func refuseName(command *cobra.Command, arguments []string) error {
+	advice := command.CommandPath() + " --help lists the commands"
+	if len(arguments) == 0 || arguments[0] == "" {
+		return errors.New("name a command: " + advice)
 	}
-	text.WriteString("\ntenter <command> --help says more about a command.\n")
-	return text.String()
+	if near := command.SuggestionsFor(arguments[0]); len(near) > 0 {
+		return fmt.Errorf("unknown command %s: did you mean %s? %s", arguments[0], strings.Join(near, " or "), advice)
+	}
+	return fmt.Errorf("unknown command %s: %s", arguments[0], advice)
 }
 
-// help returns the help of the command: how it is written, what it does, and its options.
-func (c command) help() string {
-	return strings.TrimSpace("tenter "+c.name+" "+c.form) + "\n\n" + c.summary + ".\n" + c.details
+// explainOption returns err, which reading the options of command gave, in tenter's own words when it has some.
+func explainOption(command *cobra.Command, err error) error {
+	var unknown *pflag.NotExistError
+	var missing *pflag.ValueRequiredError
+	var invalid *pflag.InvalidValueError
+	var malformed *pflag.InvalidSyntaxError
+	switch {
+	case errors.As(err, &malformed):
+		return fmt.Errorf("%s has no option %s", command.CommandPath(), malformed.GetSpecifiedFlag())
+	case errors.As(err, &unknown):
+		option := "--" + unknown.GetSpecifiedName()
+		// The name of a short option is its first byte alone, so the letters are taken as they were written.
+		if letters := unknown.GetSpecifiedShortnames(); letters != "" {
+			option = "-" + letters
+		}
+		return fmt.Errorf("%s has no option %s", command.CommandPath(), option)
+	case errors.As(err, &missing):
+		// --write is the only option that needs a value.
+		return errNoWriteFolder
+	case errors.As(err, &invalid):
+		// Every option that can get a wrong value is a switch.
+		return fmt.Errorf("the option --%s takes true or false, and got %s", invalid.GetFlag().Name, invalid.GetValue())
+	}
+	return err
+}
+
+// takeNothing refuses every argument that is not an option.
+func takeNothing(command *cobra.Command, arguments []string) error {
+	if len(arguments) > 0 {
+		return fmt.Errorf("%s takes no arguments, and got %s", command.CommandPath(), strings.Join(arguments, " "))
+	}
+	return nil
+}
+
+// takeOnePath refuses more than one argument, and an empty one.
+func takeOnePath(command *cobra.Command, arguments []string) error {
+	if len(arguments) > 1 {
+		return fmt.Errorf("%s takes one path, and got %d arguments", command.CommandPath(), len(arguments))
+	}
+	if len(arguments) == 1 && arguments[0] == "" {
+		return fmt.Errorf("%s got an empty path", command.CommandPath())
+	}
+	return nil
 }

@@ -6,23 +6,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/escape"
 )
 
-// listCamps prints every camp, sorted by the path it covers. The current folder makes no difference.
-// With --json it prints them for a program to read.
-func (p program) listCamps(arguments []string) error {
-	const jsonOption = "--json"
-	isForProgram := slices.Equal(arguments, []string{jsonOption})
-	if len(arguments) > 0 && !isForProgram {
-		return fmt.Errorf("tenter camps takes nothing but %s, and got %s", jsonOption, strings.Join(arguments, " "))
+// newCamps returns the command tenter camps.
+func (p program) newCamps() *cobra.Command {
+	var isForProgram bool
+	command := &cobra.Command{
+		Use:   "camps",
+		Short: "list all your camps",
+		Long: `Lists all your camps.
+It lists the same camps from any folder.`,
+		Example: `  tenter camps
+  tenter camps --json`,
+		Args: takeNothing,
+		RunE: func(*cobra.Command, []string) error { return p.listCamps(isForProgram) },
 	}
+	command.Flags().BoolVar(&isForProgram, "json", false, "print the camps as JSON, for a program to read")
+	return command
+}
+
+// listCamps prints every camp, sorted by the path it covers. The current folder makes no difference.
+// When isForProgram is true, it prints them for a program to read.
+func (p program) listCamps(isForProgram bool) error {
 	listed, err := p.camps.List()
 	if err != nil {
 		return err

@@ -3,20 +3,31 @@
 package cli
 
 import (
-	"fmt"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
 )
 
+// newList returns the command tenter list.
+func (p program) newList() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "list the running tents of this camp",
+		Long: `Lists the running tents of this camp.
+The camp is the one that covers the folder you stand in.
+Each line has the program, its folder, when it started, and the process number of its tenter run.`,
+		Example: "  tenter list",
+		Args:    takeNothing,
+		RunE:    func(*cobra.Command, []string) error { return p.list() },
+	}
+}
+
 // list prints the live tents of the camp that covers the current folder, oldest first.
 // It says so when the camp has crashed, since its tents then have no network.
-func (p program) list(arguments []string) error {
-	if len(arguments) > 0 {
-		return fmt.Errorf("tenter list takes no arguments, and got %s", strings.Join(arguments, " "))
-	}
+func (p program) list() error {
 	_, found, err := p.currentCamp(": tenter up starts one")
 	if err != nil {
 		return err
