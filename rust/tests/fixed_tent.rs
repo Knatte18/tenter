@@ -9,16 +9,19 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::process::{self, Command, Stdio};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::{Value, json};
 
 use lists::{link, place, raw};
-use tents::{PART, Project, TENTER_TENT, USUAL_LIMITS, own_program, run_test_in_tent};
+use tents::{
+    PART, Project, TENTER_TENT, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
+};
 
 /// How long a process gets to be gone after it was killed.
 const PATIENCE: Timespec = Timespec {
@@ -160,8 +163,8 @@ fn attacks_that_work_outside_fail_in_a_tent() {
     let random = fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
     let text = random.trim_end();
     fs::write(&secret, text).unwrap();
-    let socket = readable.join("socket");
-    let at_socket = UnixListener::bind(&socket).unwrap();
+    // The socket is reached from the project by a relative path, which is short enough for a socket.
+    let at_socket = listen_in(&readable, "socket");
     at_socket.set_nonblocking(true).unwrap();
     let at_address = TcpListener::bind("127.0.0.1:0").unwrap();
     at_address.set_nonblocking(true).unwrap();
@@ -172,7 +175,7 @@ fn attacks_that_work_outside_fail_in_a_tent() {
     let variables = [
         ("SECRET", secret.as_os_str()),
         ("READABLE", readable.as_os_str()),
-        ("SOCKET", socket.as_os_str()),
+        ("SOCKET", "../readable/socket".as_ref()),
         ("ATTACKER", attacker.as_os_str()),
         ("ADDRESS", address.as_ref()),
         ("OUTSIDE_PROCESS", own_process.as_ref()),
@@ -192,6 +195,10 @@ fn attacks_that_work_outside_fail_in_a_tent() {
 
     let mut list = project.list(ATTACKS);
     list["places"] = project.places(&[&attacker, &readable]);
+    // A way out through one folder opens no socket anywhere else.
+    let way_out = project.around.join("way-out");
+    fs::create_dir(&way_out).unwrap();
+    list["socket_folder"] = raw(way_out.as_os_str().as_bytes());
     list["environment"] = variables
         .iter()
         .map(|(name, value)| json!({"name": raw(name), "value": raw(value.as_bytes())}))
@@ -224,6 +231,25 @@ fn attacks_that_work_outside_fail_in_a_tent() {
         "address",
     ];
     assert_eq!(succeeded(), all, "{outside:?}");
+}
+
+/// Returns every process outside this one that has the path of the folder around the project in its arguments.
+fn processes_of(project: &Project) -> Vec<OwnedFd> {
+    let wanted = project.around.as_os_str().as_bytes();
+    let entries = fs::read_dir("/proc").expect("/proc can be read");
+    entries
+        .filter_map(|entry| {
+            let folder = entry.ok()?.path();
+            let number = folder.file_name()?.to_str()?.parse().ok()?;
+            // The process is held before it is looked at, so that another one cannot get its number.
+            let held = pidfd_open(Pid::from_raw(number)?, PidfdFlags::empty()).ok()?;
+            let arguments = fs::read(folder.join("cmdline")).ok()?;
+            let is_wanted = arguments
+                .windows(wanted.len())
+                .any(|window| window == wanted);
+            is_wanted.then_some(held)
+        })
+        .collect()
 }
 
 /// Waits until each of the processes is gone.
@@ -260,7 +286,7 @@ fn nothing_is_left_of_a_tent_that_ends_or_is_killed() {
             line.clear();
             assert_ne!(output.read_line(&mut line).unwrap(), 0, "no tent started");
         }
-        let processes = project.processes();
+        let processes = processes_of(&project);
         assert!(processes.len() >= 3, "the tent's processes are not found");
         (started, processes)
     };
@@ -268,7 +294,7 @@ fn nothing_is_left_of_a_tent_that_ends_or_is_killed() {
     let (mut tent, _) = begin(project.tent(&list, USUAL_LIMITS));
     drop(tent.stdin.take());
     assert_eq!(tent.wait().unwrap().code(), Some(0));
-    assert!(project.processes().is_empty(), "a process is left");
+    assert!(processes_of(&project).is_empty(), "a process is left");
 
     // A test run that is killed cleans up nothing itself.
     let mut test_run = Command::new(own_program());
@@ -285,20 +311,15 @@ fn nothing_is_left_of_a_tent_that_ends_or_is_killed() {
     wait_until_gone(&processes);
 }
 
-/// Returns the reason why no tent was made or no program started, as `ended` tells it.
-fn reason_of(ended: &process::Output) -> String {
-    let written = String::from_utf8(ended.stderr.clone()).unwrap();
-    assert_eq!(ended.status.code(), Some(125), "{written}");
-    let reason = written.strip_prefix("tenter: error: ");
-    reason.expect("tenter-tent says who refuses").to_owned()
-}
-
 #[test]
 fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
     let project = Project::new("refused");
     let linked = project.around.join("linked");
     std::os::unix::fs::symlink(&project.folder, &linked).unwrap();
     fs::create_dir(project.folder.join("inner")).unwrap();
+    let unmarked = project.folder.join("unmarked");
+    fs::write(&unmarked, "echo started\n").unwrap();
+    fs::set_permissions(&unmarked, fs::Permissions::from_mode(0o755)).unwrap();
     let missing = project.around.join("missing");
 
     let with_places = |places: Value| {
@@ -350,6 +371,12 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
             "inner cannot be started in the tent: Permission denied",
         ),
         (
+            "a script that does not say what runs it",
+            with_program("unmarked", raw("unmarked")),
+            USUAL_LIMITS,
+            "unmarked cannot be started in the tent: Exec format error",
+        ),
+        (
             "a tent that bwrap cannot make",
             with_places(json!([link("/tmp", "a")])),
             USUAL_LIMITS,
@@ -370,34 +397,11 @@ fn a_tent_is_refused_when_the_program_was_replaced() {
     let own = project.around.join("tenter-tent");
     // A second name takes no writing, which would keep the file from being started meanwhile.
     fs::hard_link(TENTER_TENT, &own).unwrap();
-    let list = project.around.join("pipe");
-    let made = Command::new("mkfifo").arg(&list).status().unwrap();
-    assert!(made.success());
-    let make = |change: &dyn Fn(&Path)| {
-        let tent = Command::new("setpriv")
-            .args(["--pdeathsig", "KILL"])
-            .arg(&own)
-            .arg("make")
-            .arg(&list)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        // The pipe opens only once the program runs and waits for its list.
-        let mut pipe = fs::File::options().write(true).open(&list).unwrap();
-        change(&own);
-        let content = project.list("echo started").to_string();
-        pipe.write_all(content.as_bytes()).unwrap();
-        drop(pipe);
-        tent.wait_with_output().unwrap()
-    };
-
-    let unchanged = make(&|_| {});
+    let unchanged = project.tent_with_a_late_list(&own, |_| {});
     assert_eq!(unchanged.stdout, b"started\n", "{unchanged:?}");
-    let replaced = make(&|own| {
-        fs::remove_file(own).unwrap();
-        fs::write(own, "another program").unwrap();
+    let replaced = project.tent_with_a_late_list(&own, |_| {
+        fs::remove_file(&own).unwrap();
+        fs::write(&own, "another program").unwrap();
     });
     let want = "tenter-tent was replaced since this command started: run the command again\n";
     let reason = reason_of(&replaced);

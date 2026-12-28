@@ -1,0 +1,140 @@
+//! Makes tents whose first program stays beside the program, and reaches the program from outside:
+//! through relays, and with signals.
+
+mod lists;
+mod tents;
+
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::Stdio;
+use std::thread;
+
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
+use serde_json::json;
+
+use lists::raw;
+use tents::{
+    PART, Project, TENTER_TENT, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
+};
+
+/// The port in the tent that leads to a server.
+const SERVED: u16 = 28128;
+
+/// The port in the tent whose socket is missing.
+const NOT_SERVED: u16 = 28129;
+
+/// Returns more bytes than the kernel holds for a connection, in an order where a lost or moved part shows.
+fn many_bytes() -> Vec<u8> {
+    (0..1_000_000_u32).flat_map(u32::to_le_bytes).collect()
+}
+
+/// Reads from the connection to its end.
+fn read_all(mut from: impl Read) -> Vec<u8> {
+    let mut read = Vec::new();
+    from.read_to_end(&mut read).unwrap();
+    read
+}
+
+/// Talks to both ports, as the program in a tent.
+fn talk_through_relays() {
+    let connect = |port| TcpStream::connect(("127.0.0.1", port)).unwrap();
+
+    let mut asks_first = connect(SERVED);
+    asks_first.write_all(&many_bytes()).unwrap();
+    asks_first.shutdown(Shutdown::Write).unwrap();
+    assert!(read_all(&asks_first) == many_bytes(), "the answer differs");
+
+    let mut hears_first = connect(SERVED);
+    assert_eq!(read_all(&hears_first), b"greeting");
+    hears_first.write_all(b"after the end").unwrap();
+    drop(hears_first);
+
+    let mut unanswered = connect(NOT_SERVED);
+    unanswered.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    let answer = String::from_utf8(read_all(&unanswered)).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+    assert!(answer.contains("must run tenter up"), "{answer}");
+}
+
+#[test]
+fn relays_carry_bytes_unchanged_and_each_side_ends_alone() {
+    if env::var_os(PART).is_some() {
+        return talk_through_relays();
+    }
+    let project = Project::new("relays");
+    let sockets = project.around.join("sockets");
+    fs::create_dir(&sockets).unwrap();
+    let listener = listen_in(&sockets, "server");
+    let server = thread::spawn(move || {
+        let (mut echoes, _) = listener.accept().unwrap();
+        let asked = read_all(&echoes);
+        echoes.write_all(&asked).unwrap();
+        drop(echoes);
+        let (mut greets, _) = listener.accept().unwrap();
+        greets.write_all(b"greeting").unwrap();
+        greets.shutdown(Shutdown::Write).unwrap();
+        (asked, read_all(&greets))
+    });
+
+    let mut list = project.list("");
+    list["places"] = project.places(&[&own_program()]);
+    list["socket_folder"] = raw(sockets.as_os_str().as_bytes());
+    list["relays"] = json!([
+        {"port": SERVED, "socket": raw("server")},
+        {"port": NOT_SERVED, "socket": raw("missing")},
+    ]);
+    let test = "relays_carry_bytes_unchanged_and_each_side_ends_alone";
+    run_test_in_tent(&mut list, test, "talk");
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    assert_eq!(ended.status.code(), Some(0), "{ended:?}");
+    let (asked, after_the_end) = server.join().unwrap();
+    assert!(asked == many_bytes(), "the server got other bytes");
+    assert_eq!(after_the_end, b"after the end");
+}
+
+#[test]
+fn signals_reach_the_program_and_its_stops_come_out() {
+    let project = Project::new("signals");
+    // A shell cannot stop while it starts a command, so the sleep is started before the test sends the stop.
+    let script = "trap 'exit 5' TERM; kill -TSTP $$; sleep 1000 & echo went on; wait";
+    let mut tent = project
+        .tent(&project.list(script), USUAL_LIMITS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let process = Pid::from_child(&tent);
+    let send = |signal| kill_process(process, signal).unwrap();
+    let wait_for_stop = || {
+        let (_, status) = waitpid(Some(process), WaitOptions::UNTRACED)
+            .unwrap()
+            .unwrap();
+        assert!(status.stopped(), "{status:?}");
+    };
+
+    // The program stops itself, and tenter-tent gets no signal.
+    wait_for_stop();
+    send(Signal::CONT);
+    let mut line = String::new();
+    let mut output = BufReader::new(tent.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line, "went on\n");
+
+    send(Signal::TSTP);
+    wait_for_stop();
+    send(Signal::CONT);
+    send(Signal::TERM);
+    assert_eq!(tent.wait().unwrap().code(), Some(5));
+
+    let ended = project.tent_with_a_late_list(Path::new(TENTER_TENT), |waiting| {
+        kill_process(Pid::from_child(waiting), Signal::TERM).unwrap();
+    });
+    let reason = reason_of(&ended);
+    let want = "the program was not started, since a signal came first: SIGTERM\n";
+    assert_eq!(reason, want);
+    assert_eq!(ended.stdout, b"");
+}

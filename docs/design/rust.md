@@ -191,7 +191,7 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. Pieces 1 and 6 are built.
+Each piece lands alone. Pieces 1, 3 and 6 are built.
 Pieces 2 to 7 have a folder each in `rust/src`, which refuses the fields and kinds of its piece until that is built.
 The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
 
@@ -200,6 +200,7 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 | `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts |
 | `shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
 | `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
+| `stay` | The mount of the socket folder, and the signals that come outside while the tent is made and while it lives |
 | `terminal` | What the program reads and writes through |
 
 | Piece | What it brings | Waits for |
@@ -218,12 +219,14 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 - Some things are lacking, or differ from the Go code, without a refusal, since no field names them:
   - before piece 2, the folders between a `write` place and a place in it are not held, sockets outside are not covered,
     and no mount is checked before the program starts;
-  - before piece 3, the first program becomes the program, and signals are not passed on:
-    one that ends `tenter-tent` ends the tent with it.
-    The git shim finds no git guard either, since `socket_folder` is refused;
-  - before piece 5, a run from a terminal gets pipes;
-  - a program file without a `#!` line is run by `/bin/sh`,
-    since Rust's standard library starts programs through the C library's `execvp`, while the Go code refuses it.
+  - before piece 5, a run from a terminal gets pipes,
+    and `tenter-tent` stops with its program even when nobody is left who could continue it;
+  - a signal that would end a program is acted on only once `bwrap` has been given its arguments,
+    so a step before that which blocks, such as reading the list from a pipe
+    or opening a place on a file system that hangs,
+    can be ended only with `KILL`, while the Go code ends at once;
+  - a program that takes the first one's place, and whose file has no `#!` line, is run by `/bin/sh`,
+    since Rust's standard library then goes through the C library's `execvp`, while the Go code refuses it.
 
 ### Parts to write by hand
 

@@ -21,6 +21,7 @@ use crate::first::{self, Message, Start};
 use crate::list::{List, Program};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
+use crate::stay::Signals;
 use crate::{escape, kernel, rooms, stay, terminal};
 use plan::Finished;
 pub use plan::Plan;
@@ -28,12 +29,13 @@ use streams::{Carriers, Outside};
 
 /// Makes the tent, runs the program in it, and returns the program's exit code, or 128 and the number of its signal.
 ///
-/// The program gets the soft limit on open files that is given.
+/// The program gets the soft limit on open files that is given, and the signals. This process stops when it does.
 /// A refusal means that the program was never started. Nothing in the tent lives on in either case,
 /// but for a moment after a refusal that comes before the tent's first process can be watched.
-pub fn run(list: List, open_files: Option<u64>) -> Result<ExitCode, Refusal> {
+pub fn run(list: List, open_files: Option<u64>, mut signals: Signals) -> Result<ExitCode, Refusal> {
     let role = rooms::role(&list).unwrap_or_else(|| stay::role(&list));
     let tent = Tent::begin(&list)?;
+    signals.wait_before_start(&tent.socket)?;
     match Message::read(&tent.socket) {
         Ok(Message::Ready) => {}
         Ok(_) => {
@@ -57,14 +59,16 @@ pub fn run(list: List, open_files: Option<u64>) -> Result<ExitCode, Refusal> {
     let name = shown_name(list.program.as_ref());
     let start = Start {
         role,
+        socket_folders: stay::socket_folders(&list),
+        relays: list.relays,
         program: list.program,
         environment: list.environment,
         search_path: list.search_path,
         start_folder: list.start_folder,
         open_files,
     };
-    let refusal = match tent.start(&start, &name, first_process) {
-        Ok(carriers) => return tent.finish(carriers, &watched),
+    let refusal = match tent.start(&start, &name, first_process, &mut signals) {
+        Ok(carriers) => return tent.finish(carriers, &mut signals, &watched),
         Err(NotStarted::Ended) => {
             let what = "the tent ended before the program was started";
             Refusal::because(what, tent.last_words())
@@ -168,11 +172,18 @@ impl Tent {
 
     /// Checks the mounts, makes ready all that carries input and output, and has the first program start the program.
     /// A refusal calls the program `name`.
-    fn start(&self, start: &Start, name: &str, first_process: Pid) -> Result<Carriers, NotStarted> {
+    fn start(
+        &self,
+        start: &Start,
+        name: &str,
+        first_process: Pid,
+        signals: &mut Signals,
+    ) -> Result<Carriers, NotStarted> {
         places::check_mounts(&self.checks, first_process)?;
         // All that can fail is done before the program runs.
         let carriers = Carriers::ready()
             .map_err(|error| Refusal::because("input and output cannot be carried", error))?;
+        signals.keep_for_program()?;
         self.start_program(start, name)?;
         Ok(carriers)
     }
@@ -199,12 +210,13 @@ impl Tent {
             }
         }
         let reason = match said {
+            Ok(Message::Started) => return Ok(()),
             Ok(Message::NotFound) => format!("the tent has no program {name}"),
             Ok(Message::NotStarted(number)) => {
                 let error = io::Error::from_raw_os_error(number);
                 format!("{name} cannot be started in the tent: {error}")
             }
-            Ok(Message::Ready | Message::Becoming) => {
+            Ok(_) => {
                 format!("the first program in the tent did not say whether it started {name}")
             }
             Err(error)
@@ -220,11 +232,17 @@ impl Tent {
         Err(Refusal::new(reason).into())
     }
 
-    /// Carries input and output until the tent is gone, and returns the exit code of the program.
+    /// Carries input, output and signals until the tent is gone, and returns the exit code of the program.
     /// `first_process` is the open first process of the tent.
-    fn finish(mut self, carriers: Carriers, first_process: &OwnedFd) -> Result<ExitCode, Refusal> {
+    fn finish(
+        mut self,
+        carriers: Carriers,
+        signals: &mut Signals,
+        first_process: &OwnedFd,
+    ) -> Result<ExitCode, Refusal> {
         let failed = |error| Refusal::because("the tent cannot be waited for", error);
         let carried = carriers.carry(self.streams);
+        let told = signals.follow(&self.socket).map_err(failed)?;
         let status = self.bwrap.0.wait().map_err(failed)?;
         // `bwrap` can end a moment before the first process does, and with that one all others are gone.
         wait_for_process(first_process).map_err(failed)?;
@@ -235,7 +253,7 @@ impl Tent {
                 "tenter: warning: the program's output could not all be written: {error}"
             );
         }
-        Ok(ExitCode::from(code_of(status)))
+        Ok(ExitCode::from(told.unwrap_or_else(|| code_of(status))))
     }
 
     /// Waits until `bwrap` has ended by itself, and returns what it said, or how it ended when it said nothing.

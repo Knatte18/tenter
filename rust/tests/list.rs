@@ -330,11 +330,6 @@ fn refuses_by_name_what_is_not_built() {
             "`sockets`",
         ),
         (
-            "socket_folder",
-            |l| l["socket_folder"] = raw("/s"),
-            "`socket_folder`",
-        ),
-        (
             "replaces_first",
             |l| {
                 l["replaces_first"] = json!(true);

@@ -1,0 +1,94 @@
+//! What the first program does in the tent when it stays: it starts the program beside itself, and follows it to its end.
+
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::ExitStatus;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, setsid, waitpid};
+
+use super::relay;
+use crate::first::{self, Message, Start};
+use crate::{limit, tent};
+
+/// Starts the program and the relays, tells the other side of the socket when the program stops, goes on and ends,
+/// and returns its exit code, or 128 and the number of the signal that ended it.
+/// Signals that come on the socket go to the program's process group.
+/// The message says why the program was not started.
+pub fn run(start: &Start, socket: &UnixStream) -> Result<u8, Message> {
+    let mut command = first::command(start)?;
+    // Making the thread can fail, and a program that has run must not be reported as never started.
+    let group = pass_signals(socket).map_err(|error| Message::not_started(&error))?;
+    let program = begin(start, || command.process_group(0).spawn())
+        .map_err(|error| Message::not_started(&error))?;
+    let program = Pid::from_child(&program);
+    group
+        .send(program)
+        .expect("the thread waits for the group as long as this end is open");
+    Message::Started
+        .send(socket)
+        .map_err(|error| Message::not_started(&error))?;
+    let code = follow(program, socket).map_err(|error| Message::not_started(&error.into()))?;
+    // When this fails, the maker of the tent is gone, and the tent ends too.
+    let _ = Message::Ended(code).send(socket);
+    Ok(code)
+}
+
+/// Makes this process ready to stay, and calls `spawn`, which finds the relays listening and the program's own limit
+/// on open files.
+fn begin<T>(start: &Start, spawn: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    // The kernel stops a process group only when a member has a parent in another group of the same session.
+    setsid()?;
+    relay::start(&start.relays)?;
+    limit::set_soft(start.open_files)?;
+    let spawned = spawn()?;
+    limit::raise_to(relay::OPEN_FILES)?;
+    Ok(spawned)
+}
+
+/// Starts a thread that sends each signal that comes on the socket to a process group, until the socket ends.
+/// The group is the one sent on the returned channel, and the thread ends when the channel closes without one.
+fn pass_signals(socket: &UnixStream) -> io::Result<Sender<Pid>> {
+    let socket = socket.try_clone()?;
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new().spawn(move || {
+        let Ok(group) = receiver.recv() else {
+            return;
+        };
+        while let Ok(message) = Message::read(&socket) {
+            if let Message::Signal(number) = message
+                && let Some(signal) = Signal::from_named_raw(number)
+            {
+                // This fails only when the group is gone.
+                let _ = kill_process_group(group, signal);
+            }
+        }
+    })?;
+    Ok(sender)
+}
+
+/// Waits until the program has ended, and returns its exit code. It tells each time that the program stops or goes on.
+fn follow(program: Pid, socket: &UnixStream) -> Result<u8, Errno> {
+    loop {
+        let status = match waitpid(
+            Some(program),
+            WaitOptions::UNTRACED | WaitOptions::CONTINUED,
+        ) {
+            Ok(Some((_, status))) => ExitStatus::from_raw(status.as_raw()),
+            Ok(None) | Err(Errno::INTR) => continue,
+            Err(error) => return Err(error),
+        };
+        let message = if status.stopped_signal().is_some() {
+            Message::Stopped
+        } else if status.continued() {
+            Message::Continued
+        } else {
+            return Ok(tent::code_of(status));
+        };
+        // When this fails, the maker of the tent is gone, and the tent ends too.
+        let _ = message.send(socket);
+    }
+}

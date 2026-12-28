@@ -148,7 +148,7 @@ pub struct Program {
 }
 
 /// A port on the tent's own address, and the socket that its connections are carried to.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Relay {
     pub port: NonZeroU16,

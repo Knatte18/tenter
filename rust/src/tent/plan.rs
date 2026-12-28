@@ -7,7 +7,7 @@ use crate::limit;
 use crate::list::{FullPath, Kind, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
-use crate::shim;
+use crate::{shim, stay};
 
 /// Where this program's own file lies in the tent.
 pub const OWN_FILE: &str = "/run/tenter/tenter";
@@ -46,6 +46,7 @@ impl Plan {
         };
         plan.add_ground(list)?;
         plan.add_files(list)?;
+        stay::add_mounts(list, &mut plan)?;
         plan.add_places(list)?;
         shim::add_mounts(list, &mut plan)?;
         places::add_covers(list, &mut plan)?;

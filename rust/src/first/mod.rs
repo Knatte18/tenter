@@ -4,7 +4,6 @@
 mod messages;
 mod sockets;
 
-use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -17,25 +16,23 @@ use rustix::fs::{Access, access};
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
 use crate::list::{FullPath, Program};
-use crate::{kernel, limit};
-pub use messages::{Message, Role, Start};
+use crate::{kernel, limit, stay};
+pub use messages::{Arriving, Message, Role, Start};
 use sockets::SocketLock;
 
 /// The first argument that makes this program's file run as the first program in a tent.
 /// The number of the open socket to whoever made the tent follows it.
 pub const WORD: &str = "first-program-in-the-tent";
 
-/// Runs as the first program in a tent, with the socket that has the number. It returns only when that fails.
+/// Runs as the first program in a tent, with the socket that has the number, and returns the program's exit code.
+/// It does not return when it becomes the program itself.
 pub fn run(socket: &OsStr) -> ExitCode {
     // An error here ends the socket, which tells the one outside.
-    match follow(socket) {
-        Ok(never) => match never {},
-        Err(_) => ExitCode::FAILURE,
-    }
+    follow(socket).map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
 /// Does what comes on the socket. It gives an error once it has said why no program was started, or cannot say it.
-fn follow(socket: &OsStr) -> io::Result<Infallible> {
+fn follow(socket: &OsStr) -> io::Result<u8> {
     kernel::keep_open_files()?;
     // Nothing that the program starts may read the memory or the open files of this process.
     set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
@@ -44,47 +41,56 @@ fn follow(socket: &OsStr) -> io::Result<Infallible> {
     let socket = UnixStream::from(socket);
     Message::Ready.send(&socket)?;
     let start = Start::read(&socket)?;
-    let fault = match start.role {
-        Role::Becomes => become_program(&start, &socket),
+    let done = match sockets::close_those_outside(&start.socket_folders) {
+        // The tent starts all the same on a Linux that is too old, and has the locks that are left.
+        Ok(SocketLock::Set | SocketLock::Missing) => match start.role {
+            Role::Becomes => Err(become_program(&start, &socket)),
+            Role::Stays => stay::run(&start, &socket),
+        },
+        Err(error) => Err(Message::not_started(&error)),
     };
-    fault.send(&socket)?;
-    Err(io::ErrorKind::Other.into())
+    match done {
+        Ok(code) => Ok(code),
+        Err(fault) => {
+            fault.send(&socket)?;
+            Err(io::ErrorKind::Other.into())
+        }
+    }
 }
 
 /// Turns this process into the program, and returns why when that fails.
 fn become_program(start: &Start, socket: &UnixStream) -> Message {
-    match sockets::close_those_outside() {
-        Ok(SocketLock::Set) => {}
-        // The tent starts all the same on a Linux that is too old, and has the locks that are left.
-        Ok(SocketLock::Missing) => {}
-        Err(error) => return Message::not_started(&error),
-    }
-    let Some(program) = &start.program else {
-        return Message::NotFound;
+    let mut command = match command(start) {
+        Ok(command) => command,
+        Err(fault) => return fault,
     };
-    let Some(path) = path_of(program, &start.search_path) else {
-        return Message::NotFound;
-    };
-    let folder = Path::new(OsStr::from_bytes(start.start_folder.as_bytes()));
-    let prepared = std::env::set_current_dir(folder)
-        .and_then(|()| limit::set_soft(start.open_files))
-        .and_then(|()| Message::Becoming.send(socket));
+    let prepared = limit::set_soft(start.open_files).and_then(|()| Message::Becoming.send(socket));
     if let Err(error) = prepared {
         return Message::not_started(&error);
     }
+    Message::not_started(&command.exec())
+}
+
+/// Moves this process to the start folder, and returns the command that starts the program from there.
+/// The message says why there is none.
+pub fn command(start: &Start) -> Result<Command, Message> {
+    let program = start.program.as_ref().ok_or(Message::NotFound)?;
+    let path = path_of(program, &start.search_path).ok_or(Message::NotFound)?;
+    let folder = Path::new(OsStr::from_bytes(start.start_folder.as_bytes()));
+    std::env::set_current_dir(folder).map_err(|error| Message::not_started(&error))?;
     let variables = start.environment.iter().map(|variable| {
         let name = OsStr::from_bytes(variable.name.as_bytes());
         (name, OsStr::from_bytes(variable.value.as_bytes()))
     });
     let arguments = program.arguments.iter();
-    let error = Command::new(path)
+    let mut command = Command::new(path);
+    command
         .arg0(OsStr::from_bytes(program.name.as_bytes()))
         .args(arguments.map(|argument| OsStr::from_bytes(argument.as_bytes())))
         .env_clear()
         .env("PATH", joined(&start.search_path))
-        .envs(variables)
-        .exec();
-    Message::not_started(&error)
+        .envs(variables);
+    Ok(command)
 }
 
 /// Returns where the program lies, full or seen from the start folder, or nothing when no folder has it.

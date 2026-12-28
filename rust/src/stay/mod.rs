@@ -1,21 +1,44 @@
-//! The first program that stays beside the tent's program, and carries its connections to the sockets that lead out.
+//! The first program that stays beside the tent's program: it runs the relays to the sockets that lead out,
+//! passes signals on, and tells when the program stops, goes on and ends.
+
+mod beside;
+mod carry;
+mod relay;
+mod signals;
+
+pub use beside::run;
+pub use signals::Signals;
 
 use crate::first::Role;
-use crate::list::List;
+use crate::list::{FullPath, List};
 use crate::refusal::Refusal;
+use crate::tent::Plan;
 
-/// Returns whether the first program becomes the program or stays beside it. It cannot stay yet.
-pub fn role(_list: &List) -> Role {
-    Role::Becomes
+/// Where the sockets that lead out of the tent lie in it.
+const SOCKET_FOLDER: &str = "/run/tenter/sockets";
+
+/// Returns whether the first program becomes the program or stays beside it.
+pub fn role(list: &List) -> Role {
+    if list.replaces_first {
+        Role::Becomes
+    } else {
+        Role::Stays
+    }
 }
 
-/// Refuses a list with a field that needs a first program that stays, since that is not built.
-pub fn refuse_unbuilt(list: &List) -> Result<(), Refusal> {
-    if list.socket_folder.is_some() {
-        return Err(Refusal::unbuilt("the field `socket_folder`"));
+/// Adds the mount of the folder with the sockets that lead out, when the list has one.
+pub fn add_mounts(list: &List, plan: &mut Plan) -> Result<(), Refusal> {
+    match &list.socket_folder {
+        Some(folder) => plan.mount_at(b"--ro-bind-fd", folder, SOCKET_FOLDER.as_bytes()),
+        None => Ok(()),
     }
-    if !list.relays.is_empty() {
-        return Err(Refusal::unbuilt("the field `relays`"));
-    }
-    Ok(())
+}
+
+/// Returns the folders in the tent whose sockets from outside its programs can use.
+pub fn socket_folders(list: &List) -> Vec<FullPath> {
+    let folder = list.socket_folder.as_ref();
+    folder
+        .map(|_| FullPath::known(SOCKET_FOLDER))
+        .into_iter()
+        .collect()
 }

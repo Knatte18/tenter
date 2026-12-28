@@ -40,6 +40,11 @@ impl Text {
 }
 
 impl FullPath {
+    /// Returns a path of this program's own, which must be full, with no `.`, no `..` and no empty part.
+    pub fn known(path: &'static str) -> Self {
+        Self(path.into())
+    }
+
     /// Returns the bytes of the path.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0

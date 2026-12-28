@@ -2,13 +2,13 @@
 
 use std::env;
 use std::fs;
-use std::io::ErrorKind;
-use std::os::fd::OwnedFd;
+use std::io::{ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
 
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::{Value, json};
 
 use crate::lists::{link, place, raw, right_list};
@@ -99,6 +99,36 @@ impl Project {
         command
     }
 
+    /// Has the `tenter-tent` at `program` make a tent that writes "started", and returns how it ended.
+    /// It calls `meanwhile` while `tenter-tent` runs and waits for its list.
+    pub fn tent_with_a_late_list(&self, program: &Path, meanwhile: impl FnOnce(&Child)) -> Output {
+        let list = self.around.join("pipe");
+        let made = Command::new("mkfifo").arg(&list).status();
+        assert!(made.expect("mkfifo starts").success());
+        let tent = Command::new("setpriv")
+            .args(["--pdeathsig", "KILL"])
+            .arg(program)
+            .arg("make")
+            .arg(&list)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("setpriv starts");
+        // The pipe opens only once the program opens it too.
+        let mut pipe = fs::File::options()
+            .write(true)
+            .open(&list)
+            .expect("the pipe opens");
+        meanwhile(&tent);
+        let content = self.list("echo started").to_string();
+        pipe.write_all(content.as_bytes())
+            .expect("the program reads the list");
+        drop(pipe);
+        fs::remove_file(&list).expect("the pipe can be removed");
+        tent.wait_with_output().expect("the program ends")
+    }
+
     /// Returns a command to which another one is added, and which starts that with `list.json` open as number 9.
     pub fn with_an_open_file(&self) -> Command {
         let mut command = Command::new("sh");
@@ -106,25 +136,6 @@ impl Project {
             .args(["-c", WITH_AN_OPEN_FILE])
             .arg(self.around.join("list.json"));
         command
-    }
-
-    /// Returns every process outside this one that has the path of the folder around the project in its arguments.
-    pub fn processes(&self) -> Vec<OwnedFd> {
-        let wanted = self.around.as_os_str().as_bytes();
-        let entries = fs::read_dir("/proc").expect("/proc can be read");
-        entries
-            .filter_map(|entry| {
-                let folder = entry.ok()?.path();
-                let number = folder.file_name()?.to_str()?.parse().ok()?;
-                // The process is held before it is looked at, so that another one cannot get its number.
-                let held = pidfd_open(Pid::from_raw(number)?, PidfdFlags::empty()).ok()?;
-                let arguments = fs::read(folder.join("cmdline")).ok()?;
-                let is_wanted = arguments
-                    .windows(wanted.len())
-                    .any(|window| window == wanted);
-                is_wanted.then_some(held)
-            })
-            .collect()
     }
 }
 
@@ -146,6 +157,23 @@ pub fn run_test_in_tent(list: &mut Value, test: &str, part: &str) {
     let arguments = json!([raw(test), raw("--exact"), raw("--nocapture")]);
     list["program"] = json!({"name": raw(path), "path": raw(path), "arguments": arguments});
     list["environment"] = json!([{"name": raw(PART), "value": raw(part)}]);
+}
+
+/// Returns the reason why no tent was made or no program started, as `ended` tells it.
+pub fn reason_of(ended: &Output) -> String {
+    let written = String::from_utf8(ended.stderr.clone()).expect("the program writes only ASCII");
+    assert_eq!(ended.status.code(), Some(125), "{written}");
+    let reason = written.strip_prefix("tenter: error: ");
+    reason.expect("tenter-tent says who refuses").to_owned()
+}
+
+/// Listens on a new socket with the name `name` in the folder.
+pub fn listen_in(folder: &Path, name: &str) -> UnixListener {
+    // The path of a socket has a short limit, which the folder of the build can pass.
+    // So the socket is made through an open folder.
+    let opened = fs::File::open(folder).expect("the folder opens");
+    let short = format!("/proc/self/fd/{}/{name}", opened.as_raw_fd());
+    UnixListener::bind(short).expect("the socket can be made")
 }
 
 /// Returns the full path of the program that the tests lie in, which needs no library to run.
