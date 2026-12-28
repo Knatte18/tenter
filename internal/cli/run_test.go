@@ -350,7 +350,7 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		outsider := exec.Command(wait[0], append(wait[1:], inOutsider)...)
 		_, endOutsider := tenttest.StartReady(t, outsider)
 		otherTent := project.Command(append(append([]string{"run"}, wait...), inOtherTent)...)
-		tenttest.StartReady(t, otherTent)
+		_, endOtherTent := tenttest.StartReady(t, otherTent)
 
 		look := tenttest.Attack(t, "look-around")
 		inTent := project.Command(append([]string{"run"}, look...)...)
@@ -378,10 +378,14 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 			}
 		}
 
-		signal := tenttest.Attack(t, "signal", strconv.Itoa(outsider.Process.Pid))
+		targets := append([]string{strconv.Itoa(outsider.Process.Pid)}, processTree(t, otherTent.Process.Pid)...)
+		signal := tenttest.Attack(t, "signal", targets...)
 		tenttest.Run(t, project.Command(append([]string{"run"}, signal...)...))
 		if err := errors.Join(endOutsider(), outsider.Wait()); err != nil {
 			t.Errorf("the process outside ended with %v after the signal from the tent; want it untouched", err)
+		}
+		if err := errors.Join(endOtherTent(), otherTent.Wait()); err != nil {
+			t.Errorf("a process in another tent ended with %v after the signal from the tent; want it untouched", err)
 		}
 		victim := exec.Command(wait[0], wait[1:]...)
 		tenttest.StartReady(t, victim)

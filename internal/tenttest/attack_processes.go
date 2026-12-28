@@ -71,13 +71,15 @@ func startOfFile(path string) []byte {
 	return content
 }
 
-// trySignal asks the process given to end, and writes the error.
+// trySignal asks each process given to end, and writes the error for each.
 func trySignal(arguments []string) error {
-	process, err := strconv.Atoi(arguments[0])
-	if err != nil {
-		return err
+	for _, argument := range arguments {
+		process, err := strconv.Atoi(argument)
+		if err != nil {
+			return err
+		}
+		fmt.Println(syscall.Kill(process, syscall.SIGTERM))
 	}
-	fmt.Println(syscall.Kill(process, syscall.SIGTERM))
 	return nil
 }
 

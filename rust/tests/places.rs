@@ -50,20 +50,27 @@ fn every_kind_of_place_behaves_in_the_tent() {
     fs::write(inside("hollow/inside"), "hidden").unwrap();
     fs::create_dir_all(inside("outer/inner")).unwrap();
     fs::write(inside("outer/inner/kept"), "kept").unwrap();
+    fs::write(inside("conf"), "real-conf").unwrap();
 
     let script = r#"
 printf 'read=%s\n' "$(cat readfile)"
 printf 'locked=%s\n' "$(cat lockfile)"
 printf 'made=%s\n' "$(cat /tmp/made)"
+printf 'conf=%s\n' "$(cat conf)"
 printf 'hollow=[%s]\n' "$(ls -A hollow)"
 printf 'secret=[%s]\n' "$(cat secret 2>/dev/null)"
 (echo changed >lockfile) 2>/dev/null || printf 'lock=ok\n'
 echo wrote >outer/inner/written && printf 'write=ok\n'
 mv outer moved 2>/dev/null || printf 'held=ok\n'
+echo spare >spare && mv spare conf 2>/dev/null || printf 'replace=ok\n'
 "#;
     let mut list = project.list(script);
     let put_in = json!({
         "path": raw("/tmp/made"), "kind": "put-in", "target": null, "content": raw("made-content"),
+    });
+    let conf = json!({
+        "path": raw(inside("conf").as_os_str().as_bytes()), "kind": "put-in", "target": null,
+        "content": raw("copy-conf"),
     });
     list["places"] = project.places_with([
         at(inside("readfile"), "read"),
@@ -72,26 +79,31 @@ mv outer moved 2>/dev/null || printf 'held=ok\n'
         at(inside("hollow"), "empty-folder"),
         at(inside("outer/inner/kept"), "read"),
         ("/tmp/made".into(), put_in),
+        (inside("conf"), conf),
     ]);
 
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
     let errors = String::from_utf8_lossy(&ended.stderr);
     assert_eq!(ended.status.code(), Some(0), "{errors}");
     // The put-in and the closed and empty places show a copy or nothing, never what lies on the real disk.
-    let want = "read=read-me\nlocked=lock-me\nmade=made-content\nhollow=[]\nsecret=[]\n\
-                lock=ok\nwrite=ok\nheld=ok\n";
+    let want = "read=read-me\nlocked=lock-me\nmade=made-content\nconf=copy-conf\nhollow=[]\nsecret=[]\n\
+                lock=ok\nwrite=ok\nheld=ok\nreplace=ok\n";
     assert_eq!(String::from_utf8_lossy(&ended.stdout), want, "{errors}");
     let written = fs::read_to_string(inside("outer/inner/written")).unwrap();
     assert_eq!(written, "wrote\n");
+    // The real file behind the put-in keeps its content when the attacker moves another file onto the copy.
+    assert_eq!(fs::read_to_string(inside("conf")).unwrap(), "real-conf");
 
     // The same attacks work in a tent that locks and holds nothing.
     // This run comes last, since it changes what the first one reads.
-    let list = project.list("echo changed >lockfile && mv outer moved");
+    let list = project
+        .list("echo changed >lockfile && mv outer moved && echo spare >spare && mv spare conf");
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
     let errors = String::from_utf8_lossy(&ended.stderr);
     assert_eq!(ended.status.code(), Some(0), "{errors}");
     assert_eq!(fs::read_to_string(inside("lockfile")).unwrap(), "changed\n");
     assert!(inside("moved/inner/kept").exists());
+    assert_eq!(fs::read_to_string(inside("conf")).unwrap(), "spare\n");
 }
 
 /// The folders of the project with a socket in each, and whether a tent opens that.
