@@ -119,7 +119,10 @@ When the new daemon does not start, the camp has crashed, and `tenter up` says s
 A request under way is cut off, and the agent must send it again.
 So is a git command, and the agent must first look at whether it was done.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
-Run it after an update of tenter too.
+Run it for every camp after an update of tenter too.
+Until then `tenter run` can be refused, and says to run `tenter up`.
+A camp daemon of the older version may not be able to read the record of a new tent in another camp,
+and then renews no login while that tent lives.
 When a live tent was made by a version that does not fit together with the new one, it goes on without network.
 `tenter up` names it, and says to start it again.
 

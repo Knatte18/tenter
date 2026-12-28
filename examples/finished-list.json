@@ -1,0 +1,57 @@
+{
+  "version": 7,
+  "places": [
+    {"path":"L2H/CiAq","kind":"write","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
+    {"path":"L2I=","kind":"link","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":"Yf8=","content":null},
+    {"path":"L2M=","kind":"put-in","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":"AP8="},
+    {"path":"L2Q=","kind":"locked","decider":null,"target":null,"content":null},
+    {"path":"L2U=","kind":"put-in","decider":{"file":"L3D/L3BhY2tzL2EueWFtbA==","line":0},"target":null,"content":""},
+    {"path":"L2Y=","kind":"read","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
+    {"path":"L2c=","kind":"closed-folder","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
+    {"path":"L2g=","kind":"closed-file","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
+    {"path":"L2k=","kind":"empty-folder","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
+    {"path":"L2o=","kind":"sockets","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null}
+  ],
+  "skipped": [
+    {"position":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"in_policy":true,"key":"cmVhZA==","text":"L3j/","reason":"Z29uZf8="}
+  ],
+  "folders_to_make": [
+    {"path":"L23/","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3}}
+  ],
+  "repositories": [
+    {"folder":"L3L/","git_folder":"L2cvd29ya3RyZWVzL3L/","common_folder":"L2c=","narrowed_by_write":true},
+    {"folder":null,"git_folder":"L3MuZ2l0","common_folder":"L3MuZ2l0","narrowed_by_write":false}
+  ],
+  "warnings": ["YSBsaW5rIP8="],
+  "notes": ["YSB3b3JrdHJlZSD/"],
+  "environment": [
+    {"name":"QQ==","value":"/w=="},
+    {"name":"RU1QVFk=","value":""}
+  ],
+  "search_path": ["L2Jpbv8="],
+  "programs": [
+    {"name":"Yf8=","path":"L2Jpbv8vYf8="}
+  ],
+  "start_folder": "L3P/",
+  "project_folder": "L/8=",
+  "protected_names": ["L2H/Ly5naXQ="],
+  "policy_folders": ["L2H/"],
+  "network": [
+    {"host":"bnJrLm5v","port":443,"decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3}}
+  ],
+  "every_address": true,
+  "entries": [
+    {"host":"YXBpLmV4YW1wbGUuY29t","port":443,"decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"variable":"QVBJX1VSTA==","local_port":28129,"trust":null,"allow":[{"method":"R0VU","path":"L2EvKg=="}],"login":{"file":"L2z/","key":["YQ==","Yg=="],"header":"QXV0aG9yaXphdGlvbg==","adds":[{"name":"WC1BY2NvdW50","field":["Yw=="]}],"expires":null,"renew":null,"renew_environment":[]}},
+    {"host":"b3Blbi5leGFtcGxlLmNvbQ==","port":8443,"decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"variable":"T1BFTl9VUkw=","local_port":28130,"trust":null,"allow":[{"method":"R0VU","path":"Lw=="}],"login":null},
+    {"host":"dHJ1c3QuZXhhbXBsZS5jb20=","port":443,"decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"variable":null,"local_port":null,"trust":"U1NMX0NFUlRfRklMRQ==","allow":[{"method":"R0VU","path":"Lw=="}],"login":{"file":"L2w=","key":["YQ=="],"header":"QXV0aG9yaXphdGlvbg==","adds":[],"expires":["ZA==","ZQ=="],"renew":["Yf8=","Yg=="],"renew_environment":[{"name":"QQ==","value":"/w=="}]}}
+  ],
+  "logins": [
+    {"file":"L3D/L3BvbGljeS55YW1s","address":"YXBpLmV4YW1wbGUuY29tOjQ0Mw==","rules":["a2V5OiBhLmI="],"environment":["QT3/"]}
+  ],
+  "false_key": "RkFMU0U=",
+  "home": "L2j/",
+  "outside_path": "L2Jpbv86",
+  "widest": [
+    {"path":"L3f/","kind":"write","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null}
+  ]
+}

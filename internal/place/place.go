@@ -3,24 +3,10 @@
 package place
 
 import (
-	"bytes"
-	"encoding/gob"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
-)
-
-// The versions of the list's form in a file.
-const (
-	// fileVersion is the one that is written.
-	// It changes when a field gets another meaning, and when a reader that does not know a new field would open too much.
-	fileVersion = 6
-	// oldestVersion is the oldest one that can still be read.
-	// Form 1 had no Entries, and form 2 had no Trust, no Expires and no Logins.
-	// Form 3 had no Renew, no Home, no OutsidePath and no Widest, and form 4 had no NarrowedByWrite.
-	// Form 5 had no Sockets.
-	oldestVersion = 1
 )
 
 // Kind says what a tent does with a place.
@@ -315,30 +301,4 @@ func (list List) HasOpenPlaceBelow(folder string) bool {
 // Both must be full paths without a slash at the end.
 func Covers(outer, inner string) bool {
 	return inner == outer || strings.HasPrefix(inner, strings.TrimSuffix(outer, "/")+"/")
-}
-
-// file is the list's form in a file.
-type file struct {
-	Version int
-	List    List
-}
-
-// Encode returns the list in its form in a file.
-func (list List) Encode() ([]byte, error) {
-	var content bytes.Buffer
-	err := gob.NewEncoder(&content).Encode(file{Version: fileVersion, List: list})
-	return content.Bytes(), err
-}
-
-// Decode returns the list that content holds in its form in a file.
-func Decode(content []byte) (List, error) {
-	var read file
-	if err := gob.NewDecoder(bytes.NewReader(content)).Decode(&read); err != nil {
-		return List{}, fmt.Errorf("the finished list cannot be read: %w", err)
-	}
-	if read.Version < oldestVersion || read.Version > fileVersion {
-		return List{}, fmt.Errorf("the finished list was written by another version of tenter, in form %d and not %d",
-			read.Version, fileVersion)
-	}
-	return read.List, nil
 }

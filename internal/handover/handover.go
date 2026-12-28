@@ -6,10 +6,10 @@ package handover
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/place"
 )
 
@@ -94,56 +94,45 @@ type Orders struct {
 	Filter []byte
 }
 
-// raw is text or content of any bytes, which JSON has in base64.
-type raw string
+// raw is the short name that the forms here have for text or content of any bytes.
+type raw = form.Bytes
 
-// MarshalJSON implements json.Marshaler.
-func (text raw) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]byte(text))
-}
-
-// form is a list as it is written. What a pointer leads to may be absent, and is then null.
-type form struct {
-	Version          int            `json:"version"`
-	Bwrap            raw            `json:"bwrap"`
-	Filter           raw            `json:"filter"`
-	Places           []placeForm    `json:"places"`
-	Home             raw            `json:"home"`
-	Files            []fileForm     `json:"files"`
-	Environment      []variableForm `json:"environment"`
-	SearchPath       []raw          `json:"search_path"`
-	StartFolder      raw            `json:"start_folder"`
-	Program          *programForm   `json:"program"`
-	SocketFolder     *raw           `json:"socket_folder"`
-	Relays           []relayForm    `json:"relays"`
-	OutcomeFile      *raw           `json:"outcome_file"`
-	FirstProcessFile *raw           `json:"first_process_file"`
-	AtEnd            *commandForm   `json:"at_end"`
-	Git              *raw           `json:"git"`
-	ReplacesFirst    bool           `json:"replaces_first"`
-	ReadOnly         bool           `json:"read_only"`
-	Orders           *uint32        `json:"orders"`
-	OrderFilter      *raw           `json:"order_filter"`
+// listForm is a List as it is written. What a pointer leads to may be absent, and is then null.
+type listForm struct {
+	Version          int                  `json:"version"`
+	Bwrap            raw                  `json:"bwrap"`
+	Filter           raw                  `json:"filter"`
+	Places           []placeForm          `json:"places"`
+	Home             raw                  `json:"home"`
+	Files            []fileForm           `json:"files"`
+	Environment      []place.VariableForm `json:"environment"`
+	SearchPath       []raw                `json:"search_path"`
+	StartFolder      raw                  `json:"start_folder"`
+	Program          *programForm         `json:"program"`
+	SocketFolder     *raw                 `json:"socket_folder"`
+	Relays           []relayForm          `json:"relays"`
+	OutcomeFile      *raw                 `json:"outcome_file"`
+	FirstProcessFile *raw                 `json:"first_process_file"`
+	AtEnd            *commandForm         `json:"at_end"`
+	Git              *raw                 `json:"git"`
+	ReplacesFirst    bool                 `json:"replaces_first"`
+	ReadOnly         bool                 `json:"read_only"`
+	Orders           *uint32              `json:"orders"`
+	OrderFilter      *raw                 `json:"order_filter"`
 }
 
 // placeForm is a place as it is written.
 type placeForm struct {
-	Path    raw    `json:"path"`
-	Kind    string `json:"kind"`
-	Target  *raw   `json:"target"`
-	Content *raw   `json:"content"`
+	Path    raw        `json:"path"`
+	Kind    place.Kind `json:"kind"`
+	Target  *raw       `json:"target"`
+	Content *raw       `json:"content"`
 }
 
 // fileForm is a File as it is written.
 type fileForm struct {
 	Path    raw `json:"path"`
 	Content raw `json:"content"`
-}
-
-// variableForm is a variable as it is written.
-type variableForm struct {
-	Name  raw `json:"name"`
-	Value raw `json:"value"`
 }
 
 // programForm is a Program as it is written.
@@ -167,29 +156,29 @@ type commandForm struct {
 
 // Encode returns the list in the form that the Rust program reads.
 func (list List) Encode() ([]byte, error) {
-	written := form{
+	written := listForm{
 		Version:          version,
 		Bwrap:            raw(list.Bwrap),
 		Filter:           raw(list.Filter),
-		Places:           each(sorted(list.Places), formOfPlace),
+		Places:           form.Each(sorted(list.Places), formOfPlace),
 		Home:             raw(list.Home),
-		Files:            each(list.Files, func(one File) fileForm { return fileForm{raw(one.Path), raw(one.Content)} }),
-		Environment:      each(list.Environment, formOfVariable),
-		SearchPath:       raws(list.SearchPath),
+		Files:            form.Each(list.Files, func(one File) fileForm { return fileForm{raw(one.Path), raw(one.Content)} }),
+		Environment:      form.Each(list.Environment, place.FormOfVariable),
+		SearchPath:       form.Texts(list.SearchPath),
 		StartFolder:      raw(list.StartFolder),
-		SocketFolder:     orNull(list.SocketFolder),
-		Relays:           each(list.Relays, func(one Relay) relayForm { return relayForm{one.Port, raw(one.Socket)} }),
-		OutcomeFile:      orNull(list.OutcomeFile),
-		FirstProcessFile: orNull(list.FirstProcessFile),
-		Git:              orNull(list.Git),
+		SocketFolder:     form.OrNull(raw(list.SocketFolder)),
+		Relays:           form.Each(list.Relays, func(one Relay) relayForm { return relayForm{one.Port, raw(one.Socket)} }),
+		OutcomeFile:      form.OrNull(raw(list.OutcomeFile)),
+		FirstProcessFile: form.OrNull(raw(list.FirstProcessFile)),
+		Git:              form.OrNull(raw(list.Git)),
 		ReplacesFirst:    list.ReplacesFirst,
 		ReadOnly:         list.IsReadOnly,
 	}
 	if program := list.Program; program != nil {
-		written.Program = &programForm{raw(program.Name), orNull(program.Path), raws(program.Arguments)}
+		written.Program = &programForm{raw(program.Name), form.OrNull(raw(program.Path)), form.Texts(program.Arguments)}
 	}
 	if command := list.AtEnd; command != nil {
-		written.AtEnd = &commandForm{raw(command.Path), raws(command.Arguments)}
+		written.AtEnd = &commandForm{raw(command.Path), form.Texts(command.Arguments)}
 	}
 	if orders := list.Orders; orders != nil {
 		filter := raw(orders.Filter)
@@ -208,64 +197,11 @@ func sorted(places []place.Place) []place.Place {
 
 // formOfPlace returns a place as it is written.
 func formOfPlace(one place.Place) placeForm {
-	written := placeForm{Path: raw(one.Path), Kind: wordFor(one.Kind), Target: orNull(one.Target)}
+	written := placeForm{Path: raw(one.Path), Kind: one.Kind, Target: form.OrNull(raw(one.Target))}
 	// A file put in may be empty.
 	if one.Kind == place.PutIn || len(one.Content) > 0 {
 		content := raw(one.Content)
 		written.Content = &content
 	}
 	return written
-}
-
-// wordFor returns the word that stands for a kind.
-func wordFor(kind place.Kind) string {
-	switch kind {
-	case place.Read:
-		return "read"
-	case place.Write:
-		return "write"
-	case place.ClosedFolder:
-		return "closed-folder"
-	case place.ClosedFile:
-		return "closed-file"
-	case place.Locked:
-		return "locked"
-	case place.Link:
-		return "link"
-	case place.PutIn:
-		return "put-in"
-	case place.EmptyFolder:
-		return "empty-folder"
-	case place.Sockets:
-		return "sockets"
-	}
-	panic(fmt.Sprintf("a place has the unknown kind %d", kind))
-}
-
-// formOfVariable returns a variable as it is written.
-func formOfVariable(one place.Variable) variableForm {
-	return variableForm{raw(one.Name), raw(one.Value)}
-}
-
-// raws returns each of texts as it is written.
-func raws(texts []string) []raw {
-	return each(texts, func(text string) raw { return raw(text) })
-}
-
-// orNull returns text as it is written, and nil when it is empty.
-func orNull(text string) *raw {
-	if text == "" {
-		return nil
-	}
-	written := raw(text)
-	return &written
-}
-
-// each returns what convert gives for each of all. The result is never nil, which JSON would have as null.
-func each[From, To any](all []From, convert func(From) To) []To {
-	converted := make([]To, 0, len(all))
-	for _, one := range all {
-		converted = append(converted, convert(one))
-	}
-	return converted
 }

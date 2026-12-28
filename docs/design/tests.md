@@ -227,6 +227,9 @@ From step 3:
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
+- A camp of `v1.1.0` goes on after one `tenter up`, which asks about no login that was settled.
+  A live tent with [a record of that version](rust.md#examples-that-both-sides-read) then reaches what its own list opens.
+  Before that `tenter up`, `tenter run` is refused, and says to run it.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 - `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
 - `tenter camps` lists the camps from a folder that none of them covers, and shows one whose daemon was killed as crashed.

@@ -3,14 +3,15 @@
 package place
 
 import (
-	"bytes"
-	"encoding/gob"
+	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/Knatte18/tenter/internal/form"
 )
 
 // loginsVersion is the form of WrittenLogins in a file.
-const loginsVersion = 1
+const loginsVersion = 2
 
 // WrittenLogin is an entry with a login as one file writes it, with the variables of that file.
 type WrittenLogin struct {
@@ -44,31 +45,56 @@ func (logins WrittenLogins) NotIn(others WrittenLogins) WrittenLogins {
 	return left
 }
 
-// loginsForm is the form of WrittenLogins in a file.
+// loginsForm is WrittenLogins as they are written in a file.
 type loginsForm struct {
-	Version int
-	Logins  WrittenLogins
+	Version int                `json:"version"`
+	Logins  []writtenLoginForm `json:"logins"`
+}
+
+// writtenLoginForm is a WrittenLogin as it is written in a file.
+type writtenLoginForm struct {
+	File        form.Bytes   `json:"file"`
+	Address     form.Bytes   `json:"address"`
+	Rules       []form.Bytes `json:"rules"`
+	Environment []form.Bytes `json:"environment"`
 }
 
 // Encode returns the logins in their form in a file.
 func (logins WrittenLogins) Encode() ([]byte, error) {
-	var content bytes.Buffer
-	err := gob.NewEncoder(&content).Encode(loginsForm{Version: loginsVersion, Logins: logins})
-	return content.Bytes(), err
+	return json.Marshal(formOfLogins(logins))
 }
 
-// DecodeLogins returns the logins that content holds in their form in a file, and none when content is empty.
+// DecodeLogins returns the logins that content holds in their form in a file, or in the one that v1.1.0 wrote.
+// It returns none when content is empty.
 func DecodeLogins(content []byte) (WrittenLogins, error) {
 	if len(content) == 0 {
 		return nil, nil
 	}
-	var read loginsForm
-	if err := gob.NewDecoder(bytes.NewReader(content)).Decode(&read); err != nil {
+	if !isJSON(content) {
+		return decodeOldLogins(content)
+	}
+	var written loginsForm
+	if err := readForm("the settled logins", content, loginsVersion, &written); err != nil {
+		return nil, err
+	}
+	logins := eachRead(written.Logins, writtenLoginForm.login)
+	if err := form.Check(content, formOfLogins(logins)); err != nil {
 		return nil, fmt.Errorf("the settled logins cannot be read: %w", err)
 	}
-	if read.Version != loginsVersion {
-		return nil, fmt.Errorf("the settled logins were written by another version of tenter, in form %d and not %d",
-			read.Version, loginsVersion)
-	}
-	return read.Logins, nil
+	return logins, nil
+}
+
+// formOfLogins returns logins as they are written in a file.
+func formOfLogins(logins WrittenLogins) loginsForm {
+	return loginsForm{Version: loginsVersion, Logins: form.Each(logins, formOfWrittenLogin)}
+}
+
+// formOfWrittenLogin returns an entry with a login as it is written in a file.
+func formOfWrittenLogin(one WrittenLogin) writtenLoginForm {
+	return writtenLoginForm{form.Bytes(one.File), form.Bytes(one.Address), form.Texts(one.Rules), form.Texts(one.Environment)}
+}
+
+// login returns the entry with a login that the form stands for.
+func (written writtenLoginForm) login() WrittenLogin {
+	return WrittenLogin{string(written.File), string(written.Address), textsRead(written.Rules), textsRead(written.Environment)}
 }

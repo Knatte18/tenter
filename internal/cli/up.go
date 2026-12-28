@@ -173,15 +173,13 @@ func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCam
 	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
 		return fmt.Errorf("the old camp daemon cannot be stopped: %w", err)
 	}
-	// A new camp has none settled, also when the camp that they were read from was stopped since then.
-	if replacement.Before == "" || len(ready.changed) > 0 || len(ready.settled.NotIn(ready.logins)) > 0 {
-		content, err := ready.logins.Encode()
-		if err == nil {
-			err = replacement.Settle(content)
-		}
-		if err != nil {
-			return fmt.Errorf("the camp has crashed, since its logins could not be settled: %w", err)
-		}
+	// They are written also when none has changed, since those from before can have an older form.
+	content, err := ready.logins.Encode()
+	if err == nil {
+		err = replacement.Settle(content)
+	}
+	if err != nil {
+		return fmt.Errorf("the camp has crashed, since its logins could not be settled: %w", err)
 	}
 	folders := campprogram.Place{CampFolder: replacement.Folder, Records: ready.records.Folder}
 	if err := campprogram.Start(folders, os.Environ()); err != nil {

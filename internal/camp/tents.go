@@ -23,8 +23,10 @@ const (
 	// socketsFolder is short, since the path of a socket can hold only about 100 characters.
 	socketsFolder = "sockets"
 	// tentVersion is the form of a tent's record.
+	tentVersion = 4
+	// oldTentVersion is the oldest form whose tents can be served. In it, the finished list has an older form too.
 	// In form 1, tents had no folder for sockets, and form 2 had no paths of bwrap and git.
-	tentVersion = 3
+	oldTentVersion = 3
 )
 
 // Where the parent and the start time of a process stand in /proc/<pid>/stat, counted from 1.
@@ -96,7 +98,7 @@ type shownRecord struct {
 	Started     int64  `json:"started"`
 	Bwrap       []byte `json:"bwrap"`
 	Git         []byte `json:"git"`
-	// Maker is missing in the records of older versions, which can read this form all the same.
+	// Maker is missing in the records that v1.0.0 wrote, which have form 3 too.
 	Maker []byte `json:"maker"`
 }
 
@@ -336,7 +338,7 @@ func readTent(folder string) (Tent, error) {
 	if err := readFirstProcess(folder, &kept.firstProcessRecord); err != nil {
 		return Tent{}, err
 	}
-	hasOtherForm := kept.Version != tentVersion
+	hasOtherForm := kept.Version < oldTentVersion || kept.Version > tentVersion
 	var shown shownRecord
 	if err := json.Unmarshal(content, &shown); err != nil && !hasOtherForm {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)

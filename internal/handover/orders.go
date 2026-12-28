@@ -4,7 +4,6 @@ package handover
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/place"
 )
 
@@ -33,17 +33,17 @@ type OrderFiles [3]*os.File
 
 // orderForm is an Order as it is written.
 type orderForm struct {
-	Path        raw            `json:"path"`
-	Arguments   []raw          `json:"arguments"`
-	Environment []variableForm `json:"environment"`
-	Folder      raw            `json:"folder"`
+	Path        raw                  `json:"path"`
+	Arguments   []raw                `json:"arguments"`
+	Environment []place.VariableForm `json:"environment"`
+	Folder      raw                  `json:"folder"`
 }
 
 // Send gives the order at the other end of the tent's socket, and the files to its program.
 // The tent must have answered the order before. The caller still has to close files.
 func (order Order) Send(socket *os.File, files OrderFiles) error {
-	line, err := json.Marshal(orderForm{raw(order.Path), raws(order.Arguments), each(order.Environment, formOfVariable),
-		raw(order.Folder)})
+	line, err := json.Marshal(orderForm{raw(order.Path), form.Texts(order.Arguments),
+		form.Each(order.Environment, place.FormOfVariable), raw(order.Folder)})
 	if err != nil {
 		return err
 	}
@@ -81,17 +81,14 @@ func ReadAnswer(socket io.Reader) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	line = bytes.TrimSuffix(line, []byte("\n"))
 	var written answerForm
 	if err := json.Unmarshal(line, &written); err != nil {
 		return Answer{}, fmt.Errorf("the answer to an order cannot be read: %w", err)
 	}
-	// The form has one way to be written, so a field that is unknown, missing or there twice shows here.
-	again, err := json.Marshal(written)
-	if err != nil {
-		return Answer{}, err
+	if err := form.Check(line, written); err != nil {
+		return Answer{}, fmt.Errorf("the answer to an order cannot be read: %w", err)
 	}
-	if !bytes.Equal(line, again) || (written.ExitCode == nil) == (written.ErrorNumber == nil) {
+	if (written.ExitCode == nil) == (written.ErrorNumber == nil) {
 		return Answer{}, errors.New("the answer to an order has a wrong form")
 	}
 	if written.ErrorNumber != nil {

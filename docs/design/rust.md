@@ -206,6 +206,52 @@ The command gets the exit code as its last argument, and the environment, the fo
 and the open files that Rust was started with.
 When it cannot be started, Rust says so and ends with the exit code itself.
 
+## The finished list in its file
+
+Each tent's folder in the camp has a file `list`, with [the finished list](plan.md#how-a-tent-is-made) that the policy gave.
+The camp daemon, the renewing of logins and the end of the tent read it.
+It says more than [the list that Rust makes the tent from](#the-list), such as which line opened what.
+`internal/place` writes and reads it, and Go alone knows it so far.
+
+It is JSON under the rules of that other list: bytes in base64, and every field written each time.
+Go refuses a field that is unknown, missing, there twice or out of its order, and any version but this one.
+The kinds are [the same words](#places).
+
+| Field | What it is |
+| --- | --- |
+| `version` | The number 7 |
+| `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
+| `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
+| `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
+| `repositories` | `folder`, `git_folder`, `common_folder` and `narrowed_by_write` of each git repository. `folder` is `null` when no files are checked out |
+| `warnings`, `notes` | What the user is told at the start |
+| `environment` | `name` and `value` of each variable but `PATH` |
+| `search_path` | The folders of `PATH` in the tent |
+| `programs` | `name` and `path` of each listed program that the tent holds |
+| `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
+| `protected_names`, `policy_folders` | What the search for new protected names goes by |
+| `network` | `host`, `port` and `decider` of each open address |
+| `every_address` | Whether every address on the internet is open |
+| `entries` | The addresses with rules: `host`, `port`, `decider`, `variable`, `local_port`, `trust`, `allow` and `login` |
+| `logins` | [The entries with a login](network.md#settling-a-login) as they are written: `file`, `address`, `rules` and `environment` |
+| `false_key` | What the tent has in place of every real key, or `null` |
+| `home`, `outside_path` | The home folder and the value of `PATH` outside |
+| `widest` | `places` as they would be without `--write` |
+
+- A `decider` or a `position` is the `file` and the `line` of a policy or a pack, and `null` for a rule of tenter's own.
+  The line is 0 when only the file is known.
+- In an entry, `variable` and `local_port` are `null` with `trust`, and `trust` is `null` without.
+  `allow` holds the `method` and `path` of each request.
+- A `login` is `null`, or has `file`, `key`, `header`, `adds`, `expires`, `renew` and `renew_environment`.
+  `expires` and `renew` are `null` when the policy does not have them.
+
+**The settled logins** of a camp are JSON under the same rules, in the file `logins` in the camp's folder.
+They have `version`, which is the number 2, and `logins`, as in the finished list.
+
+`v1.1.0` and older versions wrote both with Go's `encoding/gob`, and Go still reads those files.
+It tells them from JSON by the first byte.
+A tent's record has form 4 when its list is JSON, and form 3 when it is not, and tenter serves both.
+
 ## How `tenter` uses it
 
 A field of `cli.Settings` names the program, and says how the command in `at_end` begins.
@@ -299,6 +345,10 @@ Each block has its reason beside it.
 
 ## The pieces
 
+The crate is a library and a main file.
+`rust/src/main.rs` only hands the library's one function, `run`, what differs between a release and a test.
+That is nothing yet but the arguments of the process.
+
 The making of a tent, in `rust/src/tent`, calls these folders at fixed places:
 
 | Folder | What it is asked for |
@@ -317,6 +367,83 @@ Two things can surprise:
   A step before that which blocks, such as opening a place on a file system that hangs, can be ended only with `KILL`.
 - A program that takes the first one's place, or that of an order, and whose file has no `#!` line, is run by `/bin/sh`,
   since Rust's standard library goes through the C library's `execvp`.
+
+## From Go to Rust
+
+All of tenter but the proxy moves to this one crate, a part at a time.
+Tenter works after each part, and a part leaves nothing out that worked before.
+
+| Part | What it moves |
+| --- | --- |
+| 1 | The policy, the packs, and the making of the finished list |
+| 2 | The git guard |
+| 3 | The camp daemon and the renewing of logins. The proxy becomes a Go program of its own |
+| 4 | The commands. The program in Rust is then `tenter` |
+
+Until part 4, Go starts `tenter-tent` with one word for each thing that has moved.
+
+### What Go and Rust both know
+
+What stands in both languages is kept small, since each such thing can come to differ.
+Whoever moves something compares every file, socket, pipe, argument and rule that both then hold with these two tables.
+
+**For good:**
+
+| What | Why both need it |
+| --- | --- |
+| The messages between the camp daemon and the proxy | They are two programs |
+| A line of the network log, and the name of a day's file: `network-<day>.log`, with the day in UTC | The proxy writes the files and removes old ones by their names, and `tenter log` finds and reads them |
+| The form of a host name, the default port, and which parts of a path are ambiguous | The policy checks them when it is read, and the proxy for each request |
+| How a login file is read: through no link, only an ordinary file of at most 1 MiB that holds a whole JSON object, with up to a second of patience while it is being written | The daemon reads the end of the key in it, and the proxy the key |
+| Where a key ends: a number, a date or a JWT, in a login file | The daemon decides when to renew, and the proxy whether a key can be used |
+| The names of the proxy's sockets in a tent's folder: `proxy`, and `via-` with a port | The proxy makes them, and `tenter run` leads the tent's ports to them |
+| The name and content of the file with the camp's certificate | The proxy writes it, and `tenter run` reads it |
+| How a file in `.tenter` is opened: through no link, never waiting, and only an ordinary file | The daemon writes faults there, and the proxy the log |
+| How `.tenter` is made when it is missing: with the rights 0700, and a `.gitignore` that holds `*` and gets its name only when it is whole. Of the daemon and the proxy, only the one that made the folder writes it, under a name that `tenter up` does not use for its own | The same |
+| The most connections that one tent has at once, 256 | The proxy refuses more, and `tenter up` counts with it when it warns about the limit on open files |
+
+**For a while:**
+
+| What | In both from | Until |
+| --- | --- | --- |
+| The git shim's request and answer, and the orders to the room for questions | Today | Part 2 |
+| Escaping text, and finding sockets in `/proc/net/unix` | Today | Part 4 |
+| The paths of what every tent has of its own, such as `/etc/tenter`, `/run/tenter/sockets` and `/run/tenter/certificates.pem` | Today | Part 4 |
+| The paths of the small files that tenter writes in `/etc`: `passwd`, `group`, `hosts` and `gitconfig`. Rust refuses a line that names one, and Go writes them | Part 1 | Part 2 |
+| The links that every tent has, `compile.SystemLinks` | Part 1 | Part 4 |
+| The port in the tent that leads to the proxy, 28128: Rust writes it in the tent's variables, and `tenter run` names it for the relays | Part 1 | Part 4 |
+| The names `_tenter`, `.tenter`, `policy.yaml` and `packs`, the folder `tenter` in the user's folder under `/run/user`, and the most that a policy or a pack holds, 1 MiB | Part 1 | Part 4 |
+| [The finished list in its file](#the-finished-list-in-its-file), and the look-ups in it | Part 1 | Part 4 |
+| What Go asks Rust for, and the answers | Part 1 | Part 4 |
+| Looking up a path link by link, and finding a program in a `PATH` | Part 1 | Part 4 |
+| Reading a repository's git folders, and `compile.GitNames` | Part 1 | Part 2 |
+| The lock on `.tenter` | Part 1 | Part 4 |
+| What the tent maker is handed, and how it tells how it went | Today | Part 4 |
+| Reading your git name and settings | Part 2 | Part 4 |
+| The check that no agent can replace the program of `renew` | Part 1 | Part 4 |
+| The messages between the camp daemon and the git guard | Part 2 | Part 3 |
+| The records and locks of camps and tents | Part 3 | Part 4 |
+| How the camp daemon is started: its arguments, its variables and its answer | Part 3 | Part 4 |
+| The request of `tenter run` to the camp daemon, and its answer | Part 3 | Part 4 |
+| The settled logins | Part 3 | Part 4 |
+
+Outside `.tenter`, both also open paths without following links, by the same kernel call, which leaves nothing to agree on.
+The camp daemon and the proxy each turn off their own core dumps and raise their own limit on open files,
+and neither depends on how the other does it.
+
+### Examples that both sides read
+
+The folder `examples` holds one example of each form in the first table,
+and of each one in the second that is a file or a message of its own.
+Tests on both sides read them, so that neither side changes a form alone.
+It has these so far, and only Go reads them yet:
+
+| Example | What it is |
+| --- | --- |
+| `finished-list.json`, `settled-logins.json` | The two forms as they are written now, with names that are not UTF-8. The space between the parts is for the reader |
+| `v1.1.0` | A tent's record, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
+
+What passes between Go and `tenter-tent` today has its examples in `internal/handover/testdata`.
 
 ## Tests
 

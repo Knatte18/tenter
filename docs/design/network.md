@@ -307,6 +307,8 @@ An entry with a `login` is therefore settled by `tenter up`, together with the `
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
   An entry that is gone stops nothing.
 - When the files change while `tenter up` waits for the answer, it shows what is new and asks again.
+- `tenter up` writes down anew what is settled each time.
+  When what was written before cannot be read, nothing counts as settled, and it asks about every entry again.
 - A live tent keeps the entry it was started with.
   Before it asks, `tenter up` names each one whose entry, or an `env` line beside it, has been changed or removed.
   Its login is not renewed until a tent with the new entry runs.

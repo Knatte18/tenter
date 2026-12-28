@@ -89,6 +89,7 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 Tenter is written in Go, but for the part that makes the tents, which is [a program in Rust](rust.md).
 In `v1.0.0` that part is in Go too.
+All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).

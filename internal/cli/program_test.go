@@ -102,13 +102,13 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if said, code := project.Tenter(t, "show"); code != 0 {
 		t.Errorf("tenter show in a crashed camp ended with %d: %s", code, said)
 	}
-	// The daemon cannot write its process id in such a folder.
-	if err := os.Chmod(campFolder, 0o500); err != nil {
+	// The daemon cannot write its process id while a folder has the name of the file it writes it to first.
+	inTheWay := filepath.Join(campFolder, "program.json.new")
+	if err := os.Mkdir(inTheWay, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(campFolder, 0o700) })
 	mustRefuse(t, project, "the camp has crashed, since its new daemon did not start: ", "up")
-	if err := os.Chmod(campFolder, 0o700); err != nil {
+	if err := os.Remove(inTheWay); err != nil {
 		t.Fatal(err)
 	}
 	mustRefuse(t, project, hasCrashed, "run", "true")
