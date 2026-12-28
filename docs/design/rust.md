@@ -191,8 +191,8 @@ Each block has its reason beside it.
 
 ## The pieces
 
-Each piece lands alone. Pieces 1, 3 and 6 are built.
-Pieces 2 to 7 have a folder each in `rust/src`, which refuses the fields and kinds of its piece until that is built.
+Each piece lands alone. Pieces 1, 2, 3 and 6 are built.
+A piece not yet built has a folder in `rust/src` that refuses the fields and kinds of its piece.
 The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so that pieces can be built at the same time:
 
 | Folder | What it is asked for |
@@ -217,8 +217,6 @@ The making of a tent, in `rust/src/tent`, calls the folders at fixed places, so 
 - **The attacks on all the pieces are one piece of work**, which waits for pieces 5 and 7.
   It tries what no test in Go already tries against this program. Only the takeover waits for it.
 - Some things are lacking, or differ from the Go code, without a refusal, since no field names them:
-  - before piece 2, the folders between a `write` place and a place in it are not held, sockets outside are not covered,
-    and no mount is checked before the program starts;
   - before piece 5, a run from a terminal gets pipes,
     and `tenter-tent` stops with its program even when nobody is left who could continue it;
   - a signal that would end a program is acted on only once `bwrap` has been given its arguments,

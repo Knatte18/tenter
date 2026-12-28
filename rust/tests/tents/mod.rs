@@ -1,5 +1,8 @@
 //! Makes tents of throwaway folders, and leaves no `tenter-tent` behind, also when the test run is killed.
 
+// Each test file is built as a program of its own, and each uses a different part of these helpers.
+#![allow(dead_code)]
+
 use std::env;
 use std::fs;
 use std::io::{ErrorKind, Write};

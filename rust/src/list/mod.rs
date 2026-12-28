@@ -97,7 +97,7 @@ pub enum Kind {
     /// A symbolic link that holds the target, which is never empty.
     Link(Text),
     /// A file with this content, of which the tent has a copy of its own.
-    PutIn(#[expect(dead_code, reason = "no file is put in yet")] Bytes),
+    PutIn(Bytes),
     /// An empty folder that can be read, in the place of the real one.
     EmptyFolder,
     /// A folder that can be read, and whose sockets can be used.
@@ -106,7 +106,7 @@ pub enum Kind {
 
 impl Kind {
     /// Reports whether what lies in a place of the kind can be read.
-    fn is_readable(&self) -> bool {
+    pub(crate) fn is_readable(&self) -> bool {
         match self {
             Self::Read
             | Self::Write

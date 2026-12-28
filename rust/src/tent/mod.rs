@@ -1,6 +1,6 @@
 //! A tent, seen from outside: `bwrap` makes it, and this process waits for it and ends it.
 
-mod open;
+pub(crate) mod open;
 mod plan;
 pub mod streams;
 

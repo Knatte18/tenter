@@ -297,39 +297,6 @@ fn refuses_a_list_that_breaks_a_rule() {
 fn refuses_by_name_what_is_not_built() {
     check_refused(&[
         (
-            "closed-folder",
-            |l| l["places"][1]["kind"] = json!("closed-folder"),
-            "`closed-folder`",
-        ),
-        (
-            "closed-file",
-            |l| l["places"][1]["kind"] = json!("closed-file"),
-            "`closed-file`",
-        ),
-        (
-            "locked",
-            |l| l["places"][1]["kind"] = json!("locked"),
-            "`locked`",
-        ),
-        (
-            "put-in",
-            |l| {
-                l["places"][1]["kind"] = json!("put-in");
-                l["places"][1]["content"] = raw("");
-            },
-            "`put-in`",
-        ),
-        (
-            "empty-folder",
-            |l| l["places"][1]["kind"] = json!("empty-folder"),
-            "`empty-folder`",
-        ),
-        (
-            "sockets",
-            |l| l["places"][1]["kind"] = json!("sockets"),
-            "`sockets`",
-        ),
-        (
             "replaces_first",
             |l| {
                 l["replaces_first"] = json!(true);

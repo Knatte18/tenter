@@ -11,7 +11,6 @@ use rustix::fs::{CWD, MemfdFlags, Mode, OFlags, ResolveFlags, memfd_create, open
 use rustix::io::Errno;
 
 use crate::escape;
-use crate::list::FullPath;
 use crate::refusal::Refusal;
 
 /// The link that the kernel makes to the file that a process runs from.
@@ -21,12 +20,12 @@ const RUNNING_FILE: &str = "/proc/self/exe";
 const GONE: &[u8] = b" (deleted)";
 
 /// Opens the file or folder at a path for use as a path, and refuses a path with a link in it.
-pub fn place(path: &FullPath) -> Result<OwnedFd, Refusal> {
-    let shown = escape::text(path.as_bytes());
+pub fn place(path: &[u8]) -> Result<OwnedFd, Refusal> {
+    let shown = escape::text(path);
     loop {
         let opened = openat2(
             CWD,
-            path.as_bytes(),
+            path,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,

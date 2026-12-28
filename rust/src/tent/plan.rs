@@ -4,7 +4,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 
 use super::open;
 use crate::limit;
-use crate::list::{FullPath, Kind, List};
+use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
 use crate::{shim, stay};
@@ -47,9 +47,16 @@ impl Plan {
         plan.add_ground(list)?;
         plan.add_files(list)?;
         stay::add_mounts(list, &mut plan)?;
-        plan.add_places(list)?;
+        // The covers come after the places, so that no mount of a folder hides one of them, and the seals come
+        // last, once all that lies in the closed and empty folders is mounted.
+        let covers = places::plan_covers(list, &mut plan)?;
+        // The shim stands in the place of git, so the check of a mount of git itself there would fail.
+        let mut left_out = covers.paths;
+        left_out.extend(list.git.iter().map(|git| git.as_bytes().to_vec()));
+        let sealed = places::plan_places(list, &mut plan, &left_out)?;
         shim::add_mounts(list, &mut plan)?;
-        places::add_covers(list, &mut plan)?;
+        plan.arguments.extend(covers.arguments);
+        plan.arguments.extend(sealed);
         plan.add(&[b"--remount-ro", b"/"]);
         Ok(plan)
     }
@@ -73,6 +80,11 @@ impl Plan {
         }
         self.files.push(file);
         Ok(number.to_string())
+    }
+
+    /// Returns what must be true of the mounts of the tent, so that the places can add their checks to it.
+    pub fn checks_mut(&mut self) -> &mut Checks {
+        &mut self.checks
     }
 
     /// Returns what the plan holds, unless `bwrap` cannot take that many arguments.
@@ -126,29 +138,6 @@ impl Plan {
         self.mount_own_file(OWN_FILE.as_bytes())
     }
 
-    /// Adds the places of the list, each folder before what lies in it.
-    fn add_places(&mut self, list: &List) -> Result<(), Refusal> {
-        for place in &list.places {
-            match &place.kind {
-                Kind::Read => self.mount(b"--ro-bind-fd", &place.path)?,
-                Kind::Write => {
-                    places::hold_folders(list, place, self)?;
-                    self.mount(b"--bind-fd", &place.path)?;
-                }
-                Kind::Link(target) => {
-                    self.add(&[b"--symlink", target.as_bytes(), place.path.as_bytes()]);
-                }
-                _ => places::add_mount(list, place, self)?,
-            }
-        }
-        Ok(())
-    }
-
-    /// Adds the mount of what lies at a path outside, at the same path in the tent.
-    pub fn mount(&mut self, option: &[u8], path: &FullPath) -> Result<(), Refusal> {
-        self.mount_at(option, path, path.as_bytes())
-    }
-
     /// Adds the mount of what lies at a path outside, at the full path `target` in the tent.
     pub fn mount_at(
         &mut self,
@@ -156,7 +145,7 @@ impl Plan {
         path: &FullPath,
         target: &[u8],
     ) -> Result<(), Refusal> {
-        let number = self.pass(open::place(path)?)?;
+        let number = self.pass(open::place(path.as_bytes())?)?;
         self.add(&[option, number.as_bytes(), target]);
         Ok(())
     }
