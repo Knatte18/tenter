@@ -19,9 +19,15 @@ The agent works in your real project, on your own machine, and the rest of the m
 
 `tenter up`, which you meet below, tries to make a tent, and says what is missing when it cannot.
 
-## Build it
+## Install it
 
-There is no release yet, so build tenter from a clone:
+Install the release, `v1.0.0`:
+
+```sh
+CGO_ENABLED=0 GOBIN=~/.local/bin go install github.com/Knatte18/tenter/cmd/tenter@v1.0.0
+```
+
+If you want the newest code, build from a clone instead:
 
 ```sh
 git clone https://github.com/Knatte18/tenter.git
