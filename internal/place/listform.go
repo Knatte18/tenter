@@ -174,11 +174,17 @@ func (list List) Encode() ([]byte, error) {
 	return json.Marshal(formOfList(list))
 }
 
-// Decode returns the list that content holds in its form in a file, or in the one that v1.1.0 and older versions wrote.
-func Decode(content []byte) (List, error) {
+// DecodeAtEnd returns the list of a tent that is gone, which can be one that v1.1.0 or an older version made.
+// content holds the list in its form in a file, or in the one that those versions wrote.
+func DecodeAtEnd(content []byte) (List, error) {
 	if !isJSON(content) {
 		return decodeOldList(content)
 	}
+	return Decode(content)
+}
+
+// Decode returns the list that content holds in its form in a file.
+func Decode(content []byte) (List, error) {
 	var written listForm
 	if err := readForm("the finished list", content, listVersion, &written); err != nil {
 		return List{}, err

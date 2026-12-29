@@ -37,19 +37,48 @@ pub fn signal_started(process: Pid, started: u64, signals: &[Signal]) -> io::Res
     }
 }
 
+/// A process that is held, so that its end is noticed and no other can be taken for it.
+pub(crate) struct HeldProcess(OwnedFd);
+
+impl HeldProcess {
+    /// Holds the process with the number, and returns nothing when there is none.
+    /// The caller must check afterwards that it is the one that is meant.
+    pub fn hold(number: i64) -> io::Result<Option<Self>> {
+        let Some(process) = process_with(number) else {
+            return Ok(None);
+        };
+        Ok(open(process)?.map(Self))
+    }
+
+    /// Reports whether the process has ended.
+    pub fn has_ended(&self) -> io::Result<bool> {
+        has_ended_within(&self.0, Some(Duration::ZERO))
+    }
+
+    /// Returns when the process has ended.
+    pub fn wait_for_end(&self) -> io::Result<()> {
+        has_ended_within(&self.0, None).map(drop)
+    }
+}
+
+/// Returns the process that the number stands for. No process has a number below 1.
+fn process_with(number: i64) -> Option<Pid> {
+    let number = i32::try_from(number).ok().filter(|&number| number > 0);
+    number.and_then(Pid::from_raw)
+}
+
 /// Kills the process with the number that started at the time given, and returns when it is gone.
 /// It waits for that for at most `longest`, and a process that is not gone by then is an error.
 /// It does nothing when that process has ended, also when another one has got its number, and nothing for the number 0.
 pub(crate) fn kill_started(number: i64, started: u64, longest: Duration) -> io::Result<()> {
-    let process = i32::try_from(number).ok().filter(|&number| number > 0);
-    let Some(process) = process.and_then(Pid::from_raw) else {
+    let Some(process) = process_with(number) else {
         return Ok(());
     };
     let Some(held) = hold_started(process, started)? else {
         return Ok(());
     };
     send(&held, &[Signal::KILL])?;
-    if has_ended_within(&held, longest)? {
+    if has_ended_within(&held, Some(longest))? {
         return Ok(());
     }
     Err(io::Error::other(format!(
@@ -59,16 +88,23 @@ pub(crate) fn kill_started(number: i64, started: u64, longest: Duration) -> io::
 
 /// Holds the process with the number that started at the time given, and returns nothing when it has ended.
 fn hold_started(process: Pid, started: u64) -> io::Result<Option<OwnedFd>> {
-    let held = match pidfd_open(process, PidfdFlags::empty()) {
-        // The last two stand for a thread that does not lead its process.
-        Err(Errno::SRCH | Errno::NOENT | Errno::INVAL) => return Ok(None),
-        opened => opened?,
+    let Some(held) = open(process)? else {
+        return Ok(None);
     };
     // Another process can have got the number before this one was held, and it then has another start time.
     match start_time(process) {
         Ok(now) if now == started => Ok(Some(held)),
         Err(error) if !is_gone(&error) => Err(error),
         _ => Ok(None),
+    }
+}
+
+/// Opens the process that has the number now, and returns nothing when none has.
+fn open(process: Pid) -> io::Result<Option<OwnedFd>> {
+    match pidfd_open(process, PidfdFlags::empty()) {
+        // The last two stand for a thread that does not lead its process.
+        Err(Errno::SRCH | Errno::NOENT | Errno::INVAL) => Ok(None),
+        opened => Ok(Some(opened?)),
     }
 }
 
@@ -83,14 +119,15 @@ fn send(held: &OwnedFd, signals: &[Signal]) -> io::Result<()> {
     Ok(())
 }
 
-/// Waits until the process that is held has ended, for at most `longest`, and reports whether it has.
-fn has_ended_within(held: &OwnedFd, longest: Duration) -> io::Result<bool> {
-    let deadline = Instant::now() + longest;
+/// Waits until the process that is held has ended, for at most `longest` when that is given, and reports whether it has.
+fn has_ended_within(held: &OwnedFd, longest: Option<Duration>) -> io::Result<bool> {
+    let deadline = longest.map(|longest| Instant::now() + longest);
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let left = Timespec::try_from(left).map_err(io::Error::other)?;
+        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        let left = left.map(Timespec::try_from).transpose();
+        let left = left.map_err(io::Error::other)?;
         // The open process can be read when it has ended.
-        match poll(&mut [PollFd::new(held, PollFlags::IN)], Some(&left)) {
+        match poll(&mut [PollFd::new(held, PollFlags::IN)], left.as_ref()) {
             Err(Errno::INTR) => {}
             ready => return Ok(ready? > 0),
         }

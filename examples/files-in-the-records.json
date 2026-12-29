@@ -1,0 +1,13 @@
+{
+  "folder_rights": "700",
+  "ignored": "*\n",
+  "cases": [
+    {"name": "no folder", "folder": "missing", "file": "missing", "is_opened": true},
+    {"name": "a folder without the file", "folder": "ordinary", "file": "missing", "is_opened": true},
+    {"name": "an ordinary file", "folder": "ordinary", "file": "ordinary", "is_opened": true},
+    {"name": "a link to a file", "folder": "ordinary", "file": "link", "is_opened": false},
+    {"name": "a pipe that nobody reads", "folder": "ordinary", "file": "pipe", "is_opened": false},
+    {"name": "a folder in the place of the file", "folder": "ordinary", "file": "folder", "is_opened": false},
+    {"name": "a link to a folder", "folder": "link", "file": "missing", "is_opened": false}
+  ]
+}

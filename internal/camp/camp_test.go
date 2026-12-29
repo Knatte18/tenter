@@ -42,6 +42,37 @@ func readObject(t *testing.T, file string) map[string]any {
 	return object
 }
 
+// beDaemon makes this process the daemon of the camp of tenterFolder, whose folder is given, as the program for it does.
+// It returns what lets go of the camp.
+func beDaemon(t *testing.T, camps camp.Camps, tenterFolder, folder string) (end func()) {
+	t.Helper()
+	lock, err := os.OpenFile(filepath.Join(folder, "program.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	started, err := camp.StartTime(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := readObject(t, filepath.Join("..", "..", "examples", "record-of-a-daemon.json"))
+	record["process_id"], record["process_start"] = os.Getpid(), started
+	content, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "program.json"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := camp.Program{ProcessID: os.Getpid(), Start: started}
+	if got, err := camps.ProgramOf(tenterFolder); err != nil || got != want {
+		t.Errorf("ProgramOf = %+v, %v; want %+v", got, err, want)
+	}
+	return func() { lock.Close() }
+}
+
 // mustWriteRecordsAsTheExamples records the tent of the examples in their camp, and checks both records against them.
 func mustWriteRecordsAsTheExamples(t *testing.T, camps camp.Camps, tenterFolder, campFolder string) {
 	t.Helper()
@@ -136,13 +167,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	program, err := camp.LockProgram(replacement.Folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := camp.LockProgram(replacement.Folder); err == nil {
-		t.Error("the camp took a second daemon")
-	}
+	endDaemon := beDaemon(t, camps, tenterFolder, replacement.Folder)
 	replacement.Release()
 	if err := <-added; err != nil {
 		t.Fatalf("AddTent while the camp was replaced: %v", err)
@@ -204,7 +229,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0, 0)); err != nil {
 		t.Errorf("stopping what a started camp has: %v", err)
 	}
-	program.Release()
+	endDaemon()
 	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -255,10 +280,7 @@ func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
 	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	program, err := camp.LockProgram(replacement.Folder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	endDaemon := beDaemon(t, camps, tenterFolder, replacement.Folder)
 	// No process with this number started at this time, so the daemon that is written is gone.
 	gone := fmt.Sprintf(`{"version":1,"process_id":%d,"process_start":1}`, os.Getpid())
 	if err := os.WriteFile(filepath.Join(replacement.Folder, "program.json"), []byte(gone), 0o600); err != nil {
@@ -269,7 +291,7 @@ func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), tenterFolder) || !strings.Contains(err.Error(), "program.lock") {
 		t.Errorf("StopProgram with a lock that is held: error = %v; want one that names the folder and the lock", err)
 	}
-	time.AfterFunc(100*time.Millisecond, program.Release)
+	time.AfterFunc(100*time.Millisecond, endDaemon)
 	if err := camps.StopProgram(tenterFolder, 10*time.Second, 10*time.Second); err != nil {
 		t.Errorf("StopProgram with a lock that is let go during the wait: %v", err)
 	}
@@ -283,11 +305,7 @@ func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program, err := camp.LockProgram(replacement.Folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(program.Release)
+	t.Cleanup(beDaemon(t, camps, tenterFolder, replacement.Folder))
 	replacement.Release()
 	mustWriteRecordsAsTheExamples(t, camps, tenterFolder, replacement.Folder)
 	addTent := func() *camp.OwnTent {

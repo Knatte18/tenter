@@ -1,8 +1,0 @@
-{
-  "arguments": ["renew-a-login", "/home/me/Code/webshop/run/tenter/shop", "/home/me/Code/webshop/login.json", "key", "end"],
-  "due_seconds_before_the_end": 180,
-  "answers": {
-    "renewed": {"fault": null},
-    "missing": {"fault": "dGhlIGxvZ2luIGZpbGUgL2hvbWUvbWUvQ29kZS93ZWJzaG9wL2xvZ2luLmpzb24gaXMgbm90IHJlbmV3ZWQ6IHRoZSBsb2dpbiBmaWxlIGlzIG1pc3Npbmc="}
-  }
-}

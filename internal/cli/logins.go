@@ -104,17 +104,9 @@ func (p program) noteOldTents(tenterFolder string, logins place.WrittenLogins) e
 				"and that login is not renewed until a tent with the new one runs", writer.Tent.Tent.Describe(), old[0].Address)
 		}
 	}
-	for _, tent := range tents {
-		if tent.HasOldForm {
-			p.warn("%s, was made by an older version of tenter, so no login is renewed while it lives: start it again",
-				tent.Describe())
-		}
-	}
 	for _, tent := range unknown {
-		if !tent.HasOldForm {
-			p.warn("%s, does not say where its agent can write, so no login is renewed while it lives: start it again",
-				tent.Describe())
-		}
+		p.warn("%s, does not say where its agent can write, so no login is renewed while it lives: start it again",
+			tent.Describe())
 	}
 	return nil
 }

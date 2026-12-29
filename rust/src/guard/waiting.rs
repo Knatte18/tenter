@@ -1,5 +1,5 @@
-//! The one wait of the git guard: it moves what the pipes of git hold, and watches for what can end a command,
-//! so that one thread carries a command from its start to its end.
+//! The one wait of the camp daemon: it moves what the pipes of a program hold, and watches for what can end the wait,
+//! so that one thread carries a command of git from its start to its end.
 
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -17,8 +17,8 @@ pub const MOST_PASSED_ON: usize = 1 << 20;
 /// The most bytes of an answer that the guard itself reads.
 pub const MOST_ANSWERED: usize = 32 << 20;
 
-/// The most bytes that are kept of what the program that makes a room says about itself.
-pub(super) const MOST_SAID: usize = 64 << 10;
+/// The most bytes that are kept of what a program of tenter's own writes to its errors.
+pub(crate) const MOST_SAID: usize = 64 << 10;
 
 /// How long a git that may write has to end by itself after it was asked to.
 pub(super) const GRACE_AFTER_ASKING: Duration = Duration::from_secs(2);
@@ -49,7 +49,7 @@ impl Ends<'_> {
 }
 
 /// What a wait found.
-pub(super) struct Wake {
+pub(crate) struct Wake {
     /// Whether each of the other files is ready, in their order.
     pub ready: Vec<bool>,
     /// Whether one of the ends has come.
@@ -57,7 +57,7 @@ pub(super) struct Wake {
 }
 
 /// What is read from a pipe, of which the first bytes are kept and the rest is only taken.
-pub(super) struct Output {
+pub(crate) struct Output {
     /// `None` when nothing more can come.
     pipe: Option<OwnedFd>,
     most: usize,
@@ -110,7 +110,7 @@ impl Output {
 }
 
 /// What is still to be written to a pipe or a socket, which is closed when all is written.
-pub(super) struct Input {
+pub(crate) struct Input {
     /// `None` when all is written, or when nobody takes more.
     to: Option<OwnedFd>,
     content: Vec<u8>,
@@ -152,7 +152,7 @@ impl Input {
 
 /// Waits until a pipe can be passed on, one of `others` is ready, one of the ends comes, or `until` is reached,
 /// and passes on what the pipes hold.
-pub(super) fn wait(
+pub(crate) fn wait(
     mut input: Option<&mut Input>,
     outputs: &mut [&mut Output],
     others: &[(BorrowedFd, PollFlags)],
@@ -214,7 +214,7 @@ pub(super) fn wait(
 }
 
 /// A child that is killed and waited for when this is dropped.
-pub(super) struct Running {
+pub(crate) struct Running {
     child: Child,
     /// Can be read once the child has ended.
     held: OwnedFd,

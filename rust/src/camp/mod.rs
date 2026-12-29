@@ -3,6 +3,7 @@
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number.
 
+mod held;
 mod listed;
 mod lock;
 pub mod process;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
+pub(crate) use held::{HeldCamp, HeldTent};
 pub use listed::{Camp, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;

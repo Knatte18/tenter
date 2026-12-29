@@ -50,7 +50,7 @@ The commands that Rust does are otherwise tested in Go, through `tenter`.
 The tests in Go that make a project build it with `cargo build --release --locked --workspace`,
 so they fail on a machine without Cargo.
 That also builds [the program that renews logins and does those commands in the tests](rust.md#tests),
-with times that a test can shorten.
+with times that a test can shorten and a renewal that a test can play.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -64,7 +64,7 @@ The tests start tents, so they run outside the tents.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
   A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
-  which it knows by the path of the list, and the git guard and the proxy, which it knows by the camp's folder.
+  which it knows by the path of the list, and the camp daemon and the proxy, which it knows by the camp's folder.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
 - Nothing waits for time to pass, with thirteen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
@@ -72,7 +72,7 @@ The tests start tents, so they run outside the tents.
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
   the time that a command gets from the git guard before it is stopped,
-  the waits of the camp daemon for a helper to answer and to end,
+  the waits of the camp daemon for the proxy to answer and to end,
   the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   the five seconds that the program that makes a git room has to end after it was killed,
@@ -86,20 +86,22 @@ The tests start tents, so they run outside the tents.
   All thirteen are real, since they wait for real processes, files, folders and connections.
   The tests shorten the first six,
   and leave the seventh, the eighth, the ninth, the tenth and the eleventh as they are, since those times are constants.
-  The limits, such as three minutes before `renew`, are read from a clock the test sets.
-  The program in Rust reads the real clock, so its test of those three minutes gives the key an end a minute to each side.
+  When a login is renewed, and how long a request waits for that, is decided by code without a clock,
+  and its test hands it the times.
+  The process that renews a login reads the real clock,
+  so its test of the three minutes before the end of a key gives the key an end a minute to each side.
   The git guard's limit on a command is long in every test but those that wait for it.
-  The guard gets its limits from [the second small program](rust.md#tests).
+  The camp daemon gets its limits from [the second small program](rust.md#tests).
 - Nothing needs the internet, but for the tests with the real Claude.
 
 ### The proxy in a test
 
 The proxy refuses every address on this machine, and a test's servers are on this machine.
-The camp daemon of a test therefore starts the test program itself as its proxy.
+The camp daemon of a test is [the second small program](rust.md#tests), and starts the test program itself as its proxy.
 That runs the same code as `tenter-proxy`,
 where the part that looks up names, the part that connects and the certificates it trusts are replaced.
 `tenter-proxy` has no setting for this, since such a setting would be a way out.
-A test in `internal/roomtest` builds `tenter` and `tenter-proxy` as they are released, and runs a camp with them.
+A test in `internal/roomtest` lays `tenter-tent` and `tenter-proxy` side by side as they are released, and starts a camp daemon.
 The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
 
 ### A change while a tent is made
@@ -249,10 +251,9 @@ From step 3:
   A `tenter run` started meanwhile waits.
 - The camp daemon ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
   but never through a link or in a pipe.
-- No proxy and no git guard is left after `tenter down`, or when the daemon was killed,
+- No proxy and no git room is left after `tenter down`, or when the daemon was killed,
   also when the proxy was stopped with `STOP` before that.
-- When the proxy or the git guard is killed, the camp has crashed,
-  and `tenter up` brings the network back to the same tents.
+- When the proxy is killed, the camp has crashed, and `tenter up` brings the network back to the same tents.
 - A proxy that hangs holds up only its own camp: `tenter down` in another camp goes through meanwhile.
   When the time for its answer has passed, its camp has crashed.
 - `tenter up` and `tenter down` wait while something still holds the lock of a daemon that is gone.
@@ -262,8 +263,8 @@ From step 3:
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about no login that was settled.
-  A live tent with [a record of that version](rust.md#examples-that-both-sides-read) then reaches what its own list opens,
-  and `tenter up` names it, since no login is renewed while it lives.
+  A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
+  `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
 - A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.

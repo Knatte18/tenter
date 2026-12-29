@@ -1,0 +1,196 @@
+//! Holds a camp as its daemon, and the live tents that the daemon serves, so that the end of each is noticed.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use rustix::fs::OFlags;
+use rustix::process::getpid;
+use serde::Serialize;
+
+use super::process::{HeldProcess, start_time};
+use super::records::Tent;
+use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
+use crate::finished::List;
+use crate::list::Object;
+
+/// The file in a camp's folder that is locked for as long as the camp has a daemon.
+pub(super) const DAEMON_LOCK_FILE: &str = "program.lock";
+
+/// The file that says which process is the daemon.
+const DAEMON_FILE: &str = "program.json";
+
+/// The only form of that file.
+const DAEMON_VERSION: u32 = 1;
+
+/// The folder in a tent's folder for the sockets that lead out of the tent.
+const SOCKETS_FOLDER: &str = "sockets";
+
+/// The record of a camp daemon in its file.
+#[derive(Serialize)]
+struct DaemonRecord {
+    version: u32,
+    process_id: i32,
+    /// In the kernel's clock ticks since the machine started.
+    process_start: u64,
+}
+
+/// A camp that has this process as its daemon, until this is dropped.
+/// A program that is started with the lock holds the camp too, until it ends.
+pub(crate) struct HeldCamp {
+    path: PathBuf,
+    /// Stays open, so that no new folder can get its number on the disk.
+    folder: File,
+    lock: Lock,
+}
+
+impl HeldCamp {
+    /// Makes this process the daemon of the camp whose folder is at the path. A camp has only one.
+    pub fn hold(path: &Path) -> Result<Self, Failure> {
+        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW;
+        let folder = File::options()
+            .read(true)
+            .custom_flags(flags.bits().cast_signed())
+            .open(path)
+            .map_err(Failure::at(path))?;
+        let lock_file = path.join(DAEMON_LOCK_FILE);
+        let lock = Lock::try_take(&lock_file)
+            .map_err(Failure::at(&lock_file))?
+            .ok_or_else(|| Failure::about(path, ": the camp has another daemon already"))?;
+        let file = path.join(DAEMON_FILE);
+        write_record(&file).map_err(Failure::at(&file))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            folder,
+            lock,
+        })
+    }
+
+    /// Returns the open lock, for a program that is to hold it too.
+    pub fn lock(&self) -> BorrowedFd<'_> {
+        self.lock.as_fd()
+    }
+
+    /// Returns what happened to the camp's folder, and nothing when it is still at its path.
+    pub fn why_gone(&self) -> io::Result<Option<Vec<u8>>> {
+        let path = self.path.as_os_str().as_bytes();
+        let opened = self.folder.metadata()?;
+        let named = match fs::symlink_metadata(&self.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(Some([b"its folder ", path, b" is gone"].concat()));
+            }
+            named => named?,
+        };
+        let is_same = (opened.dev(), opened.ino()) == (named.dev(), named.ino());
+        Ok((!is_same).then(|| [b"another folder has taken the place of ", path].concat()))
+    }
+}
+
+/// Writes in the file that this process is the camp daemon. A reader finds a whole file or the one before it.
+fn write_record(file: &Path) -> io::Result<()> {
+    let own = getpid();
+    let record = DaemonRecord {
+        version: DAEMON_VERSION,
+        process_id: own.as_raw_nonzero().get(),
+        process_start: start_time(own)?,
+    };
+    let unfinished = file.with_extension("json.new");
+    File::options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&unfinished)?
+        .write_all(&serde_json::to_vec(&record)?)?;
+    fs::rename(unfinished, file)
+}
+
+/// A live tent, whose maker is held so that its end is noticed.
+pub(crate) struct HeldTent {
+    /// The name that the tent has in its camp.
+    pub name: OsString,
+    pub list: List,
+    /// The folder for the sockets that lead out of the tent.
+    pub socket_folder: PathBuf,
+    pub bwrap: PathBuf,
+    /// Empty when the machine has no git.
+    pub git: PathBuf,
+    /// The process that made the tent, and ends with it.
+    pub maker: HeldProcess,
+}
+
+impl Camps {
+    /// Holds the live tent with the name in the camp whose folder is given.
+    pub(crate) fn hold_tent(&self, camp_folder: &Path, name: &OsStr) -> Result<HeldTent, Failure> {
+        let _lock = self.lock_that_is_there()?;
+        hold_tent(&camp_folder.join(TENTS_FOLDER).join(name))
+    }
+
+    /// Holds each live tent of the camp whose folder is given, and leaves out those whose records have another form.
+    /// Beside them it returns why some cannot be held.
+    pub(crate) fn hold_tents(
+        &self,
+        camp_folder: &Path,
+    ) -> Result<(Vec<HeldTent>, Vec<Failure>), Failure> {
+        let _lock = self.lock_that_is_there()?;
+        let mut live = Vec::new();
+        for folder in folders_in(&camp_folder.join(TENTS_FOLDER))? {
+            if is_live(&folder)? && !read_tent(&folder)?.has_other_form {
+                live.push(folder);
+            }
+        }
+        let mut tents = Vec::new();
+        let mut failures = Vec::new();
+        for folder in live {
+            match hold_tent(&folder) {
+                Ok(tent) => tents.push(tent),
+                Err(failure) => failures.push(failure),
+            }
+        }
+        Ok((tents, failures))
+    }
+
+    /// Takes the lock on all camps, in a runtime folder that must be there.
+    fn lock_that_is_there(&self) -> Result<Lock, Failure> {
+        self.lock()?
+            .ok_or_else(|| Failure::about(&self.folder, " is gone"))
+    }
+}
+
+/// Reads the record of the tent with the folder given.
+fn read_tent(folder: &Path) -> Result<Tent, Failure> {
+    let unread = " holds the record of a tent, which cannot be read";
+    Tent::read(folder).ok_or_else(|| Failure::about(folder, unread))
+}
+
+/// Holds the live tent that has the folder given. The caller must hold the lock on all camps.
+fn hold_tent(folder: &Path) -> Result<HeldTent, Failure> {
+    let record = read_tent(folder)?;
+    if record.has_other_form {
+        let words = " holds a tent that was made by another version of tenter";
+        return Err(Failure::about(folder, words));
+    }
+    let file = folder.join("list");
+    let content = fs::read(&file).map_err(Failure::at(&file))?;
+    let Object(list) = serde_json::from_slice(&content)
+        .map_err(|error| Failure::about(&file, format!(" cannot be read: {error}")))?;
+    let maker = HeldProcess::hold(record.process_id).map_err(Failure::at(folder))?;
+    // Another process can have got the number before it was held, but then the lock is free.
+    let is_live = is_live(folder)?;
+    let maker = maker
+        .filter(|_| is_live)
+        .ok_or_else(|| Failure::about(folder, " holds a tent that has ended"))?;
+    let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
+    Ok(HeldTent {
+        name: folder.file_name().unwrap_or_default().to_owned(),
+        list,
+        socket_folder: folder.join(SOCKETS_FOLDER),
+        bwrap: path(record.bwrap()),
+        git: path(record.git()),
+        maker,
+    })
+}

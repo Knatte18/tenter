@@ -1,17 +1,14 @@
-//! Serves the tents of one camp as a helper of its daemon: it listens for the requests of each tent,
-//! answers them, and ends once the daemon closes its socket.
+//! Serves the tents of one camp as a part of its daemon: it listens for the requests of each tent,
+//! and answers them until the tent has ended or the guard is stopped.
 
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
 use std::io::{self, ErrorKind, PipeReader, PipeWriter, Read};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::os::unix::ffi::OsStringExt;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -21,18 +18,15 @@ use super::commands::{self, carry_out};
 use super::judge::find_checkout;
 use super::request::{LONGEST_SENDING, Taken, read_request};
 use super::rooms::{Done, Report};
+use super::settings::Variables;
 use super::turns::Turns;
 use super::waiting::{Ends, Input, wait};
 use super::{clear_killed_by, failure};
+use crate::escape;
+use crate::faults::{Faults, catch};
 use crate::finished::List;
-use crate::helper::{self, Daemon, FromDaemon, Variables};
-use crate::list::Text;
-use crate::refusal::Refusal;
+use crate::listening::{listen, next_connection};
 use crate::shim::request::{Answer, FORM_VERSION};
-use crate::{NOT_STARTED, escape};
-
-/// The first argument that asks to guard git for the tents of a camp.
-pub const WORD: &str = "guard-git";
 
 /// The name of the guard's socket in the socket folder of each tent that holds git.
 const SOCKET_NAME: &str = "door";
@@ -49,11 +43,8 @@ const MOST_RUNNING: usize = 64;
 /// The exit code of a command that the guard refused. Git itself ends with it when it gives up.
 const EXIT_REFUSED: i32 = 128;
 
-/// How long the clearing up after the last daemon may take, which is less than the daemon waits for the answer.
+/// How long the clearing up after the last daemon may take, which the start of the camp waits for.
 const LONGEST_CLEARING: Duration = Duration::from_secs(15);
-
-/// How long the guard waits before it tries again to take a connection.
-const PAUSE_AFTER_FAILURE: Duration = Duration::from_secs(1);
 
 /// How long the guard waits for git, and what makes its rooms.
 pub struct Settings {
@@ -65,26 +56,52 @@ pub struct Settings {
     pub maker: Option<PathBuf>,
 }
 
-/// What the commands of all tents have in common.
-struct Guard {
+/// The git guard of one camp, and what the commands of all its tents have in common.
+pub(crate) struct Guard {
     maker: PathBuf,
     camp_folder: PathBuf,
     variables: Variables,
     command_limit: Duration,
     settings_limit: Duration,
+    faults: Arc<Faults>,
     report: Report,
+    tents: Mutex<Tents>,
     /// One turn at a time for each git folder.
     folders: Turns<PathBuf>,
     /// The places among the commands that run.
     running: Turns<()>,
 }
 
-/// A tent that is served.
-struct Tent {
-    /// The finished list of the tent, in its JSON form.
+/// What the guard knows of a tent that it serves.
+pub(crate) struct Tent {
+    /// The finished list of the tent, in its JSON form. It is empty when the tent holds no git.
     list: Vec<u8>,
+    /// Empty when the machine has no git.
     git: PathBuf,
     bwrap: PathBuf,
+}
+
+/// The tents of the guard.
+#[derive(Default)]
+struct Tents {
+    /// Those that are served, by name.
+    served: HashMap<Vec<u8>, Served>,
+    /// The threads that served a tent and may not have ended yet.
+    ending: Vec<JoinHandle<()>>,
+    is_stopped: bool,
+}
+
+/// The commands that end after the guard was stopped.
+pub(crate) struct Stopping(Receiver<()>);
+
+impl Stopping {
+    /// Returns when every command is over and cleared up after, or when the time `by` has come.
+    pub fn wait_until(&self, by: Instant) {
+        // Nothing is ever sent, and the other end is dropped when the last command is over.
+        let _ = self
+            .0
+            .recv_timeout(by.saturating_duration_since(Instant::now()));
+    }
 }
 
 /// The thread that serves a tent, which ends once `ends_it` is dropped.
@@ -93,142 +110,119 @@ struct Served {
     thread: JoinHandle<()>,
 }
 
-/// Guards git for the camp with the folder, until the daemon that started this process closes its socket.
-/// `started_by` is the name this process was started by.
-pub(crate) fn run(
-    camp_folder: &OsStr,
-    started_by: &OsStr,
-    settings: &Settings,
-) -> Result<ExitCode, Refusal> {
-    let Some((daemon, variables)) = helper::start()? else {
-        return Ok(ExitCode::from(NOT_STARTED));
-    };
-    let maker = settings
-        .maker
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(started_by));
-    if !maker.is_absolute() {
-        return Err(Refusal::new(
-            "the git guard must be started by the full path of its program",
-        ));
-    }
-    helper::note_panics();
-    let sender = daemon.sender();
-    let report: Report = Arc::new(move |words: &[u8]| sender.report(words));
-    let guard = Arc::new(Guard {
-        maker,
-        camp_folder: PathBuf::from(camp_folder),
-        variables,
-        command_limit: settings.command_limit,
-        settings_limit: settings.settings_limit,
-        report: Arc::clone(&report),
-        folders: Turns::new(1),
-        running: Turns::new(MOST_RUNNING),
-    });
-    Ok(helper::catch(|| guard.serve(daemon)).unwrap_or_else(|place| end_by_fault(&report, &place)))
-}
-
-/// Reports a panic outside the thread of a request, and ends the process.
-fn end_by_fault(report: &Report, place: &str) -> ! {
-    report(format!("the git guard ended, since tenter has a fault: {place}").as_bytes());
-    process::exit(NOT_STARTED.into())
-}
-
 impl Guard {
-    /// Clears up after the last daemon, says that it is ready, and does what the daemon asks until it is gone.
-    /// It returns once every command is over.
-    fn serve(self: &Arc<Self>, mut daemon: Daemon) -> ExitCode {
-        let sender = daemon.sender();
-        let by = Instant::now() + LONGEST_CLEARING;
-        let cleared = clear_killed_by(&self.camp_folder, Some(by));
-        sender.answer(None);
-        if let Err(error) = cleared {
-            let start: &[u8] = b"the git guard could not clear up after the last camp daemon: ";
-            (self.report)(&[start, &error].concat());
+    /// Returns the guard of the camp with the folder, which serves no tent yet.
+    /// `started_by` is the path this process was started by, and `variables` are those that the camp was started with.
+    pub fn new(
+        camp_folder: &Path,
+        started_by: &Path,
+        variables: Variables,
+        settings: &Settings,
+        faults: &Arc<Faults>,
+    ) -> Result<Arc<Self>, Vec<u8>> {
+        let maker = settings.maker.as_deref().unwrap_or(started_by);
+        if !maker.is_absolute() {
+            return Err(b"it must be started by the full path of its program".to_vec());
         }
-        let mut served: HashMap<Vec<u8>, Served> = HashMap::new();
-        let mut ending = Vec::new();
-        // Dropping `ends_it` here stops the commands of the tent.
-        let mut forget = |served: &mut HashMap<Vec<u8>, Served>, name: &Text| {
-            if let Some(Served { ends_it, thread }) = served.remove(name.as_bytes()) {
-                drop(ends_it);
-                // A thread that is neither joined nor dropped keeps its stack, also once it has ended.
-                ending.retain(|thread: &JoinHandle<()>| !thread.is_finished());
-                ending.push(thread);
-            }
-        };
-        let code = loop {
-            match daemon.next() {
-                Ok(Some(FromDaemon::Serve {
-                    tent: name,
-                    socket_folder,
-                    bwrap,
-                    git,
-                    list,
-                })) => {
-                    forget(&mut served, &name);
-                    let git = git.map(|git| git.as_path().to_path_buf());
-                    let tent = Tent {
-                        list: Vec::new(),
-                        git: git.unwrap_or_default(),
-                        bwrap: bwrap.as_path().to_path_buf(),
-                    };
-                    let refusal = match self.start_serving(tent, &list.0, socket_folder.as_path()) {
-                        Ok(started) => {
-                            served.extend(started.map(|one| (name.as_bytes().to_vec(), one)));
-                            None
-                        }
-                        Err(words) => Some(words),
-                    };
-                    sender.serves(&name, refusal);
-                }
-                Ok(Some(FromDaemon::Forget { tent })) => forget(&mut served, &tent),
-                Ok(None) => break ExitCode::SUCCESS,
-                Err(words) => {
-                    let start =
-                        "the git guard ended, since it cannot read what the camp daemon says: ";
-                    (self.report)(format!("{start}{words}").as_bytes());
-                    break ExitCode::from(NOT_STARTED);
-                }
-            }
-        };
-        let threads: Vec<JoinHandle<()>> = served.into_values().map(|one| one.thread).collect();
-        for thread in threads.into_iter().chain(ending) {
-            // Each thread catches its own panics.
-            let _ = thread.join();
-        }
-        code
+        let told = Arc::clone(faults);
+        Ok(Arc::new(Self {
+            maker: maker.to_path_buf(),
+            camp_folder: camp_folder.to_path_buf(),
+            variables,
+            command_limit: settings.command_limit,
+            settings_limit: settings.settings_limit,
+            faults: Arc::clone(faults),
+            report: Arc::new(move |words: &[u8]| told.write(words)),
+            tents: Mutex::default(),
+            folders: Turns::new(1),
+            running: Turns::new(MOST_RUNNING),
+        }))
     }
 
-    /// Listens for the tent, and starts the thread that serves it. A tent without git gets neither.
-    fn start_serving(
+    /// Clears up after the git commands that a killed daemon of the camp left, and returns why that failed.
+    /// No tent may be served before.
+    pub fn clear_up_after_the_last(&self) -> Option<Vec<u8>> {
+        let by = Instant::now() + LONGEST_CLEARING;
+        let error = clear_killed_by(&self.camp_folder, Some(by)).err()?;
+        let start: &[u8] = b"the git guard could not clear up after the last camp daemon: ";
+        Some([start, &error].concat())
+    }
+
+    /// Returns what the guard needs to know of the tent with the list. `git` is empty when the machine has none.
+    pub fn describe(&self, list: &List, bwrap: PathBuf, git: PathBuf) -> Result<Tent, Vec<u8>> {
+        let mut programs = list.programs.iter();
+        let holds_git = programs.any(|program| program.name.as_bytes() == GIT_NAME);
+        let written = holds_git.then(|| serde_json::to_vec(list)).transpose();
+        let written =
+            written.map_err(|error| format!("the finished list cannot be written: {error}"))?;
+        Ok(Tent {
+            list: written.unwrap_or_default(),
+            git,
+            bwrap,
+        })
+    }
+
+    fn lock_tents(&self) -> MutexGuard<'_, Tents> {
+        self.tents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Serves the tent with the name until it is forgotten or the guard is stopped. A tent without git gets no socket.
+    /// The tent must not be served already.
+    pub fn serve(
         self: &Arc<Self>,
-        mut tent: Tent,
-        list: &List,
+        name: &[u8],
+        tent: Tent,
         socket_folder: &Path,
-    ) -> Result<Option<Served>, Vec<u8>> {
-        if !list
-            .programs
-            .iter()
-            .any(|program| program.name.as_bytes() == GIT_NAME)
-        {
-            return Ok(None);
+    ) -> Result<(), Vec<u8>> {
+        if tent.list.is_empty() {
+            return Ok(());
         }
-        tent.list = serde_json::to_vec(list)
-            .map_err(|error| format!("the finished list cannot be written: {error}"))?;
-        let listener = listen(socket_folder)?;
+        let listener = listen(socket_folder, SOCKET_NAME)?;
         let failed = |error: io::Error| failure("serve", socket_folder, error);
         let (ended, ends_it) = io::pipe().map_err(failed)?;
+        let mut tents = self.lock_tents();
+        if tents.is_stopped {
+            return Err(b"the git guard is stopped".to_vec());
+        }
         let guard = Arc::clone(self);
-        let thread = thread::Builder::new()
-            .spawn(move || {
-                let taken = helper::catch(|| guard.take_connections(&tent, listener, &ended));
-                if let Err(place) = taken {
-                    end_by_fault(&guard.report, &place);
-                }
-            })
+        let thread = self
+            .faults
+            .spawn(move || guard.take_connections(&tent, listener, &ended))
             .map_err(failed)?;
-        Ok(Some(Served { ends_it, thread }))
+        tents
+            .served
+            .insert(name.to_vec(), Served { ends_it, thread });
+        Ok(())
+    }
+
+    /// Stops the commands of the tent with the name, and answers it no longer. It does not wait for their end.
+    pub fn forget(&self, name: &[u8]) {
+        let mut tents = self.lock_tents();
+        if let Some(Served { ends_it, thread }) = tents.served.remove(name) {
+            drop(ends_it);
+            // A thread that is neither joined nor dropped keeps its stack, also once it has ended.
+            tents.ending.retain(|thread| !thread.is_finished());
+            tents.ending.push(thread);
+        }
+    }
+
+    /// Stops the commands of every tent, and serves none from now on. It does not wait for their end.
+    pub fn stop(&self) -> Stopping {
+        let mut tents = self.lock_tents();
+        tents.is_stopped = true;
+        let mut threads = std::mem::take(&mut tents.ending);
+        // This closes `ends_it` of each.
+        threads.extend(tents.served.drain().map(|(_, one)| one.thread));
+        let (is_over, over) = mpsc::channel();
+        // Without the thread nothing is waited for, and the next daemon clears up.
+        let _ = self.faults.spawn(move || {
+            for thread in threads {
+                // A panic in the thread has ended the process.
+                let _ = thread.join();
+            }
+            drop(is_over);
+        });
+        Stopping(over)
     }
 
     /// Answers each connection to the tent's socket on a thread of its own, until the tent has ended.
@@ -266,7 +260,7 @@ impl Guard {
 
     /// Calls `work` for one request, and reports a panic in it.
     fn cut_off_on_fault(&self, work: impl FnOnce()) {
-        if let Err(place) = helper::catch(work) {
+        if let Err(place) = catch(work) {
             let words =
                 format!("the git guard cut off a command, since tenter has a fault: {place}");
             (self.report)(words.as_bytes());
@@ -274,7 +268,7 @@ impl Guard {
     }
 
     /// Answers the one request that comes on the connection, and closes it.
-    /// Once the tent has ended, or the daemon is gone, the connection is closed without an answer.
+    /// Once the tent has ended, or the guard is stopped, the connection is closed without an answer.
     fn serve_one(&self, tent: &Tent, connection: UnixStream, ends: &Ends) {
         let arriving = Arriving {
             connection: &connection,
@@ -360,59 +354,6 @@ impl Guard {
             return Err(words.into_bytes());
         }
         done
-    }
-}
-
-/// Listens on a new socket in the folder, in the place of an earlier one.
-fn listen(socket_folder: &Path) -> Result<UnixListener, Vec<u8>> {
-    let folder =
-        File::open(socket_folder).map_err(|error| failure("open", socket_folder, error))?;
-    let socket = socket_folder.join(SOCKET_NAME);
-    // The path of a socket has a short limit, which the folder can pass. So it is made through the open folder.
-    let mut short = OsString::from(format!("/proc/self/fd/{}/", folder.as_raw_fd())).into_vec();
-    short.extend_from_slice(SOCKET_NAME.as_bytes());
-    let short = PathBuf::from(OsString::from_vec(short));
-    match fs::remove_file(&short) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            return Err(failure("remove", &socket, error));
-        }
-        _ => {}
-    }
-    let listener = UnixListener::bind(&short).map_err(|error| failure("make", &socket, error))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| failure("listen on", &socket, error))?;
-    Ok(listener)
-}
-
-/// Waits for the next connection, and returns nothing once the ends have come.
-fn next_connection(listener: &UnixListener, ends: &Ends) -> Option<UnixStream> {
-    let others = [(listener.as_fd(), PollFlags::IN)];
-    loop {
-        match wait(None, &mut [], &others, ends, None) {
-            Ok(wake) if wake.has_ended => return None,
-            Ok(wake) if !wake.ready[0] => continue,
-            Ok(_) => match listener.accept() {
-                Ok((connection, _)) => {
-                    if connection.set_nonblocking(true).is_ok() {
-                        return Some(connection);
-                    }
-                    continue;
-                }
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
-                {
-                    continue;
-                }
-                Err(_) => {}
-            },
-            Err(_) => {}
-        }
-        // Such as when this process has too many open files, which can pass.
-        let until = Instant::now() + PAUSE_AFTER_FAILURE;
-        if wait(None, &mut [], &[], ends, Some(until)).is_ok_and(|wake| wake.has_ended) {
-            return None;
-        }
     }
 }
 

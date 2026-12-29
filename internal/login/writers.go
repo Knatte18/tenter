@@ -23,11 +23,12 @@ type Writer struct {
 }
 
 // WritersOf returns a writer for each of tents.
-// Those whose records do not say everywhere that an agent can write are in unknown instead.
+// A tent of another version of tenter is in unknown instead.
+// So is one whose list does not say everywhere that an agent can write.
 func WritersOf(tents []camp.CampTent) (writers []Writer, unknown []camp.CampTent) {
 	for _, tent := range tents {
 		list, err := place.Decode(tent.List)
-		if err != nil || len(list.Widest) == 0 {
+		if tent.HasOtherForm || err != nil || len(list.Widest) == 0 {
 			unknown = append(unknown, tent)
 			continue
 		}

@@ -112,7 +112,7 @@ func (p program) tellOutcome(own *camp.OwnTent) (refusal error) {
 	content, err := own.List()
 	var list place.List
 	if err == nil {
-		list, err = place.Decode(content)
+		list, err = place.DecodeAtEnd(content)
 	}
 	if err != nil {
 		p.warn("tenter cannot look for new protected names, or say what to do about an error: %v", err)

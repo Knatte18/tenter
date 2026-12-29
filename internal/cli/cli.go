@@ -53,6 +53,7 @@ type Settings struct {
 	Proxy string
 	// CommandLine begins the command that does a command line which is not done here.
 	// It holds the full path of the program, and the arguments that go before all others.
+	// The camp daemons are started from the same program, without those arguments.
 	CommandLine []string
 }
 

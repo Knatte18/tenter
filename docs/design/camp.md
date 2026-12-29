@@ -33,8 +33,8 @@ That program does `init`, `list`, `camps`, `log` and `completion`, and prints th
 `tenter`, the program in Go, hands it the whole command line.
 `tenter` itself does `up`, `run`, `show` and `down`,
 with [Cobra](https://github.com/spf13/cobra), which reads their options and prints their help.
-What tenter is started for in a camp, such as the camp daemon, runs before Cobra and never through it.
-What runs in a tent, such as the git shim, is `tenter-tent` too.
+What `tenter` is started for at the end of a tent runs before Cobra and never through it.
+The camp daemon, and what runs in a tent, such as the git shim, are `tenter-tent` too.
 
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 
@@ -84,35 +84,36 @@ The camp runs the proxy and the git guard, one of each, however many tents there
 
 ### The camp daemon
 
-Each camp has one program in the background, the camp daemon, which is the file `tenter`.
+Each camp has one program in the background, the camp daemon, which is [`tenter-tent`](rust.md#the-camp-daemon).
 `tenter up` starts it, and ends only when the daemon says that it serves, or says why it does not.
 
 - **It takes nothing with it from where `tenter up` was run.**
   It has a session of its own, starts in `/`, and gets no open files and an empty environment.
-  Its helpers start in the same way.
-  Variables such as `SSL_CERT_FILE` would otherwise change which servers the proxy trusts.
-  `tenter up` hands the daemon the variables as data, and it tells them to the git guard alone.
+  The proxy starts in the same way.
+  Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
+  `tenter up` hands the daemon the variables as data, and only the git guard uses them.
 - **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
-  Its helpers then listen in a folder of that tent's own, and stop when the `tenter run` ends, also when that was killed.
-- **It and its helpers have as many open files as the machine allows them.**
+  The git guard and the proxy then listen in a folder of that tent's own,
+  and stop when the `tenter run` ends, also when that was killed.
+- **It and the proxy have as many open files as the machine allows them.**
   `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
-- **It has two helpers**, each a process of its own: the [git guard](git.md#the-git-door), which is `tenter-tent`,
-  and the [proxy](network.md), which is `tenter-proxy`.
-  - It speaks with each [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
-  - They end with it. When it is asked to end, they get eight seconds, and are then killed.
-    When it is killed, the kernel kills them.
-  - They hold the daemon's lock too, so the lock is free only when all three are gone.
-  - When one of them ends by itself, or does not answer within 20 seconds, the daemon ends as well,
+- **The [git guard](git.md#the-git-door) is a part of it.**
+  When the daemon is asked to end, git gets the time to end too.
+- **It has one helper, the [proxy](network.md)**, which is a process of its own, `tenter-proxy`.
+  - It speaks with the proxy [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
+  - The proxy ends with it. When it is asked to end, the proxy gets eight seconds, and is then killed.
+    When it is killed, the kernel kills the proxy.
+  - The proxy holds the daemon's lock too, so the lock is free only when both are gone.
+  - When the proxy ends by itself, or does not answer within 20 seconds, the daemon ends as well,
     and writes why in `faults`. The camp has then crashed.
     Only that camp waits meanwhile, and commands for your other camps go on.
 - **It reads no real key.** Only the proxy does, and only the proxy opens the camp's private key.
-- **It says when a login is renewed, and [`tenter-tent` renews it](rust.md#the-renewal-of-a-login)**,
-  in a process that lives on when the daemon ends.
-  The daemon opens that file when it starts, and does not start without it.
-- **It and its helpers give no core dumps**, since their memory can hold logins.
+- **It says when a login is renewed, and [has a process of its own renew it](rust.md#the-renewal-of-a-login)**,
+  which lives on when the daemon ends.
+- **It and the proxy give no core dumps**, since their memory can hold logins.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
   That file never holds a key, a header or what a program wrote.
@@ -134,7 +135,7 @@ and those of any camp that keep logins from [being renewed](network.md#renewing-
 A policy with a fault, or a no, leaves the old daemon running and the settled logins as they were.
 The packs may have been updated by then.
 The old daemon is asked to end, and is killed after ten seconds.
-`tenter up` and `tenter down` wait for its lock too, which its helpers hold until they end, also when the daemon is gone.
+`tenter up` and `tenter down` wait for its lock too, which the proxy holds until it ends, also when the daemon is gone.
 When the lock is still held ten seconds after the kill, they name the `_tenter` folder and the lock,
 and say to run the command again.
 A login that is being renewed is no part of it, and goes on.
@@ -147,7 +148,8 @@ Run it for every camp after an update of tenter too.
 Until then `tenter run` can be refused, and says to run `tenter up`.
 A camp daemon of the older version may not be able to read the record of a new tent in another camp,
 and then renews no login while that tent lives.
-When a live tent was made by a version that does not fit together with the new one, it goes on without network.
+When a live tent was made by a version that does not fit together with the new one, it goes on without network and commits.
+A tent of `v1.1.0` or an older version is such a tent.
 `tenter up` names it, and says to start it again.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.

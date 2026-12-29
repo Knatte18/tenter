@@ -1,16 +1,4 @@
 {
-  "guard": {
-    "arguments": ["guard-git", "/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
-    "first": {"version": 1, "environment": ["SE9NRT0vaG9tZS9tZQ=="]},
-    "serve": {
-      "message": "serve",
-      "tent": "c2hvcA==",
-      "socket_folder": "L3J1bi91c2VyLzEwMDAvdGVudGVyLzAxMjM0NTY3ODlhYi9zaG9w",
-      "bwrap": "L3Vzci9iaW4vYndyYXA=",
-      "git": "L3Vzci9iaW4vZ2l0",
-      "list": {}
-    }
-  },
   "proxy": {
     "arguments": ["/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
     "first": {"version": 1, "environment": []},

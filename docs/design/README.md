@@ -17,7 +17,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |
 | [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
-| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, what Go asks it for, the renewal of a login, and the commands that Go hands on |
+| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, what Go asks it for, the camp daemon, the renewal of a login, and the commands that Go hands on |
 | [tests.md](tests.md) | How each promise is tested |
 | [glossary.md](glossary.md) | What each word means |
 
@@ -59,17 +59,17 @@ tenter down                         # stops every tent, and the camp
 Tenter is three programs: `tenter`, which you run,
 [`tenter-tent`](rust.md), which decides what a tent holds and makes it,
 and `tenter-proxy`, which carries the network traffic of the tents.
-`tenter-tent` also does some of the commands for `tenter`.
+`tenter-tent` is also the camp daemon, which runs in the background for each camp, and does some of the commands for `tenter`.
 It makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
 The agent has two ways out of the tent:
 
 1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
-   It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it, a process of `tenter` in the background.
+   It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it.
 2. **The git door** takes `git add` and `git commit` to the git guard outside, which runs them,
    since the agent itself cannot write in `.git`.
-   The guard is a process of its own that the camp daemon starts.
+   The guard is a part of the camp daemon.
 
 ## What the machine needs
 

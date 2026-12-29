@@ -70,15 +70,19 @@ func TestListAndLoginsKeepTheirForms(t *testing.T) {
 	}
 	old := list
 	old.Caches, old.OpenedInCaches = nil, nil
-	checkForms(t, "finished-list", list, old, place.List.Encode, place.Decode)
-	checkForms(t, "settled-logins", list.Logins, list.Logins, place.WrittenLogins.Encode, place.DecodeLogins)
+	checkForms(t, "finished-list", list, old, place.List.Encode, place.Decode, place.DecodeAtEnd)
+	checkForms(t, "settled-logins", list.Logins, list.Logins, place.WrittenLogins.Encode, place.DecodeLogins, place.DecodeLogins)
+	if _, err := place.Decode(readOldExample(t, "finished-list")); err == nil {
+		t.Error("Decode reads a list of v1.1.0, which only the end of a tent may")
+	}
 }
 
-// checkForms checks that want is written as the example called name and read from it,
-// and that wantOld is read from the one of v1.1.0.
+// checkForms checks that want is written as the example called name and that decode reads it from there.
+// decodeEither must read it too, and wantOld from the example of v1.1.0.
 // It also checks that the example is refused when anything in it breaks the form.
 // want must hold the login that both examples have.
-func checkForms[T any](t *testing.T, name string, want, wantOld T, encode func(T) ([]byte, error), decode func([]byte) (T, error)) {
+func checkForms[T any](t *testing.T, name string, want, wantOld T, encode func(T) ([]byte, error),
+	decode, decodeEither func([]byte) (T, error)) {
 	t.Helper()
 	example := readExample(t, name+".json")
 	var compact bytes.Buffer
@@ -89,19 +93,20 @@ func checkForms[T any](t *testing.T, name string, want, wantOld T, encode func(T
 	if got, err := encode(want); err != nil || string(got) != agreed {
 		t.Errorf("%s is written as %s, %v; want %s", name, got, err, agreed)
 	}
-	old, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(readExample(t, "v1.1.0/"+name+".base64"))))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, one := range []struct {
 		form    string
+		decode  func([]byte) (T, error)
 		content []byte
 		want    T
-	}{{"JSON", example, want}, {"the form of v1.1.0", old, wantOld}} {
-		if got, err := decode(one.content); err != nil || !reflect.DeepEqual(got, one.want) {
+	}{
+		{"JSON", decode, example, want},
+		{"JSON where an older form can be", decodeEither, example, want},
+		{"the form of v1.1.0", decodeEither, readOldExample(t, name), wantOld},
+	} {
+		if got, err := one.decode(one.content); err != nil || !reflect.DeepEqual(got, one.want) {
 			t.Errorf("%s in %s is read as %+v, %v; want %+v", name, one.form, got, err, one.want)
 		}
-		if _, err := decode(one.content[:len(one.content)-2]); err == nil {
+		if _, err := one.decode(one.content[:len(one.content)-2]); err == nil {
 			t.Errorf("%s in %s is read when it is cut off", name, one.form)
 		}
 	}
@@ -122,6 +127,16 @@ func checkForms[T any](t *testing.T, name string, want, wantOld T, encode func(T
 			t.Errorf("%s is read with %s", name, wrong.fault)
 		}
 	}
+}
+
+// readOldExample returns the content that v1.1.0 wrote for the example called name.
+func readOldExample(t *testing.T, name string) []byte {
+	t.Helper()
+	content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(readExample(t, "v1.1.0/"+name+".base64"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
 }
 
 // readExample returns the content of an example that the tests of several packages and languages share.

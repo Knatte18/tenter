@@ -6,7 +6,7 @@
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
 // The Rust program that makes the tents and git rooms is built for the tests.
-// So is the one that renews logins there, is the git guard, and does the commands that are done in Rust.
+// So is the one that is the camp daemon there, renews logins, and does the commands that are done in Rust.
 package tenttest
 
 import (
@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
-	"github.com/Knatte18/tenter/internal/program"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
@@ -32,7 +31,7 @@ import (
 const tenterWord = "run-as-tenter"
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else.
-// It is then tenter itself, a camp daemon, or the proxy of a camp.
+// It is then tenter itself, or the proxy of a camp.
 // It can also be a false git or the attacking program.
 // Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
@@ -43,7 +42,6 @@ func Main(m *testing.M) {
 		os.Exit(0)
 	}
 	if machine, isKnown := machineOf(os.Args); isKnown {
-		program.RunWhenAsked(os.Args, daemonSettings(machine))
 		runProxyWhenAsked(os.Args, machine)
 	}
 	if len(os.Args) > 2 && os.Args[1] == attackWord {

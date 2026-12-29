@@ -1,6 +1,6 @@
-// Package login reads the files that programs keep their real logins in, and has them renewed before their keys expire.
+// Package login reads the files that programs keep their real logins in.
 // It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
-// The Rust program renews a file, in a process of its own that lives on when a camp daemon ends.
+// It also checks that no agent could replace the program that renews a login.
 package login
 
 import (

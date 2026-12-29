@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, ErrorKind};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::thread;
@@ -13,24 +14,44 @@ use rustix::io::{Errno, retry_on_intr};
 /// How long to wait before a lock that is held is looked at again.
 const PAUSE: Duration = Duration::from_millis(5);
 
-/// A lock that is held until this is dropped. A program that this process starts does not get it.
+/// A lock that is held until this is dropped. A program that this process starts gets it only when it is handed over.
 pub struct Lock {
     /// The kernel frees the lock when the file is closed.
-    _file: File,
+    file: File,
 }
 
 impl Lock {
     /// Waits until nobody else has a lock on the file at the path, and takes it. A missing file is made.
     pub fn wait_for(path: &Path) -> io::Result<Self> {
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(path)?;
+        let file = open_to_lock(path)?;
         retry_on_intr(|| flock(&file, FlockOperation::LockExclusive))?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
+
+    /// Takes the lock on the file at the path, and returns nothing when somebody else has one. A missing file is made.
+    pub(super) fn try_take(path: &Path) -> io::Result<Option<Self>> {
+        let file = open_to_lock(path)?;
+        match retry_on_intr(|| flock(&file, FlockOperation::NonBlockingLockExclusive)) {
+            Err(Errno::WOULDBLOCK) => Ok(None),
+            taken => Ok(taken.map(|()| Some(Self { file }))?),
+        }
+    }
+}
+
+impl AsFd for Lock {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.file.as_fd()
+    }
+}
+
+/// Opens the file at the path to be locked, and makes it when it is missing.
+fn open_to_lock(path: &Path) -> io::Result<File> {
+    File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
 }
 
 /// Waits until nobody holds the file at the path locked for one, for at most `longest`, and reports whether that is so.

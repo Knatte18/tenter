@@ -1,5 +1,5 @@
 //! The git guard: which requests it takes and in which checkout, the rooms that it runs git in,
-//! the serving of the tents as a helper of the camp daemon, and the clearing up after it.
+//! the serving of the tents as a part of the camp daemon, and the clearing up after it.
 //!
 //! The clearing up reads the notes of the git commands that a killed camp daemon left running,
 //! which `docs/design/git.md` tells about, ends what is left of them, and removes the locks that git left.
@@ -139,7 +139,7 @@ fn read_list(content: &[u8]) -> Result<List, Vec<u8>> {
 }
 
 /// Returns the words that say what could not be done with the path, and why. A path need not be valid text.
-fn failure(doing: &str, path: &Path, error: impl Display) -> Vec<u8> {
+pub(crate) fn failure(doing: &str, path: &Path, error: impl Display) -> Vec<u8> {
     let start = format!("{doing} ");
     let reason = format!(": {error}");
     [

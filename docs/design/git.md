@@ -48,10 +48,10 @@ You make the branch before the agent starts.
 The git door is the whole way out of the tent for `git add` and `git commit`, and has three parts:
 
 - **The git shim** stands where `git` is in the tent, and sends the two commands out.
-- **The git guard** is the part outside, a process that [the camp daemon](camp.md#the-camp-daemon) starts.
+- **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
 - **A git room** is a small tent that the guard runs git in.
-  The [`tenter-tent`](rust.md#the-git-rooms) that was installed with the guard makes it.
+  The [`tenter-tent`](rust.md#the-git-rooms) that the daemon was started from makes it.
 
 **The guard makes two rooms for each command**, and both are gone when the command is over:
 
@@ -145,8 +145,8 @@ and when the tent or the camp daemon ends. The time that a command waits for its
    but only those that were made while the command ran, and none that a link leads to.
    They are the locks of the worktree's own git folder, on the checked-out branch, on `packed-refs` and in `reftable`.
 
-When the camp daemon is asked to end, the guard stops its commands in this way, and ends.
-The guard can be killed too, as the kernel does when the daemon is killed, and a room ends with it.
+When the camp daemon is asked to end, the guard stops its commands in this way first.
+The daemon can be killed too, and the kernel then kills each room.
 The guard therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
 The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
 `tenter down` has [`tenter-tent`](rust.md#what-go-asks-for) do this.

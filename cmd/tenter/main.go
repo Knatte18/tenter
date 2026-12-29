@@ -10,19 +10,18 @@ import (
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/program"
 )
 
 // The names of the programs that lie beside this one.
 const (
-	// makerName is the program that makes the tents, renews logins, is the git guard,
+	// makerName is the program that makes the tents, is the camp daemon, renews logins,
 	// and does the commands that are not done here.
 	makerName = "tenter-tent"
 	// proxyName is the program that carries the network traffic of the tents.
 	proxyName = "tenter-proxy"
 )
 
-// main runs the command line with the folders of the real machine, or what it was started for in a camp.
+// main runs the command line with the folders of the real machine.
 func main() {
 	own, err := os.Executable()
 	if err != nil {
@@ -30,13 +29,6 @@ func main() {
 		os.Exit(125)
 	}
 	maker := filepath.Join(filepath.Dir(own), makerName)
-	proxy := filepath.Join(filepath.Dir(own), proxyName)
-	program.RunWhenAsked(os.Args, program.Settings{
-		Renewer: maker,
-		Guard:   []string{maker, "guard-git"},
-		Proxy:   []string{proxy},
-		Waits:   program.Waits{Answer: 20 * time.Second, End: 8 * time.Second},
-	})
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,
@@ -46,7 +38,7 @@ func main() {
 		AskedWait:     10 * time.Second,
 		KilledWait:    10 * time.Second,
 		TentMaker:     cli.TentMaker{Path: maker, Tenter: []string{own}},
-		Proxy:         proxy,
+		Proxy:         filepath.Join(filepath.Dir(own), proxyName),
 		CommandLine:   []string{maker},
 	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

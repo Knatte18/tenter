@@ -218,6 +218,38 @@ while :; do sleep 1; done`)
 	})
 }
 
+func TestRenewSaysWhyItsProcessGaveNoAnswer(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// script runs in place of the process that renews the login.
+		script string
+		// want begins the reason why the login file is not renewed.
+		want string
+	}{
+		{"answer with an unknown field", `echo '{"fault":null,"new":1}'`,
+			"the process that renews it gave an answer that cannot be read: "},
+		{"refusal", `echo 'tenter: error: no such word' >&2; exit 125`, "no such word"},
+		{"killed", `echo secret >&2; kill -9 $$`, "the process that renews it ended without a reason: signal: 9"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := tenttest.NewProject(t)
+			project.PlayRenewal(t, tt.script)
+			writeProgram(t, filepath.Dir(project.Folder)+"/tools/renewer", writeRenewed)
+			writeLogin(t, project, -time.Hour)
+			startRenewing(t, project, "renewer", "", "")
+			tenttest.StartReady(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...))
+			want := "the login file " + project.Home + "/login.json is not renewed: " + tt.want
+			// What a process that was not refused has written can hold a part of a login.
+			if said := waitForText(t, filepath.Join(project.Folder, ".tenter", "faults"), want); strings.Contains(said, "secret") {
+				t.Errorf("the file of faults holds %q; want nothing that the process wrote", said)
+			}
+		})
+	}
+}
+
 func TestRenewFindsNoProgramThatAnAgentCouldHaveWritten(t *testing.T) {
 	t.Parallel()
 	// refuses is where the program of renew lies when a start is refused, seen from the folder around the project.

@@ -6,11 +6,10 @@ Part of [the design](README.md).
 It makes a tent from the finished list and a few facts, sets its locks, and runs what lives in the tent.
 It also does what [Go asks it for](#what-go-asks-for): it reads the policy to check the camp's path,
 brings the packs up to date, makes the finished list, and finds the protected names that were made in a tent.
-And it [renews a login](#the-renewal-of-a-login) when the camp daemon says so,
-and is [the git guard](#the-git-guard-as-a-helper) that the daemon starts.
+It is [the camp daemon](#the-camp-daemon), with the git guard in it, and [renews a login](#the-renewal-of-a-login).
 It does [the commands that Go hands on](#the-commands-that-go-hands-on): `init`, `list`, `camps`, `log` and `completion`.
 Only Rust reads a policy and a pack.
-Go keeps the commands `up`, `run`, `show` and `down`, and the camp daemon, which are the program `tenter`.
+Go keeps the commands `up`, `run`, `show` and `down`, which are the program `tenter`.
 It also keeps the proxy, which is [a program of its own](#the-proxy-as-a-helper), `tenter-proxy`.
 
 In `v1.0.0`, `tenter` makes the tents itself, in Go.
@@ -394,7 +393,7 @@ The names lead to the end of the key in the file, one for each level.
 
 - **The camp daemon says when a file is renewed**, and Rust looks again once it has the lock on the file.
   Rust chooses the tent whose login counts, checks the program, runs the command and waits for all that it started.
-- **The daemon starts it from the file that it opened when it started itself**,
+- **The daemon starts it from the file that the daemon itself runs from**,
   so an update of tenter puts no other version in its place.
 - **It lives on when the daemon ends.** It has a session of its own, starts in `/`, and gets an empty environment.
   It holds the lock on the login file and none of the daemon's.
@@ -455,7 +454,7 @@ For the tent that `tenter up` tries,
 Go writes a finished list that holds only what the tent is made from, and nothing in the other fields.
 `rust/src/finished` reads the finished list too, as a part of [the list that a tent is made from](#the-list)
 and of [the question about a gone tent](#what-go-asks-for),
-and as the file itself for [the renewal of a login](#the-renewal-of-a-login).
+and as the file itself for [the camp daemon](#the-camp-daemon) and [the renewal of a login](#the-renewal-of-a-login).
 It refuses any other version, and a field that is unknown, missing or there twice,
 and also a text with a zero byte.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
@@ -499,12 +498,15 @@ They have `version`, which is the number 2, and `logins`, as in the finished lis
 Go writes and reads them, and `rust/src/finished` reads them for the renewal of a login.
 A camp with nothing settled has no such file, or an empty one.
 
-`v1.1.0` and older versions wrote both with Go's `encoding/gob`, and only Go still reads those files.
-It tells them from JSON by the first byte.
-A tent's record has form 4 when its list is JSON, and form 3 when it is not, and tenter serves both.
+`v1.1.0` and older versions wrote both with Go's `encoding/gob`.
+`tenter` still reads such a list at the end of the tent, for its new protected names, and such settled logins in `tenter up`.
+It tells them from JSON by the first byte. Nothing in Rust reads them.
+A tent's record has form 4 when its list is JSON.
+Form 3 counts as that of another version in both languages, so its tent [gets no network](camp.md#the-camp-daemon).
 
 **The record of a tent** is the file `tent.json` in the tent's folder.
-Go writes it, and Rust reads it for [the renewal of a login](#the-renewal-of-a-login) and `tenter list`.
+Go writes it, and Rust reads it for [the camp daemon](#the-camp-daemon), [the renewal of a login](#the-renewal-of-a-login)
+and `tenter list`.
 It is one object in JSON, with bytes in base64, and a reader passes over a field that it does not know.
 
 | Field | What it is |
@@ -524,6 +526,11 @@ It is one object in JSON, with bytes in base64, and a reader passes over a field
 | `tenter_folder`, `path` | The looked-up paths of `_tenter` and of what the camp covers, as bytes |
 | `state` | `started` or `stopping` |
 | `started` | When the camp was made, in seconds since 1970, and 0 when that is unknown |
+
+**The record of a camp daemon** is the file `program.json` in the camp's folder.
+The daemon writes it, and Go reads it to end the daemon.
+It has `version`, which is the number 1, and `process_id` and `process_start`, the number and start time of the process.
+The daemon holds the lock on `program.lock` beside it.
 
 ## The network log in its files
 
@@ -546,7 +553,8 @@ A field without a value is left out.
 ## How `tenter` uses it
 
 Two fields of `cli.Settings` name the program:
-one for the making of tents, which also says how the command in `at_end` begins, and one for the commands that are handed on.
+one for the making of tents, which also says how the command in `at_end` begins,
+and one for the camp daemon and the commands that are handed on.
 `cmd/tenter` sets both to the file `tenter-tent` beside its own.
 No command, option, variable or file changes it.
 
@@ -584,14 +592,13 @@ A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for i
 ## The git rooms
 
 The git guard makes [its rooms](git.md#the-git-door) with this program.
-It starts the file that the guard itself was started from, whatever file made the asking tent,
-and `cmd/tenter` has the daemon start the guard from the file beside its own.
-So the two always fit together, and a tent goes on when the file that made it is gone.
+It starts the path that the camp daemon was started by, whatever file made the asking tent.
+So the two fit together, and a tent goes on when the file that made it is gone.
 
 - **The guard refuses the command when an agent could replace that program**, by what the list of the asking tent opens for writing.
   It also refuses when the list is of a form that does not say so.
-- **Each room is a child of the guard**: `tenter-tent make <list>`, with nothing to become at the end.
-  The kernel kills it when the guard ends.
+- **Each room is a child of the camp daemon**: `tenter-tent make <list>`, with nothing to become at the end.
+  The kernel kills it when the daemon ends.
   - The room for a command that writes is a `room-for-the-command`, with git as its program.
   - The other is a `room-for-questions`, and each question is an order.
   - In both, the user is called `tenter`.
@@ -607,64 +614,71 @@ So the two always fit together, and a tent goes on when the file that made it is
   Without it, git never did, and the guard tells the agent why.
   With it but no outcome file, the child was killed, and git counts as killed with it.
 
-## The git guard as a helper
+## The camp daemon
 
-`tenter-tent guard-git <folder of the camp> <.tenter>` serves the git guard to the tents of one camp,
-until the camp daemon ends it.
-The daemon starts it as a [helper](camp.md#the-camp-daemon).
-It gets the socket to the daemon as number 3 and the daemon's lock as number 4, and nothing it starts gets either.
-It turns off core dumps, and ends when its parent is not the process that made the socket pair.
-It then reads the first message, clears up after the last daemon for at most 15 seconds, and answers that it is ready.
-What could not be cleared up follows as a report, and does not keep it from starting.
-A start that fails before the answer writes why to its errors and ends with 125.
+`tenter-tent camp-daemon <folder of the camp> <.tenter>` is [the daemon of one camp](camp.md#the-camp-daemon).
+`tenter up` starts it, with two pipes, and what passes there is one JSON object in each:
 
-The messages are one JSON object on each line, under the rules of [the list](#the-list):
-bytes in base64, every field written, and anything unknown, missing or there twice refused.
-The camp daemon, which is in Go, does not see a field that is there twice.
-
-| From | Message | Fields |
+| Number | From | Fields |
 | --- | --- | --- |
-| Daemon | the first | `version`, which is 1, and `environment`: each variable as `NAME=value` |
-| Helper | its answer | `version`, and `refusal`: why it is not ready, or `null` |
-| Daemon | `serve` | `tent`, `socket_folder`, `bwrap`, `git` or `null`, and `list` |
-| Helper | `serves` | `tent`, and `refusal`: why it does not listen, or `null` |
-| Daemon | `forget` | `tent` |
-| Helper | `report` | `text` |
+| 4 | `tenter up` | `environment`: each variable as `NAME=value`, in base64 |
+| 3 | Daemon | `serves`, and `reason`: why it does not serve, which is empty when it does |
 
-All but the first of each side have the field `message` with that word.
-`list` is [the finished list](#the-finished-list-in-its-file) as the object itself.
-Another version is refused in the answer, and a message that cannot be read ends the helper with a report.
+Before it answers, it takes its lock, writes [its record](#the-finished-list-in-its-file) and starts the proxy.
+While the proxy gets ready, it clears up after the git commands that a killed daemon left, for at most 15 seconds.
+What could not be cleared up is written in the file of faults, and does not keep it from starting.
+It then has all live tents served at once, but for those of another version.
 
-For each `serve`, the guard listens on `door` in the socket folder, in the place of an earlier socket,
-unless the list has no program `git`.
+**A `tenter run` asks it to serve a new tent** over `socket` in the camp's folder, on a connection for each request.
+The request is one line with `version`, which is 5, and `tent`, the name of the tent's folder.
+The answer has the fields `serves` and `reason` too.
+A request of another version is refused, and the reason says to run `tenter up`.
+A daemon that is ending gives no answer, and `tenter run` then asks the next one.
+
+**The git guard is a part of it.**
+For each tent whose list has the program `git`, the guard listens on `door` in the socket folder,
+in the place of an earlier socket.
 Its limits and its texts to the agent are those of [the git door](git.md#the-git-door).
 Each request has a thread of its own, which starts the rooms and lives until they are over.
-A panic there cuts off that command alone, and a panic in any other thread ends the helper.
-A report names the place of a panic in the code and never a value.
-After `forget`, and for all tents once the daemon closes its socket, the commands are stopped.
-The process ends when all of them are over and cleared up after.
+A panic there cuts off that command alone, and a panic in any other thread ends the daemon.
+The file of faults then names the place of the panic in the code, and never a value.
 
-Whoever starts `guard-git` can have commits made in the name of a list that they write.
-It works only outside a tent, and only with an open socket as number 3, which the daemon alone hands over.
+**It ends** when `TERM` asks it to, when the camp's folder is gone, and when the proxy fails.
+It then takes no more requests, stops the commands of git and closes its socket to the proxy, all at once.
+Its exit code is 1 when it ended by itself, and else 0.
+
+Whoever starts `camp-daemon` can have commits made in the name of a list that they write.
+It works only outside a tent, where they could make those commits themselves.
 
 ## The proxy as a helper
 
 `tenter-proxy <folder of the camp> <.tenter>` carries the network traffic of the tents of one camp,
 until the camp daemon ends it.
 It is a program in Go, in `cmd/tenter-proxy` and `internal/proxy`.
-The daemon starts it as it starts [the git guard](#the-git-guard-as-a-helper), with the same two open files,
-and it too turns off core dumps and ends when its parent is not the process that made the socket pair.
+The daemon starts the file `tenter-proxy` beside the path that the daemon itself was started by.
+The proxy gets a socket to the daemon as number 3 and the daemon's lock as number 4.
+It turns off core dumps, and ends when its parent is not the process that made the socket pair.
 Before it answers that it is ready, it opens the camp's private key, or makes it,
 and writes [the certificate](network.md#a-program-that-takes-only-https) in a file of its own.
+A start that fails before the answer writes why to its errors and ends with 125.
 
-The messages are those of the git guard, with these differences:
+The messages are one JSON object on each line, under the rules of [the list](#the-list):
+bytes in base64, every field written, and anything unknown or missing refused.
+The daemon also refuses a field that is there twice, which the proxy, in Go, does not see.
 
 | From | Message | Fields |
 | --- | --- | --- |
-| Daemon | the first | `environment` is empty: the proxy is not to know the variables |
+| Daemon | the first | `version`, which is 1, and `environment`, which is always empty: the proxy is not to know the variables |
+| Proxy | its answer | `version`, and `refusal`: why it is not ready, or `null` |
 | Daemon | `serve` | `tent`, `socket_folder` and `network` |
+| Proxy | `serves` | `tent`, and `refusal`: why it does not listen, or `null` |
+| Daemon | `forget` | `tent` |
+| Proxy | `report` | `text`, for the file of faults |
 | Proxy | `wait` | `number`, `tent` and `entry`: the place of an entry in the list of that tent, from 0 |
 | Daemon | `waited` | `number` of the `wait` that it answers, and `result`: `renewed`, `still-renewing` or `not-renewed` |
+
+All but the first of each side have the field `message` with that word.
+The proxy refuses another version in its answer, and ends with a report at a message that it cannot read.
 
 - **`network` is the part of the finished list that the proxy needs**, in the form of that list:
   `network`, `every_address`, `entries`, `false_key`, and `start_folder` and `project_folder` for the log.
@@ -673,8 +687,6 @@ The messages are those of the git guard, with these differences:
 - **A `wait` asks the daemon to say when an expired key is renewed.**
   The proxy names an entry of a list that the daemon gave it, and never a file or a command.
   An entry that the tent does not have, or that has no login that is renewed, ends the proxy as a fault.
-  So does a `wait` from the git guard.
-- The proxy is in Go, as the camp daemon is, and does not see a field that is there twice either.
 - For each `serve`, the proxy listens on [its sockets](#what-go-and-rust-both-know) in the socket folder,
   in the place of earlier ones.
 - After `forget`, the tent's connections are cut off. Once the daemon closes its socket, this holds for all tents.
@@ -726,13 +738,14 @@ The crate is a library and a main file.
 `rust/src/main.rs` only hands the library's function `run` what differs between a release and a test,
 beside the arguments of the process: how long the command that renews a login may take,
 how long the git guard waits for a command and for your settings, what makes its rooms,
+what the camp daemon starts as the proxy and how long it waits for that,
 and the user, the folder of the camps and the mark of a tent that the commands go by.
 The library also shows some modules to the tests:
 `policy`, since no answer says line by line what a policy or a pack holds, `packs`, for packs with earlier versions,
 `repositories`, since it answers no question of its own, `sha256`,
 `filter`, since a filter is judged call by call,
 `finished`, for the look-ups in it, which the guard uses, and for the form of the settled logins,
-`login`, for how a login file is read, `camp`, for the signals to a process with a used number,
+`login`, for how a login file is read and for when it is renewed, `camp`, for the signals to a process with a used number,
 `guard`, for the rules of the git guard,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
 
@@ -748,17 +761,19 @@ These pieces answer questions:
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
 | `finished` | Holds the finished list and the look-ups in it, and reads the settled logins |
 | `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found. It also checks the program and the `PATH` of a `renew` |
-| `guard` | Says which requests the git guard takes and in which checkout, and finds each `.git` that a tent can see. It clears up after a git guard that was killed: reads the notes of its commands, ends their processes and removes their locks |
+| `guard` | Says which requests the git guard takes and in which checkout, and finds each `.git` that a tent can see. It clears up after a camp daemon that was killed: reads the notes of its commands, ends their processes and removes their locks |
 
-`guard` also [serves the tents as a helper of the camp daemon](#the-git-guard-as-a-helper),
-and `helper` holds what such a helper does whatever it serves: its socket to the daemon, the messages and its faults.
-
-These renew a login:
+These are the camp daemon, and renew a login:
 
 | Piece | What it does |
 | --- | --- |
-| `login` | Reads the login file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, and lists the camps with their state |
+| `daemon` | Decides which tents are served, takes the requests at the camp's socket, has logins renewed, and says when the daemon ends |
+| `guard` | Also [serves the git guard to the tents](#the-camp-daemon) |
+| `helper` | Starts the proxy, exchanges the messages with it, and ends it |
+| `faults` | Writes the file of faults in `.tenter`, and catches panics |
+| `listening.rs` | Listens on a socket in the place of an earlier one, for the daemon and the guard |
+| `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, that of the daemon and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, and lists the camps with their state |
 
 These do the commands that are handed on:
 
@@ -803,7 +818,7 @@ Tenter works after each part, and a part leaves nothing out that worked before.
 | 4 | The commands. The program in Rust is then `tenter` |
 
 Until part 4 is whole, Go starts `tenter-tent` with one word for each thing that has moved.
-Of part 3, the renewing of a login has moved, and the proxy is a program of its own.
+Parts 1, 2 and 3 are done.
 Of part 4, `init`, `list`, `camps`, `log`, the completion and the table of commands have moved.
 
 ### What Go and Rust both know
@@ -846,14 +861,12 @@ Rust refuses a file whose values are nested 128 levels deep or more, which Go re
 | What the tent maker is handed, and how it tells how it went | Today | Part 4 |
 | Reading your git name and settings: Go takes the repository from the finished list | Part 2 | Part 4 |
 | The check that no agent can replace the program of `renew` | Part 1 | Part 4 |
-| The messages between the camp daemon and the git guard | Part 2 | Part 3 |
 | The records and locks of camps and tents, which camp covers a folder, the state of a camp, and which tents are live | Part 3 | Part 4 |
 | The names, options and lines of help of `up`, `run`, `show` and `down` | Part 4 | Part 4 is whole |
 | Which command a command line names, that tenter runs neither as root nor in a tent, and the texts that say so | Part 4 | Part 4 is whole |
 | How the camp daemon is started: its arguments, its variables and its answer | Part 3 | Part 4 |
 | The request of `tenter run` to the camp daemon, and its answer | Part 3 | Part 4 |
 | The settled logins | Part 3 | Part 4 |
-| How long before the end of its key a login file is renewed, three minutes: the daemon asks, and Rust looks again under the lock | Part 3 | Part 3 is whole |
 
 Go and Rust now both read your git name and settings, as the row for that says.
 
@@ -870,9 +883,8 @@ It has these so far.
 Both sides read them, but for `v1.1.0`:
 of that, Rust still writes the outcome file in the same form,
 refuses the settled logins,
-reads the tent's record for `tenter list` but not to choose the tent whose login counts,
-and leaves the finished list to Go.
-Of the messages of the helpers, only Go reads those that the proxy alone has, until the camp daemon has moved:
+reads the tent's record for `tenter list` but not to serve the tent or to choose the one whose login counts,
+and leaves the finished list to Go:
 
 | Example | What it is |
 | --- | --- |
@@ -885,10 +897,13 @@ Of the messages of the helpers, only Go reads those that the proxy alone has, un
 | `finished-list.json`, `settled-logins.json` | The two forms as they are written now, with names that are not UTF-8. The space between the parts is for the reader |
 | `login-files.json` | What can lie at the path of a login file, also while it is being read, and what the reading finds |
 | `ends-of-keys.json` | A login file with ends of keys in every form, and with values that look like one. Each end is in seconds since 1970 |
-| `renewal-of-a-login.json` | The arguments that ask for [a renewal](#the-renewal-of-a-login), how long before its end a key is due, and an answer of each sort |
 | `clearing-up-after-git.json` | The question that clears up after git, and an answer of each sort |
-| `messages-of-the-helpers.json` | The arguments that start [the git guard](#the-git-guard-as-a-helper) and [the proxy](#the-proxy-as-a-helper), and each message between them and the daemon. An empty object stands for the finished list of the git guard |
+| `start-of-the-daemon.json` | The arguments and variables that start [the camp daemon](#the-camp-daemon), and an answer of each sort |
+| `request-to-serve-a-tent.json` | The request of a `tenter run` to the camp daemon, and an answer of each sort |
+| `messages-of-the-helpers.json` | The arguments that start [the proxy](#the-proxy-as-a-helper), and each message between it and the daemon |
+| `files-in-the-records.json` | What can lie at the path of `.tenter` and of a file in it, whether the file is opened, and how a missing `.tenter` is made |
 | `record-of-a-tent.json`, `record-of-a-camp.json` | The records of a tent and of a camp, as Go writes them |
+| `record-of-a-daemon.json` | The record of a camp daemon, as Rust writes it |
 | `network-log.json` | Names of files that hold a day of [the network log](#the-network-log-in-its-files) and names that do not, and a line of each sort |
 | `commands.json` | The commands that Go does, each with its options, and the line of help of each |
 | `v1.1.0` | A tent's record, its outcome file, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
@@ -903,6 +918,7 @@ These tests run the program that Cargo builds for them, and make real tents with
 
 - `rust/tests/lists` writes lists by hand. `rust/tests/tents` makes throwaway folders, and tents of them.
   `rust/tests/questions` asks what Go asks, with the examples.
+  `rust/tests/daemons` starts camp daemons, and a shell script there lets the test itself be their proxy.
 - Each `tenter-tent` that could outlive the test run is started by `setpriv --pdeathsig`,
   so the kernel ends it, and its tent, when the test run is killed.
 - The files in `internal/handover/testdata` tie the two sides together: the list of a tent, as Go writes it.
@@ -913,11 +929,15 @@ These tests run the program that Cargo builds for them, and make real tents with
 `internal/tenttest` builds the release program with Cargo for them, and they fail without it.
 
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.
-Where a test in Go needs a shorter time, it uses a second small program, `rust/tester`, which is in no release.
+Where a test in Go needs a shorter time, or plays the renewal of a login, it uses a second small program, `rust/tester`, which is in no release.
 That one hands the same library other times, which it reads in the folder of the test's project.
 For the git guard, it reads the milliseconds in `git-wait`, or takes ten minutes, gives one minute for your settings,
 and takes the program that makes the rooms from the path in `tent-maker`.
+It has the camp daemon start the program in `proxy` as its proxy, which is [the test program](tests.md#the-proxy-in-a-test),
+and wait for its answers for the milliseconds in `answer-wait`.
+For the renewal of a login, it runs the shell script in `renewal-script`, when there is one,
+in place of the process that renews.
 It also hands the library the user and the folder of the camps of that project,
 which stand before the word in its arguments.
-The renewal of a login, the git guard and the commands that are handed on are started from it,
+The camp daemon, the renewal of a login and the commands that are handed on are started from it,
 and all else from the released program.

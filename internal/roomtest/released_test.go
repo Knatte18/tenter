@@ -3,12 +3,13 @@
 package roomtest_test
 
 import (
-	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,10 +17,10 @@ import (
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
-// startReleasedDaemon starts the file tenter as the daemon of the project's camp, as tenter up would.
+// startReleasedDaemon starts the file at path as the daemon of the project's camp, as tenter up would.
 // It returns once the daemon serves.
 // The daemon is found by its record at the end of the test, as any other.
-func startReleasedDaemon(t *testing.T, project *tenttest.Project, tenter, campFolder string) {
+func startReleasedDaemon(t *testing.T, project *tenttest.Project, path, campFolder string) {
 	t.Helper()
 	answers, theirAnswers, err := os.Pipe()
 	if err != nil {
@@ -30,8 +31,7 @@ func startReleasedDaemon(t *testing.T, project *tenttest.Project, tenter, campFo
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer variables.Close()
-	daemon := exec.Command(tenter, "camp-daemon", campFolder, filepath.Join(project.Folder, ".tenter"))
+	daemon := exec.Command(path, "camp-daemon", campFolder, filepath.Join(project.Folder, ".tenter"))
 	daemon.Dir, daemon.Env = "/", []string{}
 	daemon.ExtraFiles = []*os.File{theirAnswers, theirVariables}
 	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -41,7 +41,10 @@ func startReleasedDaemon(t *testing.T, project *tenttest.Project, tenter, campFo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gob.NewEncoder(variables).Encode([]string{"HOME=" + project.Home, "PATH=" + tenttest.SearchPath()}); err != nil {
+	err = json.NewEncoder(variables).Encode(map[string][][]byte{
+		"environment": {[]byte("HOME=" + project.Home), []byte("PATH=" + tenttest.SearchPath())}})
+	// The daemon reads until the end.
+	if err := errors.Join(err, variables.Close()); err != nil {
 		t.Fatal(err)
 	}
 	var said struct {
@@ -62,25 +65,28 @@ func TestReleasedFilesMakeACommitTogether(t *testing.T) {
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	main := project.MakeRepository(t, "main")
 	folder := t.TempDir()
-	maker := tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent"))
-	for _, name := range []string{"tenter", "tenter-proxy"} {
-		// Go keeps the result of a test run until a file changes that the run has looked at.
-		if _, err := os.Stat(filepath.Join("..", "..", "cmd", name, "main.go")); err != nil {
-			t.Fatal(err)
-		}
-		build := exec.Command("go", "build", "-o", filepath.Join(folder, name), "github.com/Knatte18/tenter/cmd/"+name)
-		if got := tenttest.Run(t, build); got.Code != 0 {
-			t.Fatalf("go build ended with %d: %s", got.Code, got.Errors)
-		}
+	maker, proxy := tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent")), filepath.Join(folder, "tenter-proxy")
+	// Go keeps the result of a test run until a file changes that the run has looked at.
+	if _, err := os.Stat(filepath.Join("..", "..", "cmd", "tenter-proxy", "main.go")); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", proxy, "github.com/Knatte18/tenter/cmd/tenter-proxy")
+	if got := tenttest.Run(t, build); got.Code != 0 {
+		t.Fatalf("go build ended with %d: %s", got.Code, got.Errors)
 	}
 
 	campFolder := project.CampFolder(t)
 	project.KillProgram(t)
 	// The daemon serves only once the proxy beside it is ready.
-	startReleasedDaemon(t, project, filepath.Join(folder, "tenter"), campFolder)
-	arguments, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", project.GuardID(t)))
-	if err != nil || !strings.HasPrefix(string(arguments), maker+"\x00") {
-		t.Errorf("the git guard was started as %q, %v; want from %s", arguments, err, maker)
+	startReleasedDaemon(t, project, maker, campFolder)
+	var started []string
+	for _, process := range processesBelow(project.ProgramID(t)) {
+		arguments, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", process))
+		file, _, _ := strings.Cut(string(arguments), "\x00")
+		started = append(started, file)
+	}
+	if !slices.Equal(started, []string{proxy}) {
+		t.Errorf("the daemon has started %q; want only %s", started, proxy)
 	}
 	got := project.InTent(t, "main", "git commit --quiet --allow-empty -m released")
 	if got.Code != 0 {

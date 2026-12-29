@@ -197,10 +197,6 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 	project.MustRun(t, "up")
 
 	killBeside := func() {
-		// A guard that runs could see the closed socket before the kernel kills it, and end git in good order.
-		if err := syscall.Kill(project.GuardID(t), syscall.SIGSTOP); err != nil {
-			t.Fatal(err)
-		}
 		project.KillProgram(t)
 		if locks := locksIn(t, gitFolder); len(locks) == 0 {
 			t.Error("git left no lock when the camp daemon was killed, so the test shows nothing")
@@ -227,7 +223,7 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		stop func(tent *exec.Cmd)
 		// said is part of what the agent is told.
 		said string
-		// stopsDaemon is true when the daemon ends, and with it its git guard.
+		// stopsDaemon is true when the daemon ends.
 		stopsDaemon bool
 	}{
 		{"the time limit", func(*exec.Cmd) {}, "git had not ended after 20s and was stopped", false},
@@ -256,13 +252,13 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		tent, written, firstProcess := commitUntilHeld(t, project)
 		held = firstProcess
 		// The room for questions is there too while git does the command.
-		guard := project.GuardID(t)
-		rooms := processesBelow(guard)
+		daemon, proxy := project.ProgramID(t), project.ProxyID(t)
+		rooms := roomProcesses(daemon, proxy)
 		if !slices.Contains(rooms, firstProcess) {
 			t.Errorf("%s: the git guard has the processes %v; want %d among them", tt.name, rooms, firstProcess)
 		}
 		if tt.stopsDaemon {
-			rooms = append(rooms, guard)
+			rooms = append(rooms, daemon, proxy)
 		}
 		tt.stop(tent)
 		_ = tent.Wait()

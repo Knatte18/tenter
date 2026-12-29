@@ -1,5 +1,4 @@
 // login_test.go tests which login files can be read, and which texts and ends of keys in them can be used.
-// It also tests how the Rust program is asked to renew one.
 
 package login_test
 
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -187,52 +185,6 @@ func TestOnlyUsableTextsAndEndsAreTakenFromAFile(t *testing.T) {
 	for _, field := range example.WithoutEnd {
 		if end, isKnown := read.End(strings.Split(field, ".")); isKnown {
 			t.Errorf("End(%s) = %v; want none", field, end)
-		}
-	}
-}
-
-func TestARenewalIsAskedForAndAnsweredInTheAgreedForm(t *testing.T) {
-	t.Parallel()
-	var example struct {
-		Arguments []string                   `json:"arguments"`
-		Answers   map[string]json.RawMessage `json:"answers"`
-	}
-	readExample(t, "renewal-of-a-login", &example)
-	file := example.Arguments[2]
-	notRenewed := "the login file " + file + " is not renewed: "
-	folder := realFolder(t)
-	for name, tt := range map[string]struct{ script, want string }{
-		"renewed":       {"echo '" + string(example.Answers["renewed"]) + "'", ""},
-		"missing":       {"echo '" + string(example.Answers["missing"]) + "'", notRenewed + "the login file is missing"},
-		"unknown field": {`echo '{"fault":null,"new":1}'`, notRenewed + "the process that renews it gave an answer that cannot be read: "},
-		"refused":       {"echo 'tenter: error: no such word' >&2; exit 125", notRenewed + "no such word"},
-		"killed":        {"echo secret >&2; kill -9 $$", notRenewed + "the process that renews it ended without a reason: signal: killed"},
-	} {
-		// The stand-in is a script, which its shell reads through the number that it was handed over with.
-		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + folder + "/arguments'\n" + tt.script + "\n"
-		path := filepath.Join(folder, "program")
-		if err := errors.Join(os.WriteFile(path+".new", []byte(script), 0o700), os.Rename(path+".new", path)); err != nil {
-			t.Fatal(err)
-		}
-		program, err := os.Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The open file is what counts, also when the path leads nowhere.
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-		said := login.Job{Program: program, CampFolder: example.Arguments[1], File: file, Expires: example.Arguments[3:]}.Run()
-		program.Close()
-		if said != tt.want && (name != "unknown field" || !strings.HasPrefix(said, tt.want)) {
-			t.Errorf("%s: Run said %q; want %q", name, said, tt.want)
-		}
-		got, err := os.ReadFile(folder + "/arguments")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if arguments := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(arguments, example.Arguments) {
-			t.Errorf("%s: the program got the arguments %q; want %q", name, arguments, example.Arguments)
 		}
 	}
 }

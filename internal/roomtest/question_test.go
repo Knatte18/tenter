@@ -60,6 +60,11 @@ func processesBelow(process int) []int {
 	return below
 }
 
+// roomProcesses returns the numbers of all processes in the rooms of the daemon given, whose proxy is no such process.
+func roomProcesses(daemon, proxy int) []int {
+	return slices.DeleteFunc(processesBelow(daemon), func(process int) bool { return process == proxy })
+}
+
 func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
@@ -230,7 +235,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	const limit = 20 * time.Second
 	project.StopGitAfter(t, limit)
 	project.MustRun(t, "up", "--yes")
-	daemon, guard := project.ProgramID(t), project.GuardID(t)
+	daemon, proxy := project.ProgramID(t), project.ProxyID(t)
 
 	endStarter := []string{"end-starter"}
 	const noAnswer = "128 tenter: error: the git guard got no answer from git: "
@@ -266,14 +271,14 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 			if err := asked.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			waitUntil(t, "no room is left after "+tt.name, func() bool { return len(processesBelow(guard)) == 0 })
+			waitUntil(t, "no room is left after "+tt.name, func() bool { return len(roomProcesses(daemon, proxy)) == 0 })
 			held.Close()
 		}
 		_ = asked.Wait()
 		if said := output.String(); !strings.HasPrefix(said, tt.said) {
 			t.Errorf("%s: the guard said %q; want it to begin with %q", tt.name, said, tt.said)
 		}
-		if left := processesBelow(guard); len(left) != 0 {
+		if left := roomProcesses(daemon, proxy); len(left) != 0 {
 			t.Errorf("%s left the processes %v", tt.name, left)
 		}
 		if seen := tenttest.GitOutside(t, main, "log", "--format=%s"); seen != "filtered\nbefore\n" {

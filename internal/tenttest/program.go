@@ -1,13 +1,12 @@
-// program.go finds the camp daemons of a project and their helpers, and ends the daemons.
-// It also says how long a daemon waits for a helper, and how long a login may take to be renewed and git to run.
+// program.go finds the camp daemons of a project and their proxies, and ends the daemons.
+// It also says how long a daemon waits for its proxy, and how long a login may take to be renewed and git to run.
+// A script can be set to run in place of the process that renews a login.
 
 package tenttest
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,44 +20,19 @@ import (
 )
 
 // The files in the folder Machine that hold how long something may take.
-// Each holds a whole number of milliseconds.
+// Each holds a whole number of milliseconds, and the program in rust/tester reads it.
 const (
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
-	// answerWaitFile is for each answer of a helper to its daemon. Without it, the wait is that of a released tenter.
+	// answerWaitFile is for each answer of the proxy to its daemon. Without it, the wait is that of a released tenter.
 	answerWaitFile = "answer-wait"
 )
 
-// The words that start the helpers of a camp daemon.
-const (
-	guardWord = "guard-git"
-	proxyWord = "run-as-proxy"
-)
+// renewalScriptFile is the file in the folder Machine that holds the script which PlayRenewal is given.
+const renewalScriptFile = "renewal-script"
 
-// daemonSettings returns the settings of a camp daemon of the project that has the folder machine.
-func daemonSettings(machine string) program.Settings {
-	renewer := programPathIn(machine, renewerFile)
-	return program.Settings{
-		Renewer: renewer,
-		Guard:   []string{renewer, guardWord},
-		Proxy:   []string{programPathIn(machine, proxyFile), proxyWord},
-		// A helper has less time to end than the three seconds that a daemon gets here.
-		Waits: program.Waits{Answer: answerWait(machine), End: 2500 * time.Millisecond},
-	}
-}
-
-// answerWait returns how long a camp daemon of the project that has the folder machine waits for a helper's answer.
-func answerWait(machine string) time.Duration {
-	content, err := os.ReadFile(filepath.Join(machine, answerWaitFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return 20 * time.Second
-	}
-	milliseconds, parseErr := strconv.Atoi(string(content))
-	if err := errors.Join(err, parseErr); err != nil {
-		panic(err)
-	}
-	return time.Duration(milliseconds) * time.Millisecond
-}
+// proxyWord is the argument with which the program in rust/tester starts the proxy of a camp.
+const proxyWord = "run-as-proxy"
 
 // runProxyWhenAsked runs as the proxy of a camp, on the test's network, when arguments ask for that.
 // It never returns then. machine is the folder of the project.
@@ -74,7 +48,7 @@ func runProxyWhenAsked(arguments []string, machine string) {
 	os.Exit(proxy.Run(socket, program.Place{CampFolder: arguments[2], Records: arguments[3]}, outside(machine)))
 }
 
-// AnswerWithin gives each answer of a helper only the time wait.
+// AnswerWithin gives each answer of the proxy only the time wait.
 // It holds for the daemons that the project's camps start from now on.
 func (project *Project) AnswerWithin(t *testing.T, wait time.Duration) {
 	t.Helper()
@@ -87,7 +61,15 @@ func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
 	project.writeWait(t, renewWaitFile, wait)
 }
 
-// StopGitAfter gives each command of git, in the daemons that the project's camps start from now on, only the time wait.
+// PlayRenewal runs the shell script in place of each later process that renews a login for the project's camps.
+func (project *Project) PlayRenewal(t *testing.T, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Machine, renewalScriptFile), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// StopGitAfter gives each command of git,in the daemons that the project's camps start from now on, only the time wait.
 func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
 	project.writeWait(t, gitWaitFile, wait)
@@ -102,20 +84,8 @@ func (project *Project) writeWait(t *testing.T, name string, wait time.Duration)
 	}
 }
 
-// GuardID returns the process id of the git guard of the daemon of the project's one camp.
-func (project *Project) GuardID(t *testing.T) int {
-	t.Helper()
-	return project.helperID(t, guardWord)
-}
-
 // ProxyID returns the process id of the proxy of the project's one camp.
 func (project *Project) ProxyID(t *testing.T) int {
-	t.Helper()
-	return project.helperID(t, proxyWord)
-}
-
-// helperID returns the process id of the helper that word starts, of the daemon of the project's one camp.
-func (project *Project) helperID(t *testing.T, word string) int {
 	t.Helper()
 	daemon := project.ProgramID(t)
 	lists, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", daemon))
@@ -127,7 +97,7 @@ func (project *Project) helperID(t *testing.T, word string) int {
 		children, _ := os.ReadFile(list)
 		for child := range strings.FieldsSeq(string(children)) {
 			arguments, _ := os.ReadFile(filepath.Join("/proc", child, "cmdline"))
-			if words := strings.Split(string(arguments), "\x00"); len(words) > 1 && words[1] == word {
+			if words := strings.Split(string(arguments), "\x00"); len(words) > 1 && words[1] == proxyWord {
 				number, err := strconv.Atoi(child)
 				if err != nil {
 					t.Fatal(err)
@@ -136,7 +106,7 @@ func (project *Project) helperID(t *testing.T, word string) int {
 			}
 		}
 	}
-	t.Fatalf("the daemon %d has no helper %s", daemon, word)
+	t.Fatalf("the daemon %d has no proxy", daemon)
 	return 0
 }
 

@@ -212,7 +212,7 @@ func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCam
 		return fmt.Errorf("the camp has crashed, since its logins could not be settled: %w", err)
 	}
 	folders := campprogram.Place{CampFolder: replacement.Folder, Records: ready.records.Folder}
-	if err := campprogram.Start(folders, os.Environ()); err != nil {
+	if err := campprogram.Start(p.settings.CommandLine[0], folders, os.Environ()); err != nil {
 		return fmt.Errorf("the camp has crashed, since its new daemon did not start: %w", err)
 	}
 	return nil

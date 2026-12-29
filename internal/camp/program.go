@@ -40,35 +40,20 @@ type programRecord struct {
 	ProcessStart uint64 `json:"process_start"`
 }
 
-// LockProgram makes this process the daemon of the camp whose folder is given.
-// It is that until the lock is released or the process ends. A camp has only one daemon.
-// A program that is started with the lock holds it too, until it ends.
-func LockProgram(folder string) (*Lock, error) {
-	lock, err := takeLock(filepath.Join(folder, programLockFile))
-	if err != nil {
-		return nil, err
-	}
-	if lock == nil {
-		return nil, errors.New("the camp has another daemon already")
-	}
-	if err := writeProgram(folder); err != nil {
-		lock.Release()
-		return nil, err
-	}
-	return lock, nil
+// Program tells one daemon of a camp from another. The zero value stands for none.
+type Program struct {
+	ProcessID int
+	// Start is when the process started, in the kernel's clock ticks since the machine did.
+	Start uint64
 }
 
-// writeProgram writes in folder that this process is the camp daemon.
-func writeProgram(folder string) error {
-	started, err := StartTime(os.Getpid())
-	if err != nil {
-		return err
+// ProgramOf returns the last daemon that the camp of tenterFolder has had, which may have ended.
+func (camps Camps) ProgramOf(tenterFolder string) (Program, error) {
+	read, err := readProgram(camps.folderOf(tenterFolder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Program{}, nil
 	}
-	content, err := json.Marshal(programRecord{Version: programVersion, ProcessID: os.Getpid(), ProcessStart: started})
-	if err != nil {
-		return err
-	}
-	return replaceFile(filepath.Join(folder, programFile), content)
+	return Program{ProcessID: read.ProcessID, Start: read.ProcessStart}, err
 }
 
 // StopProgram ends the daemon of the camp of tenterFolder, and returns when its process and its lock are gone.

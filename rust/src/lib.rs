@@ -1,6 +1,6 @@
 //! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
-//! It also renews logins, guards git for the tents of a camp, clears up after git when that guard was killed,
-//! and does some of tenter's commands.
+//! It is also the camp daemon, which guards git for the tents of a camp and has their logins renewed.
+//! It renews a login, clears up after git when a camp daemon was killed, and does some of tenter's commands.
 //!
 //! The list says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -14,17 +14,20 @@ mod asked;
 pub mod camp;
 mod camp_path;
 pub mod cli;
+pub mod daemon;
 mod decide;
 mod ending;
 mod escape;
+mod faults;
 pub mod filter;
 pub mod finished;
 mod first;
 pub mod guard;
-mod helper;
+pub mod helper;
 mod kernel;
 mod limit;
 mod list;
+mod listening;
 pub mod log;
 pub mod login;
 mod look_up;
@@ -60,8 +63,8 @@ const TENT_MARK: &str = "/etc/tenter";
 pub struct Settings {
     /// How long the command that renews a login may take.
     pub renewal: login::Limits,
-    /// How the git guard works.
-    pub guard: guard::serve::Settings,
+    /// How the camp daemon works.
+    pub daemon: daemon::Settings,
     /// Where the commands of tenter find the camps, and who runs them.
     pub machine: cli::Machine,
 }
@@ -115,9 +118,8 @@ fn run_outside(
         [word, lock] if word == packs::WORD => asked::answer_under_lock(lock, packs::answer),
         [word] if word == decide::WORD => asked::answer(decide::answer),
         [word] if word == guard::WORD => asked::answer(guard::answer),
-        // The second path only tells the processes of a camp apart from outside.
-        [word, camp_folder, _] if word == guard::serve::WORD => {
-            guard::serve::run(camp_folder, started_by, &settings.guard)
+        [word, camp_folder, records] if word == daemon::WORD => {
+            daemon::run(camp_folder, records, started_by, &settings.daemon)
         }
         [word, lock] if word == decide::LIST_WORD => {
             asked::answer_under_lock(lock, decide::answer_list)
@@ -137,7 +139,7 @@ fn run_outside(
             decide::LIST_WORD,
             decide::WORD,
             guard::WORD,
-            guard::serve::WORD,
+            daemon::WORD,
             login::WORD,
             cli::WORD
         ))),

@@ -1,0 +1,8 @@
+{
+  "arguments": ["camp-daemon", "/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
+  "variables": {"environment": ["SE9NRT0vaG9tZS9tZQ==", "QT3/"]},
+  "answers": {
+    "serves": {"serves": true, "reason": ""},
+    "refused": {"serves": false, "reason": "the camp has another daemon already"}
+  }
+}

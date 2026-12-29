@@ -1,4 +1,4 @@
-// networkform.go gives the part of the finished list that is about the network a form of its own, and reads it back.
+// networkform.go reads the part of the finished list that is about the network, which has a form of its own.
 
 package place
 
@@ -20,6 +20,7 @@ type networkForm struct {
 }
 
 // formOfNetwork returns what a list says about the network as it is written.
+// The variables that a login is renewed with are left out of the entries.
 func formOfNetwork(list List) networkForm {
 	return networkForm{
 		StartFolder:   form.Bytes(list.StartFolder),
@@ -37,14 +38,8 @@ func formOfNetwork(list List) networkForm {
 	}
 }
 
-// EncodeNetwork returns what the list says about the network:
+// DecodeNetwork returns a list that holds only what content says about the network, in the form for that part:
 // the addresses, the entries, the false key, and the folders of the project and the start.
-// The variables that a login is renewed with are left out of the entries.
-func (list List) EncodeNetwork() ([]byte, error) {
-	return json.Marshal(formOfNetwork(list))
-}
-
-// DecodeNetwork returns a list that holds only what content, which EncodeNetwork wrote, says about the network.
 func DecodeNetwork(content []byte) (List, error) {
 	var written networkForm
 	err := json.Unmarshal(content, &written)

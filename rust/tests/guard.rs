@@ -1,6 +1,7 @@
 //! Which requests the git guard takes and in which checkout, the rooms that it runs git in,
-//! and what the program clears up after a killed guard.
+//! which tents it serves as a part of the camp daemon, and what the program clears up after a killed daemon.
 
+mod daemons;
 mod lists;
 #[expect(dead_code, reason = "this file uses only a part of it")]
 mod questions;
@@ -9,9 +10,9 @@ mod tents;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, Permissions, TryLockError};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::net::Shutdown;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
@@ -37,6 +38,7 @@ use tenter_tent::guard::waiting::{Ends, MOST_PASSED_ON};
 use tenter_tent::guard::your_settings::Reader;
 use tenter_tent::repositories::repository;
 
+use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect};
 use lists::{place, raw, right_list};
 use questions::ask;
 use tents::{Project, TENTER_TENT};
@@ -1264,68 +1266,8 @@ fn takes_of_an_add_and_a_commit_only_what_it_can() {
     }
 }
 
-/// Returns the arguments and the messages of the helpers and their daemon as both sides know them.
-fn messages() -> Value {
-    serde_json::from_str(include_str!("../../examples/messages-of-the-helpers.json")).unwrap()
-}
-
-/// The guard as a helper process, with the test in the place of the camp daemon. It is killed when this is dropped.
-struct Helper {
-    process: Child,
-    /// `None` once the daemon has closed its socket.
-    daemon: Option<BufReader<UnixStream>>,
-}
-
-impl Helper {
-    /// Starts the released program for the camp of the project, with the socket as number 3, and as number 4
-    /// a lock in the file `lock` beside the project.
-    fn start(project: &Project) -> Self {
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        ours.set_read_timeout(Some(Duration::from_secs(60)))
-            .unwrap();
-        let script =
-            r#"exec 3<&0 4>"$0" </dev/null; flock -n 4 && exec setpriv --pdeathsig KILL "$@""#;
-        let process = Command::new("sh")
-            .args(["-c", script])
-            .arg(project.around.join("lock"))
-            .arg(TENTER_TENT)
-            .arg(messages()["guard"]["arguments"][0].as_str().unwrap())
-            .arg(project.around.join("camp"))
-            .arg(project.around.join(".tenter"))
-            .stdin(OwnedFd::from(theirs))
-            .spawn()
-            .expect("sh starts");
-        Self {
-            process,
-            daemon: Some(BufReader::new(ours)),
-        }
-    }
-
-    /// Sends the message, and returns what the guard says next.
-    fn tell(&mut self, message: Value) -> Value {
-        self.send(message);
-        let mut line = String::new();
-        self.daemon.as_mut().unwrap().read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn send(&mut self, message: Value) {
-        let mut socket = self.daemon.as_ref().unwrap().get_ref();
-        writeln!(socket, "{message}").unwrap();
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        // Both fail only for a process that has been waited for.
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
-
-/// Makes the socket folder of a tent that can write in the project, with these places beside, and returns
-/// the message that has the guard serve it with the git given.
-fn serve(project: &Project, name: &str, git: &Path, places: &[(&str, &str)]) -> Value {
+/// Makes a live tent that can write in the project, with these places beside, and with the git given outside it.
+fn add_tent(project: &Project, name: &str, git: &Path, places: &[(&str, &str)]) -> LiveTent {
     let own = [
         ("/usr", "read"),
         ("project", "write"),
@@ -1337,39 +1279,27 @@ fn serve(project: &Project, name: &str, git: &Path, places: &[(&str, &str)]) -> 
     list["home"] = raw(project.around.join("home").as_os_str().as_bytes());
     list["widest"] = json!([place(project.folder.as_os_str().as_bytes(), "write")]);
     list["programs"] = json!([{"name": raw("git"), "path": raw("/usr/bin/git")}]);
-    let socket_folder = project.around.join(name);
-    fs::create_dir(&socket_folder).unwrap();
-    let mut serve = messages()["guard"]["serve"].take();
-    serve["tent"] = raw(name);
-    serve["socket_folder"] = raw(socket_folder.as_os_str().as_bytes());
-    serve["git"] = raw(git.as_os_str().as_bytes());
-    serve["list"] = list;
-    serve
+    LiveTent::new(project, name, &list, git)
 }
 
-/// Returns the first message of a daemon whose user has a name in the settings of git.
-fn first_message(project: &Project, version: u32) -> Value {
+/// Returns the variables for the daemon of a user who has a name in the settings of git.
+fn variables(project: &Project) -> Value {
     write(
         &project.around.join("home/.gitconfig"),
         "[user]\n\tname = me\n\temail = me@example.com\n",
     );
     let home = [b"HOME=", project.around.join("home").as_os_str().as_bytes()].concat();
-    let mut first = messages()["guard"]["first"].take();
-    first["version"] = json!(version);
-    first["environment"] = json!([raw(home)]);
-    first
+    json!({"environment": [raw(home)]})
 }
 
-/// Connects to the socket of the tent with the name.
-fn connect(project: &Project, name: &str) -> io::Result<UnixStream> {
-    // The path of a socket has a short limit, which the folder of the build can pass.
-    let folder = File::open(project.around.join(name)).unwrap();
-    UnixStream::connect(format!("/proc/self/fd/{}/door", folder.as_raw_fd()))
+/// Connects to the socket of the guard in the tent.
+fn connect_to_guard(tent: &LiveTent) -> io::Result<UnixStream> {
+    connect(&tent.folder.join("sockets"), "door")
 }
 
 /// Sends the tent's request for a commit, and returns the connection that the answer comes on.
-fn ask_for_commit(project: &Project, name: &str) -> UnixStream {
-    let mut connection = connect(project, name).unwrap();
+fn ask_for_commit(project: &Project, tent: &LiveTent) -> UnixStream {
+    let mut connection = connect_to_guard(tent).unwrap();
     let content = request(json!({
         "folder": raw(project.folder.as_os_str().as_bytes()),
         "command": "commit",
@@ -1382,58 +1312,47 @@ fn ask_for_commit(project: &Project, name: &str) -> UnixStream {
 }
 
 /// Has the tent make a commit, and checks that it is made.
-fn commit_through(project: &Project, name: &str) {
-    let answer: Value = serde_json::from_reader(ask_for_commit(project, name)).unwrap();
-    assert_eq!(answer["code"], 0, "{name}: {answer}");
+fn commit_through(project: &Project, tent: &LiveTent) {
+    let answer: Value = serde_json::from_reader(ask_for_commit(project, tent)).unwrap();
+    assert_eq!(answer["code"], 0, "{answer}");
 }
 
 #[test]
-fn serves_the_tents_that_the_daemon_names_and_no_other() {
+fn serves_the_live_tents_of_the_daemon_and_no_other() {
     let project = repository_beside_a_camp("guard-serves");
-    let example = messages();
-    let ready = example["helper"]["ready"].clone();
     let git_path = Path::new("/usr/bin/git");
+    let mut daemon = Daemon::start(&project, &variables(&project));
+    let [one, two] = ["one", "two"].map(|name| {
+        let tent = add_tent(&project, name, git_path, &[]);
+        daemon.serve(name);
+        tent
+    });
+    let gone = add_tent(&project, "gone", git_path, &[]);
+    fs::remove_dir(gone.folder.join("sockets")).unwrap();
+    let answer = answer_on(ask_to_serve(&project, 5, "gone")).unwrap();
+    assert_eq!(answer["serves"], false, "{answer}");
 
-    let mut other = Helper::start(&project);
-    let answer = other.tell(first_message(&project, 2));
-    assert_eq!(answer, example["helper"]["not_ready"]);
-    assert_eq!(other.process.wait().unwrap().code(), Some(125));
-
-    let mut helper = Helper::start(&project);
-    assert_eq!(helper.tell(first_message(&project, 1)), ready);
-    for name in ["one", "two"] {
-        let serves = helper.tell(serve(&project, name, git_path, &[]));
-        let mut want = example["helper"]["serves"].clone();
-        want["tent"] = raw(name);
-        assert_eq!(serves, want);
-    }
-    let mut gone = serve(&project, "gone", git_path, &[]);
-    fs::remove_dir(project.around.join("gone")).unwrap();
-    gone["tent"] = raw("gone");
-    let serves = helper.tell(gone);
-    assert!(serves["refusal"].is_string(), "{serves}");
-
-    commit_through(&project, "one");
-    commit_through(&project, "two");
+    commit_through(&project, &one);
+    commit_through(&project, &two);
     thread::scope(|scope| {
-        scope.spawn(|| commit_through(&project, "one"));
-        scope.spawn(|| commit_through(&project, "two"));
+        scope.spawn(|| commit_through(&project, &one));
+        scope.spawn(|| commit_through(&project, &two));
     });
 
-    let mut forget = example["daemon"]["forget"].clone();
-    forget["tent"] = raw("one");
-    helper.send(forget);
+    let sockets = one.folder.join("sockets");
+    drop(one);
     let deadline = Instant::now() + Duration::from_secs(60);
-    while connect(&project, "one").is_ok() {
-        assert!(Instant::now() < deadline, "the forgotten tent is answered");
+    while connect(&sockets, "door").is_ok() {
+        assert!(Instant::now() < deadline, "the ended tent is answered");
         thread::sleep(Duration::from_millis(5));
     }
-    commit_through(&project, "two");
+    commit_through(&project, &two);
     let count = git_output(&project.folder, &["rev-list", "--count", "HEAD"]);
     assert_eq!(String::from_utf8_lossy(&count), "6\n");
 
-    helper.daemon = None;
-    assert!(helper.process.wait().unwrap().success());
+    daemon.ask_to_end();
+    daemon.close_proxy();
+    assert!(daemon.wait().success());
 }
 
 /// Returns the numbers of the processes that have the file open.
@@ -1456,7 +1375,7 @@ fn holders(file: &Path) -> Vec<u32> {
 }
 
 #[test]
-fn stops_git_and_clears_up_when_the_daemon_closes_its_socket() {
+fn stops_git_and_clears_up_when_the_daemon_is_asked_to_end() {
     let project = repository_beside_a_camp("guard-ends");
     let script = project.around.join("tools/git");
     // The room lets the script start no process, so it waits in the shell itself.
@@ -1466,31 +1385,33 @@ fn stops_git_and_clears_up_when_the_daemon_closes_its_socket() {
          exec /usr/bin/git \"$@\"\n",
     );
     fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
-    let mut helper = Helper::start(&project);
-    helper.tell(first_message(&project, 1));
-    let serves = helper.tell(serve(&project, "one", &script, &[("tools", "read")]));
-    assert_eq!(serves["refusal"], Value::Null);
+    let mut daemon = Daemon::start(&project, &variables(&project));
+    let tent = add_tent(&project, "one", &script, &[("tools", "read")]);
+    daemon.serve("one");
 
-    let _asker = ask_for_commit(&project, "one");
+    let _asker = ask_for_commit(&project, &tent);
     let lock = project.folder.join(".git/index.lock");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !lock.exists() {
         assert!(Instant::now() < deadline, "git made no lock");
         thread::sleep(Duration::from_millis(5));
     }
-    let _silent = connect(&project, "one").unwrap();
-    // The guard turns off core dumps, which also keeps its open files from being listed. So the lock is taken,
-    // and no process that can be listed, such as git, has its file open.
-    let lock_file = project.around.join("lock");
+    let _silent = connect_to_guard(&tent).unwrap();
+    // The daemon turns off core dumps, which also keeps its open files from being listed. So the lock is taken,
+    // and of the processes that can be listed only the proxy has its file open, and not git.
+    let lock_file = project.around.join("camp/program.lock");
     let taken = File::open(&lock_file).unwrap().try_lock();
     assert!(matches!(taken, Err(TryLockError::WouldBlock)), "{taken:?}");
-    assert_eq!(holders(&lock_file), Vec::<u32>::new());
+    let proxy = fs::read_to_string(project.around.join("camp/proxy-process")).unwrap();
+    let proxy: u32 = proxy.lines().next().unwrap().parse().unwrap();
+    assert_eq!(holders(&lock_file), [proxy]);
 
-    helper.daemon = None;
-    let closed = Instant::now();
-    assert!(helper.process.wait().unwrap().success());
+    daemon.ask_to_end();
+    daemon.close_proxy();
+    let asked = Instant::now();
+    assert!(daemon.wait().success());
     // A request has ten seconds to come, and the silent connection is not waited for.
-    assert!(closed.elapsed() < Duration::from_secs(9));
+    assert!(asked.elapsed() < Duration::from_secs(9));
     assert!(!lock.exists());
     for folder in ["commands", "rooms"] {
         assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());

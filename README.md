@@ -21,7 +21,7 @@ The agent works in your real project, on your own machine, and the rest of the m
 
 ## Install it
 
-tenter is three files: `tenter`, which you run, `tenter-tent`, which makes the tents and does some of the commands,
+tenter is three files: `tenter`, which you run, `tenter-tent`, which makes the tents, runs each camp in the background and does some of the commands,
 and `tenter-proxy`, which carries the network traffic of the tents.
 Build all three from the same clone, and put them in the same folder:
 

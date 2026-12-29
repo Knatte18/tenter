@@ -1,11 +1,14 @@
 //! Renews a login file by the command under `renew`, in a process that lives on when the one that asked for it ends.
+//! It also starts such a process, and decides when a file is renewed.
 //!
 //! The process holds the lock on the file until everything that the command started has ended.
 //! What it answers holds no part of a login.
 
+mod asked;
 mod choose;
 mod command;
 mod file;
+pub mod timing;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -15,16 +18,18 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{getpid, set_child_subreaper};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::camp::{Camps, LiveTent, settled_logins};
 use crate::decide::renewal::{Writer, check_program, clean_path};
 use crate::finished::{List, Login};
-use crate::list::{Bytes, Text};
+use crate::list::{Bytes, Text, nullable};
 use crate::refusal::Refusal;
 use crate::{kernel, limit};
+pub(crate) use asked::have_renewed;
 use choose::{Choice, choose};
 pub use file::{LoginFile, Unusable};
+use timing::Key;
 
 /// The first argument that asks for a login file to be renewed.
 /// The folder of the camp follows it, then the looked-up path of the file,
@@ -43,9 +48,11 @@ pub struct Limits {
 }
 
 /// How a renewal went, as it is written.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Answer {
     /// What went wrong. The file can be renewed all the same.
+    #[serde(deserialize_with = "nullable")]
     fault: Option<Bytes>,
 }
 
@@ -202,9 +209,26 @@ impl Job<'_> {
 
     /// Returns the text that the file is not renewed for the reason given.
     fn not_renewed(&self, reason: &[u8]) -> Vec<u8> {
-        let file = self.file.as_bytes();
-        [b"the login file ", file, b" is not renewed: ", reason].concat()
+        not_renewed(self.file, reason)
     }
+}
+
+/// Returns the text that the login file is not renewed for the reason given.
+fn not_renewed(file: &OsStr, reason: &[u8]) -> Vec<u8> {
+    [
+        b"the login file ",
+        file.as_bytes(),
+        b" is not renewed: ",
+        reason,
+    ]
+    .concat()
+}
+
+/// Returns the state that the key in the login file has now.
+/// `expires` leads to the end of the key, with one name for each level.
+pub(crate) fn look_at(file: &OsStr, expires: &[OsString]) -> Key {
+    LoginFile::read(Path::new(file))
+        .map_or(Key::Unreadable, |read| Key::at(now(), read.end(expires)))
 }
 
 /// What went wrong once a tent was chosen.

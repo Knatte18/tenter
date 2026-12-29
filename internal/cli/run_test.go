@@ -396,9 +396,9 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 			`","user":"` + inBase64("me") + `","only_write":null,"own_programs":[],"false_key":null,"with_uncopied":true}`,
 			`"refusal":null`},
 	}
-	const guardWord = "guard-git"
+	const daemonWord = "camp-daemon"
 	for _, word := range []string{
-		"make", pathWord, packsWord, goneTentWord, listWord, clearUpWord, guardWord, "renew-a-login", "command-line", "unknown",
+		"make", pathWord, packsWord, goneTentWord, listWord, clearUpWord, daemonWord, "renew-a-login", "command-line", "unknown",
 	} {
 		const isTent = "this is a tent"
 		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
@@ -407,9 +407,9 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		}
 		outside := exec.Command(maker, word, "/none")
 		wantCode, wantOutput, wantError := 125, "", ""
-		if word == guardWord {
-			// Without the socket to a camp daemon as its third file, the guard does not start.
-			outside, wantError = exec.Command(maker, word, "/none", "/none"), "the socket to the camp daemon was not handed over"
+		if word == daemonWord {
+			// Without an open file to answer in, the daemon does not start.
+			outside, wantError = exec.Command(maker, word, "/none", "/none"), "the camp daemon is started by tenter up"
 		}
 		if asked, isAnswered := answered[word]; isAnswered {
 			outside = exec.Command(maker, word)

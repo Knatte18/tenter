@@ -20,11 +20,8 @@ const (
 	listFile    = "list"
 	// socketsFolder is short, since the path of a socket can hold only about 100 characters.
 	socketsFolder = "sockets"
-	// tentVersion is the form of a tent's record.
+	// tentVersion is the form of a tent's record, and the only one whose tents can be served.
 	tentVersion = 4
-	// oldTentVersion is the oldest form whose tents can be served. In it, the finished list has an older form too.
-	// In form 1, tents had no folder for sockets, and form 2 had no paths of bwrap and git.
-	oldTentVersion = 3
 )
 
 // startTimeField is where the start time of a process stands in /proc/<pid>/stat, counted from 1.
@@ -44,7 +41,6 @@ type Tent struct {
 	// Git is that of the real git outside, and is empty when the machine has none.
 	Git string
 	// Maker is the full path of the program that makes the tent, which no line of the policy lets an agent change.
-	// It is empty for a tent that v1.0.0 made, since that has no such program.
 	Maker string
 	// FirstProcess is the number that the tent's first process has outside, and 0 until the tent is made.
 	FirstProcess int
@@ -52,10 +48,8 @@ type Tent struct {
 	FirstProcessStart uint64
 	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
 	// The tent can then be stopped but not served, and Program, StartFolder, Started, Bwrap, Git and Maker may be empty.
+	// No login is renewed while it lives.
 	HasOtherForm bool
-	// HasOldForm is true when the record has the older form whose tent can still be served.
-	// No login is renewed while such a tent lives.
-	HasOldForm bool
 }
 
 // LiveTentsError means that the camp has live tents.
@@ -96,8 +90,7 @@ type shownRecord struct {
 	Started     int64  `json:"started"`
 	Bwrap       []byte `json:"bwrap"`
 	Git         []byte `json:"git"`
-	// Maker is missing in the records that v1.0.0 wrote, which have form 3 too.
-	Maker []byte `json:"maker"`
+	Maker       []byte `json:"maker"`
 }
 
 // OwnTent is the record of a tent that this process makes, or that it cleans up after.
@@ -322,7 +315,7 @@ func readTent(folder string) (Tent, error) {
 	if err := readFirstProcess(folder, &kept.firstProcessRecord); err != nil {
 		return Tent{}, err
 	}
-	hasOtherForm := kept.Version < oldTentVersion || kept.Version > tentVersion
+	hasOtherForm := kept.Version != tentVersion
 	var shown shownRecord
 	if err := json.Unmarshal(content, &shown); err != nil && !hasOtherForm {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
@@ -338,7 +331,6 @@ func readTent(folder string) (Tent, error) {
 		FirstProcess:      kept.FirstProcess,
 		FirstProcessStart: kept.FirstProcessStart,
 		HasOtherForm:      hasOtherForm,
-		HasOldForm:        kept.Version == oldTentVersion,
 	}, nil
 }
 

@@ -68,6 +68,10 @@ struct ShownForm {
     start_folder: Bytes,
     /// In seconds since 1970, and 0 when it is unknown.
     started: i64,
+    #[serde(default)]
+    bwrap: Bytes,
+    #[serde(default)]
+    git: Bytes,
 }
 
 /// What the record of a tent says.
@@ -118,6 +122,18 @@ impl Tent {
     pub fn start_folder(&self) -> &[u8] {
         let shown = self.shown.as_ref();
         shown.map_or(b"", |shown| shown.start_folder.as_bytes())
+    }
+
+    /// Returns the path of the `bwrap` that makes the tent, which is empty when it is unknown.
+    pub fn bwrap(&self) -> &[u8] {
+        let shown = self.shown.as_ref();
+        shown.map_or(b"", |shown| shown.bwrap.as_bytes())
+    }
+
+    /// Returns the path of the real git outside, which is empty when the machine has none.
+    pub fn git(&self) -> &[u8] {
+        let shown = self.shown.as_ref();
+        shown.map_or(b"", |shown| shown.git.as_bytes())
     }
 
     /// Returns the words that tell the user which tent is meant.

@@ -8,13 +8,16 @@
 use std::ffi::c_int;
 use std::fs;
 use std::io;
+use std::mem::ManuallyDrop;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::ptr;
 
-use rustix::io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd};
-use rustix::process::{Signal, getpgrp, getpid, getppid, set_parent_process_death_signal, setsid};
+use rustix::io::{Errno, FdFlags, dup2, fcntl_dupfd_cloexec, fcntl_getfd, fcntl_setfd};
+use rustix::process::{
+    Pid, Signal, getpgrp, getpid, getppid, set_parent_process_death_signal, setsid,
+};
 use rustix::termios::tcsetpgrp;
 
 /// The number of input.
@@ -177,12 +180,7 @@ pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<C
     let parent = getpid();
     let numbers: Vec<RawFd> = files.iter().map(AsRawFd::as_raw_fd).collect();
     let prepare = move || {
-        setsid()?;
-        set_parent_process_death_signal(Some(Signal::KILL))?;
-        // A parent that ended before the call above sends no signal.
-        if getppid() != Some(parent) {
-            return Err(Errno::SRCH.into());
-        }
+        end_with(parent)?;
         for &number in &numbers {
             // SAFETY: the file is borrowed until the command is started, and this process has a copy of it.
             let file = unsafe { BorrowedFd::borrow_raw(number) };
@@ -193,6 +191,62 @@ pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<C
     // SAFETY: between fork and exec, `prepare` makes only system calls. It takes no lock and no memory.
     unsafe { command.pre_exec(prepare) };
     command.spawn()
+}
+
+/// Starts the command in a session of its own, with `files` open there under the numbers from 3 on, in their order.
+/// The kernel kills it when the thread that calls this has ended.
+pub fn start_with_numbered_files(mut command: Command, files: &[BorrowedFd]) -> io::Result<Child> {
+    let parent = getpid();
+    let first = LAST_STANDARD + 1;
+    let after = first + files.len() as RawFd;
+    // The library opens a file of its own for the start, which must get none of the numbers.
+    // So every one of them is taken here, and the copies that are handed over lie above.
+    let mut taken: Vec<OwnedFd> = Vec::new();
+    if let Some(file) = files.first() {
+        while taken.last().is_none_or(|last| last.as_raw_fd() < after) {
+            taken.push(fcntl_dupfd_cloexec(file, first)?);
+        }
+    }
+    let copies: Vec<OwnedFd> = files
+        .iter()
+        .map(|file| fcntl_dupfd_cloexec(file, after))
+        .collect::<Result<_, _>>()?;
+    let numbers: Vec<RawFd> = copies.iter().map(AsRawFd::as_raw_fd).collect();
+    let prepare = move || {
+        end_with(parent)?;
+        for (number, &copy) in (first..).zip(&numbers) {
+            // SAFETY: the copy is open until the command is started, and this process has a copy of it.
+            let copy = unsafe { BorrowedFd::borrow_raw(copy) };
+            // SAFETY: the number is not -1. Whatever had it in this process is not used here any longer,
+            // and is never closed by its owner, since only the program that follows runs after this.
+            let mut place = ManuallyDrop::new(unsafe { OwnedFd::from_raw_fd(number) });
+            dup2(copy, &mut place)?;
+        }
+        Ok(())
+    };
+    // SAFETY: between fork and exec, `prepare` makes only system calls. It takes no lock and no memory.
+    unsafe { command.pre_exec(prepare) };
+    command.spawn()
+}
+
+/// Starts the command in a session of its own, where it lives on when this process ends.
+pub fn start_to_live_on(mut command: Command) -> io::Result<Child> {
+    let prepare = || Ok(setsid().map(drop)?);
+    // SAFETY: between fork and exec, `prepare` makes only a system call. It takes no lock and no memory.
+    unsafe { command.pre_exec(prepare) };
+    command.spawn()
+}
+
+/// Gives this process a session of its own, and has the kernel kill it when the thread that started it has ended.
+/// `parent` is the process of that thread.
+fn end_with(parent: Pid) -> io::Result<()> {
+    setsid()?;
+    set_parent_process_death_signal(Some(Signal::KILL))?;
+    // A parent that ended before the call above sends no signal.
+    if getppid() != Some(parent) {
+        return Err(Errno::SRCH.into());
+    }
+    Ok(())
 }
 
 /// Starts the command in a process group of its own, in the foreground of the terminal at input.

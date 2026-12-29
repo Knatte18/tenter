@@ -5,13 +5,14 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use super::held::DAEMON_LOCK_FILE;
 use super::lock::is_locked;
 use super::records::{CampRecord, Tent, read_camp};
 use super::{Camps, Failure, TENTS_FOLDER, folders_in, is_live};
 use crate::list::is_covered;
 
 /// The files in a camp's folder that are locked while the camp has a daemon, or is getting a new one.
-const LOCKS_OF_A_RUNNING_CAMP: [&str; 2] = ["replacing", "program.lock"];
+const LOCKS_OF_A_RUNNING_CAMP: [&str; 2] = ["replacing", DAEMON_LOCK_FILE];
 
 /// The state of a camp.
 #[derive(Clone, Copy, PartialEq, Eq)]

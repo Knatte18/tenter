@@ -1,4 +1,4 @@
-// update_test.go tests that a camp and its live tents go on when tenter is updated.
+// update_test.go tests that a camp goes on when tenter is updated, and what comes of its live tents.
 
 package cli_test
 
@@ -65,7 +65,7 @@ func answerAsOldDaemon(t *testing.T, socket string, version int) net.Listener {
 
 func TestCampOfTheVersionBeforeGoesOnAfterUp(t *testing.T) {
 	t.Parallel()
-	const address, served, refused = "http://old.example.com/", `200 "served"`, "network: [old.example.com:80]"
+	const address, refused = "http://old.example.com/", "network: [old.example.com:80]"
 	project := tenttest.NewCamp(t, `write: [.]
 env: [MODE=a]
 network:
@@ -122,23 +122,33 @@ network:
 	}
 	mustWrite(t, settledFile, oldLogins.Bytes())
 
-	// The first version is that of v1.1.0, and the other that of a daemon that carries the network traffic itself.
-	for _, version := range []int{1, 3} {
+	// These are the versions of v1.1.0, of a daemon that carries the network traffic itself, and of the last one in Go.
+	for _, version := range []int{1, 3, 4} {
 		daemon := answerAsOldDaemon(t, filepath.Join(project.CampFolder(t), "socket"), version)
 		mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
 		daemon.Close()
 	}
 
 	// Without --yes and a terminal, a question about a login would be refused.
-	const keepsLogins = "was made by an older version of tenter, so no login is renewed while it lives"
-	if said := project.MustRun(t, "up"); strings.Contains(said, "made by another version") || !strings.Contains(said, keepsLogins) {
-		t.Errorf("tenter up said %q; want the tent of v1.1.0 served, and %q in it", said, keepsLogins)
+	said := project.MustRun(t, "up")
+	for _, want := range []string{
+		"was made by another version of tenter, so it has no network until you start it again",
+		"does not say where its agent can write, so no login is renewed while it lives",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("tenter up said %q; want %q about the tent of v1.1.0", said, want)
+		}
 	}
 	if after, err := os.ReadFile(settledFile); err != nil || !bytes.Equal(after, settled) {
 		t.Errorf("after tenter up the settled logins are %q, %v; want %q", after, err, settled)
 	}
-	if got := fetch(address); !strings.Contains(got, served) {
-		t.Errorf("by the list of v1.1.0, the tent got %s; want %q in it", got, served)
+	if got := fetch(address); !strings.Contains(got, "must run tenter up") {
+		t.Errorf("the tent of v1.1.0 got %s; want no network", got)
 	}
 	project.MustRun(t, "run", "true")
+	project.MustRun(t, "down", "--yes")
+	_ = tent.Wait()
+	if tent.ProcessState == nil || tent.ProcessState.Success() {
+		t.Errorf("tenter down left the tent of v1.1.0 with %v; want it stopped", tent.ProcessState)
+	}
 }

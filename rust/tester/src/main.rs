@@ -1,4 +1,5 @@
-//! Starts the library as the tests of `tenter` need it, with times that a test can shorten. It is in no release.
+//! Starts the library as the tests of `tenter` need it, with times that a test can shorten
+//! and a renewal of a login that a test can play. It is in no release.
 //!
 //! A project of such a test has a folder with a machine of its own, where the runtime folder is `run/tenter`,
 //! and where `tent-mark` exists when the machine is a tent.
@@ -12,14 +13,16 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use tenter_tent::Settings;
 use tenter_tent::cli::Machine;
 use tenter_tent::guard::serve;
+use tenter_tent::helper::Waits;
 use tenter_tent::login::{self, Limits};
+use tenter_tent::{Settings, daemon};
 
 /// The argument that the number of the user and the folder of the machine follow.
 const MACHINE_WORD: &str = "on-machine";
@@ -30,6 +33,9 @@ const RENEW_WAIT_FILE: &str = "renew-wait";
 /// What a renew command gets when the test has set nothing.
 const USUAL_RENEW_WAIT: Duration = Duration::from_mins(1);
 
+/// The file that holds a script of the shell, which then runs in place of a process that renews a login.
+const RENEWAL_SCRIPT_FILE: &str = "renewal-script";
+
 /// The file that holds how many milliseconds a command of git may run.
 const GIT_WAIT_FILE: &str = "git-wait";
 
@@ -38,6 +44,22 @@ const USUAL_GIT_WAIT: Duration = Duration::from_mins(10);
 
 /// The file that holds the path of the program that makes the git rooms.
 const MAKER_FILE: &str = "tent-maker";
+
+/// The file that holds the path of the program that the camp daemon starts as its proxy.
+const PROXY_FILE: &str = "proxy";
+
+/// The argument that asks that program to be the proxy.
+const PROXY_WORD: &str = "run-as-proxy";
+
+/// The file that holds how many milliseconds the camp daemon waits for an answer of the proxy.
+const ANSWER_WAIT_FILE: &str = "answer-wait";
+
+/// How long the camp daemon waits for an answer when the test has set nothing.
+const USUAL_ANSWER_WAIT: Duration = Duration::from_secs(20);
+
+/// How long the camp daemon waits for the end of the proxy and of git.
+/// It is longer than the time that git gets between being asked to end and being killed.
+const END_WAIT: Duration = Duration::from_millis(2500);
 
 /// Does what the arguments of this process ask for, and gives the exit code.
 fn main() -> ExitCode {
@@ -48,10 +70,22 @@ fn main() -> ExitCode {
             asked_after: renew_wait(&arguments),
             killed_after: Duration::from_secs(1),
         },
-        guard: guard_settings(&arguments),
+        daemon: daemon_settings(&arguments),
         machine,
     };
+    play_renewal_when_set(&arguments);
     tenter_tent::run(&arguments, &settings)
+}
+
+/// Replaces this process by the script that the test has set, when the arguments are those of a process
+/// that renews a login. It returns when there is nothing to replace it by.
+fn play_renewal_when_set(arguments: &[OsString]) {
+    let machine = machine_of(arguments, login::WORD);
+    let Some(script) = machine.and_then(|machine| set_in(machine, RENEWAL_SCRIPT_FILE)) else {
+        return;
+    };
+    let error = Command::new("/bin/sh").arg("-c").arg(script).exec();
+    panic!("the script of the test cannot be run: {error}");
 }
 
 /// Takes the machine out of the arguments, when they begin with one.
@@ -79,14 +113,21 @@ fn renew_wait(arguments: &[OsString]) -> Duration {
     wait_set(machine, RENEW_WAIT_FILE, USUAL_RENEW_WAIT)
 }
 
-/// Returns how the git guard works, when the arguments are those of a process that guards git.
-fn guard_settings(arguments: &[OsString]) -> serve::Settings {
-    let machine = machine_of(arguments, serve::WORD);
-    let maker = machine.and_then(|machine| set_in(machine, MAKER_FILE));
-    serve::Settings {
-        command_limit: wait_set(machine, GIT_WAIT_FILE, USUAL_GIT_WAIT),
-        settings_limit: Duration::from_mins(1),
-        maker: maker.map(PathBuf::from),
+/// Returns how the camp daemon works, when the arguments are those of one.
+fn daemon_settings(arguments: &[OsString]) -> daemon::Settings {
+    let machine = machine_of(arguments, daemon::WORD);
+    let set = |file| machine.and_then(|machine| set_in(machine, file));
+    daemon::Settings {
+        guard: serve::Settings {
+            command_limit: wait_set(machine, GIT_WAIT_FILE, USUAL_GIT_WAIT),
+            settings_limit: Duration::from_mins(1),
+            maker: set(MAKER_FILE).map(PathBuf::from),
+        },
+        proxy: set(PROXY_FILE).map(|program| vec![program.into(), PROXY_WORD.into()]),
+        waits: Waits {
+            answer: wait_set(machine, ANSWER_WAIT_FILE, USUAL_ANSWER_WAIT),
+            end: END_WAIT,
+        },
     }
 }
 

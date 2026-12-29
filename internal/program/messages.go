@@ -1,4 +1,4 @@
-// messages.go holds the messages between the camp daemon and its helpers, each one JSON object on a line.
+// messages.go holds the messages between the camp daemon and the proxy, each one JSON object on a line.
 // Bytes are in base64, and every field is written.
 
 package program
@@ -38,8 +38,7 @@ const (
 // FirstMessage is the first that the daemon says to a helper.
 type FirstMessage struct {
 	Version int `json:"version"`
-	// Environment holds the variables that the camp was started with, each as NAME=value.
-	// It is empty for a helper that may not know them.
+	// Environment is empty, since the proxy may not know the variables that the camp was started with.
 	Environment []form.Bytes `json:"environment"`
 }
 
@@ -48,16 +47,6 @@ type ReadyMessage struct {
 	Version int `json:"version"`
 	// Refusal says why the helper is not ready, and is nil when it is.
 	Refusal *form.Bytes `json:"refusal"`
-}
-
-// guardServeMessage asks the git guard to serve a tent.
-type guardServeMessage struct {
-	Message      string          `json:"message"`
-	Tent         form.Bytes      `json:"tent"`
-	SocketFolder form.Bytes      `json:"socket_folder"`
-	Bwrap        form.Bytes      `json:"bwrap"`
-	Git          *form.Bytes     `json:"git"`
-	List         json.RawMessage `json:"list"`
 }
 
 // ProxyServeMessage asks the proxy to serve a tent.

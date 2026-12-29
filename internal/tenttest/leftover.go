@@ -54,7 +54,7 @@ func runTests(m *testing.M) int {
 }
 
 // endLeftovers waits until the test run that tells the folders Machine in told has ended.
-// It then kills every tenter, tent maker, camp daemon, git guard and proxy that works for one of them.
+// It then kills every tenter, tent maker, camp daemon and proxy that works for one of them.
 // It returns when none is left.
 func endLeftovers(told io.Reader) {
 	const pause = 10 * time.Millisecond
@@ -96,10 +96,10 @@ func killWorkers(folders []string) (wasAny bool) {
 }
 
 // workplace returns the folder Machine that a process with the arguments given works for.
-// Such a process is a tenter, a camp daemon, a git guard, a proxy or a Rust program.
+// Such a process is a tenter, a camp daemon, a proxy or a Rust program.
 // It returns nothing for any other process, also for one that renews a login, which ends by itself in time.
 func workplace(arguments []string) string {
-	// A helper has as many arguments as its daemon, and the camp's folder in the same place.
+	// The proxy has as many arguments as its daemon, and the camp's folder in the same place.
 	const ofDaemon, ofRustProgram = 4, 3
 	if len(arguments) == ofRustProgram && arguments[1] == "make" {
 		// The path of the list follows, which lies in the runtime folder.

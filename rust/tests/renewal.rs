@@ -1,4 +1,4 @@
-//! Tests how a login is renewed for the live tents of a camp, and the forms and files that this reads.
+//! Tests when and how a login is renewed for the live tents of a camp, and the forms and files that this reads.
 
 mod lists;
 mod tents;
@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use lists::raw;
 use tenter_tent::camp::process::{signal_started, start_time};
 use tenter_tent::finished::read_settled;
+use tenter_tent::login::timing::{Key, Outcome, Timing};
 use tenter_tent::login::{LoginFile, Unusable};
 use tents::{Project, TENTER_TENT};
 
@@ -27,15 +28,11 @@ const LIST: &str = include_str!("../../examples/finished-list.json");
 const SETTLED: &str = include_str!("../../examples/settled-logins.json");
 const LOGIN_FILES: &str = include_str!("../../examples/login-files.json");
 const ENDS: &str = include_str!("../../examples/ends-of-keys.json");
-const RENEWAL: &str = include_str!("../../examples/renewal-of-a-login.json");
 const TENT_RECORD: &str = include_str!("../../examples/record-of-a-tent.json");
 const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
 
 /// The record of a tent that v1.1.0 made.
 const OLD_RECORD: &str = include_str!("../../examples/v1.1.0/tent.json");
-
-/// The folder of the project in the examples.
-const IN_EXAMPLE: &str = "/home/me/Code/webshop";
 
 /// The content of a login file whose key ends in many years.
 const RENEWED: &str = r#"{"key":{"end":4102444800}}"#;
@@ -122,11 +119,11 @@ impl Machine {
 
     /// Has the login file renewed, and returns the answer.
     fn renew(&self) -> Value {
-        let example: Value = serde_json::from_str(RENEWAL).unwrap();
-        let arguments = example["arguments"].as_array().unwrap().iter();
-        let here = self.project.folder.to_str().unwrap();
         let asked = Command::new(TENTER_TENT)
-            .args(arguments.map(|one| one.as_str().unwrap().replace(IN_EXAMPLE, here)))
+            .arg("renew-a-login")
+            .arg(&self.camp)
+            .arg(self.at("login.json"))
+            .args(["key", "end"])
             .env("FROM_OUTSIDE", "x")
             .output()
             .unwrap();
@@ -183,8 +180,8 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
     machine.locks.pop();
     assert!(ended.join("tent.json").exists());
 
-    let example: Value = serde_json::from_str(RENEWAL).unwrap();
-    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    let renewed = json!({"fault": null});
+    assert_eq!(machine.renew(), renewed);
     let read = |name: &str| fs::read(machine.at(name)).unwrap();
     assert_eq!(read("runs"), b"right\nlocked\n");
     assert_eq!(read("helped"), b"by-user\n");
@@ -206,21 +203,20 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
     assert_eq!(handed, [0, 1, 2]);
 
     // The key is good now, so nothing is left to do.
-    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    assert_eq!(machine.renew(), renewed);
     assert_eq!(read("runs"), b"right\nlocked\n");
 
-    // A key is due only so long before its end.
-    let due = example["due_seconds_before_the_end"].as_u64().unwrap();
+    // A key is due only three minutes before its end.
     let end_in = |seconds: u64| {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let key = json!({"key": {"end": now.as_secs() + seconds}});
         fs::write(machine.at("login.json"), key.to_string()).unwrap();
     };
-    end_in(due + 60);
-    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    end_in(240);
+    assert_eq!(machine.renew(), renewed);
     assert_eq!(read("runs"), b"right\nlocked\n");
-    end_in(due - 60);
-    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    end_in(120);
+    assert_eq!(machine.renew(), renewed);
     assert_eq!(read("runs"), b"right\nlocked\nright\nlocked\n");
     let left: Vec<_> = fs::read_dir(machine.at("run/tenter"))
         .unwrap()
@@ -230,9 +226,145 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
     assert!(left.is_empty(), "{left:?}");
 
     fs::remove_file(machine.at("login.json")).unwrap();
-    let missing = example["answers"]["missing"]["fault"].as_str().unwrap();
-    let missing = String::from_utf8(STANDARD.decode(missing).unwrap()).unwrap();
-    assert_eq!(machine.fault(), missing.replace(IN_EXAMPLE, "HERE"));
+    let missing = "the login file HERE/login.json is not renewed: the login file is missing";
+    assert_eq!(machine.fault(), missing);
+}
+
+/// A login file whose times are played, and what came of the tries to renew it.
+struct Played {
+    timing: Timing<Duration>,
+    begun: Instant,
+    /// The time since `begun` by the clock that stands still while the machine sleeps.
+    now: Duration,
+    /// How long the machine has slept.
+    slept: Duration,
+    /// When the key ends, by the clock on the wall, which showed zero at `begun`.
+    key_end: Duration,
+    /// How long a try takes, and whether the key is good for hours after it.
+    try_takes: Duration,
+    helps: bool,
+    try_ends: Option<Duration>,
+    tries: usize,
+    /// How many faults were news.
+    reports: usize,
+}
+
+const HOUR: Duration = Duration::from_hours(1);
+
+impl Played {
+    /// Returns a file whose key ends at the time given, and whose tries take no time and help.
+    fn new(key_end: Duration) -> Self {
+        Self {
+            timing: Timing::new(),
+            begun: Instant::now(),
+            now: Duration::ZERO,
+            slept: Duration::ZERO,
+            key_end,
+            try_takes: Duration::ZERO,
+            helps: true,
+            try_ends: None,
+            tries: 0,
+            reports: 0,
+        }
+    }
+
+    /// Lets a request wait for the login.
+    fn ask(&mut self) {
+        self.timing.ask(self.begun + self.now, self.now);
+    }
+
+    /// Lets the seconds pass, and returns for each request that got an answer how many it had waited.
+    fn pass(&mut self, seconds: u64) -> Vec<(u64, Outcome)> {
+        let until = self.now + Duration::from_secs(seconds);
+        let mut answers = Vec::new();
+        loop {
+            let wall = self.now + self.slept;
+            if self.try_ends.is_some_and(|end| end <= self.now) {
+                self.try_ends = None;
+                let fault: &[u8] = if self.helps { b"" } else { b"it did not help" };
+                if self.helps {
+                    self.key_end = wall + 10 * HOUR;
+                }
+                self.reports += usize::from(self.timing.end_try(fault.to_vec()));
+            }
+            let [wall, end] = [wall, self.key_end].map(|time| time.as_nanos() as i128);
+            let step = self
+                .timing
+                .look(self.begun + self.now, Key::at(wall, Some(end)));
+            let waited = |(asked, outcome)| ((self.now - asked).as_secs(), outcome);
+            answers.extend(step.answers.into_iter().map(waited));
+            if step.begins_try {
+                self.tries += 1;
+                self.try_ends = Some(self.now + self.try_takes);
+            }
+            let look = step.next_look - self.begun;
+            let next = self.try_ends.map_or(look, |end| end.min(look));
+            self.now = next.min(until);
+            if next >= until {
+                return answers;
+            }
+        }
+    }
+}
+
+#[test]
+fn renews_a_key_in_time_and_holds_no_request_up_for_long() {
+    const SECOND: Duration = Duration::from_secs(1);
+    let ended = Duration::ZERO;
+
+    let mut early = Played::new(600 * SECOND);
+    early.pass(420);
+    assert_eq!(early.tries, 0, "three minutes before the end");
+    early.pass(1);
+    assert_eq!(early.tries, 1, "less than three minutes before the end");
+    early.pass(3000);
+    assert_eq!(early.tries, 1, "after it was renewed");
+
+    let mut quick = Played::new(ended);
+    quick.ask();
+    assert_eq!(quick.pass(1), [(0, Outcome::Renewed)]);
+
+    let mut slow = Played::new(ended);
+    slow.try_takes = 20 * SECOND;
+    slow.ask();
+    assert_eq!(slow.pass(60), [(20, Outcome::Renewed)]);
+    assert_eq!(slow.tries, 1);
+
+    // The tries are 30 seconds apart for five minutes, and five minutes apart after that.
+    let mut helpless = Played::new(ended);
+    helpless.helps = false;
+    helpless.ask();
+    assert_eq!(helpless.pass(331), [(30, Outcome::StillRenewing)]);
+    assert_eq!(helpless.tries, 10);
+    helpless.ask();
+    assert_eq!(helpless.pass(1200), [(0, Outcome::NotRenewed)]);
+    assert_eq!((helpless.tries, helpless.reports), (14, 1));
+    helpless.key_end = 10 * HOUR;
+    helpless.ask();
+    assert_eq!(helpless.pass(1), [(0, Outcome::Renewed)]);
+
+    let mut by_another = Played::new(ended);
+    by_another.try_takes = 60 * SECOND;
+    by_another.ask();
+    assert_eq!(by_another.pass(5), []);
+    by_another.key_end = 10 * HOUR;
+    assert_eq!(by_another.pass(2), [(5, Outcome::Renewed)]);
+
+    let mut asleep = Played::new(HOUR);
+    asleep.pass(60);
+    assert_eq!(asleep.tries, 0);
+    asleep.slept = 8 * HOUR;
+    asleep.ask();
+    assert_eq!(asleep.pass(1), [(0, Outcome::Renewed)]);
+    assert_eq!(asleep.tries, 1);
+
+    // The time asleep is no time in which tries did not help.
+    let mut woken = Played::new(ended);
+    woken.helps = false;
+    woken.pass(120);
+    woken.slept = 8 * HOUR;
+    woken.ask();
+    assert_eq!(woken.pass(31), [(30, Outcome::StillRenewing)]);
 }
 
 #[test]

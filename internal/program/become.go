@@ -1,4 +1,5 @@
-// become.go makes a process in Go a helper of the camp daemon that started it.
+// become.go makes a process in Go a helper of the camp daemon that started it, and holds what such a process needs:
+// how it listens on a socket, and how it tells about a panic.
 
 package program
 
@@ -8,6 +9,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -58,6 +61,16 @@ func BecomeHelper() (net.Conn, error) {
 	return socket, nil
 }
 
+// raiseOpenFiles raises the soft limit on open files of this process to the hard one.
+func raiseOpenFiles() error {
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		return err
+	}
+	limit.Cur = limit.Max
+	return syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit)
+}
+
 // closeErrors has what this process writes to its errors from now on go nowhere.
 func closeErrors() error {
 	nowhere, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
@@ -67,4 +80,29 @@ func closeErrors() error {
 	defer nowhere.Close()
 	// The runtime writes the value of a panic that nothing recovers there, and the value could hold a secret.
 	return unix.Dup2(int(nowhere.Fd()), int(os.Stderr.Fd()))
+}
+
+// ListenAt listens on a socket at path, in the place of one that an earlier process left there.
+// Closing the listener leaves the socket on the disk.
+func ListenAt(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	// Another process can have taken the path over by the time this one closes its socket.
+	listener.SetUnlinkOnClose(false)
+	return listener, nil
+}
+
+// DescribePanic returns where a panic with the value caught came from. It must be called while the panic is handled.
+// It leaves out a value that is not the runtime's own, since that could hold a secret.
+func DescribePanic(caught any) string {
+	about := fmt.Sprintf("a value of type %T", caught)
+	if err, isRuntime := caught.(runtime.Error); isRuntime {
+		about = err.Error()
+	}
+	return fmt.Sprintf("%s\n%s", about, debug.Stack())
 }
