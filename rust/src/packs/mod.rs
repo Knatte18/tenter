@@ -12,6 +12,8 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use crate::look_up::explain;
+
 pub(crate) use asked::{WORD, answer};
 
 /// The pack that is always in, without being listed.
@@ -80,7 +82,7 @@ impl Failure {
 
     /// Returns what makes a failure of an error about the path.
     fn at(path: &Path) -> impl Fn(io::Error) -> Self {
-        move |error| Self::new(&[bytes_of(path), format!(": {error}").as_bytes()])
+        move |error| Self::new(&[&explain(&error, bytes_of(path))])
     }
 
     /// Returns the failure with what was being done with the pack before its reason.

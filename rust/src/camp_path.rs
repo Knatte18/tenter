@@ -12,6 +12,7 @@ use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::list::{Bytes, FullPath};
+use crate::look_up::{explain, way_in};
 use crate::packs::DEFAULT_PACK;
 use crate::policy::{self, Environment, LineError, Name, PathForm, PathLine, Position};
 
@@ -152,13 +153,9 @@ fn look_up(line: &PathLine, home: &[u8], start: &FullPath) -> Result<Vec<u8>, Li
         PathForm::Full | PathForm::Bare => resolved.text,
     };
     let unusable = |error: io::Error| {
-        let error = format!(": {error}");
-        let reason = [
-            b"the path cannot be used: ",
-            named.as_slice(),
-            error.as_bytes(),
-        ];
-        line.position.refuse(reason.concat())
+        let start = b"the path cannot be used: ";
+        let reason = [start, explain(&error, &named).as_slice()].concat();
+        line.position.refuse(reason)
     };
     let path = fs::canonicalize(OsStr::from_bytes(&named)).map_err(unusable)?;
     let is_folder = fs::metadata(&path).map_err(unusable)?.is_dir();
@@ -174,8 +171,9 @@ fn look_up(line: &PathLine, home: &[u8], start: &FullPath) -> Result<Vec<u8>, Li
 /// It must be an ordinary file or a link to one, and hold at most [`MAX_FILE_SIZE`] bytes.
 pub(crate) fn read_ordinary_file(path: &[u8]) -> Result<Vec<u8>, Reason> {
     let unreadable = |error: io::Error| {
+        let way_in = way_in(&error, path);
         let error = format!(" cannot be read: {error}");
-        Reason::without_line(&[path, error.as_bytes()])
+        Reason::without_line(&[path, error.as_bytes(), &way_in])
     };
     // Without the flag, opening a pipe waits until something writes to it.
     let flags = OFlags::NONBLOCK.bits().cast_signed();

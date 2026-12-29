@@ -1,14 +1,13 @@
 //! Finds the closed and locked files that an agent could reach by another name, a so-called hard link.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Display;
 use std::fs::{self, Metadata};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Source};
-use super::look_up::{as_path, is_out_of_reach, join, parent, read_folder, with_links};
+use super::look_up::{as_path, explain, is_out_of_reach, join, parent, read_folder, with_links};
 use super::making::{Refused, refuse_at};
 use crate::finished::Kind;
 use crate::repositories::is_git_folder;
@@ -176,10 +175,9 @@ fn visit_files(
     without_objects: bool,
     mut visit: impl FnMut(&[u8], &Metadata),
 ) -> Result<(), Refused> {
-    let cannot = |path: &[u8], error: &dyn Display| {
+    let cannot = |path: &[u8], error: &io::Error| {
         let start = b"tenter cannot look for second names of files: ";
-        let end = format!(": {error}");
-        Refused::without_line(&[start, path, end.as_bytes()].concat())
+        Refused::without_line(&[start, explain(error, path).as_slice()].concat())
     };
     // A program in a tent can make folders so deep that a call for each level would use up the stack.
     let mut waiting = vec![root.to_vec()];

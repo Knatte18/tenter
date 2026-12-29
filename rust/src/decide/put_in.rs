@@ -5,7 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::levels::{Decisions, Level, strongest};
 use super::lines::{Gathered, Rule, Source, UsedLink};
-use super::look_up::{Found, as_path, join, look_up, names, parent};
+use super::look_up::{Found, as_path, explain, join, look_up, names, parent};
 use super::making::{Refused, position_text};
 use super::refused::refused_reason;
 use super::sources::State;
@@ -71,7 +71,8 @@ impl Gathered<'_> {
         };
         let written = self.file_named_by(line)?;
         let found = look_up(as_path(&written)).map_err(|error| {
-            refuse(format!("the path cannot be looked up: {error}").into_bytes())
+            let start = b"the path cannot be looked up: ";
+            refuse([start, explain(&error, &written).as_slice()].concat())
         })?;
         if let Some(reason) = self.why_no_file_at(&found, decided) {
             return Err(refuse(reason));
@@ -191,15 +192,13 @@ impl Gathered<'_> {
         name: &str,
         from: &Source,
     ) -> Result<Vec<u8>, Vec<u8>> {
-        let failed = |path: &[u8], error: &dyn std::fmt::Display| {
-            [path, format!(": {error}").as_bytes()].concat()
-        };
+        let failed = |path: &[u8], reason: &str| [path, format!(": {reason}").as_bytes()].concat();
         let in_tenter = match ready_made {
             ReadyMade::Shipped(pack) => {
                 let shipped = Collection::shipped();
                 let pack = shipped.0.iter().find(|one| one.name == pack);
                 let file = pack.and_then(|pack| pack.folder.iter().find(|(path, _)| *path == name));
-                let missing = || failed(name.as_bytes(), &"there is no such file");
+                let missing = || failed(name.as_bytes(), "there is no such file");
                 return file
                     .map(|(_, content)| content.to_vec())
                     .ok_or_else(missing);
@@ -207,7 +206,7 @@ impl Gathered<'_> {
             ReadyMade::Folder(folder) => format!("{folder}/{name}").into_bytes(),
         };
         let path = join(self.input.tenter_folder.as_bytes(), &in_tenter);
-        let found = look_up(as_path(&path)).map_err(|error| failed(&path, &error))?;
+        let found = look_up(as_path(&path)).map_err(|error| explain(&error, &path))?;
         for link in &found.links {
             self.used_links.push(UsedLink {
                 path: link.path.clone(),
@@ -224,11 +223,11 @@ impl Gathered<'_> {
         }
         let file = as_path(&found.path);
         // Opening a pipe would wait for a writer.
-        let about = fs::symlink_metadata(file).map_err(|error| failed(&found.path, &error))?;
+        let about = fs::symlink_metadata(file).map_err(|error| explain(&error, &found.path))?;
         if !about.is_file() {
-            return Err(failed(&found.path, &"it is no ordinary file"));
+            return Err(failed(&found.path, "it is no ordinary file"));
         }
-        let content = fs::read(file).map_err(|error| failed(&found.path, &error))?;
+        let content = fs::read(file).map_err(|error| explain(&error, &found.path))?;
         self.read_files.push((in_tenter, content.clone()));
         Ok(content)
     }

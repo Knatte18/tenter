@@ -59,6 +59,9 @@ fn talk_through_relays() {
     let answer = String::from_utf8(read_all(&unanswered)).unwrap();
     assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
     assert!(answer.contains("must run tenter up"), "{answer}");
+
+    // The relays end with this program, so it stays until the server has read what the second connection sent.
+    assert_eq!(read_all(connect(SERVED)), b"all read");
 }
 
 #[test]
@@ -78,7 +81,10 @@ fn relays_carry_bytes_unchanged_and_each_side_ends_alone() {
         let (mut greets, _) = listener.accept().unwrap();
         greets.write_all(b"greeting").unwrap();
         greets.shutdown(Shutdown::Write).unwrap();
-        (asked, read_all(&greets))
+        let after_the_end = read_all(&greets);
+        let (mut tells, _) = listener.accept().unwrap();
+        tells.write_all(b"all read").unwrap();
+        (asked, after_the_end)
     });
 
     let mut list = project.list("");

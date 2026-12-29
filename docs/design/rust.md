@@ -373,6 +373,10 @@ Exactly one of the three fields of the answer is there, and the others are `null
   It passes over a folder that is gone, and one that a folder of another user's closes.
   A folder of yours that can be listed and not searched stops the list too, at the first folder in it,
   since you can give back the right, and so can an agent where the folder around it is open for writing.
+- A refusal about a path in such a folder names the path and the folder, and gives the `chmod u+x` that opens it.
+  A folder whose name is printed escaped gets no command, since the command would name another path.
+  To close the folder under `exclude` is not enough,
+  since the files in a closed folder are searched for second names.
 
 The question about clearing up after git has one field, `camp_folder`, the full path of the camp's folder.
 Its answer has one field, `error`: what could not be cleared up, one line for each, or `null`.

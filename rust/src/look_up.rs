@@ -1,4 +1,5 @@
 //! Looks up paths one name at a time, tells which links lie on the way, and reads what lies in a folder.
+//! It also says why a path cannot be looked at, and what the user can do about it.
 //! A path is its bytes, so that paths sort byte by byte.
 
 use std::collections::VecDeque;
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{Access, access};
 use rustix::io::Errno;
 use rustix::process::geteuid;
+
+use crate::escape::readable;
 
 /// The most links one path can lead through, as in the kernel.
 const MAX_LINKS: usize = 40;
@@ -195,6 +198,68 @@ pub fn reached_before(error: &io::Error) -> Option<Found> {
     })
 }
 
+/// Returns the path where the error was met, the error, and what the user can do about it when that is known.
+/// `path` is the full path that was looked at, which counts when the error does not hold a place of its own.
+/// When the error was met elsewhere, beyond a link, the text names `path` before that place.
+pub fn explain(error: &io::Error, path: &[u8]) -> Vec<u8> {
+    let met = denied(error);
+    let at = met.map_or(path, |denied| denied.at.as_slice());
+    let is_beyond_link = met.is_some_and(|denied| !denied.links.is_empty()) && at != path;
+    let mut text = if is_beyond_link {
+        [path, b", which leads to ", at].concat()
+    } else {
+        at.to_vec()
+    };
+    text.extend_from_slice(format!(": {error}").as_bytes());
+    text.extend(way_in(error, at));
+    text
+}
+
+/// Returns what to add to a text about the error at the full path, when a folder on the way to what the path
+/// leads to, also through links, is one of the user's own that they cannot enter:
+/// the folder, and how to give the right back. Otherwise it returns nothing.
+pub fn way_in(error: &io::Error, path: &[u8]) -> Vec<u8> {
+    if error.kind() != ErrorKind::PermissionDenied {
+        return Vec::new();
+    }
+    let looked_up = look_up(as_path(path)).err();
+    let met = looked_up.as_ref().and_then(denied);
+    let Some(folder) = shut_folder(met.map_or(path, |denied| denied.at.as_slice())) else {
+        return Vec::new();
+    };
+    let mut text = [b": the folder ".as_slice(), folder, b" cannot be entered: "].concat();
+    // The text is escaped where it is printed, which would make the command name another path.
+    if readable(folder).as_bytes() == folder {
+        text.extend_from_slice(b"give the right back with chmod u+x ");
+        text.extend(as_shell_word(folder));
+    } else {
+        text.extend_from_slice(b"give its owner the right x back");
+    }
+    text
+}
+
+/// Returns the outermost folder around the full path that this user cannot enter, when it is the user's own.
+fn shut_folder(path: &[u8]) -> Option<&[u8]> {
+    let around: Vec<&Path> = as_path(path).ancestors().skip(1).collect();
+    let shut = around
+        .into_iter()
+        .rev()
+        .find(|folder| access(*folder, Access::EXEC_OK).is_err())?;
+    let shut = shut.as_os_str().as_bytes();
+    (is_folder(shut) && is_own(shut)).then_some(shut)
+}
+
+/// Returns the path as one word of a shell, in quotes when a sign in it could mean something there.
+/// It adds no backslash, so escaping the text it stands in leaves the word as it is when it leaves the path so.
+fn as_shell_word(path: &[u8]) -> Vec<u8> {
+    let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"/._-+".contains(byte);
+    if path.iter().all(is_plain) {
+        return path.to_vec();
+    }
+    let parts: Vec<&[u8]> = path.split(|&byte| byte == b'\'').collect();
+    [b"'".as_slice(), &parts.join(&br#"'"'"'"#[..]), b"'"].concat()
+}
+
 /// Reports whether the error means that a path leads nowhere.
 pub fn is_dead_end(error: &io::Error) -> bool {
     matches!(
@@ -235,7 +300,10 @@ pub fn list_folder(folder: &[u8]) -> io::Result<Vec<(Vec<u8>, fs::FileType)>> {
         match entry.file_type() {
             Ok(kind) => listed.push((entry.file_name().into_vec(), kind)),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+            Err(error) => {
+                let path = join(folder, entry.file_name().as_bytes());
+                return Err(with_links(error, &path, &[]));
+            }
         }
     }
     Ok(listed)

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::levels::{Decisions, Level, full_path};
 use super::lines::{Gathered, Hit, Rule, Source, text};
-use super::look_up::{Found, as_path, find_program, look_up, name_of, parent};
+use super::look_up::{Found, as_path, explain, find_program, look_up, name_of, parent};
 use super::making::{Refused, position_text, refuse_at};
 use super::refused::refused_reason;
 use crate::finished::{Kind, List, Program};
@@ -36,8 +36,9 @@ impl Gathered<'_> {
     pub fn check_own_programs(&self, decided: &Decisions) -> Result<(), Refused> {
         for program in self.input.own_programs {
             let found = look_up(program.as_path()).map_err(|error| {
-                let error = format!(" cannot be looked up: {error}");
-                Refused::without_line(&[program.as_bytes(), error.as_bytes()].concat())
+                let start = b"a program that tenter itself starts cannot be looked up: ";
+                let reason = explain(&error, program.as_bytes());
+                Refused::without_line(&[start, reason.as_slice()].concat())
             })?;
             let ways = [&found.path]
                 .into_iter()
@@ -131,8 +132,9 @@ impl Gathered<'_> {
             return Ok(());
         };
         let found = look_up(&path).map_err(|error| {
-            let reason = format!("{} cannot be looked up: {error}", name.text);
-            name.position.refuse(reason)
+            let start = format!("{} cannot be looked up: ", name.text).into_bytes();
+            let reason = explain(&error, path.as_os_str().as_bytes());
+            name.position.refuse([start, reason].concat())
         })?;
         if let Some(refused) = self.refused_place(&found.path) {
             let reason = refused_reason(&found.path, &refused);

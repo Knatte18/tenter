@@ -9,7 +9,7 @@ use rustix::process::geteuid;
 
 use super::levels::Level;
 use super::lines::{Gathered, Source, UsedLink, matches, text};
-use super::look_up::{as_path, join, look_up, names, parent};
+use super::look_up::{as_path, explain, join, look_up, names, parent};
 use super::making::{Refused, position_text};
 use super::sources::Sources;
 use crate::finished::WrittenLogin;
@@ -152,7 +152,8 @@ impl<'a> Gathered<'a> {
     ) -> Result<Vec<u8>, Refused> {
         let line = &login.file;
         let written = self.file_named_by(line)?;
-        let folder = look_up(as_path(parent(&written))).map_err(|error| unusable(line, &error))?;
+        let around = parent(&written);
+        let folder = look_up(as_path(around)).map_err(|error| unusable(line, around, &error))?;
         let from = Source {
             position: Some(line.position.clone()),
             in_policy,
@@ -227,7 +228,7 @@ fn is_login_file_there(line: &PathLine, path: &[u8]) -> Result<bool, Refused> {
     let about = match fs::symlink_metadata(as_path(path)) {
         Ok(about) => about,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(unusable(line, &error)),
+        Err(error) => return Err(unusable(line, path, &error)),
     };
     let fault: &[u8] = if about.is_symlink() {
         b" is a link: name the file it leads to"
@@ -242,9 +243,10 @@ fn is_login_file_there(line: &PathLine, path: &[u8]) -> Result<bool, Refused> {
     Err(line.position.refuse(reason).into())
 }
 
-/// Refuses a line whose login file cannot be looked up.
-fn unusable(line: &PathLine, error: &std::io::Error) -> Refused {
-    let reason = format!("the login file cannot be looked up: {error}");
+/// Refuses a line whose login file cannot be looked up, for the error that the full path gave.
+fn unusable(line: &PathLine, path: &[u8], error: &std::io::Error) -> Refused {
+    let start = b"the login file cannot be looked up: ";
+    let reason = [start, explain(error, path).as_slice()].concat();
     line.position.refuse(reason).into()
 }
 

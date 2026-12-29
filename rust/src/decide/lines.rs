@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use super::levels::Level;
 use super::logins::{LoginFile, MissingHit, StarredLine};
 use super::look_up::{
-    Link, as_path, full_folders, is_dead_end, is_folder, is_out_of_reach, is_own, join, look_up,
-    names, parent, read_folder, shut_links, with_links,
+    Link, as_path, explain, full_folders, is_dead_end, is_folder, is_out_of_reach, is_own, join,
+    look_up, names, parent, read_folder, shut_links, with_links,
 };
 use super::making::{Input, Refused};
 use super::network::GatheredEntry;
@@ -184,7 +184,7 @@ enum Reached {
     /// A path that cannot be looked up beyond its links, because of the user's own rights.
     Shut {
         links: Vec<Link>,
-        reason: String,
+        reason: Vec<u8>,
     },
 }
 
@@ -295,8 +295,9 @@ impl<'a> Gathered<'a> {
         self.add_rule(tenter_folder, Rule::of_tenter(Level::Locked, true));
         let folder = self.input.runtime_folder;
         let runtime = look_up(folder.as_path()).map_err(|error| {
-            let error = format!(" cannot be looked up: {error}");
-            Refused::without_line(&[folder.as_bytes(), error.as_bytes()].concat())
+            let start = b"tenter's own folder for the user cannot be looked up: ";
+            let reason = explain(&error, folder.as_bytes());
+            Refused::without_line(&[start, reason.as_slice()].concat())
         })?;
         self.runtime_folder = runtime.path.clone();
         if runtime.exists {
@@ -377,7 +378,7 @@ impl<'a> Gathered<'a> {
         let path = self.resolve(line)?;
         let resolved = replace(&path.text, FOLDER_AS_NAME.as_bytes(), &self.start_name);
         if line.text.contains('\0') || resolved.contains(&0) {
-            return Err(refuse_lookup(line, "it holds a zero byte"));
+            return Err(refuse_lookup(line, b"it holds a zero byte"));
         }
         let from = Source {
             position: Some(line.position.clone()),
@@ -422,10 +423,13 @@ impl<'a> Gathered<'a> {
             Err(error) if is_dead_end(&error) && !line.key.opens_for_writing() => {
                 (Vec::new(), UNUSED_REASON)
             }
-            Err(error) => match shut(&error) {
-                Some(reached) => (vec![reached], UNUSED_REASON),
-                None => return Err(refuse_lookup(line, &error.to_string())),
-            },
+            Err(error) => {
+                let written = follow(start, &names);
+                match shut(&error, &written) {
+                    Some(reached) => (vec![reached], UNUSED_REASON),
+                    None => return Err(refuse_lookup(line, &explain(&error, &written))),
+                }
+            }
         };
         self.add_hits(line, path.is_folder, &from, hits, reason)
     }
@@ -442,11 +446,9 @@ impl<'a> Gathered<'a> {
         let Some(first) = names.iter().position(|name| name.contains(&b'*')) else {
             return Ok(());
         };
-        let fixed = names[..first]
-            .iter()
-            .fold(start.to_vec(), |path, name| join(&path, name));
-        let folder =
-            look_up(as_path(&fixed)).map_err(|error| refuse_lookup(line, &error.to_string()))?;
+        let fixed = follow(start, &names[..first]);
+        let folder = look_up(as_path(&fixed))
+            .map_err(|error| refuse_lookup(line, &explain(&error, &fixed)))?;
         self.starred_lines.push(StarredLine {
             from: from.clone(),
             folder: folder.path.clone(),
@@ -680,12 +682,7 @@ impl<'a> Gathered<'a> {
 fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
     let first = names.iter().position(|name| name.contains(&b'*'));
     let fixed = &names[..first.unwrap_or(names.len())];
-    let follow = |from: &[u8]| {
-        fixed
-            .iter()
-            .fold(from.to_vec(), |path, name| join(&path, name))
-    };
-    let named = follow(&start.path);
+    let named = follow(&start.path, fixed);
     let found =
         look_up(as_path(&named)).map_err(|error| with_links(error, &named, &start.links))?;
     let reached = Hit {
@@ -694,7 +691,7 @@ fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
         links: [start.links.as_slice(), &found.links].concat(),
         starred: start.starred.clone(),
         named,
-        written: follow(&start.written),
+        written: follow(&start.written, fixed),
     };
     let Some(first) = first else {
         return Ok(vec![Reached::Path(reached)]);
@@ -724,20 +721,32 @@ fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
             Err(error) if is_dead_end(&error) || is_out_of_reach(&error) => {}
             Err(error)
                 if error.kind() == io::ErrorKind::PermissionDenied && !is_own(&next.path) => {}
-            Err(error) => match shut(&error) {
-                Some(shut) => hits.push(shut),
-                None => return Err(error),
-            },
+            Err(error) => {
+                // The error can lie at any name up to the next `*`.
+                let star = rest.iter().position(|name| name.contains(&b'*'));
+                let written = follow(&next.written, &rest[..star.unwrap_or(rest.len())]);
+                match shut(&error, &written) {
+                    Some(shut) => hits.push(shut),
+                    None => return Err(error),
+                }
+            }
         }
     }
     Ok(hits)
 }
 
-/// Returns what cannot be looked up, when the error is about the user's own rights beyond links.
-fn shut(error: &io::Error) -> Option<Reached> {
+/// Returns the path that the names lead to from the folder, with no link followed.
+fn follow(folder: &[u8], names: &[&[u8]]) -> Vec<u8> {
+    names
+        .iter()
+        .fold(folder.to_vec(), |path, name| join(&path, name))
+}
+
+/// Returns what cannot be looked up at the path, when the error is about the user's own rights beyond links.
+fn shut(error: &io::Error, path: &[u8]) -> Option<Reached> {
     shut_links(error).map(|links| Reached::Shut {
         links: links.to_vec(),
-        reason: error.to_string(),
+        reason: explain(error, path),
     })
 }
 
@@ -810,8 +819,8 @@ pub fn is_always_locked(name: &[u8]) -> bool {
 }
 
 /// Refuses a line whose path cannot be looked up.
-fn refuse_lookup(line: &policy::PathLine, reason: &str) -> Refused {
-    let reason = format!("the path cannot be looked up: {reason}");
+fn refuse_lookup(line: &policy::PathLine, reason: &[u8]) -> Refused {
+    let reason = [b"the path cannot be looked up: ", reason].concat();
     line.position.refuse(reason).into()
 }
 

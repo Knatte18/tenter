@@ -9,7 +9,7 @@ use super::levels::{Level, strongest};
 use super::lines::{
     GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, Starred, TENTER_NAME, is_always_locked, matches,
 };
-use super::look_up::{as_path, is_folder, join, list_folder, name_of, names, parent};
+use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
 use super::made::{is_guarded, is_out_of_reach};
 use super::making::Refused;
 use crate::list::is_covered;
@@ -256,8 +256,7 @@ impl Gathered<'_> {
     fn steps_in(&self, folder: &[u8], by_policy: bool) -> Result<Vec<Step>, Refused> {
         let entries = entries(folder).map_err(|error| {
             let start = b"tenter cannot look for names to lock and close: ";
-            let end = format!(": {error}");
-            Refused::without_line(&[start, folder, end.as_bytes()].concat())
+            Refused::without_line(&[start, explain(&error, folder).as_slice()].concat())
         })?;
         let ruled = self.search.ruled.get(folder);
         let mut steps = Vec::new();

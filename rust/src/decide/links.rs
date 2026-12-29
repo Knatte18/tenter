@@ -3,7 +3,8 @@
 use super::levels::{Decisions, Level};
 use super::lines::{ExcludedLink, Gathered, RECORDS_NAME, Rule, TargetFate};
 use super::look_up::{
-    Link, as_path, is_dead_end, is_folder, is_out_of_reach, look_up, name_of, parent, shut_links,
+    Link, as_path, explain, is_dead_end, is_folder, is_out_of_reach, look_up, name_of, parent,
+    shut_links,
 };
 use super::made::is_guarded;
 use super::making::{Refused, position_text, refuse_at};
@@ -78,8 +79,8 @@ impl<'a> Gathered<'a> {
                 return Ok(());
             }
             if !is_dead_end(error) && !is_out_of_reach(error) {
-                let end = format!(" cannot be looked up: {error}");
-                let reason = [b"the link ", path, end.as_bytes()].concat();
+                let start = b"a link that the line covers cannot be looked up: ";
+                let reason = [start, explain(error, path).as_slice()].concat();
                 return Err(line.position.refuse(reason).into());
             }
         }

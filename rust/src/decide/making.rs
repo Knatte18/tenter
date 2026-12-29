@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
 use super::logins::written_logins;
-use super::look_up::{as_path, look_up, parent};
+use super::look_up::{as_path, explain, look_up, parent};
 use super::sources::Sources;
 use crate::camp_path::WrittenPosition;
 use crate::finished::{Kind, List, VERSION};
@@ -193,19 +193,19 @@ impl Gathered<'_> {
         }
         let mut deciders: BTreeMap<Vec<u8>, Source> = BTreeMap::new();
         for folder in only_write {
-            let unusable = |reason: &str| {
-                let reason = format!(" cannot be used: {reason}");
-                let parts = [b"--write ", folder.as_bytes(), reason.as_bytes()];
+            let unusable = |reason: &[u8]| {
+                let parts: [&[u8]; 4] =
+                    [b"--write ", folder.as_bytes(), b" cannot be used: ", reason];
                 Refused::without_line(&parts.concat())
             };
             let found = look_up(as_path(folder.as_bytes()))
-                .map_err(|error| unusable(&error.to_string()))?;
+                .map_err(|error| unusable(&explain(&error, folder.as_bytes())))?;
             if !found.exists {
-                return Err(unusable("it does not exist"));
+                return Err(unusable(b"it does not exist"));
             }
             let decider = decided
                 .policy_write_around(&found.path)
-                .ok_or_else(|| unusable("the policy does not open it for writing"))?
+                .ok_or_else(|| unusable(b"the policy does not open it for writing"))?
                 .clone();
             deciders.insert(found.path, decider);
         }

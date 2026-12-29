@@ -5,7 +5,7 @@ use std::fs;
 use std::io::ErrorKind;
 
 use super::lines::{Gathered, Rule, Source};
-use super::look_up::{as_path, parent};
+use super::look_up::{as_path, explain, parent};
 use super::making::Refused;
 use crate::finished::{Kind, Place};
 use crate::list::FullPath;
@@ -170,8 +170,9 @@ fn closed_kind(path: &[u8]) -> Result<Kind, Refused> {
         Ok(_) => Ok(Kind::ClosedFile),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Kind::ClosedFolder),
         Err(error) => {
-            let error = format!(": {error}");
-            Err(Refused::without_line(&[path, error.as_bytes()].concat()))
+            let start = b"tenter cannot look at what it is to close: ";
+            let reason = [start, explain(&error, path).as_slice()].concat();
+            Err(Refused::without_line(&reason))
         }
     }
 }
