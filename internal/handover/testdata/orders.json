@@ -2,7 +2,7 @@
   "version": 2,
   "kind": "room-for-questions",
   "finished": {
-    "version": 7,
+    "version": 8,
     "places": [],
     "skipped": [],
     "folders_to_make": [],
@@ -16,6 +16,8 @@
     "project_folder": "",
     "protected_names": [],
     "policy_folders": [],
+    "caches": [],
+    "opened_in_caches": [],
     "network": [],
     "every_address": false,
     "entries": [],

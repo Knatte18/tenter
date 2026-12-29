@@ -12,7 +12,7 @@ import (
 )
 
 // listVersion is the form of the list in a file. It changes whenever a field or its meaning does.
-const listVersion = 7
+const listVersion = 8
 
 // kindWords holds the word that stands for each kind in a file.
 var kindWords = map[Kind]string{
@@ -63,6 +63,8 @@ type listForm struct {
 	ProjectFolder  form.Bytes         `json:"project_folder"`
 	ProtectedNames []form.Bytes       `json:"protected_names"`
 	PolicyFolders  []form.Bytes       `json:"policy_folders"`
+	Caches         []form.Bytes       `json:"caches"`
+	OpenedInCaches []form.Bytes       `json:"opened_in_caches"`
 	Network        []addressForm      `json:"network"`
 	EveryAddress   bool               `json:"every_address"`
 	Entries        []entryForm        `json:"entries"`
@@ -242,6 +244,8 @@ func formOfList(list List) listForm {
 		ProjectFolder:  form.Bytes(list.ProjectFolder),
 		ProtectedNames: form.Texts(list.ProtectedNames),
 		PolicyFolders:  form.Texts(list.PolicyFolders),
+		Caches:         form.Texts(list.Caches),
+		OpenedInCaches: form.Texts(list.OpenedInCaches),
 		Network: form.Each(list.Network, func(one Address) addressForm {
 			return addressForm{form.Bytes(one.Host), one.Port, formOfPosition(one.Decider)}
 		}),
@@ -333,6 +337,8 @@ func (written listForm) list() List {
 		ProjectFolder:  string(written.ProjectFolder),
 		ProtectedNames: textsRead(written.ProtectedNames),
 		PolicyFolders:  textsRead(written.PolicyFolders),
+		Caches:         textsRead(written.Caches),
+		OpenedInCaches: textsRead(written.OpenedInCaches),
 		Network: eachRead(written.Network, func(one addressForm) Address {
 			return Address{string(one.Host), one.Port, one.Decider.position()}
 		}),

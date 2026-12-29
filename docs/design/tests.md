@@ -112,13 +112,14 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Read a file under `exclude`, also through a link or a new hard link | Read the file beside it |
 | Change a file under `read`: write, empty, delete, rename, change its rights, or move another file onto it | The same under `write` |
 | Do the same with each protected name, with `_tenter`, and with a repository a worktree belongs to | Change `.vscode` when the policy lists it |
+| Do the same with the protected names in what the policy, or a pack under `write`, opens in [a cache](packs.md#caches), and in a cache that lies in the policy's own folder | Change a file in the cache itself, also in a `.git` |
 | Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
 | Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
 | Change what `--write` leaves out | Change what it names |
 | Start a tent where a line, but for one under `exclude`, leads through a link in a folder open for writing | Start one with a link in a folder open for reading, or under `exclude` |
 | Start a tent when a link is put in while it is made | Start one when nothing is changed meanwhile |
 | Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked or closed too |
-| Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends, also one that lies deep |
+| Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends, also one that lies deep, but none in a cache |
 | Read or list what lies around an open folder in a closed one | Read the open folder |
 | Open a place that tenter makes, such as `/etc` | Open a folder below it |
 | Rename or replace a file that is put in, or change one put in a closed folder | Change the tent's own copy, with the real file unchanged |

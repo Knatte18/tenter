@@ -38,6 +38,7 @@ fn resolve(line: &PathLine) -> Result<Path, LineError> {
 fn path_lines(lines: &Lines) -> Vec<&PathLine> {
     let listed = [
         &lines.write,
+        &lines.cache,
         &lines.read,
         &lines.exclude,
         &lines.scripts,
@@ -135,6 +136,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("path into a .git", Policy, "path: ..\nwrite:\n  - .\n  - /srv/a/.git/hooks", 4, ".git"),
         ("default that is a .git", Policy, "path: ..\nwrite: ['${env:MISSING:-/a/.git/}']", 2, ".git"),
         ("path into a protected name", Policy, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"),
+        ("cache in a policy", Policy, "path: ..\nwrite: [.]\ncache: [~/a]", 3, "only a pack"),
 
         ("login without via", Policy, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "one of via and trust"),
         ("login without allow", Policy, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "needs allow"),
@@ -168,6 +170,8 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("pack in a pack", Pack, "packs: [go]", 1, "packs"),
         ("relative path in a pack", Pack, "read: [./a]", 1, "relative"),
         ("protected name in a pack", Pack, "write: [.vscode]", 1, "protects"),
+        ("protected name as a cache", Pack, "cache: [.vscode]", 1, "protects"),
+        ("cache in a .git", Pack, "read: [/a]\ncache: [/a/.git/b]", 2, ".git"),
         ("every address in a pack", Pack, "network: all", 1, "every address"),
     ];
     for (name, sort, content, line, reason) in cases {

@@ -5,25 +5,27 @@ What does a start take now that `tenter-tent` makes them, where does the time go
 How long do a small `git add` and `git commit` take through the git guard, against `v1.0.0`?
 
 ```yaml
-status:   open
-outcome:  open; a start takes 57 ms with the pack default, and still 1.75 s with full Go caches. Searching on 12 processors takes the latter to 0.39 s, and one line in the pack default takes the former to 40 ms. A git add and commit take 67 ms, against 92 with v1.0.0
-date:     2026-12-28
+status:   answered 2026-12-29
+outcome:  the packs name their caches, and those are not searched. A start with full Go caches then takes 62 ms, as with empty ones, against 1.9 s with v1.1.0. The search on several processors was not made; the line in the pack default was. A git add and commit take 67 ms, against 92 with v1.0.0
+date:     2026-12-28, and 2026-12-29 for the caches
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, ext4 on an NVMe disk
-tools:    tenter and tenter-tent at 6218e2d, for the starts with timing marks added; v1.0.0 for the commits; Go 1.26.8, Rust 1.100.1
-method:   throwaway projects, camps and Go caches; three rounds of each way, by turns, on a machine in ordinary use
+tools:    tenter and tenter-tent at 6218e2d, for the starts with timing marks added; v1.0.0 for the commits; Go 1.26.8, Rust 1.100.1; the builds of 2026-12-29 stand under With the caches left out
+method:   throwaway projects, camps and Go caches; three rounds of each way, by turns, on a machine in ordinary use; the rounds of 2026-12-29 stand under With the caches left out
 ```
 
 ## Answers
 
-1. **A start takes 57 ms with the pack `default`, 71 with `go` and empty caches, and 1.75 s with `go` and full caches.**
+1. **On 2026-12-28 a start took 57 ms with the pack `default`, 71 with `go` and empty caches,
+   and 1.75 s with `go` and full caches.**
    The first measurement had 78, 95 and 1746 ms. The wait of 21 ms for opening files is gone.
    The first measurement ran at a load of 3.1 to 3.7, with the machine's own Go caches as the full ones;
    this one ran these three starts at 1.9 to 4.4, with caches made for it.
-2. **With `default`, `bwrap` and its mounts take 25 of the 57 ms, and the search for protected names 14.**
-   With full caches, the two searches take 1.71 of the 1.75 s: one before the tent and one after it.
+2. **With `default`, `bwrap` and its mounts took 25 of the 57 ms, and the search for protected names 14.**
+   With full caches, the two searches took 1.71 of the 1.75 s: one before the tent and one after it.
 3. **The search on several processors is worth making, for the full caches.**
    It takes that start from 1.75 to 0.39 s, and just as much right after a Go build in a tent.
    With `default` it saves only 6 ms.
+   It was not made: [leaving the caches out](#with-the-caches-left-out) takes that start to 62 ms, on one processor.
 4. **The folder `/usr/lib/cargo/bin/coreutils` as one line in the pack `default` is worth making too.**
    It saves 17 to 19 ms with `default`, and 14 to 20 with `go` and empty caches, on a system that has the folder.
 5. **A small `git add` and `git commit` take 67 ms together, against 92 with `v1.0.0`.**
@@ -131,10 +133,97 @@ A row that joins several marks is the sum of theirs.
   It opens 15 more names of the same file, and whatever the system later puts in that folder.
 - **It helps only a system with that folder.**
 
-**Recommendation:** make both.
+**Recommendation of 2026-12-28:** make both.
+The second was made. In place of the first, [the caches are left out](#with-the-caches-left-out).
 Take the search first, since it is the only one that helps where a start takes seconds,
 and begin with the smaller work for each name, which is simple and helps on any machine.
 The line in the pack is a small decision about what `default` opens.
+
+## With the caches left out
+
+A pack can now name [its caches](../design/packs.md#caches), and neither search goes into them.
+`v1.1.0` and the new build were timed on 2026-12-29, on the same machine, with other work running beside them.
+Every time is for a whole command, seen from the shell that started it, in milliseconds.
+
+**With full caches a start takes as long as with empty ones: 61.8 ms against 62.9, each the median of 40 starts.**
+These are the two rounds where empty and full caches ran by turns:
+
+| Round | Load, start to end | `v1.1.0`, empty | New, empty | `v1.1.0`, full | New, full |
+| --- | --- | --- | --- | --- | --- |
+| 7 | 5.7 to 4.8 | 61.5 | 62.5 | 1861 | 61.3 |
+| 8 | 4.8 to 5.9 | 65.3 | 65.5 | 1907 | 65.7 |
+| **Both** | | **62.2** | **62.9** | **1882** | **61.8** |
+| Most | | 159 | 906 | 4523 | 723 |
+
+A round has 20 starts of each kind, and 5 of `v1.1.0` with full caches.
+
+### The rounds before
+
+Rounds 1 to 6 ran `default` first, then `go` with empty caches and then `go` with full ones.
+Only the two builds ran by turns, so a change in the load falls on one kind of start and not on the next.
+
+| Round | Load, start to end | `default`: `v1.1.0`, new | Empty: `v1.1.0`, new | Full: `v1.1.0`, new |
+| --- | --- | --- | --- | --- |
+| 1 | 5.4 to 6.7 | 56.0, 61.7 | 86.2, 84.6 | 2286, 75.6 |
+| 2 | 6.6 to 5.7 | 54.1, 61.2 | 73.3, 77.3 | 2142, 70.1 |
+| 3 | 5.7 to 5.2 | 49.7, 55.9 | 66.4, 65.8 | 2065, 69.5 |
+| 4 | 16.8 to 14.2 | 77.9, 82.9 | 63.9, 63.3 | 2152, 72.0 |
+| 5 | 14.2 to 15.4 | 121.1, 132.4 | 155.0, 200.6 | 1972, 61.4 |
+| 6 | 15.4 to 13.7 | 44.1, 48.9 | 66.0, 65.3 | 3518, 156.7 |
+
+A round has 20 starts of each kind with each build, and 5 with full caches.
+
+- **Three rounds were planned, and eight were run.**
+  Rounds 4 to 6 came after a change to the camp daemon's memory, described below.
+  In round 6 full caches took 91 ms more than empty ones, at a load of about 14, and `v1.1.0` slowed down too.
+  Such a round cannot tell the caches from the load, so rounds 7 and 8 were run by turns.
+- **With `default`, a start takes 5 to 11 ms more than with `v1.1.0`, in each of the six rounds.**
+  The cause was not split up.
+  The new build starts `tenter-tent` twice more for each tent: for the finished list, and after the tent.
+
+### The other commands
+
+Medians of three rounds, with `v1.1.0` first. A round has 20 of `tenter show` and 10 of `tenter up`, and 5 with full caches.
+
+| Command | `default` | Empty caches | Full caches |
+| --- | --- | --- | --- |
+| `tenter show` | 33.6, 34.7, 30.2 → 34.5, 33.9, 30.3 | 55.5, 48.1, 43.9 → 50.5, 44.2, 39.2 | 1023, 1267, 955 → 41.4, 53.8, 39.0 |
+| `tenter up` | 40.9, 46.4, 38.6 → 39.9, 47.4, 42.4 | 54.2, 64.5, 57.7 → 48.9, 62.2, 52.7 | 1048, 1182, 1036 → 50.9, 58.8, 47.5 |
+
+The load was 5.2 to 6.1 in the first round, 5.6 to 5.2 in the second and 5.2 to 4.9 in the third.
+
+### Memory
+
+The most that a command held at once, in MB of 1000 kB, over 5 calls of each at a load of 4.9 to 6.1:
+
+| Command | `v1.1.0`, `default` or empty caches | `v1.1.0`, full caches | New, all three |
+| --- | --- | --- | --- |
+| `tenter run true` | 14.3 to 15.0 | 18.9 to 19.9 | 11.9 to 12.7 |
+| `tenter show` | 13.9 to 14.7 | 18.6 to 20.0 | 11.9 to 13.0 |
+| `tenter up` | 13.6 to 14.7 | 16.8 to 19.2 | 11.8 to 12.4 |
+
+What stays for as long as a tent or a camp lives:
+
+| Process | `v1.1.0` | New |
+| --- | --- | --- |
+| The one that waits for a tent | 2.3 to 2.4 MB, of which 0.42 its own | 3.3 MB, of which 0.42 to 0.43 its own |
+| The camp daemon, with the proxy in it, after 5 minutes with three idle tents | 11.4 MB, of which 3.1 its own | 11.5 MB, of which 4.2 its own |
+
+- **The waiting process** holds 0.9 MB more, all of it pages of its program file, which is larger now.
+  Several tents share those pages: counted by share, three tents hold 0.73 to 0.81 MB each, and now 0.94 to 0.95.
+  Two rounds were weighed with each of two setups, at loads of 5.5 to 8.8.
+- **The camp daemon** at first held 11.9 MB against 11.3 after the same five minutes, at loads of 3.7 to 14.6.
+  It now gives back what reading a list left behind once a new tent is served.
+  The figures in the table are from after that, at loads of 5.6 to 16.8.
+
+### How the caches were timed
+
+- **The builds** were `v1.1.0` at 8339625, and the new one at 6f12f8a, or at 23609b6 from round 4 on.
+- **The full caches** were made as [below](#how-it-was-measured), in a home folder made for this.
+  All names were in memory, since they had been written right before.
+- **One untimed start** of each build went before each kind of start.
+- **The order:** rounds 1 to 3, the three rounds of `tenter show` and `tenter up`, the most memory, the memory at rest,
+  the change to the daemon, its memory again, rounds 4 to 6, and rounds 7 and 8.
 
 ## A commit through the git guard
 

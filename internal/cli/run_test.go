@@ -563,6 +563,14 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	}
 	mustBeQuiet("after the one that made the names")
 
+	project.Write(t, "_tenter/packs/own.yaml", "cache: [~/fetched]\nwrite: [~/fetched/kept]")
+	withPack := strings.Replace(string(content), "[.env]", "[.env, .pem]", 1) + "packs: [own]\n"
+	project.Write(t, "_tenter/policy.yaml", withPack)
+	said = runTent("mkdir -p ~/fetched/a/.git ~/fetched/kept/a/.git")
+	if strings.Count(said, made) != 1 || !strings.Contains(said, project.Home+"/fetched/kept/a/.git "+made) {
+		t.Errorf("the tent that made a .git in a cache and one beside it said %q; want only the second named", said)
+	}
+
 	// Whoever opens a pipe waits for a writer, who never comes.
 	runTent("mkdir -p pipes/_tenter && mkfifo pipes/_tenter/policy.yaml pipes/.git")
 	mustBeQuiet("after the one that made pipes")

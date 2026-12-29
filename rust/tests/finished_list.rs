@@ -37,6 +37,8 @@ fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {
         .collect();
     list["protected_names"] = json!([]);
     list["policy_folders"] = json!([]);
+    list["caches"] = json!([]);
+    list["opened_in_caches"] = json!([]);
     list
 }
 
@@ -178,6 +180,10 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "project/shut/cache/.vscode",
         "cache/package",
         "cache/mine",
+        "cache/unsearched",
+        "store/mine",
+        "store/theirs/unsearched",
+        "store/linked/inner",
     ]);
     let mut list = list_of(
         around,
@@ -189,10 +195,20 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
             ("project/main/.git", "locked"),
             ("project/shut", "closed-folder"),
             ("project/shut/cache", "write"),
+            ("store", "write"),
         ],
     );
     list["protected_names"] = all_raw(around, &["project/.vscode", "project/main/.git"]);
-    list["policy_folders"] = all_raw(around, &["cache/mine", "project"]);
+    list["policy_folders"] = all_raw(around, &["cache/mine", "project", "store/mine"]);
+    let caches = ["cache/unsearched", "store", "store/theirs/unsearched"];
+    list["caches"] = all_raw(around, &caches);
+    let opened_in_caches = [
+        "store/linked",
+        "store/linked/inner",
+        "store/mine",
+        "store/theirs",
+    ];
+    list["opened_in_caches"] = all_raw(around, &opened_in_caches);
     let question = json!({"list": list, "program": null});
     let nothing = json!({"names": [], "unsearched": [], "absence": null});
     assert_eq!(answer(&project, &question), nothing);
@@ -202,6 +218,12 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "cache/mine/.idea",
         "cache/package/.git",
         "cache/package/.vscode",
+        "cache/unsearched/.git",
+        "store/.git",
+        "store/deep/_tenter",
+        "store/mine/.idea",
+        "store/theirs/deep/.git",
+        "store/theirs/unsearched/.git",
         "project/.vscode/.claude",
         "project/library/.git",
         "project/listed/inner/.git",
@@ -216,6 +238,10 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
     symlink("nowhere", around.join("project/.envrc")).unwrap();
     // Nothing is looked for behind a link.
     symlink("../cache/package", around.join("project/link")).unwrap();
+    // What was opened in a cache is moved away, and a link stands in its place.
+    fs::rename(around.join("store/linked"), around.join("store/moved")).unwrap();
+    make(&["store/moved/.git", "store/moved/inner/.git"]);
+    symlink("moved", around.join("store/linked")).unwrap();
     let hidden = around.join("project/hidden");
     fs::set_permissions(&hidden, Permissions::from_mode(0o000)).unwrap();
     // Its names can be read, and nothing in it can be looked at.
@@ -234,10 +260,18 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "project/new/_tenter",
         &deep,
         "project/shut/cache/deep/.git",
+        "store/mine/.idea",
+        "store/theirs/deep/.git",
+    ];
+    let unsearched = [
+        "project/hidden",
+        "project/listed/inner",
+        "store/linked",
+        "store/linked/inner",
     ];
     let want = json!({
         "names": all_raw(around, &made),
-        "unsearched": all_raw(around, &["project/hidden", "project/listed/inner"]),
+        "unsearched": all_raw(around, &unsearched),
         "absence": null,
     });
     assert_eq!(got, want);

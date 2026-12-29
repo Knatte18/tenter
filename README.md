@@ -199,6 +199,8 @@ For completion with Tab, put `source <(tenter completion bash)` in `~/.bashrc`, 
 - **The agent can make a new `.git` or `.vscode`** where there was none,
   and git or an editor outside can then start what lies in it.
   `tenter run` names new ones when the tent ends, unless `tenter run` is killed.
+  It does not look in the [caches](docs/design/packs.md#caches) of the packs, such as `~/go/pkg/mod`,
+  where a `.git` is not locked either.
   Look at it before you use the project.
 - **What the agent writes can do harm when you run it outside the tent**, such as a build script or a test.
   Look at its changes first.

@@ -324,7 +324,7 @@ The answer has these:
 | `unsearched` | The folders that could not be searched to the end, as when an agent took the right away |
 | `absence` | `unknown`, `not-listed` or `listed-but-missing`, or `null` when no program was asked about |
 
-- The search goes through what the list opens for writing.
+- The search goes through what the list opens for writing, but not through [its caches](packs.md#caches).
   It puts a path together only for a folder and for a name that tenter protects.
 - It passes over a folder of another user's that is closed to you, since no program in the tent could open it either.
 
@@ -352,7 +352,8 @@ Exactly one of the three fields of the answer is there, and the others are `null
 - A `state` is `as-shipped`, `not-copied` or `changed`.
 - `refused` has `text` and `position` like a `refusal`, for a line that was read and gives no list.
 - The home folder, `PATH` and the variables that the lines name are those of the process.
-- The search for the locked and closed names goes through what the lines open.
+- The search for the locked and closed names goes through what the lines open,
+  but not through [a cache](packs.md#caches) that the policy itself does not open.
   It puts a path together only for a folder and for a name that may get a rule.
 - A folder that it cannot read stops the list, and the refusal names the folder.
   It passes over a folder that is gone, and one that a folder of another user's closes.
@@ -425,7 +426,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 7 |
+| `version` | The number 8 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
@@ -436,6 +437,7 @@ The kinds are [the same words](#places).
 | `programs` | `name` and `path` of each listed program that the tent holds |
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
+| `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
 | `network` | `host`, `port` and `decider` of each open address |
 | `every_address` | Whether every address on the internet is open |
 | `entries` | The addresses with rules: `host`, `port`, `decider`, `variable`, `local_port`, `trust`, `allow` and `login` |

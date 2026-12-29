@@ -9,9 +9,12 @@ These hold with the limits listed under [Not promised](#not-promised).
 - The agent reads and changes only the files the policy and its packs open.
 - It connects only to the addresses they open.
 - It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
-- It cannot change a `.git` that lay in an opened folder when its tent started. Commits go through the git door.
+- It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
+  [a cache of a pack](packs.md#caches). Commits go through the git door.
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
 - It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
+  In a cache this holds only for the camp's own,
+  and for those in what the policy, or a pack under `write` or `read`, opens there.
 - It cannot see or stop what runs outside its tent.
 
 ## Not promised
@@ -81,6 +84,11 @@ These hold with the limits listed under [Not promised](#not-promised).
   - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
 - **It can change a build script** that you run yourself.
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
+- **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as those package folders, is open to the agent.**
+  It can change one that lies there, and tenter does not name one that it makes.
+  Nobody should work in such a folder,
+  and an agent that can write in it can already leave false packages and build files there.
+  Never run git or start a camp in one.
 - **A commit can hold something the git guard would have left out**, such as a new repository or a link,
   when the agent changes files while git works. You see it in the commit before you push.
   It can also hold a file with a closed name that was made while the tent ran,

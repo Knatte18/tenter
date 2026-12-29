@@ -75,7 +75,8 @@ enum Step {
 }
 
 impl Gathered<'_> {
-    /// Adds a rule for each name that is locked or closed in what the rules so far open.
+    /// Adds a rule for each name that is locked or closed in what the rules so far open,
+    /// but not in a cache that the policy itself does not open.
     /// It also closes what links under `exclude` lead to, and finds the repositories.
     pub fn search_open_folders(&mut self) -> Result<(), Refused> {
         let given = mem::take(&mut self.rules);
@@ -92,6 +93,7 @@ impl Gathered<'_> {
                 break;
             }
         }
+        self.close_records_in_cache();
         self.add_links_of_rules();
         Ok(())
     }
@@ -237,7 +239,8 @@ impl Gathered<'_> {
         if by_policy {
             self.match_bare_names(path, name, is_folder);
         }
-        let is_closed = self.is_closed(path);
+        // What another line opens in a cache has a rule of its own, and the search starts there too.
+        let is_passed_over = self.is_closed(path) || !by_policy && self.is_cache(path);
         // A closed .git counts too: the repository that its worktree belongs to must still be locked.
         if name == GIT_NAME
             && !is_outside
@@ -245,7 +248,7 @@ impl Gathered<'_> {
         {
             self.search.git_paths.push(path.to_vec());
         }
-        (is_folder && name != GIT_NAME && !is_closed).then_some(by_policy)
+        (is_folder && name != GIT_NAME && !is_passed_over).then_some(by_policy)
     }
 
     /// Returns a step for each thing in the folder that matters, in the order of their names.

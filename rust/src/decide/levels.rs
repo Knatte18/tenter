@@ -15,6 +15,8 @@ use crate::list::FullPath;
 pub enum Level {
     /// Opens a path for reading only when nothing around it does so already.
     ReadUnlessOpen,
+    /// Opens a path for writing that is not searched for protected names. `Write` wins over it, and searches.
+    Cache,
     Write,
     Read,
     /// Wins over `Read`, which says nothing about sockets.
@@ -23,6 +25,13 @@ pub enum Level {
     Closed,
     /// A ready-made file, which takes the place of whatever another line says.
     PutIn,
+}
+
+impl Level {
+    /// Reports whether a rule of the level opens its path for writing.
+    pub fn opens_for_writing(self) -> bool {
+        matches!(self, Self::Cache | Self::Write)
+    }
 }
 
 /// What the rules for one path come to.
@@ -100,7 +109,7 @@ impl Gathered<'_> {
             let (kind, is_redundant) = match wins.level {
                 Level::ReadUnlessOpen if is_readable => continue,
                 Level::ReadUnlessOpen => (Kind::Read, false),
-                Level::Write => (Kind::Write, is_writable),
+                Level::Cache | Level::Write => (Kind::Write, is_writable),
                 Level::Read => (Kind::Read, is_readable && !is_writable),
                 Level::Sockets => (Kind::Sockets, around == Some(Kind::Sockets)),
                 Level::Locked => (Kind::Locked, is_readable && !is_writable),

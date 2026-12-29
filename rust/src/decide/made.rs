@@ -21,26 +21,38 @@ pub struct Made {
     pub unsearched: Vec<PathBuf>,
 }
 
-/// Goes through the folders that the list opens for writing, as they are now.
+/// Goes through the folders that the list opens for writing, as they are now, but not through its caches.
 /// It returns the protected names there that were not there when the list was made, and does not look for more in those.
+/// A folder opened in a cache that now lies behind a link counts as one that could not be searched.
 pub fn find_made_names(list: &List) -> Made {
     let of_kind = |kind| list.places.iter().filter(move |place| place.kind == kind);
     let closed: HashSet<&Path> = of_kind(Kind::ClosedFolder)
         .map(|place| place.path.as_path())
         .collect();
+    let caches: HashSet<&Path> = list.caches.iter().map(|p| p.as_path()).collect();
+    let places = list.places.iter().map(|place| place.path.as_path());
     let mut search = Search {
-        places: list
-            .places
-            .iter()
-            .map(|place| place.path.as_path())
-            .collect(),
+        passed_over: places.chain(caches.iter().copied()).collect(),
         known: list.protected_names.iter().map(|p| p.as_path()).collect(),
         policy_folders: list.policy_folders.iter().map(|p| p.as_path()).collect(),
         waiting: Vec::new(),
         made: Made::default(),
     };
-    for region in of_kind(Kind::Write).map(|place| place.path.as_path()) {
+    let writable = of_kind(Kind::Write).map(|place| place.path.as_path());
+    let writable = writable.filter(|path| !caches.contains(path));
+    let in_caches = list.opened_in_caches.iter().map(|p| p.as_path());
+    let regions = writable
+        .map(|path| (path, false))
+        .chain(in_caches.map(|path| (path, true)));
+    for (region, is_in_cache) in regions {
         match fs::symlink_metadata(region) {
+            // A region had no link on its way when the list was made, so a program in the tent has put this one there.
+            Ok(about)
+                if about.is_symlink()
+                    || is_in_cache && fs::canonicalize(region).is_ok_and(|real| real != region) =>
+            {
+                search.made.unsearched.push(region.to_owned());
+            }
             Ok(about) if about.is_dir() => search.waiting.push(Folder {
                 path: region.to_owned(),
                 is_in_policy_folder: search.is_in_policy_folder(region, &closed),
@@ -68,8 +80,8 @@ struct Folder {
 
 /// A search through what a list opens for writing.
 struct Search<'a> {
-    /// The places of the list, which are not gone into from the folder around them.
-    places: HashSet<&'a Path>,
+    /// The places and the caches of the list, which are not gone into from the folder around them.
+    passed_over: HashSet<&'a Path>,
     /// The protected names that were there when the list was made.
     known: HashSet<&'a Path>,
     policy_folders: HashSet<&'a Path>,
@@ -119,7 +131,7 @@ impl Search<'_> {
             return;
         }
         let path = folder.path.join(name);
-        if self.places.contains(path.as_path()) {
+        if self.passed_over.contains(path.as_path()) {
             return;
         }
         if is_guarded && !self.known.contains(path.as_path()) {

@@ -16,7 +16,7 @@ use crate::list::{Bytes, FullPath, Text, Variable, kind_word, nullable, nullable
 pub use settled::read_settled;
 
 /// The only version of the form that is taken.
-pub(crate) const VERSION: u64 = 7;
+pub(crate) const VERSION: u64 = 8;
 
 /// The finished list. A text is empty where a list of an older version of tenter did not have it.
 #[derive(Serialize, Deserialize)]
@@ -53,6 +53,11 @@ pub struct List {
     /// Everything that the policy itself opens, and not only a pack.
     /// What lies in such a folder is not named by itself.
     pub policy_folders: Vec<FullPath>,
+    /// The folders that a pack opens as caches, and that are not searched for protected names.
+    /// One that the policy itself opens is not among them.
+    pub caches: Vec<FullPath>,
+    /// What another line opens for writing in `caches`, and that is searched though it is no place of its own.
+    pub opened_in_caches: Vec<FullPath>,
     /// The open addresses. No two have the same host and port.
     #[serde(deserialize_with = "objects")]
     pub network: Vec<Address>,

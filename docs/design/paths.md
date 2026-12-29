@@ -11,6 +11,9 @@ A file or folder that no line opens does not exist in the tent. Four lists say w
 - `exclude`: closed, though it lies in an opened folder.
   The agent sees the name, and gets "Permission denied" when it opens it.
 
+A pack can also have [`cache`](packs.md#caches), for folders with what a tool fetched or built.
+What is said of `write` here holds for `cache` too, but for the search for [protected names](#names-tenter-protects).
+
 ## How a line is written
 
 | Form | Example | What it covers |
@@ -75,6 +78,7 @@ A bare name, or a line with `*`, is as precise as the file it matches,
 so `.env` under `exclude` wins over the folder around it.
 Between two equally precise lines, the strictest wins.
 `sockets` wins over an equally precise `write` or `read`, and `exclude` over all three.
+An equally precise `write` wins over `cache`, so the folder is searched.
 A `read` line inside a folder under `sockets` changes nothing: the sockets there stay open.
 A `write` line there covers the sockets that lie in it at the start.
 A `sockets` line that names a [folder tenter locks](#names-tenter-protects) is skipped,
@@ -147,14 +151,18 @@ so that the agent can read them but not change them:
   A line can open it, or something in it.
   `.git` is the exception: a line under `write` that names one, or points into one, is refused wherever it lies.
 - The agent cannot rename or move a folder that holds a locked file.
-- In the folders only a pack opens, such as the package folders, only `.git` is locked.
+- In the folders only a pack opens, only `.git` is locked.
   Some packages hold a `.vscode`, and could not be replaced otherwise.
+- In [a cache](packs.md#caches), such as the package folders, nothing is locked but what the policy opens there,
+  and what a pack opens there under `write` or `read`.
 - A name that is missing when the tent starts is not locked. When the agent makes one,
   tenter names it [when the tent ends](camp.md#a-tent), and the next tent locks it.
 
 ### Tenter's own folders
 
-These rules hold wherever the folders lie, and no line changes them but the one named here:
+These rules hold wherever the folders lie, and no line changes them but the one named here.
+The exception is [a cache](packs.md#caches), where they hold for the camp's own `_tenter` and `.tenter`,
+and for those in what the policy, or a pack under `write` or `read`, opens there:
 
 - Every `_tenter` can be read but not changed. The camp's own is always in the tent, also when no line opens it,
   so the agent knows what is open and [what to ask for](packs.md#when-an-agent-needs-more).

@@ -402,15 +402,47 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
         ("protected name that is a link in a folder for reading", &["project/.vscode -> ../editor", "editor/"],
             "read: [.]", "",
             &["read project policy:2"], &[]),
+        ("caches", &["home/around/.git/", "home/around/cache/.git/", "home/both/.git/", "home/cache/.git/",
+                "home/cache/deep/_tenter/", "home/cache/deep/.tenter/", "home/cache/mine/.git/", "home/cache/mine/.vscode/",
+                "home/cache/seen/.tenter/", "home/cache/shut/", "home/cache/theirs/a/.git/", "home/cache/theirs/.vscode/",
+                "project/cache/.git/"],
+            "write: [., ~/cache/mine, ~/both]\nexclude: [~/cache/shut]",
+            "cache: [~/cache, ~/around/cache, ~/both, BASE/project/cache]\nwrite: [~/around, ~/cache/theirs]\n\
+             read: [~/cache/seen]",
+            &["write home/around pack:2", "locked home/around/.git", "write home/both policy:2", "locked home/both/.git",
+                "write home/cache pack:1", "locked home/cache/mine/.git", "locked home/cache/mine/.vscode",
+                "read home/cache/seen pack:3", "closed-folder home/cache/seen/.tenter",
+                "closed-folder home/cache/shut policy:3", "locked home/cache/theirs/a/.git", "write project policy:2",
+                "locked project/cache/.git"], &[]),
+        ("camp in a cache", &["camp/.tenter/log", "camp/sub/.tenter/"], "", "cache: [BASE/camp]",
+            &["write camp pack:1", "closed-folder camp/.tenter", "locked camp/_tenter"], &[]),
+        ("--write beside a cache", &["project/fix/", "home/cache/sub/.git/"],
+            "write: [., ~/cache/sub]", "cache: [~/cache]",
+            &["write home/cache pack:1", "locked home/cache/sub/.git", "read project policy:2",
+                "write project/fix policy:2"], &[]),
     ];
+    // The caches of each row that are not searched, and what is searched in them though it is no place.
+    let unsearched = |name| -> [&[&str]; 2] {
+        match name {
+            "caches" => [&["home/around/cache", "home/cache"], &["home/cache/mine", "home/cache/theirs"]],
+            "camp in a cache" => [&["camp"], &[]],
+            "--write beside a cache" => [&["home/cache"], &["home/cache/sub"]],
+            _ => [&[], &[]],
+        }
+    };
     for (number, &(name, tree, policy, pack, places, warnings)) in cases.iter().enumerate() {
         let machine = Machine::new(&format!("precise-{number}"), tree);
-        let only_write = (name == "--write").then_some("project/fix");
+        let only_write = name.starts_with("--write").then_some("project/fix");
         let answer = machine.ask(&Asked { policy, pack: pack.as_bytes(), only_write, ..ASKED });
         let list = &answer["read"]["list"];
         assert!(!list.is_null(), "{name}: {answer}");
-        let want = [&["locked camp/_tenter"], places].concat();
+        let own = "locked camp/_tenter";
+        let want = if places.contains(&own) { places.to_vec() } else { [&[own], places].concat() };
         assert_eq!(machine.describe(list), want, "{name}");
+        for (field, want) in ["caches", "opened_in_caches"].into_iter().zip(unsearched(name)) {
+            let got: Vec<String> = list[field].as_array().unwrap().iter().map(|path| machine.short(path)).collect();
+            assert_eq!(got, want, "{name}: {field}");
+        }
         let widest = list["widest"].as_array().unwrap().iter();
         for place in widest.filter(|place| place["kind"] == "put-in") {
             assert_eq!(place["content"], "", "{name}: {place}");
@@ -438,7 +470,7 @@ fn makes_or_skips_missing_folders() {
                  read: [./absent, BASE/seen]\n\
                  exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache]\n\
                  sockets: [./.git]",
-        pack: b"write: [~/shut-cache]",
+        pack: b"write: [~/shut-cache]\ncache: [~/fetched]",
         ..ASKED
     });
     let list = &answer["read"]["list"];
@@ -446,6 +478,7 @@ fn makes_or_skips_missing_folders() {
     let places = [
         "locked camp/_tenter",
         "write home/cache policy:2",
+        "write home/fetched pack:2",
         "write project policy:2",
         "locked project/.git",
         "closed-folder project/a/private policy:4",
@@ -461,6 +494,7 @@ fn makes_or_skips_missing_folders() {
         "project/new/deep",
         "home/cache",
         "home/shut-cache",
+        "home/fetched",
         "project/a/private",
         "project/shut",
     ];
@@ -794,6 +828,8 @@ fn refuses_lines_with_file_and_line() {
         ("own program left out by --write", &[],
             Asked { own: Some("bin1/bwrap"), ..narrowed("write: [., BASE/bin1]", "project") }, "policy", 2, "bwrap"),
         ("own program behind a link", &[], owned("write: [., BASE/bin2]", "bin2/bwrap"), "policy", 2, "bwrap"),
+        ("own program in a cache", &[], Asked { own: Some("bin1/bwrap"), ..packed("", "env: [A=2]\ncache: [BASE/bin1]") },
+            "pack", 2, "bwrap"),
         ("folder of git", &["bin1/git"], owned("write: [BASE/bin1]", "bin1/git"), "policy", 2, "bin1/git"),
         ("folder in _tenter", &[], asked("write:\n  - .\n  - ./_tenter/packs"), "policy", 4, "_tenter"),
         ("folder in _tenter through a link", &[], asked("write: [./linked]"), "policy", 2, "_tenter"),
@@ -828,7 +864,7 @@ fn refuses_lines_with_file_and_line() {
             asked("write: [.]\nexclude: [./objects]"), "policy", 3, "project/copy"),
         ("file in _tenter open by another name",
             &["camp/_tenter/files/a", "cache/policy = camp/_tenter/files/a"],
-            packed("read: [.]", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2, "cache/policy"),
+            packed("read: [.]", "env: [A=2]\ncache: [BASE/cache]"), "pack", 2, "cache/policy"),
         ("--write that is missing", &[], narrowed("write: [.]", "project/gone"), "", 0, "does not exist"),
         ("link under write", &[], asked("write: [., ./way]"), "policy", 2, MADE_BY_AGENT),
         ("link under read", &[], asked("write: [.]\nread: [./way/in]"), "policy", 3, MADE_BY_AGENT),
@@ -849,6 +885,8 @@ fn refuses_lines_with_file_and_line() {
         ("* in a protected name through a link", &["home/tasks -> ../project/.idea"],
             asked("read: [.]\nwrite: ['~/tasks/*']"), "policy", 3, "leads to .idea"),
         (".git through a link", &["home/hooks -> ../project/.git"], asked("write: [~/hooks]"), "policy", 2, ".git"),
+        ("cache in a .git through a link", &["home/hooks -> ../project/.git"],
+            packed("", "env: [A=2]\ncache: [~/hooks]"), "pack", 2, "lies in a .git"),
         ("* that matches nothing in .git through a link", &["home/hooks -> ../project/.git"],
             asked("write: ['~/hooks/*']"), "policy", 2, "lies in a .git"),
         ("refused /", &[], asked("read: [/]"), "policy", 2, "no line can name it"),

@@ -165,6 +165,10 @@ func (p program) printList(list place.List, covered []string) error {
 		}
 		line("  %-17s  %s  (%s)", kindTexts[shown.Kind], text, deciderText(shown.Decider))
 	}
+	line("caches, which are not searched for the names tenter protects:")
+	for _, cache := range list.Caches {
+		line("  %s", cache)
+	}
 	line("covered sockets:")
 	for _, path := range covered {
 		line("  %s  (%s)", path, opensSocket(list, path))
@@ -280,7 +284,11 @@ func explainPath(list place.List, covered []string, path string) (string, error)
 	case slices.Contains(covered, found.Path):
 		return name + " is a covered socket: " + opensSocket(list, found.Path), nil
 	case isDecided:
-		return decidedAnswer(name, decider), nil
+		answer := decidedAnswer(name, decider)
+		if cache, isInCache := list.CacheAround(found.Path); isInCache {
+			answer += ". " + cache + " is a cache, and is not searched for the names tenter protects"
+		}
+		return answer, nil
 	case list.HasOpenPlaceBelow(found.Path):
 		return name + " is not open: no line opens it, but only something in it", nil
 	}

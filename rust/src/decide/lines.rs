@@ -1,4 +1,4 @@
-//! Turns the lines under `write`, `read`, `sockets`, `exclude` and `scripts` into rules for looked-up paths.
+//! Turns the lines under `write`, `cache`, `read`, `sockets`, `exclude` and `scripts` into rules for looked-up paths.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -126,7 +126,7 @@ pub struct ExcludedLink<'a> {
     pub fate: TargetFate,
 }
 
-/// Where the names that a line under `write` writes out lead.
+/// Where the names that a line under `write` or `cache` writes out lead.
 pub struct WrittenPath<'a> {
     pub line: &'a PathLine,
     /// Looked up. For a line with a `*` it is the folder that the names before the first `*` lead to.
@@ -309,6 +309,7 @@ impl<'a> Gathered<'a> {
     fn add_lines(&mut self, lines: &'a Lines, in_policy: bool) -> Result<(), Refused> {
         let listed = [
             &lines.write,
+            &lines.cache,
             &lines.read,
             &lines.sockets,
             &lines.exclude,
@@ -418,7 +419,7 @@ impl<'a> Gathered<'a> {
             Err(error) if is_out_of_reach(&error) && line.key == Key::Exclude => {
                 (Vec::new(), OUT_OF_REACH_REASON)
             }
-            Err(error) if is_dead_end(&error) && line.key != Key::Write => {
+            Err(error) if is_dead_end(&error) && !line.key.opens_for_writing() => {
                 (Vec::new(), UNUSED_REASON)
             }
             Err(error) => match shut(&error) {
@@ -429,8 +430,8 @@ impl<'a> Gathered<'a> {
         self.add_hits(line, path.is_folder, &from, hits, reason)
     }
 
-    /// Records a line that holds a `*`. For a line under `write`, the folder that the names before the first `*`
-    /// lead to counts as written, whatever the `*` matches.
+    /// Records a line that holds a `*`. For a line that opens for writing, the folder that the names
+    /// before the first `*` lead to counts as written, whatever the `*` matches.
     fn keep_starred_line(
         &mut self,
         line: &'a PathLine,
@@ -452,7 +453,7 @@ impl<'a> Gathered<'a> {
             names: names[first..].iter().map(|name| name.to_vec()).collect(),
             only_folders: opens_only_folders(line.key),
         });
-        if line.key == Key::Write {
+        if line.key.opens_for_writing() {
             self.written.push(WrittenPath {
                 line,
                 path: folder.path,
@@ -540,7 +541,7 @@ impl<'a> Gathered<'a> {
             });
             return Ok(true);
         }
-        if !hit.exists && (line.key != Key::Write || hit.starred.is_some()) {
+        if !hit.exists && (!line.key.opens_for_writing() || hit.starred.is_some()) {
             self.missing_hits.push(MissingHit {
                 path: hit.path,
                 from: from.clone(),
@@ -573,7 +574,7 @@ impl<'a> Gathered<'a> {
         if line.key == Key::Scripts {
             self.scripts.push(hit.path.clone());
         }
-        if line.key == Key::Write && hit.starred.is_none() {
+        if line.key.opens_for_writing() && hit.starred.is_none() {
             self.written.push(WrittenPath {
                 line,
                 path: hit.path.clone(),
@@ -630,7 +631,7 @@ impl<'a> Gathered<'a> {
             let reason = b" lies in a .tenter, which is always closed";
             return Err([hit.path.as_slice(), reason].concat());
         }
-        if rule.level != Level::Write || all.is_empty() {
+        if !rule.level.opens_for_writing() || all.is_empty() {
             return Ok(true);
         }
         if let Some(starred) = &hit.starred {
@@ -782,6 +783,7 @@ pub fn replace(mut text: &[u8], word: &[u8], with: &[u8]) -> Vec<u8> {
 fn level_of(key: Key) -> Level {
     match key {
         Key::Write => Level::Write,
+        Key::Cache => Level::Cache,
         Key::Read => Level::Read,
         Key::Sockets => Level::Sockets,
         Key::Scripts => Level::ReadUnlessOpen,
@@ -795,9 +797,9 @@ fn opens_only_folders(key: Key) -> bool {
     matches!(key, Key::Scripts | Key::Sockets)
 }
 
-/// Reports whether the path is a socket itself, and the line one under `write` or `read`, which open none.
+/// Reports whether the path is a socket itself, and the line one under `write`, `cache` or `read`, which open none.
 fn is_socket_for(line: &PathLine, hit: &Hit) -> bool {
-    matches!(line.key, Key::Write | Key::Read)
+    matches!(line.key, Key::Write | Key::Cache | Key::Read)
         && hit.exists
         && fs::symlink_metadata(as_path(&hit.path)).is_ok_and(|about| about.file_type().is_socket())
 }

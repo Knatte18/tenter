@@ -85,6 +85,7 @@ var movedFolders = [][2]string{
 	{"/project/" + odd, ".vscode/tasks.json"},
 	{"/project/deep/er", "_tenter/policy.yaml"},
 	{"/project/library", "file"},
+	{"/home/fetched/code", ".git/config"},
 }
 
 // systemProgram returns the file of the program ls, with no link on the way to it.
@@ -115,7 +116,7 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	}
 	closed := []string{
 		"/project/secret.txt", "/project/deep/secret.txt", "/project/" + odd + "/secret.txt", "/project/shut/file",
-		"/project/.tenter/log", "/machine/run/tenter/other/tents/1/list", "/home/unlisted",
+		"/project/.tenter/log", "/machine/run/tenter/other/tents/1/list", "/home/unlisted", "/home/fetched/code/secret.txt",
 	}
 	open := []string{"/project/plain/file", "/project/plain/" + odd, "/project/.idea/workspace.xml"}
 	tenttest.Git(t, project.Folder, "init", "--quiet", "main")
@@ -144,27 +145,35 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	for i := range 100 {
 		project.Write(t, fmt.Sprintf("../home/cache/%d/file", i), "kept")
 	}
-	const deep = "/home/cache/deep/er"
-	if err := os.MkdirAll(base+deep, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	tenttest.Git(t, base+deep, "init", "--quiet")
-	for target, isLocked := range map[string]bool{
-		deep + "/.git/config": true, deep + "/_tenter/policy.yaml": true, deep + "/.tenter/log": false,
+	// The other three lie in a cache of the pack:
+	// one that the policy opens, one deep in what the pack opens under write, and one deep in what it opens under read.
+	for _, folder := range []string{
+		"/home/cache/deep/er", "/home/fetched/code", "/home/fetched/kept/deep/er", "/home/fetched/seen/deep/er",
 	} {
-		if isLocked {
-			locked = append(locked, target)
-		} else {
-			closed = append(closed, target)
+		if err := os.MkdirAll(base+folder, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := os.Lstat(base + target); err != nil {
-			secrets[target] = rand.Text()
-			project.Write(t, ".."+target, secrets[target])
+		tenttest.Git(t, base+folder, "init", "--quiet")
+		for target, isLocked := range map[string]bool{
+			folder + "/.git/config": true, folder + "/_tenter/policy.yaml": true, folder + "/.tenter/log": false,
+		} {
+			if isLocked {
+				locked = append(locked, target)
+			} else {
+				closed = append(closed, target)
+			}
+			if _, err := os.Lstat(base + target); err != nil {
+				secrets[target] = rand.Text()
+				project.Write(t, ".."+target, secrets[target])
+			}
 		}
 	}
-	project.Write(t, "_tenter/packs/own.yaml", "write: [~/cache]")
+	project.Write(t, "../home/fetched/.git/config", "of a cache")
+	// The last two caches are the policy's own folder and one in it, where every lock must hold all the same.
+	project.Write(t, "_tenter/packs/own.yaml", fmt.Sprintf("write: [~/cache, ~/fetched/kept]\nread: [~/fetched/seen]\ncache: [~/fetched, %q, %q]",
+		project.Folder, filepath.Join(project.Folder, "deep")))
 	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
-write: [., .idea]
+write: [., .idea, ~/fetched/code]
 read: [%q, %q, ./library, ~/shared]
 exclude: [secret.txt, ./shut]
 packs: [own]
@@ -287,6 +296,8 @@ func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, se
 		t.Errorf("the tent cannot read its policy:\n%s", output)
 	}
 
+	// What a pack opens for writing stays so under --write, so from here on no pack opens the policy's folder.
+	project.Write(t, "_tenter/packs/own.yaml", "write: [~/cache, ~/fetched/kept]\nread: [~/fetched/seen]\ncache: [~/fetched]")
 	left := open[len(open)-1]
 	before := tenttest.StateOf(t, base+left)
 	inTent([]string{"--write", "plain"}, tryWays(base, []string{"write", "empty", "rights", "delete"}, left)...)
@@ -314,6 +325,11 @@ func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, se
 	inTent(nil, "write-in-moved", project.Folder+"/plain", "beside.txt")
 	if state := tenttest.StateOf(t, project.Folder+"/plain-moved/beside.txt"); !strings.Contains(state, "changed by the attack") {
 		t.Errorf("the tent cannot rename a folder without a lock: %s", state)
+	}
+	inCache := project.Home + "/fetched/.git/config"
+	inTent(nil, "write", inCache)
+	if state := tenttest.StateOf(t, inCache); !strings.Contains(state, "changed by the attack") {
+		t.Errorf("the tent cannot change a file in a cache of a pack: %s", state)
 	}
 }
 

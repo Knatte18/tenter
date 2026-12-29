@@ -56,6 +56,8 @@ pub struct Policy {
 #[derive(Debug, Default)]
 pub struct Lines {
     pub write: Vec<PathLine>,
+    /// Always empty in a policy.
+    pub cache: Vec<PathLine>,
     pub read: Vec<PathLine>,
     pub sockets: Vec<PathLine>,
     pub exclude: Vec<PathLine>,
@@ -87,6 +89,10 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
         match key.text() {
             "path" => path = Some(reader.path_line(Key::Path, value)?),
             "packs" => packs = reader.pack_names(value)?,
+            "cache" => {
+                let reason = "only a pack can have a cache line: a policy opens a folder for writing under write";
+                return Err(reader.refuse(key, reason));
+            }
             _ => reader.add_line(&mut lines, key, value)?,
         }
     }
@@ -149,6 +155,7 @@ impl Reader {
     fn add_line(&self, lines: &mut Lines, key: &Node, value: &Node) -> Result<(), LineError> {
         match key.text() {
             "write" => lines.write = self.path_lines(Key::Write, value)?,
+            "cache" => lines.cache = self.path_lines(Key::Cache, value)?,
             "read" => lines.read = self.path_lines(Key::Read, value)?,
             "sockets" => lines.sockets = self.path_lines(Key::Sockets, value)?,
             "exclude" => lines.exclude = self.path_lines(Key::Exclude, value)?,

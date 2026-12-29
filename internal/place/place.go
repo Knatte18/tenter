@@ -201,6 +201,12 @@ type List struct {
 	// PolicyFolders holds the path of everything that the policy itself opens, and not only a pack.
 	// What lies in such a folder is not named by itself.
 	PolicyFolders []string
+	// Caches holds the path of each folder that a pack opens as a cache, and that is not searched for protected names.
+	// One that the policy itself opens is not among them. It is empty in a list of an older form.
+	Caches []string
+	// OpenedInCaches holds what another line opens for writing in Caches, and that is searched though it is no place.
+	// It is empty in a list of an older form.
+	OpenedInCaches []string
 	// Network holds the open addresses, and no two have the same host and port.
 	Network []Address
 	// EveryAddress is true when every address on the internet is open, whatever Network holds.
@@ -242,6 +248,26 @@ func (list List) OpensAddress(host string, port int) bool {
 // The path must be looked up.
 func (list List) Decide(path string) (Place, bool) {
 	return nearestOf(list.Places, path)
+}
+
+// CacheAround returns the one of Caches that decides for path.
+// It reports false for a path that lies in none, or in something there that another line opens or closes.
+// The path must be looked up.
+func (list List) CacheAround(path string) (string, bool) {
+	var cache string
+	for _, one := range list.Caches {
+		if len(one) > len(cache) && Covers(one, path) {
+			cache = one
+		}
+	}
+	if cache == "" {
+		return "", false
+	}
+	decider, _ := list.Decide(path)
+	isOpenedInIt := slices.ContainsFunc(list.OpenedInCaches, func(opened string) bool {
+		return len(opened) > len(cache) && Covers(opened, path)
+	})
+	return cache, len(decider.Path) <= len(cache) && !isOpenedInIt
 }
 
 // OpenForWriting returns the place that lets an agent write at path when --write narrows nothing.

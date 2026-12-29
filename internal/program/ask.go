@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 )
 
@@ -19,7 +20,7 @@ const (
 	// requestVersion is the form of a request.
 	// It changes with the form of the answer too.
 	// It also changes when an older daemon does not give what a new tent needs, such as reading a new form of its list.
-	requestVersion = 2
+	requestVersion = 3
 	// longestRequest is more bytes than a request has.
 	longestRequest = 4096
 	// longestAsk is how long one request and its answer may take.
@@ -103,6 +104,8 @@ func (all *served) answerRequest(connection net.Conn) {
 	}
 	// When this fails, the one who asked is gone, and its tent ends too.
 	_ = json.NewEncoder(connection).Encode(said)
+	// Reading a list leaves more garbage than the daemon holds, and Go would keep most of it for as long as the camp lives.
+	debug.FreeOSMemory()
 }
 
 // serveAsked serves the tent that a request names.

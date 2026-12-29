@@ -139,7 +139,7 @@ impl Gathered<'_> {
     fn guard_path_in_repository(&mut self, common: &[u8], path: &[u8]) -> Result<(), Refused> {
         let mut warnings = Vec::new();
         let rules = self.rules.get_mut(path).into_iter().flatten();
-        for rule in rules.filter(|rule| rule.level == Level::Write) {
+        for rule in rules.filter(|rule| rule.level.opens_for_writing()) {
             if path == common {
                 let opener = position_text(rule.from.position.as_ref());
                 let warning: [&[u8]; 4] = [

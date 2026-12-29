@@ -27,7 +27,7 @@ pub fn right_list() -> Value {
         "version": 2,
         "kind": "tent",
         "finished": {
-            "version": 7,
+            "version": 8,
             "places": [
                 link("/bin", "usr/bin"),
                 place("/p", "write"),
@@ -46,6 +46,8 @@ pub fn right_list() -> Value {
             "project_folder": raw(""),
             "protected_names": [],
             "policy_folders": [],
+            "caches": [],
+            "opened_in_caches": [],
             "network": [],
             "every_address": false,
             "entries": [],

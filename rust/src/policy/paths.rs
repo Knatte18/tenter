@@ -1,5 +1,5 @@
 //! Reads lines that name files and folders: their forms, the variables in them,
-//! and the names that a line under `write` can never open.
+//! and the names that a line under `write` or `cache` can never open.
 
 use super::values::is_variable_name;
 use super::yaml::{Content, Node};
@@ -49,6 +49,8 @@ pub struct Path {
 pub enum Key {
     Path,
     Write,
+    /// Only a pack has it.
+    Cache,
     Read,
     Sockets,
     Exclude,
@@ -65,6 +67,7 @@ impl Key {
         match self {
             Self::Path => "path",
             Self::Write => "write",
+            Self::Cache => "cache",
             Self::Read => "read",
             Self::Sockets => "sockets",
             Self::Exclude => "exclude",
@@ -72,6 +75,11 @@ impl Key {
             Self::Files => "files",
             Self::File => "file",
         }
+    }
+
+    /// Reports whether a line under the key opens its path for writing.
+    pub(crate) fn opens_for_writing(self) -> bool {
+        matches!(self, Self::Write | Self::Cache)
     }
 }
 
@@ -253,7 +261,7 @@ impl PathLine {
             return Err(self.refuse(&[text, reason]));
         }
         match self.key {
-            Key::Write => self.check_write(form, text, &parts)?,
+            key if key.opens_for_writing() => self.check_write(form, text, &parts)?,
             Key::Files | Key::File if is_folder || text.contains(&b'*') => {
                 return Err(self.refuse(&[text, b" must name one file"]));
             }
@@ -269,7 +277,7 @@ impl PathLine {
         })
     }
 
-    /// Refuses a path under `write` that names or leads into a name that tenter protects.
+    /// Refuses a path to open for writing that names or leads into a name that tenter protects.
     fn check_write(&self, form: PathForm, text: &[u8], parts: &[&[u8]]) -> Result<(), LineError> {
         if parts.contains(&b".git".as_slice()) {
             let reason = b" leads to a .git, and nothing opens a .git for writing";
@@ -286,7 +294,7 @@ impl PathLine {
     /// Refuses a bare name where the line's key takes none.
     fn check_bare(&self, text: &[u8]) -> Result<(), LineError> {
         let name = trim_slashes(text);
-        let is_protected = self.key == Key::Write && is_protected(name);
+        let is_protected = self.key.opens_for_writing() && is_protected(name);
         if name.contains(&b'/') {
             return Err(self.refuse(&[text, b" must start with ./, / or ~/"]));
         }

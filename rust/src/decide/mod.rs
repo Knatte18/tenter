@@ -2,6 +2,7 @@
 //! It also works out what a list means for the names that tenter protects, and for a program that a tent lacked.
 
 mod absent;
+mod caches;
 mod folders;
 mod levels;
 mod lines;

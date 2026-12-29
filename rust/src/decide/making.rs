@@ -99,6 +99,8 @@ fn empty_list(input: &Input) -> List {
         project_folder: as_text(input.project_folder.as_bytes()),
         protected_names: Vec::new(),
         policy_folders: Vec::new(),
+        caches: Vec::new(),
+        opened_in_caches: Vec::new(),
         network: Vec::new(),
         every_address: false,
         entries: Vec::new(),
@@ -153,6 +155,7 @@ impl Gathered<'_> {
             .filter(|path| self.opens(path) == Some(true))
             .map(|path| super::levels::full_path(path))
             .collect();
+        self.list_caches(&mut list, &widest);
         self.narrow(&widest)?;
         let narrowed = self.decide()?;
         list.places = self.places(&narrowed);
@@ -235,7 +238,7 @@ impl Gathered<'_> {
 
     /// Reports whether a pack opens for writing the path, or a folder around it that `decided` opens for writing.
     fn is_opened_by_pack<'a>(&self, decided: &'a Decisions, mut path: &'a [u8]) -> bool {
-        let is_pack_write = |rule: &Rule| rule.level == Level::Write && !rule.from.in_policy;
+        let is_pack_write = |rule: &Rule| rule.level.opens_for_writing() && !rule.from.in_policy;
         while !self
             .rules
             .get(path)

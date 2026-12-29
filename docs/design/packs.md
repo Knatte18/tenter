@@ -3,13 +3,15 @@
 Part of [the design](README.md).
 
 A **pack** is a file that opens what one tool, or one purpose, needs.
-The **policy** is written with the same lines, for what only this project needs, and has two more: `path` and `packs`.
+The **policy** is written with the same lines but `cache`, for what only this project needs,
+and has two more: `path` and `packs`.
 
 | Line | What it opens | In a policy | In a pack |
 | --- | --- | --- | --- |
 | `path` | Nothing. Says where relative paths start | Yes | |
 | `packs` | What the packs named there open | Yes | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
+| `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
 | `commands` | [Programs](#programs) | Yes | Yes |
 | `scripts` | [Folders with scripts of your own](#scripts) | Yes | Yes |
@@ -101,7 +103,7 @@ When tenter is stopped between them, the next `tenter up` or `tenter run` finish
 # go.yaml
 commands: [go, gofmt]
 read:     [/usr/lib/go-*, /usr/share/go-*]
-write:    [~/go/pkg/mod, ~/.cache/go-build]
+cache:    [~/go/pkg/mod, ~/.cache/go-build]
 network:  [proxy.golang.org, sum.golang.org]
 ```
 
@@ -113,7 +115,7 @@ Run `go mod download` once outside the tent for these, and the tents find them i
 # dotnet.yaml
 commands: [dotnet]
 read:     [/usr/lib/dotnet, ~/.dotnet/tools]
-write:    [~/.nuget/packages, ~/.local/share/NuGet]
+cache:    [~/.nuget/packages, ~/.local/share/NuGet]
 network:  [api.nuget.org]
 env:      [NUGET_SCRATCH=~/.local/share/NuGet/scratch]   # where NuGet keeps its locks
 ```
@@ -130,6 +132,28 @@ The package folders are your real ones, so nothing is fetched twice, and a build
 [limits.md](limits.md) names the cost.
 A shipped pack never opens a folder your shell finds programs in, such as `~/.dotnet/tools`, for writing.
 The agent could otherwise replace a program you run yourself.
+
+## Caches
+
+A `cache` line in a pack opens a folder for writing, by the same rules as `write`,
+and tenter does not search the folder for [the names it protects](paths.md#names-tenter-protects).
+Full Go caches hold over a million names,
+and [searching them](../research/tent-start-time-rust.md) took nearly all the time of a start.
+
+- **A `.git`, `_tenter` or `.tenter` in a cache is neither locked nor closed**, and a new one is not named when the tent ends.
+  [limits.md](limits.md#what-runs-outside-later) says what that means.
+  Only the camp's own `_tenter` and `.tenter` stay locked and closed there,
+  and those in what the policy, or a pack under `write` or `read`, opens there.
+- **List only a folder that holds nothing but what a tool fetched or built**, never one where you keep code.
+- **The policy wins.** What a line of the policy opens is searched,
+  also when it lies in a cache, when a cache lies in it, and when it is the same folder.
+- What a pack opens under `write` or `read` inside a cache is searched too.
+- What a line closes in a cache stays closed.
+- `tenter show` lists the caches that are not searched, and `tenter show <path>` says when a path lies in one.
+- A policy with a `cache` line is refused. `write` opens a folder there.
+
+`tenter up` keeps a shipped pack that you have changed, so such a copy gets no `cache` line by itself.
+Move its folders from `write` to `cache` to make its tents start faster.
 
 ## Programs
 
