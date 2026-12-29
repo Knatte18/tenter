@@ -354,23 +354,33 @@ fn takes_every_right_list() {
         "{refusal}"
     );
 
-    // The tests of the Go side pin that it writes these. The socket is looked for only after the whole list is checked too.
-    let written_by_go = [
+    // The tests of the Go side pin that it writes this one.
+    let written_by_go = include_str!("../../internal/handover/testdata/program.json");
+    let refusal = refusal_of(written_by_go);
+    assert!(
+        refusal.contains("the place /run/user/1000/tenter/s cannot be opened"),
+        "{refusal}"
+    );
+
+    // The socket is looked for only after the whole list is checked too.
+    check_refused(&[
         (
-            include_str!("../../internal/handover/testdata/program.json"),
-            "the place /run/user/1000/tenter/s cannot be opened",
-        ),
-        (
-            include_str!("../../internal/handover/testdata/command.json"),
+            "a room for the command",
+            |l| {
+                l["kind"] = json!("room-for-the-command");
+                l["program"]["path"] = raw("/usr/bin/true");
+            },
             "the place /p cannot be opened",
         ),
         (
-            include_str!("../../internal/handover/testdata/orders.json"),
+            "a room for questions",
+            |l| {
+                l["kind"] = json!("room-for-questions");
+                l["program"] = json!(null);
+                l["orders"] = json!(3);
+                set_places(l, json!([]));
+            },
             "the socket for orders, number 3, is not open",
         ),
-    ];
-    for (list, want) in written_by_go {
-        let refusal = refusal_of(list);
-        assert!(refusal.contains(want), "{refusal}");
-    }
+    ]);
 }

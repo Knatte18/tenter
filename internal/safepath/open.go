@@ -28,14 +28,8 @@ type openHow struct {
 	resolve uint64
 }
 
-// Open opens the file or folder at a looked-up path, for use as a path and not for reading.
-// A link anywhere in the path is syscall.ELOOP, since the path was looked up before the link came there.
-func Open(path string) (*os.File, error) {
-	return openWith(path, onlyPath)
-}
-
 // OpenToRead opens the file at a looked-up path for reading, and never waits for a pipe.
-// It is otherwise as Open.
+// A link anywhere in the path is syscall.ELOOP, since the path was looked up before the link came there.
 func OpenToRead(path string) (*os.File, error) {
 	return openWith(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY)
 }

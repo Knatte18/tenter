@@ -1,7 +1,6 @@
 // Package handover holds the list that the Rust program makes a tent from, and writes it in the form that program reads.
 // The list says what is to be made, and what tenter knows about the tent, its user and the machine.
 // It also reads what that program tells about how the tent went.
-// It also gives orders to a tent that takes them, and reads the answers.
 // All these forms are described in docs/design/rust.md, and both sides must be of the same version.
 package handover
 
@@ -18,16 +17,8 @@ const listVersion = 2
 // Kind is what a list has made. It decides the system call filter, and what the tent does.
 type Kind string
 
-const (
-	// Tent runs its Program beside the tent's first one.
-	Tent Kind = "tent"
-	// RoomForTheCommand has its Program take the place of the tent's first one, and that program can start no other.
-	// The program's path must be full.
-	RoomForTheCommand Kind = "room-for-the-command"
-	// RoomForQuestions takes orders and has no Program. Nothing can be written in its /tmp, /dev and home folder,
-	// and the program of an order can start no other.
-	RoomForQuestions Kind = "room-for-questions"
-)
+// Tent runs its Program beside the tent's first one.
+const Tent Kind = "tent"
 
 // List is everything that one tent is made from. A path in it is full and clean, unless its field says otherwise.
 type List struct {
@@ -46,7 +37,7 @@ type List struct {
 	Git string
 	// GitSettings are the settings of git that hold for the whole tent. When it is empty, the tent has no file for them.
 	GitSettings string
-	// Program is nil when the tent is made, checked and ended, or takes orders.
+	// Program is nil when the tent is made, checked and ended.
 	Program *Program
 
 	// SocketFolder holds the sockets that lead out of the tent. When it is empty, the tent has no way out.
@@ -60,9 +51,6 @@ type List struct {
 	FirstProcessFile string
 	// AtEnd is what the Rust program becomes when the tent is gone. It may be nil.
 	AtEnd *Command
-
-	// Orders is the number of the open socket that a RoomForQuestions takes orders from, and nil for any other kind.
-	Orders *uint32
 }
 
 // User is the user who owns the tent.
@@ -118,7 +106,8 @@ type listForm struct {
 	OutcomeFile      *raw            `json:"outcome_file"`
 	FirstProcessFile *raw            `json:"first_process_file"`
 	AtEnd            *commandForm    `json:"at_end"`
-	Orders           *uint32         `json:"orders"`
+	// Orders is always null.
+	Orders *uint32 `json:"orders"`
 }
 
 // userForm is a User as it is written.
@@ -168,7 +157,6 @@ func (list List) Encode() ([]byte, error) {
 		Relays:           form.Each(list.Relays, func(one Relay) relayForm { return relayForm{one.Port, raw(one.Socket)} }),
 		OutcomeFile:      form.OrNull(raw(list.OutcomeFile)),
 		FirstProcessFile: form.OrNull(raw(list.FirstProcessFile)),
-		Orders:           list.Orders,
 	}
 	if program := list.Program; program != nil {
 		written.Program = &programForm{raw(program.Name), form.OrNull(raw(program.Path)), form.Texts(program.Arguments)}

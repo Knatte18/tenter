@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
 )
@@ -152,7 +154,10 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("Replace with another path: error = %v; want a MovedError", err)
 	}
 	var cleared []string
-	clear := func(campFolder string) { cleared = append(cleared, campFolder) }
+	clear := func(campFolder string) error {
+		cleared = append(cleared, campFolder)
+		return nil
+	}
 	if err := camps.RemoveStopped(tenterFolder, clear); err != nil {
 		t.Errorf("RemoveStopped of a started camp: %v", err)
 	}
@@ -196,7 +201,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("AllLiveTents = %+v, %v; want only %+v", all, err, tent)
 	}
 	// The processes of the tent and the daemon are those of this test, which a camp that is not stopping must leave alone.
-	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0)); err != nil {
+	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0, 0)); err != nil {
 		t.Errorf("stopping what a started camp has: %v", err)
 	}
 	program.Release()
@@ -235,6 +240,38 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "lock" {
 		t.Errorf("the runtime folder holds %v; want only the lock file", entries)
+	}
+}
+
+func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
+	t.Parallel()
+	camps := newCamps(t)
+	const tenterFolder, path = "/home/me/Code/webshop/_tenter", "/home/me/Code/webshop"
+	replacement, err := camps.Replace(tenterFolder, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.Release()
+	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	program, err := camp.LockProgram(replacement.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No process with this number started at this time, so the daemon that is written is gone.
+	gone := fmt.Sprintf(`{"version":1,"process_id":%d,"process_start":1}`, os.Getpid())
+	if err := os.WriteFile(filepath.Join(replacement.Folder, "program.json"), []byte(gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err = camps.StopProgram(tenterFolder, 100*time.Millisecond, 100*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), tenterFolder) || !strings.Contains(err.Error(), "program.lock") {
+		t.Errorf("StopProgram with a lock that is held: error = %v; want one that names the folder and the lock", err)
+	}
+	time.AfterFunc(100*time.Millisecond, program.Release)
+	if err := camps.StopProgram(tenterFolder, 10*time.Second, 10*time.Second); err != nil {
+		t.Errorf("StopProgram with a lock that is let go during the wait: %v", err)
 	}
 }
 

@@ -12,6 +12,7 @@ use std::process::{self, ExitCode};
 use crate::list::{Command, FullPath, List};
 use crate::refusal::Refusal;
 use crate::{NOT_STARTED, escape, kernel, limit};
+pub(crate) use told::read_outcome;
 pub use told::write_first_process;
 
 /// How a tent went that was made.

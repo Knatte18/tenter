@@ -1,5 +1,4 @@
 // Package gitsettings reads the names and addresses that your own git settings give to commits in a repository.
-// It finds your ignore file too.
 // It runs the real git for that, outside the tents, and in a git folder that an agent may have made.
 // That git starts no program and writes nothing, and it is stopped when it takes too long.
 package gitsettings
@@ -12,12 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/repo"
+	"github.com/Knatte18/tenter/internal/place"
 )
+
+// maxSize is the most bytes that one file of a git folder may hold, packed-refs apart.
+const maxSize = 1 << 20
 
 // names holds the settings that are read, as git writes them.
 var names = []string{"user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email"}
@@ -35,10 +38,13 @@ type Reader struct {
 	Variable func(name string) (string, bool)
 	// Limit is the longest that git may take. It must be above zero.
 	Limit time.Duration
+	// Repository is the repository that the settings count in, with looked-up paths.
+	// With the zero value, no setting that depends on a repository counts.
+	Repository place.Repository
 }
 
 // Read returns the user's own settings as they count in folder, which must be looked up.
-// What the repository there sets itself is not among them.
+// What the repository sets itself is not among them.
 // A file that may not be read is left out, and the error then comes beside the settings of the others.
 func (reader Reader) Read(folder string) (Settings, error) {
 	settings, err := reader.readMatching(folder, `^(user|author|committer)\.(name|email)$`)
@@ -50,41 +56,17 @@ func (reader Reader) Read(folder string) (Settings, error) {
 	return settings, err
 }
 
-// IgnoreFile returns the full path of the user's own ignore file as it counts in folder, which must be looked up.
-// The file need not exist, and the path is empty when the user has turned it off.
-// What the repository there sets itself does not count.
-func (reader Reader) IgnoreFile(folder string) (string, error) {
-	const name = "core.excludesfile"
-	settings, err := reader.readMatching(folder, `^core\.excludesfile$`)
-	if err != nil {
-		return "", err
-	}
-	path, isSet := settings[name]
-	switch inHome, isInHome := strings.CutPrefix(path, "~/"); {
-	case !isSet:
-		return filepath.Join(reader.configFolder(), "git", "ignore"), nil
-	case isInHome:
-		return filepath.Join(reader.Home, inHome), nil
-	case path == "" || filepath.IsAbs(path):
-		return path, nil
-	}
-	if checkout, isFound := repo.Around(folder); isFound && checkout.Folder != "" {
-		folder = checkout.Folder
-	}
-	return filepath.Join(folder, path), nil
-}
-
 // readMatching returns the user's own settings whose names match pattern, as they count in folder.
 // It is otherwise as Read, but keeps the settings that are empty.
 func (reader Reader) readMatching(folder, pattern string) (Settings, error) {
 	environment := []string{"HOME=" + reader.Home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
-	place := folder
-	if checkout, isFound := repo.Around(folder); isFound {
-		place = checkout.GitFolder
-		if err := checkout.CheckFiles(); err != nil {
-			return nil, fmt.Errorf("%w: look at the git folder %s", err, place)
+	lookAt := folder
+	if gitFolder := reader.Repository.GitFolder; gitFolder != "" {
+		lookAt = gitFolder
+		if err := checkFiles(reader.Repository); err != nil {
+			return nil, fmt.Errorf("%w: look at the git folder %s", err, gitFolder)
 		}
-		environment = append(environment, "GIT_DIR="+checkout.GitFolder)
+		environment = append(environment, "GIT_DIR="+gitFolder)
 	}
 	limited, cancel := context.WithTimeout(context.Background(), reader.Limit)
 	defer cancel()
@@ -109,14 +91,38 @@ func (reader Reader) readMatching(folder, pattern string) (Settings, error) {
 		var ended *exec.ExitError
 		switch {
 		case limited.Err() != nil:
-			return nil, fmt.Errorf("git had not read %s after %v: look at that file and at %s", file, reader.Limit, place)
+			return nil, fmt.Errorf("git had not read %s after %v: look at that file and at %s", file, reader.Limit, lookAt)
 		case errors.As(err, &ended) && ended.ExitCode() == noneFound:
 		case err != nil:
-			return nil, fmt.Errorf("git could not read %s: %w: look at that file and at %s", file, err, place)
+			return nil, fmt.Errorf("git could not read %s: %w: look at that file and at %s", file, err, lookAt)
 		}
 		settings.add(string(output))
 	}
 	return settings, unread
+}
+
+// checkFiles refuses a repository where git could wait for ever, or read without end, to learn its settings and branch.
+// Each file it reads for that must be an ordinary one of a bounded size, but may be missing.
+// A file can still be replaced afterwards.
+func checkFiles(repository place.Repository) error {
+	// packed-refs grows with the number of branches and tags.
+	const packedRefs = "packed-refs"
+	for _, folder := range slices.Compact([]string{repository.GitFolder, repository.CommonFolder}) {
+		for _, name := range []string{"HEAD", "config", "commondir", "config.worktree", packedRefs} {
+			path := filepath.Join(folder, name)
+			info, err := os.Lstat(path)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return err
+			case !info.Mode().IsRegular():
+				return fmt.Errorf("%s must be an ordinary file", path)
+			case name != packedRefs && info.Size() > maxSize:
+				return fmt.Errorf("%s holds more than %d bytes", path, maxSize)
+			}
+		}
+	}
+	return nil
 }
 
 // files returns the paths of the files that hold the user's own settings, with the one that wins last.

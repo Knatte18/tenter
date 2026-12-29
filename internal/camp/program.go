@@ -1,5 +1,6 @@
 // program.go keeps track of the camp daemon, which a camp has in the background, and stops it.
 // The daemon holds a lock in the camp's folder for as long as it lives, and its process id lies beside the lock.
+// A program that the daemon starts with the lock holds it too, until it ends.
 
 package camp
 
@@ -41,6 +42,7 @@ type programRecord struct {
 
 // LockProgram makes this process the daemon of the camp whose folder is given.
 // It is that until the lock is released or the process ends. A camp has only one daemon.
+// A program that is started with the lock holds it too, until it ends.
 func LockProgram(folder string) (*Lock, error) {
 	lock, err := takeLock(filepath.Join(folder, programLockFile))
 	if err != nil {
@@ -69,60 +71,88 @@ func writeProgram(folder string) error {
 	return replaceFile(filepath.Join(folder, programFile), content)
 }
 
-// StopProgram ends the daemon of the camp of tenterFolder, and returns when it is gone.
+// StopProgram ends the daemon of the camp of tenterFolder, and returns when its process and its lock are gone.
 // It does nothing for a camp that is not stopping.
-// The daemon is asked to end, has the time askedWait for it, and is then killed.
-func (camps Camps) StopProgram(tenterFolder string, askedWait time.Duration) error {
-	held, err := camps.holdStoppingProgram(tenterFolder, askedWait)
-	if err != nil {
-		return err
-	}
-	return held.end(askedWait)
+// The daemon is asked to end and has the time askedWait for it.
+// It is then killed, and an error is returned when it is not gone after killedWait more.
+func (camps Camps) StopProgram(tenterFolder string, askedWait, killedWait time.Duration) error {
+	look := func() (*process, bool, error) { return camps.holdStoppingProgram(tenterFolder) }
+	return stopProgram(tenterFolder, look, askedWait, killedWait)
 }
 
-// holdStoppingProgram holds the daemon of the camp of tenterFolder, and returns nil when there is none to stop.
-func (camps Camps) holdStoppingProgram(tenterFolder string, wait time.Duration) (*process, error) {
+// holdStoppingProgram holds the daemon of the camp of tenterFolder, and reports whether its lock is held.
+// It returns nil and false when the camp is not stopping.
+func (camps Camps) holdStoppingProgram(tenterFolder string) (held *process, isHeld bool, err error) {
 	// A camp that is started anew meanwhile would have a daemon that must live on.
 	lock, err := camps.lock()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer lock.Release()
 	folder := camps.folderOf(tenterFolder)
 	camp, err := readRecord(folder)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && camp.State != Stopping {
-		return nil, nil
+		return nil, false, nil
 	} else if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return holdProgram(folder, wait)
+	return holdProgram(folder)
 }
 
-// holdProgram holds the daemon of the camp in folder, and returns nil when the camp has none.
-// It waits at most wait for a daemon that has the lock and has not written its process id yet.
-func holdProgram(folder string, wait time.Duration) (*process, error) {
+// holdProgram holds the process that is written in folder as the camp daemon, and reports whether its lock is held.
+// The process is nil when none is written or the written one is gone.
+func holdProgram(folder string) (held *process, isHeld bool, err error) {
+	written, err := readProgram(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
+	}
+	held, err = holdStarted(written.ProcessID, written.ProcessStart)
+	if err != nil {
+		return nil, false, err
+	}
+	isHeld, err = isLocked(filepath.Join(folder, programLockFile))
+	if err != nil {
+		held.release()
+		return nil, false, err
+	}
+	return held, isHeld, nil
+}
+
+// stopProgram ends the camp daemon that look finds, and returns when neither its process nor its lock is left.
+// Each call of look returns the process of the daemon, or nil, and whether the lock is held.
+// The daemon is asked to end and has askedWait. It is then killed and has killedWait.
+// An error names tenterFolder when something is left after that.
+func stopProgram(tenterFolder string, look func() (*process, bool, error), askedWait, killedWait time.Duration) error {
 	const pause = 10 * time.Millisecond
-	for deadline := time.Now().Add(wait); ; time.Sleep(pause) {
-		written, err := readProgram(folder)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		held, err := holdStarted(written.ProcessID, written.ProcessStart)
+	end, isKilling := (*process).askToEnd, false
+	for deadline := time.Now().Add(askedWait); ; {
+		held, isHeld, err := look()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		isLive, err := isLocked(filepath.Join(folder, programLockFile))
-		if err == nil && isLive && held != nil {
-			return held, nil
+		hasEnded, err := held.waitForEnd(0)
+		if err == nil && !hasEnded {
+			if err = end(held); err == nil {
+				_, err = held.waitForEnd(max(0, time.Until(deadline)))
+			}
 		}
 		held.release()
-		if err != nil || !isLive {
-			return nil, err
+		if err != nil || hasEnded && !isHeld {
+			return err
 		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the camp has a daemon, and %s does not say which process it is",
-				filepath.Join(folder, programFile))
+		// The daemon has ended and its lock is still held, so there is no process left to wait on.
+		if hasEnded {
+			time.Sleep(pause)
 		}
+		if time.Now().Before(deadline) {
+			continue
+		}
+		if isKilling {
+			return fmt.Errorf("the camp daemon of %s was killed, and its lock %s is still not free after %s",
+				tenterFolder, programLockFile, killedWait)
+		}
+		end, isKilling = func(held *process) error { return held.signal(syscall.SIGKILL) }, true
+		deadline = time.Now().Add(killedWait)
 	}
 }
 
@@ -141,21 +171,4 @@ func readProgram(folder string) (programRecord, error) {
 		return programRecord{}, fmt.Errorf("%s was written by another version of tenter: stop that camp with that version", file)
 	}
 	return read, nil
-}
-
-// end asks the process to end, waits for askedWait, kills it when it is left, and returns when it is gone.
-// It lets go of the process.
-func (held *process) end(askedWait time.Duration) error {
-	defer held.release()
-	if err := held.askToEnd(); err != nil {
-		return err
-	}
-	if hasEnded, err := held.waitForEnd(askedWait); err != nil || hasEnded {
-		return err
-	}
-	if err := held.signal(syscall.SIGKILL); err != nil {
-		return err
-	}
-	_, err := held.waitForEnd(forEver)
-	return err
 }

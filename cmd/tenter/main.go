@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
-// makerName is the name of the program that makes the tents, renews logins and does the commands that are not done here.
+// makerName is the name of the program that makes the tents, renews logins, is the git guard,
+// and does the commands that are not done here.
 // It lies beside this one.
 const makerName = "tenter-tent"
 
@@ -27,8 +27,9 @@ func main() {
 		os.Exit(125)
 	}
 	maker := filepath.Join(filepath.Dir(own), makerName)
-	program.RunWhenAsked(os.Args, maker, proxy.New(proxy.Real()),
-		door.New(door.Settings{Limits: door.Limits{Command: time.Minute, Settings: 5 * time.Second}, RoomMaker: maker}))
+	daemon := program.Settings{Program: maker, Helpers: []string{"guard-git"},
+		Waits: program.Waits{Answer: 20 * time.Second, End: 8 * time.Second}}
+	program.RunWhenAsked(os.Args, daemon, proxy.New(proxy.Real()))
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{
 		UserNumber:    userNumber,

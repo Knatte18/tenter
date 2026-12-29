@@ -390,22 +390,30 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		pathWord:     {`{"tenter_folder":"` + tenterFolder + `"}`, `"refusal":null`},
 		packsWord:    {`{"tenter_folder":"` + tenterFolder + `","packs":[],"only_missing":true}`, `"error":null`},
 		goneTentWord: {`{"list":` + list + `,"program":null}`, `"names":[]`},
+		clearUpWord:  {`{"camp_folder":"` + inBase64("/none") + `"}`, `"error":null`},
 		listWord: {`{"tenter_folder":"` + tenterFolder + `","project_folder":"` + inBase64(project.Folder) +
 			`","start_folder":"` + inBase64(project.Folder) + `","runtime_folder":"` + inBase64(project.Machine) +
 			`","user":"` + inBase64("me") + `","only_write":null,"own_programs":[],"false_key":null,"with_uncopied":true}`,
 			`"refusal":null`},
 	}
-	for _, word := range []string{"make", pathWord, packsWord, goneTentWord, listWord, "renew-a-login", "command-line", "unknown"} {
+	const guardWord = "guard-git"
+	for _, word := range []string{
+		"make", pathWord, packsWord, goneTentWord, listWord, clearUpWord, guardWord, "renew-a-login", "command-line", "unknown",
+	} {
 		const isTent = "this is a tent"
 		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
 		if got.Code != 125 || !strings.Contains(got.Errors, isTent) {
 			t.Errorf("tenter-tent %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, isTent)
 		}
 		outside := exec.Command(maker, word, "/none")
-		wantCode, wantOutput := 125, ""
+		wantCode, wantOutput, wantError := 125, "", ""
+		if word == guardWord {
+			// Without the socket to a camp daemon as its third file, the guard does not start.
+			outside, wantError = exec.Command(maker, word, "/none", "/none"), "the socket to the camp daemon was not handed over"
+		}
 		if asked, isAnswered := answered[word]; isAnswered {
 			outside = exec.Command(maker, word)
-			if word != goneTentWord {
+			if word != goneTentWord && word != clearUpWord {
 				outside.Args = append(outside.Args, "3")
 				outside.ExtraFiles = []*os.File{openFile}
 			}
@@ -413,8 +421,8 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 			wantCode, wantOutput = 0, asked.output
 		}
 		got = tenttest.Run(t, outside)
-		if got.Code != wantCode || !strings.Contains(got.Output, wantOutput) || strings.Contains(got.Errors, isTent) {
-			t.Errorf("tenter-tent %s outside ended with %d and said %q and %q; want %d, %q and no tent", word, got.Code, got.Output, got.Errors, wantCode, wantOutput)
+		if got.Code != wantCode || !strings.Contains(got.Output, wantOutput) || !strings.Contains(got.Errors, wantError) || strings.Contains(got.Errors, isTent) {
+			t.Errorf("tenter-tent %s outside ended with %d and said %q and %q; want %d, %q, %q and no tent", word, got.Code, got.Output, got.Errors, wantCode, wantOutput, wantError)
 		}
 	}
 

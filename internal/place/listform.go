@@ -56,7 +56,7 @@ type listForm struct {
 	Repositories   []repositoryForm   `json:"repositories"`
 	Warnings       []form.Bytes       `json:"warnings"`
 	Notes          []form.Bytes       `json:"notes"`
-	Environment    []VariableForm     `json:"environment"`
+	Environment    []variableForm     `json:"environment"`
 	SearchPath     []form.Bytes       `json:"search_path"`
 	Programs       []programForm      `json:"programs"`
 	StartFolder    form.Bytes         `json:"start_folder"`
@@ -114,8 +114,8 @@ type repositoryForm struct {
 	NarrowedByWrite bool        `json:"narrowed_by_write"`
 }
 
-// VariableForm is a Variable as it is written.
-type VariableForm struct {
+// variableForm is a Variable as it is written.
+type variableForm struct {
 	Name  form.Bytes `json:"name"`
 	Value form.Bytes `json:"value"`
 }
@@ -160,7 +160,7 @@ type loginForm struct {
 	// Expires and Renew are null when the login has none.
 	Expires          []form.Bytes   `json:"expires"`
 	Renew            []form.Bytes   `json:"renew"`
-	RenewEnvironment []VariableForm `json:"renew_environment"`
+	RenewEnvironment []variableForm `json:"renew_environment"`
 }
 
 // addedHeaderForm is an AddedHeader as it is written.
@@ -235,7 +235,7 @@ func formOfList(list List) listForm {
 		}),
 		Warnings:    form.Texts(list.Warnings),
 		Notes:       form.Texts(list.Notes),
-		Environment: form.Each(list.Environment, FormOfVariable),
+		Environment: form.Each(list.Environment, formOfVariable),
 		SearchPath:  form.Texts(list.SearchPath),
 		Programs: form.Each(list.Programs, func(one Program) programForm {
 			return programForm{form.Bytes(one.Name), form.Bytes(one.Path)}
@@ -275,9 +275,9 @@ func formOfPlace(one Place) placeForm {
 	return written
 }
 
-// FormOfVariable returns a variable as it is written.
-func FormOfVariable(one Variable) VariableForm {
-	return VariableForm{form.Bytes(one.Name), form.Bytes(one.Value)}
+// formOfVariable returns a variable as it is written.
+func formOfVariable(one Variable) variableForm {
+	return variableForm{form.Bytes(one.Name), form.Bytes(one.Value)}
 }
 
 // formOfEntry returns an entry as it is written.
@@ -301,7 +301,7 @@ func formOfEntry(one Entry) entryForm {
 			Adds: form.Each(login.Adds, func(one AddedHeader) addedHeaderForm {
 				return addedHeaderForm{form.Bytes(one.Name), form.Texts(one.Field)}
 			}),
-			RenewEnvironment: form.Each(login.RenewEnvironment, FormOfVariable),
+			RenewEnvironment: form.Each(login.RenewEnvironment, formOfVariable),
 		}
 		if len(login.Expires) > 0 {
 			written.Login.Expires = form.Texts(login.Expires)
@@ -328,7 +328,7 @@ func (written listForm) list() List {
 		}),
 		Warnings:    textsRead(written.Warnings),
 		Notes:       textsRead(written.Notes),
-		Environment: eachRead(written.Environment, VariableForm.variable),
+		Environment: eachRead(written.Environment, variableForm.variable),
 		SearchPath:  textsRead(written.SearchPath),
 		Programs: eachRead(written.Programs, func(one programForm) Program {
 			return Program{string(one.Name), string(one.Path)}
@@ -369,7 +369,7 @@ func (written placeForm) place() Place {
 }
 
 // variable returns the variable that the form stands for.
-func (written VariableForm) variable() Variable {
+func (written variableForm) variable() Variable {
 	return Variable{string(written.Name), string(written.Value)}
 }
 
@@ -396,7 +396,7 @@ func (written entryForm) entry() Entry {
 			}),
 			Expires:          textsRead(login.Expires),
 			Renew:            textsRead(login.Renew),
-			RenewEnvironment: eachRead(login.RenewEnvironment, VariableForm.variable),
+			RenewEnvironment: eachRead(login.RenewEnvironment, variableForm.variable),
 		}
 	}
 	return one

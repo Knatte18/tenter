@@ -28,6 +28,8 @@ type Replacement struct {
 	// Unserved holds the live tents whose records have another form, so that no daemon can serve them.
 	Unserved []Tent
 	mark     *Lock
+	// tenterFolder is the path of the camp's _tenter folder.
+	tenterFolder string
 }
 
 // Replace marks a camp as started and as being replaced, and leaves its old daemon as it is.
@@ -45,14 +47,12 @@ func (camps Camps) Replace(tenterFolder, path string) (*Replacement, error) {
 	return begun, err
 }
 
-// StopProgram ends the camp's old daemon when it has one, and returns when it is gone.
-// The daemon is asked to end, has the time askedWait for it, and is then killed.
-func (replacement *Replacement) StopProgram(askedWait time.Duration) error {
-	held, err := holdProgram(replacement.Folder, askedWait)
-	if err != nil {
-		return err
-	}
-	return held.end(askedWait)
+// StopProgram ends the camp's old daemon when it has one, and returns when its process and its lock are gone.
+// The daemon is asked to end and has the time askedWait for it.
+// It is then killed, and an error is returned when it is not gone after killedWait more.
+func (replacement *Replacement) StopProgram(askedWait, killedWait time.Duration) error {
+	look := func() (*process, bool, error) { return holdProgram(replacement.Folder) }
+	return stopProgram(replacement.tenterFolder, look, askedWait, killedWait)
 }
 
 // Release takes the mark away. The camp has crashed when it has no daemon then.
@@ -127,7 +127,7 @@ func (camps Camps) tryToReplace(tenterFolder, path string) (*Replacement, error)
 	if mark == nil {
 		return nil, errReplacing
 	}
-	begun := &Replacement{Folder: folder, mark: mark}
+	begun := &Replacement{Folder: folder, mark: mark, tenterFolder: tenterFolder}
 	started := Camp{TenterFolder: tenterFolder, Path: path, State: Started, Started: time.Now().Unix()}
 	if isNew {
 		err = camps.write(started)

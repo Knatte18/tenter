@@ -17,13 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
 // requestFrom returns a tent in which a program sends request to the git guard.
 // The program writes the code and the errors that it gets.
-func requestFrom(t *testing.T, project *tenttest.Project, request door.Request) *exec.Cmd {
+func requestFrom(t *testing.T, project *tenttest.Project, request tenttest.GuardRequest) *exec.Cmd {
 	t.Helper()
 	request.Version = 1
 	content, err := json.Marshal(request)
@@ -114,7 +113,7 @@ func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
 		[]string{"search", "/", hidden},
 		[]string{"wait-at-pipe", pipe},
 		[]string{"reach", filepath.Join(near, "covered"), late})
-	asked := requestFrom(t, project, door.Request{Folder: []byte(near), Command: "add", Paths: [][]byte{[]byte("kept")}})
+	asked := requestFrom(t, project, tenttest.GuardRequest{Folder: []byte(near), Command: "add", Paths: [][]byte{[]byte("kept")}})
 	var output strings.Builder
 	asked.Stdout, asked.Stderr = &output, &output
 	if err := asked.Start(); err != nil {
@@ -231,7 +230,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	const limit = 20 * time.Second
 	project.StopGitAfter(t, limit)
 	project.MustRun(t, "up", "--yes")
-	daemon := project.ProgramID(t)
+	daemon, guard := project.ProgramID(t), project.GuardID(t)
 
 	endStarter := []string{"end-starter"}
 	const noAnswer = "128 tenter: error: the git guard got no answer from git: "
@@ -253,7 +252,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		{"the time limit", "check-attr", []string{"wait-at-pipe", pipe}, false, "128 tenter: error: git had not ended after 20s and was stopped"},
 		{"the end of the tent", "check-attr", []string{"wait-at-pipe", pipe}, true, ""},
 	}
-	request := door.Request{Folder: []byte(main), Command: "commit", Options: []string{"--all", "--allow-empty"}, Message: []byte("good")}
+	request := tenttest.GuardRequest{Folder: []byte(main), Command: "commit", Options: []string{"--all", "--allow-empty"}, Message: []byte("good")}
 	for _, tt := range tests {
 		project.AttackAsGit(t, tt.question, tt.attack)
 		asked := requestFrom(t, project, request)
@@ -267,14 +266,14 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 			if err := asked.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			waitUntil(t, "no room is left after "+tt.name, func() bool { return len(processesBelow(daemon)) == 0 })
+			waitUntil(t, "no room is left after "+tt.name, func() bool { return len(processesBelow(guard)) == 0 })
 			held.Close()
 		}
 		_ = asked.Wait()
 		if said := output.String(); !strings.HasPrefix(said, tt.said) {
 			t.Errorf("%s: the guard said %q; want it to begin with %q", tt.name, said, tt.said)
 		}
-		if left := processesBelow(daemon); len(left) != 0 {
+		if left := processesBelow(guard); len(left) != 0 {
 			t.Errorf("%s left the processes %v", tt.name, left)
 		}
 		if seen := tenttest.GitOutside(t, main, "log", "--format=%s"); seen != "filtered\nbefore\n" {

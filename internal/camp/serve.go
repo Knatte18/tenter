@@ -46,6 +46,11 @@ func (held *HeldTent) WaitForEnd() error {
 	return err
 }
 
+// HasEnded reports whether the process that made the tent has ended. The tent must not have been let go of.
+func (held *HeldTent) HasEnded() (bool, error) {
+	return held.maker.waitForEnd(0)
+}
+
 // Release lets go of the tent, when nobody waits for its end.
 func (held *HeldTent) Release() {
 	held.maker.release()

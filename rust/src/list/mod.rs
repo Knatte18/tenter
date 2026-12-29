@@ -5,6 +5,7 @@
 
 mod check;
 mod files;
+mod give;
 mod text;
 
 use std::ffi::OsStr;
@@ -21,6 +22,7 @@ use crate::filter::Made;
 use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use files::CERTIFICATES_FILE;
+pub(crate) use give::ForRoom;
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
@@ -93,14 +95,14 @@ pub struct Finished {
 }
 
 /// The user who owns the tent.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct User {
-    name: Text,
+    pub name: Text,
     /// The number that the user has outside.
-    number: u32,
+    pub number: u32,
     /// The number of the user's group outside.
-    group: u32,
+    pub group: u32,
     /// The full path of the home folder, which may lead through links.
     pub home: Text,
 }

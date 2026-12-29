@@ -122,7 +122,7 @@ pub fn top_folder(folder: &Path) -> PathBuf {
 
 /// Returns the innermost checkout that `folder` lies in, or the bare repository, when it lies in one.
 /// The path of `folder` must be looked up.
-fn around(folder: &Path) -> Option<Checkout> {
+pub fn around(folder: &Path) -> Option<Checkout> {
     if let Some(checkout) = repository(folder).or_else(|| worktree(folder)) {
         return Some(checkout);
     }

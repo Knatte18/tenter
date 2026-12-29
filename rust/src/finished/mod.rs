@@ -81,7 +81,7 @@ pub struct List {
 }
 
 /// A line of a policy or a pack.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
     pub file: Text,
@@ -90,7 +90,7 @@ pub struct Position {
 }
 
 /// A path that differs from what lies around it, and decides for everything below it down to the next place.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Place {
     pub path: FullPath,

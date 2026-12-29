@@ -1,55 +1,78 @@
-// program.go finds the camp daemons of a project, and ends them.
-// It also says how long such a daemon lets a login be renewed and git run, and what makes its git rooms.
+// program.go finds the camp daemons of a project and their git guards, and ends the daemons.
+// It also says how long the program from rust/tester lets a login be renewed and git run.
 
 package tenttest
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/Knatte18/tenter/internal/door"
 )
 
 // The files in the folder Machine that hold how long something may take.
+// Each holds a whole number of milliseconds, which the program in rust/tester reads.
 const (
-	// renewWaitFile holds a whole number of milliseconds, which the program in rust/tester reads.
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
 )
 
+// guardWord is the word that starts the git guard of a camp daemon.
+const guardWord = "guard-git"
+
 // EndRenewsAfter gives each renew command that the project's camps start from now on only the time wait.
 func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
-	milliseconds := strconv.FormatInt(wait.Milliseconds(), 10)
-	if err := os.WriteFile(filepath.Join(project.Machine, renewWaitFile), []byte(milliseconds), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	project.writeWait(t, renewWaitFile, wait)
 }
 
 // StopGitAfter gives each command of git, in the daemons that the project's camps start from now on, only the time wait.
 func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(project.Machine, gitWaitFile), []byte(wait.String()), 0o600); err != nil {
+	project.writeWait(t, gitWaitFile, wait)
+}
+
+// writeWait puts the time wait in the file name of the folder Machine.
+func (project *Project) writeWait(t *testing.T, name string, wait time.Duration) {
+	t.Helper()
+	milliseconds := strconv.FormatInt(wait.Milliseconds(), 10)
+	if err := os.WriteFile(filepath.Join(project.Machine, name), []byte(milliseconds), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// guardSettings returns how the git guard of a camp daemon works, when arguments are those of that daemon.
-// What makes the tents of the project makes its git rooms too.
-func guardSettings(arguments []string) door.Settings {
-	settings := door.Settings{Limits: door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}}
-	if machine, isKnown := machineOf(arguments); isKnown {
-		settings.RoomMaker = programPathIn(machine, makerFile)
+// GuardID returns the process id of the git guard of the daemon of the project's one camp.
+func (project *Project) GuardID(t *testing.T) int {
+	t.Helper()
+	daemon := project.ProgramID(t)
+	lists, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", daemon))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return settings
+	for _, list := range lists {
+		// A thread or a child that has ended meanwhile gives nothing.
+		children, _ := os.ReadFile(list)
+		for child := range strings.FieldsSeq(string(children)) {
+			arguments, _ := os.ReadFile(filepath.Join("/proc", child, "cmdline"))
+			if words := strings.Split(string(arguments), "\x00"); len(words) > 1 && words[1] == guardWord {
+				number, err := strconv.Atoi(child)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return number
+			}
+		}
+	}
+	t.Fatalf("the daemon %d has no git guard", daemon)
+	return 0
 }
 
-// renewerOf returns the path of the program that renews logins for the camp daemon with the arguments given.
+// renewerOf returns the path of the program from rust/tester for the camp daemon with the arguments given.
 // It returns nothing for a process that is no such daemon.
 func renewerOf(arguments []string) string {
 	machine, isKnown := machineOf(arguments)
@@ -57,24 +80,6 @@ func renewerOf(arguments []string) string {
 		return ""
 	}
 	return programPathIn(machine, renewerFile)
-}
-
-// waitIn returns the time in the file name of the folder Machine, and usual when the test has written none.
-// arguments are those of a process that works for a camp of the project.
-func waitIn(arguments []string, name string, usual time.Duration) time.Duration {
-	machine, isKnown := machineOf(arguments)
-	if !isKnown {
-		return usual
-	}
-	content, err := os.ReadFile(filepath.Join(machine, name))
-	if err != nil {
-		return usual
-	}
-	wait, err := time.ParseDuration(string(content))
-	if err != nil {
-		panic(err)
-	}
-	return wait
 }
 
 // machineOf returns the folder Machine of the project whose camp a process works for, given all its arguments.

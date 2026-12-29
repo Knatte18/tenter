@@ -1,12 +1,14 @@
 // Package program is the camp daemon, which each camp has in the background for as long as the camp is started.
 // It is tenter's own file, started in a hidden mode, and depends on nothing of the terminal or folder it is started from.
 // It is made of parts, which each serve the live tents through sockets in each tent's folder.
+// It can have helper processes beside its parts, which hold its lock, and it ends when one of them does.
 // The package starts the daemon, runs as it, and asks it to serve a new tent.
 // It also has the login files of live tents renewed by the Rust program.
 // Each is renewed in a process of its own that can outlive the daemon.
 package program
 
 import (
+	"context"
 	"encoding/gob"
 	"encoding/json"
 	"errors"
@@ -31,7 +33,7 @@ const argument = "camp-daemon"
 const (
 	// answerNumber is where the daemon says whether it serves.
 	answerNumber = 3
-	// environmentNumber is where the daemon reads the variables for its parts.
+	// environmentNumber is where the daemon reads the variables for its helpers.
 	environmentNumber = 4
 )
 
@@ -63,7 +65,7 @@ type answer struct {
 }
 
 // Start starts the camp daemon at place, and returns when it serves the camp's live tents.
-// environment holds variables for the parts of the daemon, each as NAME=value. The daemon itself has none.
+// environment holds variables for the helpers of the daemon, each as NAME=value. The daemon itself has none.
 // The daemon lives on when this process ends. After an error there is none.
 // The camp must have no other daemon.
 func Start(place Place, environment []string) error {
@@ -108,19 +110,30 @@ func Start(place Place, environment []string) error {
 	return command.Process.Release()
 }
 
+// Settings says what a camp daemon works with.
+type Settings struct {
+	// Program is the full path of the Rust program, which renews the login files and is every helper.
+	Program string
+	// Helpers holds the word that starts each helper.
+	Helpers []string
+	// Waits says how long each helper is waited for.
+	Waits Waits
+}
+
 // RunWhenAsked runs as a camp daemon when arguments ask for that. It never returns then.
 // arguments are all those of this process, with its own file first. The daemon is made of parts.
-// renewer is the full path of the Rust program, which renews the login files.
-func RunWhenAsked(arguments []string, renewer string, parts ...Part) {
+func RunWhenAsked(arguments []string, settings Settings, parts ...Part) {
 	const all = 4
 	if len(arguments) == all && arguments[1] == argument {
-		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, renewer, parts))
+		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, settings, parts))
 	}
 }
 
-// run runs as the camp daemon at place until it is asked to end or the camp is gone, and returns its exit code.
-// renewer is the path of the program that renews the login files.
-func run(place Place, renewer string, parts []Part) (code int) {
+// run runs as the camp daemon at place and returns its exit code.
+// It returns when it is asked to end, the camp is gone or a helper fails.
+func run(place Place, settings Settings, parts []Part) (code int) {
+	// The kernel ends a helper with the thread that started it.
+	runtime.LockOSThread()
 	syscall.CloseOnExec(answerNumber)
 	syscall.CloseOnExec(environmentNumber)
 	answers := os.NewFile(answerNumber, "answers")
@@ -131,8 +144,8 @@ func run(place Place, renewer string, parts []Part) (code int) {
 			code = exitFailed
 		}
 	}()
-	asked := make(chan os.Signal, 1)
-	signal.Notify(asked, syscall.SIGTERM)
+	asked, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
 	refuse := func(err error) int {
 		faults.write("the camp daemon ended, since it could not start: " + err.Error())
 		_ = json.NewEncoder(answers).Encode(answer{Reason: err.Error()})
@@ -148,7 +161,7 @@ func run(place Place, renewer string, parts []Part) (code int) {
 		return refuse(err)
 	}
 	defer held.release()
-	tents, err := beginServing(place, renewer, parts, environment, faults)
+	tents, err := beginServing(asked, place, settings, parts, environment, held, faults)
 	if err != nil {
 		return refuse(err)
 	}
@@ -159,7 +172,7 @@ func run(place Place, renewer string, parts []Part) (code int) {
 		faults.write("the camp daemon ended, since the tenter up that started it was gone")
 		return exitFailed
 	}
-	if reason := held.waitUntilGone(asked, faults); reason != "" {
+	if reason := held.waitUntilGone(asked.Done(), tents.failed, faults); reason != "" {
 		faults.write("the camp daemon ended, since " + reason)
 		return exitFailed
 	}
@@ -211,9 +224,10 @@ func (held *heldCamp) release() {
 	held.folder.Close()
 }
 
-// waitUntilGone waits until the camp's folder is gone, and returns what happened to it.
-// It returns nothing when asked gives a value first.
-func (held *heldCamp) waitUntilGone(asked <-chan os.Signal, faults faultFile) string {
+// waitUntilGone waits until the daemon has a reason to end by itself, and returns that reason.
+// The reason is that the camp's folder is gone, or one that failed gives.
+// It returns nothing when asked is done first.
+func (held *heldCamp) waitUntilGone(asked <-chan struct{}, failed <-chan string, faults faultFile) string {
 	looks := time.NewTicker(lookPause)
 	defer looks.Stop()
 	lastFault := ""
@@ -221,6 +235,8 @@ func (held *heldCamp) waitUntilGone(asked <-chan os.Signal, faults faultFile) st
 		select {
 		case <-asked:
 			return ""
+		case reason := <-failed:
+			return reason
 		case <-looks.C:
 		}
 		reason, err := held.whyGone()

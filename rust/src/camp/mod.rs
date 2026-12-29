@@ -19,6 +19,8 @@ use crate::sha256;
 pub use listed::{Camp, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;
+pub(crate) use lock::wait_until_free;
+pub(crate) use records::read_first_process;
 use records::{CAMP_FILE, Tent, read_camp, read_object};
 
 /// The name of a file that is only there to be locked.

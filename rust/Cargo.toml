@@ -1,6 +1,6 @@
 [package]
 name = "tenter-tent"
-description = "Makes the finished list of a tent and the tent itself, answers what tenter asks about policy, packs and tents, and does the commands that tenter hands on"
+description = "Makes the finished list of a tent and the tent itself, answers what tenter asks about policy, packs and tents, guards git for the tents, clears up after git, and does the commands that tenter hands on"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
@@ -11,7 +11,7 @@ publish = false
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 landlock = "0.4.8"
-rustix = { version = "1.1.7", features = ["event", "fs", "net", "process", "pty", "termios"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "process", "pty", "termios", "time"] }
 saphyr-parser = "0.5.0"
 seccompiler = "0.5.0"
 serde = { version = "1.0.230", features = ["derive"] }

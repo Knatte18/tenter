@@ -63,7 +63,11 @@ const (
 	packsWord    = "bring-packs-up-to-date"
 	goneTentWord = "about-a-gone-tent"
 	listWord     = "finished-list"
+	clearUpWord  = "clear-up-after-git"
 )
+
+// campInExample is the folder of the camp in the examples.
+const campInExample = "/run/user/1000/tenter/0123456789ab"
 
 // inExample is the folder of the project in the examples.
 const inExample = "/home/me/Code/webshop"
@@ -112,8 +116,12 @@ func (tt standInCase) check(t *testing.T) {
 		project.MustRun(t, "up")
 	}
 	project.MakeTentsWith(t, standIn)
-	if tt.word == goneTentWord {
+	if tt.word == goneTentWord || tt.word == clearUpWord {
 		project.MustRun(t, "up")
+	}
+	var campFolder string
+	if tt.word == clearUpWord {
+		campFolder = project.CampFolder(t)
 	}
 
 	said, code := project.Tenter(t, strings.Fields(tt.command)...)
@@ -121,10 +129,19 @@ func (tt standInCase) check(t *testing.T) {
 		t.Errorf("%s: tenter %s ended with %d and said %q; want %d and %q", tt.name, tt.command, code, said, tt.code, want)
 	}
 	arguments, question := tt.word+" 3\n", readFile(t, at("question"))
-	if tt.word == goneTentWord {
+	switch tt.word {
+	case goneTentWord:
 		arguments, question = tt.word+"\n", withoutList(t, question)
-	} else if got, want := readFile(t, at("lock")), filepath.Join(project.Folder, ".tenter")+"\n"; got != want {
-		t.Errorf("%s: the open file that was handed over is %q; want %q", tt.name, got, want)
+	case clearUpWord:
+		arguments = tt.word + "\n"
+		// The folder of the camp is removed only when the clearing up got an answer.
+		if _, err := os.Stat(campFolder); (err == nil) != (tt.code != 0) {
+			t.Errorf("%s: after tenter %s, the folder of the camp gives %v", tt.name, tt.command, err)
+		}
+	default:
+		if got, want := readFile(t, at("lock")), filepath.Join(project.Folder, ".tenter")+"\n"; got != want {
+			t.Errorf("%s: the open file that was handed over is %q; want %q", tt.name, got, want)
+		}
 	}
 	if got := readFile(t, at("arguments")); got != arguments {
 		t.Errorf("%s: the arguments are %q; want %q", tt.name, got, arguments)
@@ -138,6 +155,7 @@ func (tt standInCase) check(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := strings.ReplaceAll(want.String(), inBase64(inExample+"/_tenter"), inBase64(project.Folder+"/_tenter"))
+	asked = strings.ReplaceAll(asked, inBase64(campInExample), inBase64(campFolder))
 	if question != asked {
 		t.Errorf("%s: the question is %s; want %s", tt.name, question, asked)
 	}
@@ -205,8 +223,10 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 	t.Parallel()
 	path, packs := readAskedExample(t, "path-of-the-camp.json"), readAskedExample(t, "packs-of-the-camp.json")
 	made, absent := readAskedExample(t, "names-made-in-a-tent.json"), readAskedExample(t, "absent-program.json")
-	list := readAskedExample(t, "list-of-the-camp.json")
-	const up, run, runAbsent, show = "up --yes", "run true", "run no-such-program", "show"
+	list, clearUp := readAskedExample(t, "list-of-the-camp.json"), readAskedExample(t, "clearing-up-after-git.json")
+	const up, run, runAbsent, show, down = "up --yes", "run true", "run no-such-program", "show", "down --yes"
+	const leftBehind = "tenter: warning: a git command that was cut off left something behind: " +
+		"another version of tenter noted a git command"
 	const madeText = " was not there when the tent started, and can start a program outside: look at it first\n"
 	const unknownKey = "tenter: error: " + inExample + "/_tenter/policy.yaml:23: unknown key colour\n"
 	const noList = inExample + "/_tenter/policy.yaml:23: /proc is a place that tenter makes for every tent"
@@ -254,6 +274,8 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 			"no-such-program: it is on this machine, but no line under commands lists it", 125},
 		{"listed program", goneTentWord, runAbsent, absent, string(absent.Answers["listed but missing"]),
 			"no-such-program: a line under commands lists it, but it was skipped", 125},
+		{"left behind", clearUpWord, down, clearUp, string(clearUp.Answers["left"]), leftBehind, 0},
+		{"cleared up without an answer", clearUpWord, down, clearUp, `{}`, "run tenter down again to finish", 125},
 	} {
 		tt.check(t)
 	}

@@ -260,7 +260,7 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 		}
 	}
 	for _, name := range walk(building, "rust/src/tent/plan.rs") {
-		for _, module := range []string{"decide", "policy", "packs", "repositories", "camp_path"} {
+		for _, module := range []string{"decide", "policy", "packs", "repositories", "camp_path", "guard", "helper"} {
 			if isInModule(name, module) {
 				t.Errorf("what makes a tent comes to %s, and may know only the finished list", name)
 			}

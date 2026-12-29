@@ -10,10 +10,11 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Any bytes, such as the content of a file.
+#[derive(Clone, Default)]
 pub struct Bytes(Vec<u8>);
 
 /// A name, a value or an argument, which holds no zero byte.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Text(Vec<u8>);
 
 /// A path from the top folder, with no `.`, no `..`, no empty part and no zero byte.

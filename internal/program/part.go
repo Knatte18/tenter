@@ -32,16 +32,10 @@ type Part interface {
 type Tent struct {
 	// List is the tent's finished list.
 	List place.List
-	// Bwrap and Git are the full paths of those programs outside, which no line of the policy lets an agent change.
-	// Git is empty when the machine has none.
-	Bwrap, Git string
 }
 
 // Given is what a part gets from the daemon.
 type Given struct {
-	// Environment holds the variables that the camp was started with, each as NAME=value.
-	// They are data: the daemon itself has none of them.
-	Environment []string
 	// CampFolder is the full path of the camp's folder, which no tent can reach and which goes with the camp.
 	CampFolder string
 	// Records is the .tenter folder of the camp's project.

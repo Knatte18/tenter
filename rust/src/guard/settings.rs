@@ -1,0 +1,264 @@
+//! Decides which settings git gets in a room: your name, address and ignore file, and what turns off
+//! the settings of the repository that start a program.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+
+use super::attributes::read_ordinary_file;
+use super::covers::split_zero;
+use super::failure;
+use super::rooms::{IGNORE_FILE, Room, Run};
+use super::waiting::Ends;
+use super::your_settings::Reader;
+use crate::look_up::{as_path, look_up};
+
+/// The setting that names an ignore file, as git writes it.
+const IGNORE_SETTING: &[u8] = b"core.excludesfile";
+
+/// What the settings of a hook and of a filter begin with.
+const HOOK_PREFIX: &[u8] = b"hook.";
+const FILTER_PREFIX: &[u8] = b"filter.";
+
+/// Matches the settings that the guard asks the repository for.
+const ASKED_SETTINGS: &str =
+    r"^((hook|filter)\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$";
+
+/// The settings that win over those of every repository, so that git starts no program.
+const FIXED_SETTINGS: [(&str, &str); 9] = [
+    ("core.fsmonitor", "false"),
+    ("core.hooksPath", "/dev/null"),
+    ("commit.gpgSign", "false"),
+    ("commit.verbose", "false"),
+    ("commit.cleanup", "whitespace"),
+    ("rerere.enabled", "false"),
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("status.submoduleSummary", "false"),
+];
+
+/// The settings that turn a filter off, by what follows its name.
+const FILTER_OFF: [(&str, &str); 3] = [("clean", ""), ("process", ""), ("required", "false")];
+
+/// The settings of one hook that has a name, each with its key and value, in the order git gives them.
+/// A setting without a value has none.
+pub(super) type HookSettings = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+
+/// Variables of git, each with its name and value.
+pub type Variables = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// What the repository itself sets, of what the guard asks for.
+#[derive(Default)]
+pub(super) struct Own {
+    /// The settings that are no hook's and no filter's, by their names.
+    pub settings: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// Each hook that has a name of its own, by that name.
+    pub hooks: BTreeMap<Vec<u8>, HookSettings>,
+    /// The name of each filter that is described.
+    filters: BTreeSet<Vec<u8>>,
+}
+
+/// What a git in a room is for, which decides its settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Purpose {
+    /// Asks something, and changes nothing.
+    Question,
+    /// Asks what the attributes of the repository say, so that the attributes file it names counts.
+    QuestionAboutAttributes,
+    /// Does the agent's command, and may change the git folder.
+    TheCommand,
+}
+
+impl Room {
+    /// Returns a git with the arguments for the purpose, with every variable that it gets in a room.
+    pub fn git<A: Into<Vec<u8>>>(
+        &self,
+        purpose: Purpose,
+        arguments: impl IntoIterator<Item = A>,
+    ) -> Run {
+        Run {
+            arguments: arguments.into_iter().map(Into::into).collect(),
+            environment: self.environment(purpose),
+            changes: purpose == Purpose::TheCommand,
+            ..Run::default()
+        }
+    }
+
+    /// Learns what the repository sets. The room for questions must be open.
+    /// The words of a refusal are not safe to print.
+    pub fn take_settings(&mut self, ends: &Ends) -> Result<(), Vec<u8>> {
+        const NONE_FOUND: u8 = 1;
+        let question = self.git(
+            Purpose::Question,
+            [
+                "config",
+                "--null",
+                "--show-scope",
+                "--get-regexp",
+                ASKED_SETTINGS,
+            ],
+        );
+        let done = self.ask(question, &[NONE_FOUND], ends)?;
+        let mut own = Own::default();
+        // Each setting has two texts: its scope, and its name with the value.
+        for &[scope, setting] in split_zero(&done.output).as_chunks::<2>().0 {
+            // The settings that the guard itself gives git have this scope.
+            if scope == b"command" {
+                continue;
+            }
+            let (name, value) = match setting.iter().position(|&byte| byte == b'\n') {
+                Some(at) => (&setting[..at], Some(&setting[at + 1..])),
+                None => (setting, None),
+            };
+            if let Some((hook, key)) = cut_name(name, HOOK_PREFIX) {
+                let settings = own.hooks.entry(hook.to_vec()).or_default();
+                settings.push((key.to_vec(), value.map(<[u8]>::to_vec)));
+            } else if let Some((filter, _)) = cut_name(name, FILTER_PREFIX) {
+                own.filters.insert(filter.to_vec());
+            } else {
+                let value = value.unwrap_or_default().to_vec();
+                own.settings.insert(name.to_vec(), value);
+            }
+        }
+        self.own = own;
+        Ok(())
+    }
+
+    /// Reports whether the repository names an ignore file of its own.
+    pub fn sets_ignore_file(&self) -> bool {
+        self.own.settings.contains_key(IGNORE_SETTING)
+    }
+
+    /// Returns the content of your own ignore file, and nothing when none counts.
+    /// It refuses a file that is reached through a link which an agent could have made.
+    /// The words of a refusal are not safe to print.
+    pub fn read_ignore_file(&self, yours: &Reader) -> Result<Option<Vec<u8>>, Vec<u8>> {
+        let Some(path) = yours.ignore_file(self.folder.as_path())? else {
+            return Ok(None);
+        };
+        let found = look_up(&path).map_err(|error| failure("look up", &path, error))?;
+        if !found.exists {
+            return Ok(None);
+        }
+        for link in &found.links {
+            if self.list.open_for_writing(&link.path).is_some() {
+                return Err([
+                    b"your ignore file ".as_slice(),
+                    path.as_os_str().as_bytes(),
+                    b" is reached through the link ",
+                    &link.path,
+                    b", which an agent can change",
+                ]
+                .concat());
+            }
+        }
+        match read_ordinary_file(&found.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failure(
+                "your ignore file cannot be used: read",
+                as_path(&found.path),
+                error,
+            )),
+            Ok(content) => Ok(content),
+        }
+    }
+
+    /// Returns the variables that give a commit its author and committer.
+    /// For each setting, the value of the repository counts when it has one, and else yours.
+    /// The words of a refusal are not safe to print.
+    pub fn identity(&self, yours: &Reader) -> Result<Variables, Vec<u8>> {
+        let yours = yours.read(self.folder.as_path())?;
+        if let Some(unread) = yours.unread {
+            return Err(unread);
+        }
+        let value_of = |name: String| {
+            let own = self.own.settings.get(name.as_bytes());
+            own.filter(|value| !value.is_empty())
+                .or_else(|| yours.settings.get(name.as_bytes()))
+        };
+        let mut variables = Vec::new();
+        for who in ["author", "committer"] {
+            for what in ["name", "email"] {
+                let value =
+                    value_of(format!("{who}.{what}")).or_else(|| value_of(format!("user.{what}")));
+                let Some(value) = value else {
+                    return Err(format!(
+                        "a commit needs the setting user.{what}: someone outside the tent must set it, \
+                         as with git config --global user.{what}"
+                    )
+                    .into_bytes());
+                };
+                let name = format!("GIT_{who}_{what}").to_ascii_uppercase();
+                variables.push((name.into_bytes(), value.clone()));
+            }
+        }
+        Ok(variables)
+    }
+
+    /// Returns the variables that a git in a room gets, with the settings that win over the repository's.
+    fn environment(&self, purpose: Purpose) -> Variables {
+        let mut settings: Vec<(Vec<u8>, &[u8])> = FIXED_SETTINGS
+            .iter()
+            .map(|&(name, value)| (name.into(), value.as_bytes()))
+            .collect();
+        if purpose != Purpose::QuestionAboutAttributes {
+            settings.push(("core.attributesFile".into(), b"/dev/null"));
+        }
+        if purpose != Purpose::TheCommand {
+            // The real info/attributes lies in the room for questions, so the filters are turned off by their names.
+            for filter in &self.own.filters {
+                for (key, value) in FILTER_OFF {
+                    let name = [b"filter.", filter.as_slice(), b".", key.as_bytes()].concat();
+                    settings.push((name, value.as_bytes()));
+                }
+            }
+        }
+        if self.ignored.is_some() {
+            settings.push((IGNORE_SETTING.to_vec(), IGNORE_FILE));
+        }
+        for hook in self.own.hooks.keys() {
+            let name = [HOOK_PREFIX, hook, b".enabled"].concat();
+            settings.push((name, b"false"));
+        }
+        let checkout = &self.checkout;
+        let top = checkout.folder.as_deref().unwrap_or(&checkout.git_folder);
+        let count = settings.len().to_string();
+        let mut variables: Vec<(&str, &[u8])> = vec![
+            ("HOME", self.list.home.as_bytes()),
+            ("GIT_DIR", checkout.git_folder.as_os_str().as_bytes()),
+            ("GIT_WORK_TREE", top.as_os_str().as_bytes()),
+            (
+                "GIT_COMMON_DIR",
+                checkout.common_folder.as_os_str().as_bytes(),
+            ),
+            ("GIT_NO_LAZY_FETCH", b"1"),
+            ("GIT_CONFIG_NOSYSTEM", b"1"),
+            ("GIT_CONFIG_GLOBAL", b"/dev/null"),
+            ("GIT_EDITOR", b":"),
+            ("GIT_CONFIG_COUNT", count.as_bytes()),
+        ];
+        if purpose != Purpose::TheCommand {
+            variables.push(("GIT_OPTIONAL_LOCKS", b"0"));
+        }
+        let mut variables: Variables = variables
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.to_vec()))
+            .collect();
+        for (number, (name, value)) in settings.into_iter().enumerate() {
+            variables.push((format!("GIT_CONFIG_KEY_{number}").into_bytes(), name));
+            variables.push((
+                format!("GIT_CONFIG_VALUE_{number}").into_bytes(),
+                value.to_vec(),
+            ));
+        }
+        variables
+    }
+}
+
+/// Returns the name of the hook or the filter that a setting is about, and what follows that name.
+/// A setting that does not begin with the prefix, or has no such name in it, as `hook.enabled`, has none.
+fn cut_name<'a>(setting: &'a [u8], prefix: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let rest = setting.strip_prefix(prefix)?;
+    let end = rest.iter().rposition(|&byte| byte == b'.')?;
+    Some((&rest[..end], &rest[end + 1..]))
+}

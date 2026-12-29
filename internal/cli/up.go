@@ -200,8 +200,8 @@ func (p program) startCamp(ready preparedCamp) error {
 
 // replaceProgram stops the old daemon of a camp when it has one, settles the logins, and starts a new daemon.
 func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCamp) error {
-	if err := replacement.StopProgram(p.settings.AskedWait); err != nil {
-		return fmt.Errorf("the old camp daemon cannot be stopped: %w", err)
+	if err := replacement.StopProgram(p.settings.AskedWait, p.settings.KilledWait); err != nil {
+		return fmt.Errorf("the old camp daemon cannot be stopped: %w: run tenter up again", err)
 	}
 	// They are written also when none has changed, since those from before can have an older form.
 	content, err := ready.logins.Encode()

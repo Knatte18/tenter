@@ -10,8 +10,21 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/door"
+	"github.com/Knatte18/tenter/internal/form"
 )
+
+// clearUpWord is the argument that asks to clear up after the git commands of a camp whose daemon was killed.
+const clearUpWord = "clear-up-after-git"
+
+// clearUpQuestion asks for that in the camp with the folder given.
+type clearUpQuestion struct {
+	CampFolder form.Bytes `json:"camp_folder"`
+}
+
+// clearUpAnswer says what is left for the user to look at. Error is nil when nothing is.
+type clearUpAnswer struct {
+	Error *form.Bytes `json:"error"`
+}
 
 // newDown returns the command tenter down.
 func (p program) newDown() *cobra.Command {
@@ -44,18 +57,32 @@ func (p program) down(isSure bool) error {
 	if err := p.camps.StopTents(found.TenterFolder, p.settings.AskedWait, p.settings.KilledWait); err != nil {
 		return fmt.Errorf("%w: run tenter down again to finish", err)
 	}
-	if err := p.camps.StopProgram(found.TenterFolder, p.settings.AskedWait); err != nil {
+	if err := p.camps.StopProgram(found.TenterFolder, p.settings.AskedWait, p.settings.KilledWait); err != nil {
 		return fmt.Errorf("%w: run tenter down again to finish", err)
 	}
-	clear := func(campFolder string) {
-		if err := door.ClearKilled(campFolder); err != nil {
-			p.warn("a git command that was cut off left something behind: %v", err)
+	clear := func(campFolder string) error {
+		if err := p.clearUpAfterGit(campFolder); err != nil {
+			return fmt.Errorf("%w: run tenter down again to finish", err)
 		}
+		return nil
 	}
 	if err := p.camps.RemoveStopped(found.TenterFolder, clear); err != nil {
 		return err
 	}
 	p.tell("the camp that covered %s is stopped", found.Path)
+	return nil
+}
+
+// clearUpAfterGit ends the git commands that a killed daemon of the camp left running, and removes their locks.
+// It warns of what it could not clear up, and returns an error only when nothing is known to be cleared up.
+func (p program) clearUpAfterGit(campFolder string) error {
+	var answer clearUpAnswer
+	if err := p.askRust(clearUpWord, nil, clearUpQuestion{CampFolder: form.Bytes(campFolder)}, &answer); err != nil {
+		return err
+	}
+	if answer.Error != nil {
+		p.warn("a git command that was cut off left something behind: %s", *answer.Error)
+	}
 	return nil
 }
 

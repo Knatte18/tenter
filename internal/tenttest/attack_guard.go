@@ -10,9 +10,35 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/place"
 )
+
+// GuardRequest asks the git guard for one command of git, in the form that the git shim sends.
+// Names are bytes, since they need not be valid text.
+type GuardRequest struct {
+	// Version is that of the form.
+	Version int `json:"version"`
+	// Folder is the full path of the working folder.
+	Folder []byte `json:"folder"`
+	// Command is add or commit.
+	Command string `json:"command"`
+	// Options holds the options without a text of their own, each in its long form.
+	Options []string `json:"options"`
+	// Message is the message of a commit, and nil when none is given.
+	Message []byte `json:"message"`
+	// Paths holds what the command is about, as git takes it on its command line, seen from Folder.
+	Paths [][]byte `json:"paths"`
+}
+
+// guardAnswer is what came of a request to the git guard.
+type guardAnswer struct {
+	Version int `json:"version"`
+	// Output and Errors hold what the command wrote.
+	Output []byte `json:"output"`
+	Errors []byte `json:"errors"`
+	// Code is the exit code of the command.
+	Code int `json:"code"`
+}
 
 // askGuard sends each request to the git guard on a connection of its own.
 // It writes the exit code and the errors that come back.
@@ -32,7 +58,7 @@ func askGuard(arguments []string) error {
 			return err
 		}
 		_ = connection.CloseWrite()
-		var answer door.Answer
+		var answer guardAnswer
 		err = json.NewDecoder(connection).Decode(&answer)
 		connection.Close()
 		if err != nil {

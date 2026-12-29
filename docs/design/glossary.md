@@ -11,11 +11,11 @@ Part of [the design](README.md).
 | **Pack** | A file that opens what one tool or purpose needs | [packs.md](packs.md) |
 | **Cache** | A folder with what a tool fetched or built, which a pack opens for writing and tenter does not search | [packs.md](packs.md#caches) |
 | **Protected name** | A name in tenter's own list, such as `.git` or `.vscode`, that is locked by itself | [paths.md](paths.md#names-tenter-protects) |
-| **Camp daemon** | The camp's one program outside the tents, which holds the proxy and the git guard | [camp.md](camp.md#the-camp-daemon) |
+| **Camp daemon** | The camp's one program outside the tents, which holds the proxy and starts the git guard | [camp.md](camp.md#the-camp-daemon) |
 | **Proxy** | The part of the camp daemon that lets network traffic through or stops it | [network.md](network.md) |
 | **Git door** | The whole way for `git add` and `git commit` out of the tent: the git shim, the git guard and the git rooms | [git.md](git.md#the-git-door) |
 | **Git shim** | The part in the tent, which stands where `git` is and sends `add` and `commit` out | [git.md](git.md#what-happens-to-a-command) |
-| **Git guard** | The part outside, in the camp daemon, which judges a command and carries it out | [git.md](git.md#the-git-door) |
+| **Git guard** | The part outside, a process that the camp daemon starts, which judges a command and carries it out | [git.md](git.md#the-git-door) |
 | **Git room** | A small tent that the guard runs git in. Each command has two, gone when it is over | [git.md](git.md#the-git-door) |
 | **False login** | What the agent has in place of a real login, such as Claude's | [network.md](network.md#logins-the-agent-never-sees) |
 | **Filter** | The list of system calls every tent refuses | [camp.md](camp.md#what-every-tent-has) |

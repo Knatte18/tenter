@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
-	"time"
 )
 
 // ErrNoRecords means that there is no .tenter folder.
@@ -37,21 +36,6 @@ func LockFolder(folder string) (*Lock, error) {
 		err = fmt.Errorf("another process has locked %s", folder)
 	}
 	return lock, err
-}
-
-// WaitForFolder waits until nobody holds the lock of a folder that holds one tent, for as long as wait.
-// It reports whether that is so. A folder that is gone, or that was never locked, is free.
-func WaitForFolder(folder string, wait time.Duration) (isFree bool, err error) {
-	const pause = 5 * time.Millisecond
-	for deadline := time.Now().Add(wait); ; time.Sleep(pause) {
-		isHeld, err := isLocked(filepath.Join(folder, lockFile))
-		if err != nil || !isHeld {
-			return err == nil, err
-		}
-		if time.Now().After(deadline) {
-			return false, nil
-		}
-	}
 }
 
 // Records is the .tenter folder beside a _tenter folder, locked for one writer or for readers.

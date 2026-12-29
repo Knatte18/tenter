@@ -52,20 +52,6 @@ func TestListIsWrittenInTheAgreedForm(t *testing.T) {
 			FirstProcessFile: "/run/p",
 			AtEnd:            &handover.Command{Path: "/home/me/.local/bin/tenter", Arguments: []string{"end"}},
 		}},
-		{"command.json", handover.List{
-			Kind:     handover.RoomForTheCommand,
-			Finished: place.List{Places: []place.Place{{Path: "/p", Kind: place.Write}}, StartFolder: "/p"},
-			Bwrap:    "/usr/bin/bwrap",
-			User:     me,
-			Program:  &handover.Program{Name: "git", Path: "/usr/bin/git", Arguments: []string{"commit"}},
-		}},
-		{"orders.json", handover.List{
-			Kind:     handover.RoomForQuestions,
-			Finished: place.List{StartFolder: "/"},
-			Bwrap:    "/usr/bin/bwrap",
-			User:     me,
-			Orders:   new(uint32(3)),
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {

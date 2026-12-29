@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -135,6 +134,14 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	if made.Output != "You private@example.com\n" || made.Code != 0 {
 		t.Errorf("in a repository made in the tent, git wrote %q and ended with %d\n%s", made.Output, made.Code, made.Errors)
 	}
+
+	project.WriteHome(t, "other-settings", "[user]\n\tname = Other\n\temail = other@example.com\n")
+	project.Variables = []string{"GIT_CONFIG_GLOBAL=" + filepath.Join(project.Home, "other-settings")}
+	project.MustRun(t, "up")
+	named := project.InTent(t, "main", "git commit --quiet --allow-empty -m named")
+	if seen := tenttest.GitOutside(t, main, "log", "-1", "--format=%an %ae %s"); seen != "Other other@example.com named\n" {
+		t.Errorf("with GIT_CONFIG_GLOBAL, the last commit is %q; want that of the file it leads to\n%s", seen, named.Errors)
+	}
 }
 
 func TestGitInARoomReadsWhatTheTentOpensAndNothingClosed(t *testing.T) {
@@ -181,7 +188,7 @@ packs: [git]
 
 	for _, tt := range tests {
 		folder := filepath.Join(project.Folder, tt.folder)
-		content, err := json.Marshal(door.Request{Version: 1, Folder: []byte(folder), Command: "commit", Options: []string{"--all"},
+		content, err := json.Marshal(tenttest.GuardRequest{Version: 1, Folder: []byte(folder), Command: "commit", Options: []string{"--all"},
 			Message: []byte("x")})
 		if err != nil {
 			t.Fatal(err)
@@ -218,8 +225,8 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	pipe := filepath.Join(piped, ".git", "config")
 	project.Write(t, "open/file", "text\n")
 	autostash := filepath.Join(open, ".git", "MERGE_AUTOSTASH")
-	request := func(change func(*door.Request)) string {
-		asked := door.Request{Version: 1, Folder: []byte(open), Command: "commit", Message: []byte("x"),
+	request := func(change func(*tenttest.GuardRequest)) string {
+		asked := tenttest.GuardRequest{Version: 1, Folder: []byte(open), Command: "commit", Message: []byte("x"),
 			Options: []string{"--allow-empty"}}
 		change(&asked)
 		content, err := json.Marshal(asked)
@@ -237,7 +244,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	}
 	const commit = "git commit --allow-empty -m x"
 	const largest = 4 << 20
-	good := request(func(*door.Request) {})
+	good := request(func(*tenttest.GuardRequest) {})
 	tests := []struct {
 		name, folder, script string
 		options              []string
@@ -252,23 +259,23 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		{name: "a variable about paths", folder: "open", script: "GIT_GLOB_PATHSPECS=1 git add file", want: "env -u GIT_GLOB_PATHSPECS"},
 		{name: "no message", folder: "open", script: "git commit --allow-empty", want: "give it with -m"},
 		{name: "a setting", folder: "open", script: "git -c core.editor=x commit -m x", want: "core.editor=x"},
-		{name: "another version", folder: "open", script: send(request(func(asked *door.Request) { asked.Version = 2 }), 0),
+		{name: "another version", folder: "open", script: send(request(func(asked *tenttest.GuardRequest) { asked.Version = 2 }), 0),
 			want: "another version"},
 		{name: "a folder outside", folder: "open",
-			script: send(request(func(asked *door.Request) { asked.Folder = []byte(project.Home) }), 0), want: "in no repository"},
+			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(project.Home) }), 0), want: "in no repository"},
 		{name: "a folder behind ..", folder: "open",
-			script: send(request(func(asked *door.Request) { asked.Folder = []byte(open + "/../shown") }), 0), want: "in no repository"},
+			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(open + "/../shown") }), 0), want: "in no repository"},
 		{name: "an option that is not listed", folder: "open",
-			script: send(request(func(asked *door.Request) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
+			script: send(request(func(asked *tenttest.GuardRequest) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
 		{name: "another command", folder: "open",
-			script: send(request(func(asked *door.Request) { asked.Command = "push" }), 0), want: "no command push"},
+			script: send(request(func(asked *tenttest.GuardRequest) { asked.Command = "push" }), 0), want: "no command push"},
 		{name: "cut off", folder: "open", script: send(good[:len(good)-5], 0), want: "cut off"},
 		{name: "too large", folder: "open", script: send(good, largest), want: "more than 4194304 bytes"},
 		{name: "changes set aside", folder: "open", script: commit, want: "conclude it outside",
 			before: func() error { return os.WriteFile(autostash, []byte("0000\n"), 0o644) }},
 		// The git in the tent would wait for the pipe itself, so the request is sent without it.
 		{name: "a pipe with the settings", folder: "piped",
-			script: send(request(func(asked *door.Request) { asked.Folder = []byte(piped) }), 0), want: "must be an ordinary file",
+			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(piped) }), 0), want: "must be an ordinary file",
 			before: func() error { return errors.Join(os.Remove(pipe), syscall.Mkfifo(pipe, 0o644)) }},
 	}
 	for _, tt := range tests {

@@ -4,9 +4,14 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::{Errno, retry_on_intr};
+
+/// How long to wait before a lock that is held is looked at again.
+const PAUSE: Duration = Duration::from_millis(5);
 
 /// A lock that is held until this is dropped. A program that this process starts does not get it.
 pub struct Lock {
@@ -25,6 +30,21 @@ impl Lock {
             .open(path)?;
         retry_on_intr(|| flock(&file, FlockOperation::LockExclusive))?;
         Ok(Self { _file: file })
+    }
+}
+
+/// Waits until nobody holds the file at the path locked for one, for at most `longest`, and reports whether that is so.
+/// A missing file is free.
+pub fn wait_until_free(path: &Path, longest: Duration) -> io::Result<bool> {
+    let deadline = Instant::now() + longest;
+    loop {
+        if !is_locked(path)? {
+            return Ok(true);
+        }
+        if Instant::now() > deadline {
+            return Ok(false);
+        }
+        thread::sleep(PAUSE);
     }
 }
 

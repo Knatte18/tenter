@@ -6,7 +6,7 @@
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
 // The Rust program that makes the tents and git rooms is built for the tests.
-// So is the one that renews logins there, and does the commands that are done in Rust.
+// So is the one that renews logins there, is the git guard, and does the commands that are done in Rust.
 package tenttest
 
 import (
@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 	_ "github.com/Knatte18/tenter/internal/static"
@@ -44,7 +43,10 @@ func Main(m *testing.M) {
 		endLeftovers(os.Stdin)
 		os.Exit(0)
 	}
-	program.RunWhenAsked(os.Args, renewerOf(os.Args), proxy.New(outside(os.Args)), door.New(guardSettings(os.Args)))
+	// A helper has less time to end than the three seconds that a daemon gets here.
+	daemon := program.Settings{Program: renewerOf(os.Args), Helpers: []string{guardWord},
+		Waits: program.Waits{Answer: 20 * time.Second, End: 2500 * time.Millisecond}}
+	program.RunWhenAsked(os.Args, daemon, proxy.New(outside(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}

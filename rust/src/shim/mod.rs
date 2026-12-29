@@ -9,7 +9,7 @@
 mod command;
 mod guard;
 mod paths;
-mod request;
+pub(crate) mod request;
 mod wait;
 mod words;
 

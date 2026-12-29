@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/door"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -143,8 +142,31 @@ func TestNoLockIsRemovedWhileARoomCanStillStartGit(t *testing.T) {
 	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	if err := door.ClearKilled(campFolder); err == nil {
-		t.Error("ClearKilled gave no error while the room could still start git")
+	maker := tenttest.CopyTentMaker(t, filepath.Join(t.TempDir(), "tenter-tent"))
+	question, err := json.Marshal(map[string]any{"camp_folder": []byte(campFolder)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearUp := func() error {
+		command := exec.Command(maker, "clear-up-after-git")
+		command.Stdin = bytes.NewReader(question)
+		written, err := command.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer struct {
+			Error []byte `json:"error"`
+		}
+		if err := json.Unmarshal(written, &answer); err != nil {
+			t.Fatal(err)
+		}
+		if answer.Error != nil {
+			return errors.New(string(answer.Error))
+		}
+		return nil
+	}
+	if err := clearUp(); err == nil {
+		t.Error("the clearing up gave no error while the room could still start git")
 	}
 	for _, path := range []string{lock, notePath, room} {
 		if _, err := os.Lstat(path); err != nil {
@@ -154,8 +176,8 @@ func TestNoLockIsRemovedWhileARoomCanStillStartGit(t *testing.T) {
 	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
 	}
-	if err := door.ClearKilled(campFolder); err != nil {
-		t.Errorf("once the program had ended, ClearKilled gave %v", err)
+	if err := clearUp(); err != nil {
+		t.Errorf("once the program had ended, the clearing up gave %v", err)
 	}
 	for _, path := range []string{lock, notePath, filepath.Dir(room)} {
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
@@ -175,6 +197,10 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 	project.MustRun(t, "up")
 
 	killBeside := func() {
+		// A guard that runs could see the closed socket before the kernel kills it, and end git in good order.
+		if err := syscall.Kill(project.GuardID(t), syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
 		project.KillProgram(t)
 		if locks := locksIn(t, gitFolder); len(locks) == 0 {
 			t.Error("git left no lock when the camp daemon was killed, so the test shows nothing")
@@ -201,26 +227,28 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		stop func(tent *exec.Cmd)
 		// said is part of what the agent is told.
 		said string
+		// stopsDaemon is true when the daemon ends, and with it its git guard.
+		stopsDaemon bool
 	}{
-		{"the time limit", func(*exec.Cmd) {}, "git had not ended after 20s and was stopped"},
-		{"a crash of git", crashGit, ""},
+		{"the time limit", func(*exec.Cmd) {}, "git had not ended after 20s and was stopped", false},
+		{"a crash of git", crashGit, "", false},
 		// The new daemon has a limit that no command below reaches.
 		{"tenter up", func(*exec.Cmd) {
 			project.StopGitAfter(t, 10*time.Minute)
 			project.MustRun(t, "up")
-		}, "the git guard gave no answer"},
-		{"the end of the tent", func(tent *exec.Cmd) { _ = tent.Process.Kill() }, ""},
+		}, "the git guard gave no answer", true},
+		{"the end of the tent", func(tent *exec.Cmd) { _ = tent.Process.Kill() }, "", false},
 		{"a killed daemon and tenter up", func(*exec.Cmd) {
 			killBeside()
 			project.MustRun(t, "up")
-		}, "the git guard gave no answer"},
+		}, "the git guard gave no answer", true},
 		{"a killed daemon and tenter down", func(*exec.Cmd) {
 			killBeside()
 			project.MustRun(t, "down", "--yes")
 			if _, err := os.Lstat(campFolder); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("after tenter down, the folder of the camp gives %v; want none", err)
 			}
-		}, ""},
+		}, "", true},
 	}
 	want := ""
 	for _, tt := range tests {
@@ -228,9 +256,13 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		tent, written, firstProcess := commitUntilHeld(t, project)
 		held = firstProcess
 		// The room for questions is there too while git does the command.
-		rooms := processesBelow(project.ProgramID(t))
+		guard := project.GuardID(t)
+		rooms := processesBelow(guard)
 		if !slices.Contains(rooms, firstProcess) {
-			t.Errorf("%s: the camp daemon has the processes %v; want %d among them", tt.name, rooms, firstProcess)
+			t.Errorf("%s: the git guard has the processes %v; want %d among them", tt.name, rooms, firstProcess)
+		}
+		if tt.stopsDaemon {
+			rooms = append(rooms, guard)
 		}
 		tt.stop(tent)
 		_ = tent.Wait()

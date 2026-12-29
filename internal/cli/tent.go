@@ -103,21 +103,39 @@ func (p program) tentFrom(finished place.List, started startedPrograms, found ca
 		if err != nil {
 			return handover.List{}, err
 		}
-		list.Git, list.GitSettings = file.Path, p.gitConfig(started.git, home, finished.StartFolder)
+		list.Git, list.GitSettings = file.Path, p.gitConfig(started.git, home, finished)
 	}
 	return list, nil
 }
 
-// gitConfig returns the user's own name and address for commits in folder, in the form of a git config file.
-// It returns nothing when there are none. When not all can be read, it tells the user and returns those that can.
-func (p program) gitConfig(git, home, folder string) string {
+// gitConfig returns a git config file with the user's own name and address for commits.
+// They are the ones that hold in the start folder of the finished list.
+// It returns nothing when there are none.
+// When not all can be read, it tells the user and returns those that can.
+func (p program) gitConfig(git, home string, finished place.List) string {
 	const longest = 5 * time.Second
-	reader := gitsettings.Reader{Git: git, Home: home, Variable: os.LookupEnv, Limit: longest}
-	settings, err := reader.Read(folder)
+	reader := gitsettings.Reader{Git: git, Home: home, Variable: os.LookupEnv, Limit: longest,
+		Repository: repositoryAround(finished, finished.StartFolder)}
+	settings, err := reader.Read(finished.StartFolder)
 	if err != nil {
 		p.warn("the tent's /etc/gitconfig may lack your name and address: %v", err)
 	}
 	return settings.Config()
+}
+
+// repositoryAround returns the innermost repository of the list that folder lies in, and an empty one when there is none.
+// The path of folder must be looked up.
+func repositoryAround(list place.List, folder string) place.Repository {
+	var around place.Repository
+	longest := ""
+	for _, repository := range list.Repositories {
+		// A bare repository has no checked-out files, so what lies in its git folder is in it.
+		top := cmp.Or(repository.Folder, repository.GitFolder)
+		if place.Covers(top, folder) && len(top) > len(longest) {
+			around, longest = repository, top
+		}
+	}
+	return around
 }
 
 // tryTent makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.

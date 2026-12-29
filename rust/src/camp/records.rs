@@ -1,7 +1,7 @@
 //! The files that say what a camp and a tent are. Another program writes them, and `docs/design/rust.md` tells their forms.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -42,8 +42,23 @@ struct KeptForm {
 
 /// The file about a tent's first process, which goes before the tent's record.
 #[derive(Deserialize)]
-struct FirstProcessForm {
-    first_process_start: u64,
+pub struct FirstProcess {
+    /// Its number outside the tent, and 0 when it is not told.
+    #[serde(default)]
+    pub first_process: i64,
+    /// In the kernel's clock ticks since the machine started.
+    pub first_process_start: u64,
+}
+
+/// Returns what the file about the first process in the folder of a tent says, and nothing when there is none.
+pub fn read_first_process(folder: &Path) -> io::Result<Option<FirstProcess>> {
+    let content = match fs::read(folder.join("first-process")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        read => read?,
+    };
+    read_object(&content)
+        .map(Some)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "it has another form"))
 }
 
 /// What the record of the one form that is read in full tells beside that.
@@ -77,11 +92,9 @@ impl Tent {
         if shown.is_none() && !has_other_form {
             return None;
         }
-        let first_process_start = match fs::read(folder.join("first-process")) {
-            Ok(content) => read_object::<FirstProcessForm>(&content)?.first_process_start,
-            Err(error) if error.kind() == ErrorKind::NotFound => kept.first_process_start,
-            Err(_) => return None,
-        };
+        let first = read_first_process(folder).ok()?;
+        let first_process_start =
+            first.map_or(kept.first_process_start, |first| first.first_process_start);
         Some(Self {
             process_id: kept.process_id,
             first_process_start,

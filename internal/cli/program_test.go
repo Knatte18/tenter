@@ -41,6 +41,17 @@ func waitForBlockedProcess(t *testing.T, number int) {
 	}
 }
 
+// waitUntilEnded returns when there is no process with the number given.
+func waitUntilEnded(t *testing.T, number int) {
+	t.Helper()
+	// A process that has ended keeps its number for a moment.
+	for deadline := time.Now().Add(30 * time.Second); !errors.Is(syscall.Kill(number, 0), syscall.ESRCH); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the process %d has not ended", number)
+		}
+	}
+}
+
 func TestCampNeedsItsDaemon(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]")
@@ -109,7 +120,9 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Errorf("tenter up of a camp being replaced ended with %v; want it to wait", err)
 	}
 
+	guard := project.GuardID(t)
 	project.KillProgram(t)
+	waitUntilEnded(t, guard)
 	mustRefuse(t, project, hasCrashed, "run", "true")
 	if said, code := project.Tenter(t, "show"); code != 0 {
 		t.Errorf("tenter show in a crashed camp ended with %d: %s", code, said)
@@ -127,6 +140,19 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if said := project.MustRun(t, "up"); !strings.Contains(said, "tenter: warning: the camp of "+filepath.Dir(policyFile)+" had crashed") {
 		t.Errorf("tenter up of a crashed camp said %q; want a warning that says so", said)
 	}
+	project.MustRun(t, "run", "true")
+
+	if err := syscall.Kill(project.GuardID(t), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.WaitForLock(t, filepath.Join(campFolder, "program.lock"))
+	mustRefuse(t, project, hasCrashed, "run", "true")
+	const ended = "the camp daemon ended, since its helper guard-git failed: "
+	faults, err := os.ReadFile(filepath.Join(project.Folder, ".tenter", "faults"))
+	if err != nil || !strings.Contains(string(faults), ended) {
+		t.Errorf("the file of faults holds %q, %v; want %q in it", faults, err, ended)
+	}
+	project.MustRun(t, "up")
 	project.MustRun(t, "run", "true")
 	if err := errors.Join(endInput(), tent.Wait()); err != nil {
 		t.Errorf("the tent from before ended with %v; want it to have lived on", err)

@@ -87,7 +87,7 @@ fn request_of(command: GuardCommand, asked: &Asked) -> Result<Request, Refusal> 
     }
     Ok(Request {
         folder: folder.into_os_string().into_vec().into(),
-        command: read.command.name(),
+        command: read.command.name().to_owned(),
         options: read.options,
         message: message.map(Bytes::from),
         paths: paths.into_iter().map(Bytes::from).collect(),

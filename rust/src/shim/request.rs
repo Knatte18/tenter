@@ -4,7 +4,7 @@ use std::io::{BufReader, ErrorKind, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::list::Bytes;
 use crate::refusal::Refusal;
@@ -13,22 +13,27 @@ use crate::refusal::Refusal;
 const SOCKET: &str = "/run/tenter/sockets/door";
 
 /// The version of the form that requests and answers have.
-const FORM_VERSION: u64 = 1;
+pub(crate) const FORM_VERSION: u64 = 1;
 
 /// The most bytes of a request.
-const LONGEST_REQUEST: usize = 4 << 20;
+pub(crate) const LONGEST_REQUEST: usize = 4 << 20;
 
 /// Asks the guard for one command of git.
-#[derive(Serialize)]
+/// In what is read, a field that is missing or `null` is empty, and an unknown field is passed over.
+#[derive(Serialize, Deserialize)]
 pub struct Request {
     /// The full path of the working folder.
+    #[serde(default, deserialize_with = "or_empty")]
     pub folder: Bytes,
-    pub command: &'static str,
+    #[serde(default, deserialize_with = "or_empty")]
+    pub command: String,
     /// The options without a text of their own, each in its long form.
+    #[serde(default, deserialize_with = "or_empty")]
     pub options: Vec<String>,
     /// The message of a commit, when one is given.
     pub message: Option<Bytes>,
     /// What the command is about, as git takes it on its command line, seen from the folder.
+    #[serde(default, deserialize_with = "or_empty")]
     pub paths: Vec<Bytes>,
 }
 
@@ -41,16 +46,25 @@ struct Versioned<'a> {
 }
 
 /// What came of a request.
-#[derive(Default, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Answer {
-    version: u64,
+    pub(crate) version: u64,
     /// What the command wrote.
     pub output: Option<Bytes>,
     /// What the command wrote as errors.
     pub errors: Option<Bytes>,
     /// The exit code of the command.
     pub code: i32,
+}
+
+/// Reads a value that may be `null`, which is then empty.
+fn or_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// Sends the request from inside a tent to the guard of its camp, and returns the answer.

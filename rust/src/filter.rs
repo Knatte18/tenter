@@ -4,7 +4,7 @@
 
 use rustix::io::Errno;
 use seccompiler::sock_filter;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 // The codes of the steps, from linux/bpf_common.h.
 
@@ -114,7 +114,7 @@ const REFUSED_CALLS: [u32; 39] = [
 ];
 
 /// The kinds of tent, each of which decides the filter that the tent runs under.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Made {
     /// The tent of a user's program, or one that is only made, checked and ended.

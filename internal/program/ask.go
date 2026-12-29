@@ -4,6 +4,7 @@
 package program
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"time"
+
+	"github.com/Knatte18/tenter/internal/camp"
 )
 
 const (
@@ -69,8 +72,8 @@ func AskToServe(campFolder, name string) error {
 	return nil
 }
 
-// answerRequests answers each request to listener until it is closed.
-func (all *served) answerRequests(listener net.Listener) {
+// answerRequests answers each request to listener until it is closed. ctx is done when the daemon is asked to end.
+func (all *served) answerRequests(ctx context.Context, listener net.Listener) {
 	const pause = 100 * time.Millisecond
 	for {
 		connection, err := listener.Accept()
@@ -81,12 +84,12 @@ func (all *served) answerRequests(listener net.Listener) {
 			time.Sleep(pause)
 			continue
 		}
-		go all.guard(func() { all.answerRequest(connection) })
+		go all.guard(func() { all.answerRequest(ctx, connection) })
 	}
 }
 
 // answerRequest answers the one request that connection holds.
-func (all *served) answerRequest(connection net.Conn) {
+func (all *served) answerRequest(ctx context.Context, connection net.Conn) {
 	defer connection.Close()
 	if err := connection.SetDeadline(time.Now().Add(longestAsk)); err != nil {
 		return
@@ -96,7 +99,7 @@ func (all *served) answerRequest(connection net.Conn) {
 		return
 	}
 	said := answer{Serves: true}
-	if err := all.serveAsked(asked); errors.Is(err, errEnding) {
+	if err := all.serveAsked(ctx, asked); errors.Is(err, errEnding) {
 		// No answer means that this daemon cannot tell, since another one may take its place.
 		return
 	} else if err != nil {
@@ -109,14 +112,22 @@ func (all *served) answerRequest(connection net.Conn) {
 }
 
 // serveAsked serves the tent that a request names.
-func (all *served) serveAsked(asked request) error {
+func (all *served) serveAsked(ctx context.Context, asked request) error {
 	if asked.Version != requestVersion {
 		return errors.New("it is of another version of tenter, so run tenter up")
 	}
 	if asked.Tent == "" || asked.Tent == "." || asked.Tent == ".." || filepath.Base(asked.Tent) != asked.Tent {
 		return errors.New("the request names no tent")
 	}
-	return all.camps.HoldTent(all.campFolder, asked.Tent, all.serve)
+	var tent *servedTent
+	err := all.camps.HoldTent(all.campFolder, asked.Tent, func(held *camp.HeldTent) (err error) {
+		tent, err = all.beginTent(held)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return all.serve(ctx, tent)
 }
 
 // listenAt listens on a socket at path, in the place of one that an earlier daemon left there.

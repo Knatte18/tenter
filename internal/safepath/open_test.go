@@ -26,7 +26,7 @@ func TestNoLinkInAPathIsFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opened, err := safepath.Open(filepath.Join(target, "inner"))
+	opened, err := safepath.OpenToRead(filepath.Join(target, "inner"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +36,11 @@ func TestNoLinkInAPathIsFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info, err := opened.Stat(); err != nil || !os.SameFile(info, want) {
-		t.Errorf("Open opened %v, %v; want %v", info, err, want)
+		t.Errorf("OpenToRead opened %v, %v; want %v", info, err, want)
 	}
 	for _, path := range []string{"link", "link/inner"} {
-		if _, err := safepath.Open(filepath.Join(base, path)); !errors.Is(err, syscall.ELOOP) {
-			t.Errorf("Open(%s): error = %v; want ELOOP", path, err)
+		if _, err := safepath.OpenToRead(filepath.Join(base, path)); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("OpenToRead(%s): error = %v; want ELOOP", path, err)
 		}
 	}
 	if err := safepath.MakeFolder(filepath.Join(base, "link", "new")); !errors.Is(err, syscall.ENOTDIR) {

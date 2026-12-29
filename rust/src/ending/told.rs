@@ -1,5 +1,6 @@
 //! The two files that say how a tent goes. Their form is described in `docs/design/rust.md`.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -9,26 +10,32 @@ use std::path::Path;
 
 use rustix::io::Errno;
 use rustix::process::Pid;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Outcome;
 use crate::camp::process::start_time;
 use crate::escape;
-use crate::list::{Bytes, FullPath};
+use crate::list::{Bytes, FullPath, Object, nullable};
 use crate::refusal::Refusal;
 
 /// The version of the form that an outcome is written in.
 const VERSION: u64 = 1;
 
 /// How a tent went, as it is written. What a kind does not have is absent.
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct OutcomeForm {
     version: u64,
-    kind: &'static str,
+    kind: Cow<'static, str>,
+    #[serde(deserialize_with = "nullable")]
     exit_code: Option<u8>,
+    #[serde(deserialize_with = "nullable")]
     name: Option<Bytes>,
+    #[serde(deserialize_with = "nullable")]
     path: Option<Bytes>,
+    #[serde(deserialize_with = "nullable")]
     text: Option<Bytes>,
+    #[serde(deserialize_with = "nullable")]
     number: Option<i32>,
 }
 
@@ -47,6 +54,53 @@ pub fn write_outcome(file: &FullPath, went: &Result<Outcome, Refusal>) -> io::Re
     };
     form.version = VERSION;
     replace(file, &form)
+}
+
+/// Returns how the tent went that the file tells about: how it was made, or why it was refused.
+/// The outer error is about the file itself, and is that of a missing file when nothing was told.
+pub fn read_outcome(file: &Path) -> io::Result<Result<Outcome, Refusal>> {
+    let Object(form): Object<OutcomeForm> = serde_json::from_slice(&fs::read(file)?)?;
+    let wrong = || io::Error::from(io::ErrorKind::InvalidData);
+    if form.version != VERSION {
+        return Err(wrong());
+    }
+    let owned = |bytes: Bytes| bytes.as_bytes().to_vec();
+    let OutcomeForm {
+        kind,
+        exit_code,
+        name,
+        path,
+        text,
+        number,
+        ..
+    } = form;
+    let name = name.map(owned);
+    let path = path.map(owned);
+    let text = text.map(owned);
+    let went = match (kind.as_ref(), exit_code, name, path, text, number) {
+        ("ended", Some(code), .., number) => Ok(Outcome::Ended {
+            code,
+            lost_output: number.map(io::Error::from_raw_os_error),
+        }),
+        ("made", ..) => Ok(Outcome::Made),
+        ("not-found", _, Some(name), ..) => Err(Refusal::NotFound { name }),
+        ("not-started", _, Some(name), .., Some(number)) => {
+            Err(Refusal::NotStarted { name, number })
+        }
+        ("bwrap", .., Some(said), _) => Err(Refusal::Bwrap { said }),
+        ("ended-early", .., Some(said), _) => Err(Refusal::EndedEarly { said }),
+        ("misplaced", _, _, path, why, _) if path.is_some() || why.is_some() => {
+            Err(Refusal::Misplaced {
+                path,
+                why: why.map(|why| escape::text(&why)),
+            })
+        }
+        ("replaced", _, _, Some(path), ..) => Err(Refusal::Replaced { path }),
+        ("signal", .., Some(number)) => Err(Refusal::Signal { number }),
+        ("other", .., Some(reason), _) => Err(Refusal::new(escape::text(&reason))),
+        _ => return Err(wrong()),
+    };
+    Ok(went)
 }
 
 /// Writes which process is the tent's first to the file, when there is one. The process must be running.
@@ -70,13 +124,13 @@ pub fn write_first_process(file: Option<&FullPath>, process: Pid) -> Result<(), 
 fn form_of_outcome(outcome: &Outcome) -> OutcomeForm {
     match outcome {
         Outcome::Ended { code, lost_output } => OutcomeForm {
-            kind: "ended",
+            kind: "ended".into(),
             exit_code: Some(*code),
             number: lost_output.as_ref().map(number_of),
             ..OutcomeForm::default()
         },
         Outcome::Made => OutcomeForm {
-            kind: "made",
+            kind: "made".into(),
             ..OutcomeForm::default()
         },
     }
@@ -88,44 +142,44 @@ fn form_of_refusal(refusal: &Refusal) -> OutcomeForm {
     let empty = OutcomeForm::default();
     match refusal {
         Refusal::NotFound { name } => OutcomeForm {
-            kind: "not-found",
+            kind: "not-found".into(),
             name: bytes(name),
             ..empty
         },
         Refusal::NotStarted { name, number } => OutcomeForm {
-            kind: "not-started",
+            kind: "not-started".into(),
             name: bytes(name),
             number: Some(*number),
             ..empty
         },
         Refusal::Bwrap { said } => OutcomeForm {
-            kind: "bwrap",
+            kind: "bwrap".into(),
             text: bytes(said),
             ..empty
         },
         Refusal::EndedEarly { said } => OutcomeForm {
-            kind: "ended-early",
+            kind: "ended-early".into(),
             text: bytes(said),
             ..empty
         },
         Refusal::Misplaced { path, why } => OutcomeForm {
-            kind: "misplaced",
+            kind: "misplaced".into(),
             path: path.as_ref().and_then(bytes),
             text: why.as_ref().map(|why| escape::original(why).into()),
             ..empty
         },
         Refusal::Replaced { path } => OutcomeForm {
-            kind: "replaced",
+            kind: "replaced".into(),
             path: bytes(path),
             ..empty
         },
         Refusal::Signal { number } => OutcomeForm {
-            kind: "signal",
+            kind: "signal".into(),
             number: Some(*number),
             ..empty
         },
         Refusal::Other(reason) => OutcomeForm {
-            kind: "other",
+            kind: "other".into(),
             text: Some(escape::original(reason).into()),
             ..empty
         },

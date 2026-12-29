@@ -2,15 +2,16 @@
 
 [The first measurement](tent-start-time.md) timed `tenter run true` while Go made the tents.
 What does a start take now that `tenter-tent` makes them, where does the time go, and is either of two cuts worth making?
-How long do a small `git add` and `git commit` take through the git guard, against `v1.0.0`?
+How long do a small `git add` and `git commit` take through the git guard, against `v1.0.0`,
+and did it change when the guard moved to Rust?
 
 ```yaml
 status:   answered 2026-12-29
-outcome:  the packs name their caches, and those are not searched. A start with full Go caches then takes 62 ms, as with empty ones, against 1.9 s with v1.1.0. The search on several processors was not made; the line in the pack default was. A git add and commit take 67 ms, against 92 with v1.0.0
-date:     2026-12-28, and 2026-12-29 for the caches
+outcome:  the packs name their caches, and those are not searched. A start with full Go caches then takes 62 ms, as with empty ones, against 1.9 s with v1.1.0. The search on several processors was not made; the line in the pack default was. A git add and commit took 67 ms, against 92 with v1.0.0. With the git guard in Rust they take 77 to 78 ms, and 77 to 79 with the build before it in the same rounds
+date:     2026-12-28; 2026-12-29 for the caches, the git guard in Rust, the shim alone and stopping a camp
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, ext4 on an NVMe disk
-tools:    tenter and tenter-tent at 6218e2d, for the starts with timing marks added; v1.0.0 for the commits; Go 1.26.8, Rust 1.100.1; the builds of 2026-12-29 stand under With the caches left out
-method:   throwaway projects, camps and Go caches; three rounds of each way, by turns, on a machine in ordinary use; the rounds of 2026-12-29 stand under With the caches left out
+tools:    on 2026-12-28, tenter and tenter-tent at 6218e2d, for the starts with timing marks added, and v1.0.0 for the commits; on 2026-12-29, for the caches the builds that stand under With the caches left out, for the git guard and the shim both programs at 545b68b and at 450421c, and for stopping a camp at 0e0e684 without and with the wait in `stopProgram`, bubblewrap 0.11.1, git 2.53.0; Go 1.26.8, Rust 1.100.1
+method:   throwaway projects, camps and Go caches; three rounds of each way, by turns except for stopping a camp, on a machine in ordinary use; the rounds for the caches stand under With the caches left out
 ```
 
 ## Answers
@@ -28,7 +29,11 @@ method:   throwaway projects, camps and Go caches; three rounds of each way, by 
    It was not made: [leaving the caches out](#with-the-caches-left-out) takes that start to 62 ms, on one processor.
 4. **The folder `/usr/lib/cargo/bin/coreutils` as one line in the pack `default` is worth making too.**
    It saves 17 to 19 ms with `default`, and 14 to 20 with `go` and empty caches, on a system that has the folder.
-5. **A small `git add` and `git commit` take 67 ms together, against 92 with `v1.0.0`.**
+5. **A small `git add` and `git commit` took 67 ms together, against 92 with `v1.0.0`.**
+6. **Moving the git guard to Rust left that time as it was.**
+   The two commands take 77 to 78 ms with [the guard in Rust](#with-the-git-guard-in-rust),
+   and 77 to 79 ms with the build before it, by turns in the same rounds.
+7. **The git shim alone takes 0.7 to 0.8 ms**, as before the move.
 
 ## The whole start
 
@@ -242,12 +247,74 @@ Medians in milliseconds, one for each round:
   By subtraction, the other 9 to 13 ms are saved in the guard and its rooms. That was not split further.
 - The load average was between 4.2 and 4.4 in every round.
 
+### With the git guard in Rust
+
+The same case on 2026-12-29: one small file changed 24 times in a repository of 300 files, in three rounds.
+The build before the move, 545b68b, has the guard in Go, and 450421c has it in Rust.
+Both make the tent and the rooms with `tenter-tent`.
+Medians in milliseconds, one for each round:
+
+| | Guard in Go, 545b68b | Guard in Rust, 450421c |
+| --- | --- | --- |
+| `git add` | 38.6, 38.1, 39.4 | 38.1, 38.2, 38.7 |
+| `git commit` | 39.6, 38.6, 40.5 | 39.3, 39.6, 39.7 |
+| **Both** | **78.2, 77.4, 79.4** | **77.3, 78.0, 78.0** |
+| Both, the slowest | 88 | 86 |
+
+- The load average over one minute went from 1.18 to 1.25 in round 1, from 1.25 to 1.31 in round 2
+  and from 1.31 to 1.42 in round 3.
+- Both builds took longer than the 67 ms of the day before. The cause was not looked for,
+  so compare only figures from the same rounds.
+
+**The Rust guard did it.**
+
+- The process of the guard, `tenter-tent guard-git`, ran from the `tenter-tent` of 450421c that lay beside `tenter`.
+  That was read from `/proc/<number>/exe` right after the camp started.
+  Once the guard has turned off its core dumps, the kernel refuses to read the link.
+- It started two rooms for `git add` and two for `git commit`.
+  They were counted with `strace -f` on `tenter up`, which follows the camp daemon and all it starts,
+  as the starts of `bwrap` during one command of each kind. The daemon had no child but the guard.
+
+### The shim alone
+
+Case 1 of [the measurement of the git shim](rust-git-shim-time.md), a command that only asks, with `true` as git,
+with the same method: 200 runs in each of three rounds. "Directly" is `true` without a shim. Times are in milliseconds.
+
+| Round | Directly | Shim of 545b68b | Shim of 450421c | 95th percentile, directly | 545b68b | 450421c |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.37 | 0.68 | 0.68 | 0.67 | 1.25 | 1.15 |
+| 2 | 0.35 | 0.68 | 0.68 | 0.60 | 1.09 | 0.99 |
+| 3 | 0.40 | 0.74 | 0.76 | 0.55 | 1.00 | 0.99 |
+
+- The shim of 450421c adds 0.31 to 0.36 ms to the program without it.
+- The load average was 2.28 in every round.
+- The command was `git status`.
+
+## Stopping a camp
+
+`tenter down` of a camp with its guard and no live tent, on 2026-12-29.
+Each of three rounds stopped one camp 41 times, and started it anew after each stop.
+Medians in milliseconds, one for each round:
+
+| | `stopProgram` sleeps 10 ms between looks | `stopProgram` waits on the daemon's process |
+| --- | --- | --- |
+| `tenter down` | 13.4, 12.9, 13.1 | 3.3, 3.3, 3.4 |
+| The slowest | 14.8 | 4.6 |
+
+- **The sleep made up about 10 ms of each stop.**
+  The daemon ends soon after it is asked, and `tenter down` now goes on when it has.
+- **The command was a Go test binary that stands in for `tenter`**, and the guard was `tenter-tent-tester`,
+  the build for tests from `rust/tester`, made with `--release`.
+  Compare these figures with each other, not with times of the `tenter` program.
+- All rounds of the first column ran before all rounds of the second, and the builds differ only in `stopProgram`.
+- The load average over one minute was 1.3 after the rounds of each column.
+
 ## How it was measured
 
 - **Marks** in `tenter` and `tenter-tent` wrote the time at the end of each part to a file.
   The timing program noted the time right before it started `tenter` and right after it had ended.
   What the marks cost was not timed. The commits ran without marks.
-- **Every way ran by turns with the others** in the same round. One untimed start of each way, or one untimed commit with each build, went before each round.
+- **Every way of a start or a commit ran by turns with the others** in the same round. One untimed start of each way, or one untimed commit with each build, went before each round.
   Before all rounds, each way with `default` was started twice more, and two commits were made with each build.
 - **The full caches were made for this:** the 141 000 names of this machine's `~/go/pkg/mod`,
   and 1 037 000 made-up names in the 256 folders of `~/.cache/go-build`. The files were empty, since the search reads only names.
@@ -256,7 +323,10 @@ Medians in milliseconds, one for each round:
 - **The Go build** was a changed module of two packages that uses `net/http`. It took about 0.6 s with its tent.
 - **The names not in memory** were counted as such because the kernel said how much the start read from the disk.
 - **The repositories** had 300 text files in 20 folders and one commit at first, and each build had its own.
-- **All camps** lay in a runtime folder made for this. The only change to `v1.0.0` was the name of that folder.
+- **All camps** of 2026-12-28 lay in a runtime folder made for this.
+  The only change to `v1.0.0` was the name of that folder.
+- **For the commits and the shim of 2026-12-29** no build was changed, and each camp had a project and a home folder made for it.
+  The timing program ran in a live tent of each build, and one untimed commit with each build went before each round.
 
 ## What was not measured
 

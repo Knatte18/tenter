@@ -17,8 +17,13 @@ use serde_json::{Value, json};
 use lists::raw;
 use tents::{Project, USUAL_LIMITS};
 
-/// An order as Go writes it, which a test in Go pins. It runs a shell script that reads a line.
-const ORDER_OF_GO: &str = include_str!("../../internal/handover/testdata/order.json");
+/// An order written out by hand. It runs a shell script that reads a line, and has a variable that is not UTF-8.
+const ORDER_OF_GO: &str = concat!(
+    r#"{"path":"L3Vzci9iaW4vc2g=","arguments":["c2g=","LWM=","#,
+    r#""cmVhZCAtciBsaW5lOyBlY2hvICIkbGluZSAkVkFMVUUgJFBXRCI7IGVjaG8gZXJyID4mMjsgZXhpdCA3"],"#,
+    r#""environment":[{"name":"VkFMVUU=","value":"Yf8="}],"folder":"L3Vzcg=="}"#,
+    "\n"
+);
 
 /// The number of the open socket for orders in `tenter-tent`.
 const SOCKET: u32 = 8;
@@ -124,7 +129,7 @@ fn a_tent_carries_out_one_order_after_the_other_until_the_socket_is_closed() {
     let long = "x".repeat(20_000);
     let cases = [
         (
-            "an order of Go",
+            "an order with a variable and a folder",
             ORDER_OF_GO.to_owned(),
             (
                 r#"{"exit_code":7,"error_number":null}"#,

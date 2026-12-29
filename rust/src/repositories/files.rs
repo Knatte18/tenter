@@ -1,14 +1,64 @@
-//! Reads the small files of a git folder, which can hold anything and can be of any type.
+//! Reads and checks the small files of a git folder, which can hold anything and can be of any type.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
 
+use super::Checkout;
+
 /// The most bytes that are read of one file.
 const MAX_SIZE: u64 = 1 << 20;
+
+/// The file of a git folder that grows with the history, so that its size has no bound.
+const PACKED_REFS: &str = "packed-refs";
+
+impl Checkout {
+    /// Refuses a checkout where git could wait for ever, or read without end, to learn its settings and branch.
+    /// Each file git reads for that must be an ordinary one of a bounded size, but may be missing.
+    /// A file can still be replaced afterwards.
+    /// The refusal holds the path as its bytes are, so it is not safe to print.
+    pub fn check_files(&self) -> Result<(), Vec<u8>> {
+        check_files_of(&self.git_folder)?;
+        if self.common_folder != self.git_folder {
+            check_files_of(&self.common_folder)?;
+        }
+        Ok(())
+    }
+}
+
+/// Refuses the git folder or common folder when one of its files is not what git can safely read.
+fn check_files_of(folder: &Path) -> Result<(), Vec<u8>> {
+    for name in [
+        "HEAD",
+        "config",
+        "commondir",
+        "config.worktree",
+        PACKED_REFS,
+    ] {
+        let path = folder.join(name);
+        let shown = path.as_os_str().as_bytes();
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                let reason = format!(": {error}");
+                return Err([b"lstat ", shown, reason.as_bytes()].concat());
+            }
+            Ok(found) if !found.is_file() => {
+                return Err([shown, b" must be an ordinary file"].concat());
+            }
+            Ok(found) if name != PACKED_REFS && found.len() > MAX_SIZE => {
+                let reason = format!(" holds more than {MAX_SIZE} bytes");
+                return Err([shown, reason.as_bytes()].concat());
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(())
+}
 
 /// Returns the content of an ordinary file, and nothing for anything else and for one that is too large.
 pub(super) fn read_small_file(path: &Path) -> Option<Vec<u8>> {

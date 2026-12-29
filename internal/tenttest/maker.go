@@ -1,6 +1,7 @@
 // maker.go builds the Rust programs, and says which of them a project has.
 // The released one makes the tents and git rooms.
-// One that takes its times and its machine from a test renews logins, and does the commands that are done in Rust.
+// One that takes its times and its machine from a test renews logins, is the git guard,
+// and does the commands that are done in Rust.
 
 package tenttest
 
@@ -23,7 +24,8 @@ import (
 const (
 	// makerFile is for the program that makes the tents.
 	makerFile = "tent-maker"
-	// renewerFile is for the program that renews logins, and that does the commands which are done in Rust.
+	// renewerFile is for the program from rust/tester, which renews logins, is the git guard,
+	// and does the commands that are done in Rust.
 	renewerFile = "renewer"
 )
 
@@ -33,7 +35,8 @@ const machineWord = "on-machine"
 
 // rustPrograms holds the full paths of the programs in Rust, as they are in this repository.
 type rustPrograms struct {
-	// maker is the released program, and renewer the one that is only for tests.
+	// maker is the released program, and renewer the one that is only for tests,
+	// which renews logins, is the git guard, and does the commands that are done in Rust.
 	maker, renewer string
 }
 

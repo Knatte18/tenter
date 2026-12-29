@@ -64,28 +64,31 @@ The tests start tents, so they run outside the tents.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
   A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
-  which it knows by the path of the list.
+  which it knows by the path of the list, or by the camp's folder when it is the git guard.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
-- Nothing waits for time to pass, with ten exceptions:
+- Nothing waits for time to pass, with twelve exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
   the time that a command gets from the git guard before it is stopped,
+  the waits of the camp daemon for a helper to answer and to end,
   the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   the five seconds that the program that makes a git room has to end after it was killed,
   the second that a login file which is being written gets to become whole, in the tests in Rust,
+  the two seconds that a git which ignores `TERM` has before the git guard kills it, in the tests in Rust,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All ten are real, since they wait for real processes, files, folders and connections.
-  The tests shorten the first five,
-  and leave the sixth, the seventh, the eighth and the ninth as they are, since those times are constants.
+  All twelve are real, since they wait for real processes, files, folders and connections.
+  The tests shorten the first six,
+  and leave the seventh, the eighth, the ninth, the tenth and the eleventh as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
   The program in Rust reads the real clock, so its test of those three minutes gives the key an end a minute to each side.
   The git guard's limit on a command is long in every test but those that wait for it.
+  The guard gets its limits from [the second small program](rust.md#tests).
 - Nothing needs the internet, but for the tests with the real Claude.
 
 ### The proxy in a test

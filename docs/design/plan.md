@@ -17,7 +17,7 @@ Tenter itself adds:
 
 1. **One finished list** of what is open, made from the policy, its packs and `--write`, with every path looked up.
    `bwrap` gets its mounts, the folders it puts into the tent, from it.
-   The git guard judges by it and makes its rooms from it,
+   The git guard, which is in `tenter-tent`, judges by it and makes its rooms from it,
    and `tenter show` prints what it would be without `--write`.
    Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
    A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
@@ -90,12 +90,13 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 ## Built in this order
 
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
-makes the finished list, brings the shipped packs up to date and renews logins.
+makes the finished list, guards git, brings the shipped packs up to date and renews logins.
 It also does `init`, `list`, `camps`, `log` and `completion`, and Go does `up`, `run`, `show` and `down`.
 For a tent or a git room, Go hands it the finished list and the facts of the start,
 and Rust adds all that follows from them.
 In `v1.0.0` those parts are in Go too.
 All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
+Parts 1 and 2 are done.
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).

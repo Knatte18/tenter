@@ -45,6 +45,7 @@ type Settings struct {
 	// AskedWait is how long tenter waits for a program that it has asked to end, before it kills it.
 	AskedWait time.Duration
 	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.
+	// It is also how long a camp daemon that was killed has to be gone, and its lock to be free.
 	KilledWait time.Duration
 	// TentMaker is the program that makes the tents.
 	TentMaker TentMaker
