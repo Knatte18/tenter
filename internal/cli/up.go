@@ -16,7 +16,6 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
-	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
@@ -112,10 +111,6 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 			records.Release()
 		}
 	}()
-	folders := packFolders(records, tenterFolder)
-	if err := packs.Shipped().FinishMove(folders); err != nil {
-		return preparedCamp{}, err
-	}
 	used, err := readPolicy(tenterFolder)
 	if err != nil {
 		return preparedCamp{}, err
@@ -124,7 +119,7 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 	if err != nil {
 		return preparedCamp{}, err
 	}
-	if err := p.updatePacks(used.policy.Packs, folders); err != nil {
+	if err := p.updatePacks(used.policy.Packs, tenterFolder, records); err != nil {
 		return preparedCamp{}, err
 	}
 	if err := used.readPacks(tenterFolder); err != nil {

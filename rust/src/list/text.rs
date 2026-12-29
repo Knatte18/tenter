@@ -1,5 +1,9 @@
 //! The three sorts of bytes in a list, each of which stands in base64.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::Error;
@@ -49,6 +53,11 @@ impl FullPath {
     /// Returns the bytes of the path.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Returns the path as the standard library takes it.
+    pub fn as_path(&self) -> &Path {
+        Path::new(OsStr::from_bytes(&self.0))
     }
 
     /// Returns the names between the slashes. The top folder has one, which is empty.

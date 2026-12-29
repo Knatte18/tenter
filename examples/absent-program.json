@@ -1,0 +1,11 @@
+{
+  "question": {
+    "list": {},
+    "program": "bm8tc3VjaC1wcm9ncmFt"
+  },
+  "answers": {
+    "unknown": {"names": [], "unsearched": [], "absence": "unknown"},
+    "not listed": {"names": [], "unsearched": [], "absence": "not-listed"},
+    "listed but missing": {"names": [], "unsearched": [], "absence": "listed-but-missing"}
+  }
+}

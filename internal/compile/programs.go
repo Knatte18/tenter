@@ -30,35 +30,6 @@ type foundProgram struct {
 	file string
 }
 
-// Absence says why a program is not found in a tent.
-type Absence int
-
-// The reasons why a program is not found.
-const (
-	// Unknown is a program that is neither listed nor on the machine.
-	Unknown Absence = iota
-	// NotListed is a program that is on the machine, and that no line lists.
-	NotListed
-	// ListedButMissing is a program that a line lists, and that the tent does not hold.
-	// The skipped lines of the list say why.
-	ListedButMissing
-)
-
-// WhyAbsent returns why the program name is not found in the tent of list.
-// outsidePath is the value of PATH outside, and name holds no slash.
-func WhyAbsent(list place.List, name, outsidePath string) Absence {
-	isSkipped := slices.ContainsFunc(list.Skipped, func(skipped place.Skipped) bool {
-		return skipped.Key == commandsKey && skipped.Text == name
-	})
-	if isSkipped {
-		return ListedButMissing
-	}
-	if _, _, found := safepath.FindProgram(safepath.FullFolders(outsidePath), name); found {
-		return NotListed
-	}
-	return Unknown
-}
-
 // sortOutsidePath puts the folders of PATH that a line under exclude covers after the others.
 // Those with scripts come last.
 // The rules of every line that names a path must be known.

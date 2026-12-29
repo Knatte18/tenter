@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/form"
@@ -67,7 +69,7 @@ func (refusal writtenRefusal) asError() error {
 }
 
 // checkPath refuses the camp unless the program in Rust settles its path from the policy too.
-// lock must be the one on .tenter, for one writer. No agent may be able to replace the program.
+// lock must be the one on .tenter, for one writer.
 func (p program) checkPath(found camp.Camp, lock *camp.Lock) error {
 	question := campPathQuestion{TenterFolder: form.Bytes(found.TenterFolder)}
 	var answer campPathAnswer
@@ -88,11 +90,33 @@ func (p program) checkPath(found camp.Camp, lock *camp.Lock) error {
 	return nil
 }
 
+// cutOffError means that a question got no answer, since a signal that ends a command came first.
+type cutOffError struct {
+	signal os.Signal
+}
+
+// Error implements error.
+func (e *cutOffError) Error() string {
+	return "a signal came first: " + e.signal.String()
+}
+
 // askRust starts the program in Rust with word, gives it question, and reads its answer into answer.
-// No agent may be able to replace the program, which runs outside the tents.
 // The program holds lock too until it has ended.
 // A signal that ends the program alone ends this process as well, as it does when it comes to both.
 func (p program) askRust(word string, lock *camp.Lock, question, answer any) error {
+	err := p.askRustUntil(context.Background(), word, lock, question, answer)
+	var cut *cutOffError
+	if errors.As(err, &cut) {
+		endWith(cut.signal)
+	}
+	return err
+}
+
+// askRustUntil starts the program in Rust with word, gives it question, and reads its answer into answer.
+// It kills the program when ctx is done. The program holds lock too until it has ended.
+// The program has ended when askRustUntil returns. There is no lock to hold when lock is nil.
+// When a user ended the program with a signal, the error is a cutOffError.
+func (p program) askRustUntil(ctx context.Context, word string, lock *camp.Lock, question, answer any) error {
 	path, err := p.findMaker()
 	if err != nil {
 		return err
@@ -101,13 +125,18 @@ func (p program) askRust(word string, lock *camp.Lock, question, answer any) err
 	if err != nil {
 		return err
 	}
-	// The first of the files that are handed over gets the number after those of input, output and errors.
-	command := exec.Command(path, word, "3")
-	command.ExtraFiles = []*os.File{lock.File()}
+	command := exec.CommandContext(ctx, path, word)
+	if lock != nil {
+		// The first of the files that are handed over gets the number after those of input, output and errors.
+		command.Args = append(command.Args, "3")
+		command.ExtraFiles = []*os.File{lock.File()}
+	}
 	var written, said bytes.Buffer
 	command.Stdin, command.Stdout, command.Stderr = bytes.NewReader(content), &written, &said
 	if err := runBound(command); err != nil {
-		endWhenCutOff(err)
+		if signal, isCutOff := endingSignalOf(err); isCutOff {
+			return &cutOffError{signal}
+		}
 		return fmt.Errorf("%s, which must be from the same version as tenter, failed: %w", path, whyNothingTold(said.String(), err))
 	}
 	err = json.Unmarshal(written.Bytes(), answer)
@@ -129,19 +158,31 @@ func runBound(command *exec.Cmd) error {
 	return command.Run()
 }
 
-// endWhenCutOff ends this process with the signal that ended a program, when err says that a user ended it with one.
-// Such a signal often comes to both, and the program can have ended before this process gets its own.
-func endWhenCutOff(err error) {
+// endingSignalOf returns the signal that ended a program, and true when err says that a user ended it with one.
+func endingSignalOf(err error) (os.Signal, bool) {
 	var ended *exec.ExitError
 	if !errors.As(err, &ended) {
-		return
+		return nil, false
 	}
 	status, isKnown := ended.Sys().(syscall.WaitStatus)
-	if !isKnown || !status.Signaled() || !slices.Contains(endingSignals, status.Signal()) {
+	if !isKnown || !status.Signaled() {
+		return nil, false
+	}
+	return status.Signal(), slices.Contains(endingSignals, status.Signal())
+}
+
+// endWith ends this process with the signal that ended a program.
+// Such a signal often comes to both, and the program can have ended before this process gets its own.
+func endWith(signal os.Signal) {
+	number, isKnown := signal.(syscall.Signal)
+	if !isKnown {
 		return
 	}
 	// A signal to one's own thread works before the call returns.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	_ = syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), status.Signal())
+	_ = syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), number)
+	// Where this process catches the signal, another goroutine tells about it and ends the process.
+	const patience = 5 * time.Second
+	time.Sleep(patience)
 }

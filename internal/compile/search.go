@@ -136,6 +136,11 @@ func (c *compiler) searchBelow(path string, isDir, inPolicyFolder bool) error {
 	return nil
 }
 
+// isGuarded reports whether tenter protects name in a folder that the policy opens, or that only a pack does.
+func isGuarded(name string, inPolicyFolder bool) bool {
+	return isAlwaysLocked(name) || inPolicyFolder && policy.IsProtected(name)
+}
+
 // matchBareNames adds a rule for path for each bare name that covers it.
 func (c *compiler) matchBareNames(path, name string, isDir bool) {
 	for i := range c.names {

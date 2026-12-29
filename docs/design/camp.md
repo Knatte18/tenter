@@ -244,7 +244,8 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
 - **At the end, tenter names the [protected names](paths.md#names-tenter-protects) that were made during the run**,
   such as a new `test/repo/.git`, so that you can look at them.
   It names a new `_tenter` too, and each folder it cannot search because the agent took the right away.
-  A signal such as `Ctrl-C` cuts that search off, and tenter says so.
+  [`tenter-tent`](rust.md#what-go-asks-for) does the search.
+  A signal such as `Ctrl-C` cuts it off, and tenter says so.
 
 ### Agents that an agent starts
 

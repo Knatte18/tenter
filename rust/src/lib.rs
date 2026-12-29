@@ -1,24 +1,28 @@
-//! Makes a tent from the finished list that tenter hands over, and reads the policy for it.
+//! Makes a tent from the list that tenter hands over, and answers what tenter asks about the policy, packs and tents.
 //!
 //! The list says everything that the tent holds. The program refuses a list that it cannot follow to the letter.
 //! In the tent, the same file is the first program, and stands where `git` is.
 //! The function `run` does all that the program is started for.
-//! The code that decides what a policy means is in modules of its own, which start no program,
+//! The code that answers questions is in modules of its own, which start no program,
 //! and which the code that makes a tent does not call.
 
 mod asked;
 mod camp_path;
+mod decide;
 mod ending;
 mod escape;
+pub mod finished;
 mod first;
 mod kernel;
 mod limit;
 mod list;
 mod make;
+pub mod packs;
 mod places;
 pub mod policy;
 mod refusal;
 mod rooms;
+pub mod sha256;
 mod shim;
 mod stay;
 mod tent;
@@ -72,10 +76,16 @@ fn run_outside(asked: &[OsString]) -> Result<ExitCode, Refusal> {
     }
     match asked {
         [word, list] if word == "make" => make::make(Path::new(list)),
-        [word, lock] if word == camp_path::WORD => asked::answer(lock, camp_path::answer),
+        [word, lock] if word == camp_path::WORD => {
+            asked::answer_under_lock(lock, camp_path::answer)
+        }
+        [word, lock] if word == packs::WORD => asked::answer_under_lock(lock, packs::answer),
+        [word] if word == decide::WORD => asked::answer(decide::answer),
         _ => Err(Refusal::new(format!(
-            "usage: tenter-tent make <list>, or tenter-tent {} <number of the lock>",
-            camp_path::WORD
+            "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, or tenter-tent {}",
+            camp_path::WORD,
+            packs::WORD,
+            decide::WORD
         ))),
     }
 }

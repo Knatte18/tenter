@@ -210,10 +210,10 @@ struct PlaceForm {
     content: Option<Bytes>,
 }
 
-/// The word that stands for a kind.
-#[derive(Deserialize)]
+/// The word that stands for a kind, which says what the tent does with a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum KindWord {
+pub enum KindWord {
     Read,
     Write,
     ClosedFolder,
@@ -223,6 +223,13 @@ enum KindWord {
     PutIn,
     EmptyFolder,
     Sockets,
+}
+
+impl KindWord {
+    /// Reports whether what lies in a place of the kind can be read.
+    pub(crate) fn is_readable(self) -> bool {
+        !matches!(self, Self::ClosedFolder | Self::ClosedFile | Self::Link)
+    }
 }
 
 impl TryFrom<PlaceForm> for Place {
@@ -254,7 +261,7 @@ impl TryFrom<PlaceForm> for Place {
 }
 
 /// Reads a field that may be `null`, but that must be there.
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -304,7 +311,7 @@ where
 }
 
 /// Reads a field that is an object or `null`, but that must be there.
-fn nullable_object<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn nullable_object<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -314,7 +321,7 @@ where
 }
 
 /// Reads the word of a kind, which must be a string.
-fn kind_word<'de, D>(deserializer: D) -> Result<KindWord, D::Error>
+pub(crate) fn kind_word<'de, D>(deserializer: D) -> Result<KindWord, D::Error>
 where
     D: Deserializer<'de>,
 {

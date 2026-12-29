@@ -335,16 +335,11 @@ func pathOf(name string, list place.List) string {
 }
 
 // explainStart adds the reason and what the user can do to an error from a tent that did not start its program.
-func explainStart(err error, list place.List) error {
+// A signal from signals that would end a program cuts the looking for the reason off.
+func (p program) explainStart(err error, list place.List, signals <-chan os.Signal) error {
 	var notFound *handover.NotFoundError
 	if errors.As(err, &notFound) {
-		switch compile.WhyAbsent(list, notFound.Name, os.Getenv("PATH")) {
-		case compile.NotListed:
-			return fmt.Errorf("%w: it is on this machine, but no line under commands lists it", err)
-		case compile.ListedButMissing:
-			return fmt.Errorf("%w: a line under commands lists it, but it was skipped, and tenter show says why", err)
-		}
-		return fmt.Errorf("%w: it is neither listed under commands nor found in PATH on this machine", err)
+		return p.explainAbsence(err, list, notFound.Name, signals)
 	}
 	if errors.As(err, new(*handover.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
 		return fmt.Errorf("%w: the tent does not open it, or lacks the program that its first line names", err)

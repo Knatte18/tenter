@@ -12,6 +12,7 @@ mod yaml;
 use std::sync::Arc;
 
 pub use entries::{AddedHeader, Entry, Login, Request};
+pub(crate) use paths::is_protected;
 pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};
 pub use values::{Address, Variable};
 use yaml::Node;

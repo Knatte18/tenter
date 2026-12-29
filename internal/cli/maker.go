@@ -120,7 +120,7 @@ func (p program) tellOutcome(own *camp.OwnTent) (refusal error) {
 		return outcome.Refusal
 	}
 	if outcome.Refusal != nil {
-		return explainStart(outcome.Refusal, list)
+		return p.explainStart(outcome.Refusal, list, signals)
 	}
 	p.noteMade(list, signals)
 	return nil

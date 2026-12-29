@@ -10,7 +10,7 @@ What is not tried is gathered here.
 
 [`tenter-tent`](rust.md), the program in Rust, makes the tent, and does it with `bwrap`.
 `tenter`, the program in Go, decides what the tent holds.
-`tenter up` has `tenter-tent` check which folder [the policy settles for the camp](rust.md#what-go-asks-for).
+`tenter-tent` also does what [`tenter` asks it for](rust.md#what-go-asks-for), such as bringing the packs up to date.
 The reasons for `bwrap`, and what was tried, stand in
 [the study of what covers each requirement](../research/tent-coverage-study.md).
 Tenter itself adds:

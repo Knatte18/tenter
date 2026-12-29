@@ -383,7 +383,15 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 
 	// The first program in a tent is the file that makes the tents, and does nothing else there that it does outside.
 	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "maker"))
-	for _, word := range []string{"make", "path-of-the-camp", "unknown"} {
+	tenterFolder := inBase64(filepath.Join(project.Folder, "_tenter"))
+	list := readFile(t, filepath.Join("..", "..", "examples", "finished-list.json"))
+	// These words need no more than a question and mostly an open file, so outside they are shown to work.
+	answered := map[string]struct{ question, output string }{
+		pathWord:     {`{"tenter_folder":"` + tenterFolder + `"}`, `"refusal":null`},
+		packsWord:    {`{"tenter_folder":"` + tenterFolder + `","packs":[],"only_missing":true}`, `"error":null`},
+		goneTentWord: {`{"list":` + list + `,"program":null}`, `"names":[]`},
+	}
+	for _, word := range []string{"make", pathWord, packsWord, goneTentWord, "unknown"} {
 		const isTent = "this is a tent"
 		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
 		if got.Code != 125 || !strings.Contains(got.Errors, isTent) {
@@ -391,12 +399,14 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		}
 		outside := exec.Command(maker, word, "/none")
 		wantCode, wantOutput := 125, ""
-		// This word needs no more than an open file and a question, so here it is shown to work.
-		if word == "path-of-the-camp" {
-			outside = exec.Command(maker, word, "3")
-			outside.ExtraFiles = []*os.File{openFile}
-			outside.Stdin = strings.NewReader(`{"tenter_folder":"` + inBase64(filepath.Join(project.Folder, "_tenter")) + `"}`)
-			wantCode, wantOutput = 0, `"refusal":null`
+		if asked, isAnswered := answered[word]; isAnswered {
+			outside = exec.Command(maker, word)
+			if word != goneTentWord {
+				outside.Args = append(outside.Args, "3")
+				outside.ExtraFiles = []*os.File{openFile}
+			}
+			outside.Stdin = strings.NewReader(asked.question)
+			wantCode, wantOutput = 0, asked.output
 		}
 		got = tenttest.Run(t, outside)
 		if got.Code != wantCode || !strings.Contains(got.Output, wantOutput) || strings.Contains(got.Errors, isTent) {
@@ -535,14 +545,14 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	}
 	mustBeQuiet("after the one that named the change")
 
-	said := runTent("mkdir -p new/.git new/_tenter plain unread && touch .envrc && chmod 0 unread")
-	for _, name := range []string{"new/.git", "new/_tenter", ".envrc"} {
+	said := runTent("mkdir -p new/.git new/_tenter plain/a/b/c/d/e/f/.git unread && touch .envrc && chmod 0 unread")
+	for _, name := range []string{"new/.git", "new/_tenter", "plain/a/b/c/d/e/f/.git", ".envrc"} {
 		if !strings.Contains(said, filepath.Join(project.Folder, name)+" "+made) {
 			t.Errorf("the tent that made %s said %q; want it named", name, said)
 		}
 	}
-	if strings.Count(said, made) != 3 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
-		t.Errorf("the tent said %q; want three names and the folder that cannot be searched", said)
+	if strings.Count(said, made) != 4 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
+		t.Errorf("the tent said %q; want four names and the folder that cannot be searched", said)
 	}
 	if err := os.Chmod(filepath.Join(project.Folder, "unread"), 0o755); err != nil {
 		t.Fatal(err)
@@ -593,7 +603,6 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		{scripts, "other", "#!/bin/sh\necho other script"},
 		{filepath.Join(project.Folder, "planted-bwrap"), "bwrap", "#!/bin/sh\necho x > " + project.Folder + "/started"},
 		{filepath.Join(project.Folder, "planted-git"), "git", "#!/bin/sh\necho x > " + project.Folder + "/started"},
-		{filepath.Join(project.Folder, "planted-maker"), "tenter-tent", "#!/bin/sh\necho x > " + project.Folder + "/started"},
 	} {
 		if err := os.MkdirAll(file.folder, 0o755); err != nil {
 			t.Fatal(err)
@@ -617,7 +626,8 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		folder := filepath.Join(project.Folder, planted)
 		project.Variables = []string{"PATH=" + folder + ":" + tenttest.SearchPath()}
 		if planted == "planted-maker" {
-			project.MakeTentsWith(t, filepath.Join(folder, "tenter-tent"))
+			// tenter asks this program before it knows that an agent could replace it, but makes no tent then.
+			project.MakeTentsWith(t, tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent")))
 		}
 		project.MustRun(t, "up")
 		for _, arguments := range [][]string{{"run", "true"}, {"run", "--write", "docs", "true"}, {"show"}} {

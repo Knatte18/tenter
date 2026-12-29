@@ -361,7 +361,7 @@ impl Reader {
 
 /// Reports whether the name is one that only a bare name in the policy opens for writing.
 /// It is false for `.git`, which nothing opens.
-fn is_protected(name: &[u8]) -> bool {
+pub(crate) fn is_protected(name: &[u8]) -> bool {
     PROTECTED_NAMES
         .iter()
         .any(|protected| protected.as_bytes() == name)

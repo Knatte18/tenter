@@ -113,7 +113,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Start a tent where a line, but for one under `exclude`, leads through a link in a folder open for writing | Start one with a link in a folder open for reading, or under `exclude` |
 | Start a tent when a link is put in while it is made | Start one when nothing is changed meanwhile |
 | Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked or closed too |
-| Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends |
+| Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends, also one that lies deep |
 | Read or list what lies around an open folder in a closed one | Read the open folder |
 | Open a place that tenter makes, such as `/etc` | Open a folder below it |
 | Rename or replace a file that is put in, or change one put in a closed folder | Change the tent's own copy, with the real file unchanged |
@@ -136,7 +136,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or read a policy there | Run it outside, and print its `--help` in both places |
+| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or answer a question there | Run it outside, and print its `--help` in both places |
 
 ### Network and logins, step 3
 
@@ -214,9 +214,11 @@ From step 2:
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
-- `tenter up` and the `tenter-tent` that it asks about the policy end together, whichever of them a signal reaches.
+- `tenter up` and the `tenter-tent` that it asks to bring the packs up to date end together, whichever of them a signal reaches.
   `Ctrl-Z` and `fg` in a terminal stop and continue both.
   Another `tenter up` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
+- A signal during the search for new protected names cuts it off, whether it reaches `tenter run` or `tenter-tent`.
+  `tenter run` says so, leaves no process behind, and ends with the exit code of the program.
 
 From step 3:
 

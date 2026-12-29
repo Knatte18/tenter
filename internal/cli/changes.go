@@ -1,21 +1,16 @@
 // changes.go tells which lines of the policy, the packs and the files put in a tent have changed since the last one.
-// It also tells which protected names were made in a tent.
 
 package cli
 
 import (
 	"bytes"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/compile"
-	"github.com/Knatte18/tenter/internal/place"
 )
 
 // noteChanges prints the lines that differ from those of the files of the last tent.
@@ -132,36 +127,4 @@ func commonAfter(before, after []string) [][]int32 {
 		}
 	}
 	return common
-}
-
-// noteMade names the protected names that came into being while the tent of list was live.
-// A signal from signals that would end a program cuts the search for them off, and noteMade says so instead.
-func (p program) noteMade(list place.List, signals <-chan os.Signal) {
-	type searched struct{ names, unsearched []string }
-	done := make(chan searched, 1)
-	go func() {
-		names, unsearched := compile.MadeNames(list)
-		done <- searched{names, unsearched}
-	}()
-	for {
-		select {
-		case found := <-done:
-			for _, name := range found.names {
-				p.warn("%s was not there when the tent started, and can start a program outside: look at it first", name)
-			}
-			for _, folder := range found.unsearched {
-				p.warn("%s cannot be searched, so tenter does not know whether a name it protects was made there", folder)
-			}
-			return
-		case got := <-signals:
-			switch got {
-			case syscall.SIGTSTP:
-				stopSelf()
-			case syscall.SIGCONT, syscall.SIGWINCH:
-			default:
-				p.warn("the search for new protected names was cut off by a signal: %v", got)
-				return
-			}
-		}
-	}
 }

@@ -1,0 +1,21 @@
+{
+  "question": {
+    "tenter_folder": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXI=",
+    "packs": ["ZGVmYXVsdA==", "Z28=", "Y2xhdWRl", "b3du"],
+    "only_missing": false
+  },
+  "answers": {
+    "done": {
+      "copied": ["ZGVmYXVsdA=="],
+      "replaced": ["Y2xhdWRl"],
+      "kept": ["Z28="],
+      "error": null
+    },
+    "failed": {
+      "copied": [],
+      "replaced": [],
+      "kept": [],
+      "error": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcGFja3MvZGVmYXVsdCBpcyB0aGVyZSB3aXRob3V0IGl0cyBkZWZhdWx0LnlhbWw6IHB1dCB0aGUgZmlsZSBiYWNrLCBvciByZW1vdmUgdGhlIGZvbGRlcg=="
+    }
+  }
+}

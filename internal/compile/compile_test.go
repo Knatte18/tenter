@@ -340,7 +340,7 @@ sockets: [./.git]
 	}
 }
 
-func TestProtectedNamesMadeLaterAreFound(t *testing.T) {
+func TestGitFoldersMadeLaterAreSeen(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t, "project/main/.git/", "project/.vscode/", "project/library/", "project/shut/", "project/hidden/",
 		"cache/package/", "cache/mine/", "project/shut/cache/.vscode/")
@@ -352,19 +352,12 @@ exclude: [./shut]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names, unsearched := compile.MadeNames(list); len(names)+len(unsearched) > 0 {
-		t.Errorf("before anything is made, MadeNames = %q, %q; want nothing", names, unsearched)
-	}
 
-	for _, folder := range []string{"project/new/.git/deep/.git", "project/new/_tenter", "project/main/.vscode",
-		"project/.vscode/.claude", "project/library/.git", "project/shut/.git", "project/main/.git/.vscode",
-		"cache/package/.vscode", "cache/package/.git", "cache/mine/.idea", "project/plain", "project/shut/cache/deep/.git"} {
+	for _, folder := range []string{"project/new/.git/deep/.git", "project/library/.git", "project/shut/.git",
+		"cache/package/.git", "project/shut/cache/deep/.git"} {
 		if err := os.MkdirAll(filepath.Join(m.base, folder), 0o755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.Symlink("nowhere", filepath.Join(m.base, "project", ".envrc")); err != nil {
-		t.Fatal(err)
 	}
 	hidden := filepath.Join(m.base, "project", "hidden")
 	if err := os.Chmod(hidden, 0); err != nil {
@@ -372,25 +365,14 @@ exclude: [./shut]
 	}
 	// The folder's removal at the end needs the right again.
 	t.Cleanup(func() { _ = os.Chmod(hidden, 0o755) })
-	names, unsearched := compile.MadeNames(list)
-	fromBase := func(paths []string) []string {
-		for i := range paths {
-			paths[i] = strings.TrimPrefix(paths[i], m.base+"/")
-		}
-		slices.Sort(paths)
-		return paths
+	got := compile.GitNames(list, filepath.Join(m.base, "project"))
+	for i := range got {
+		got[i] = strings.TrimPrefix(got[i], m.base+"/")
 	}
-	want := []string{"cache/mine/.idea", "cache/package/.git", "project/.envrc", "project/.vscode/.claude",
-		"project/main/.vscode", "project/new/.git", "project/new/_tenter", "project/shut/cache/deep/.git"}
-	if got := fromBase(names); !reflect.DeepEqual(got, want) {
-		t.Errorf("names =\n%q; want\n%q", got, want)
-	}
-	want = []string{"project/library/.git", "project/main/.git", "project/new/.git", "project/shut/cache/deep/.git"}
-	if got := fromBase(compile.GitNames(list, filepath.Join(m.base, "project"))); !reflect.DeepEqual(got, want) {
+	slices.Sort(got)
+	want := []string{"project/library/.git", "project/main/.git", "project/new/.git", "project/shut/cache/deep/.git"}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GitNames =\n%q; want\n%q", got, want)
-	}
-	if !reflect.DeepEqual(unsearched, []string{hidden}) {
-		t.Errorf("unsearched = %q; want %q", unsearched, hidden)
 	}
 }
 
@@ -447,13 +429,9 @@ exclude: [shut]
 	if !reflect.DeepEqual(list.Environment, wantVariables) {
 		t.Errorf("Environment = %q; want %q", list.Environment, wantVariables)
 	}
-	outside, _ := input.Variable("PATH")
-	for name, want := range map[string]compile.Absence{
-		"gone": compile.ListedButMissing, "unlisted": compile.NotListed, "never": compile.Unknown,
-	} {
-		if got := compile.WhyAbsent(list, name, outside); got != want {
-			t.Errorf("WhyAbsent(%s) = %d; want %d", name, got, want)
-		}
+	isGone := func(skipped place.Skipped) bool { return skipped.Key == "commands" && skipped.Text == "gone" }
+	if !slices.ContainsFunc(list.Skipped, isGone) {
+		t.Errorf("Skipped = %v; want the program that is on no machine among them", list.Skipped)
 	}
 }
 

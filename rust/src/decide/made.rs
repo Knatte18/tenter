@@ -1,0 +1,158 @@
+//! Finds the protected names that came into being in a tent, and that may start a program outside.
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::{self, DirEntry};
+use std::io::{self, ErrorKind};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use rustix::process::geteuid;
+
+use crate::finished::{Kind, List};
+use crate::policy;
+
+/// What a search for made names found, each sorted by path.
+#[derive(Default)]
+pub struct Made {
+    pub names: Vec<PathBuf>,
+    /// The folders that could not be searched to the end, as when a program in the tent took away the right.
+    pub unsearched: Vec<PathBuf>,
+}
+
+/// Goes through the folders that the list opens for writing, as they are now.
+/// It returns the protected names there that were not there when the list was made, and does not look for more in those.
+pub fn find_made_names(list: &List) -> Made {
+    let of_kind = |kind| list.places.iter().filter(move |place| place.kind == kind);
+    let closed: HashSet<&Path> = of_kind(Kind::ClosedFolder)
+        .map(|place| place.path.as_path())
+        .collect();
+    let mut search = Search {
+        places: list
+            .places
+            .iter()
+            .map(|place| place.path.as_path())
+            .collect(),
+        known: list.protected_names.iter().map(|p| p.as_path()).collect(),
+        policy_folders: list.policy_folders.iter().map(|p| p.as_path()).collect(),
+        waiting: Vec::new(),
+        made: Made::default(),
+    };
+    for region in of_kind(Kind::Write).map(|place| place.path.as_path()) {
+        match fs::symlink_metadata(region) {
+            Ok(about) if about.is_dir() => search.waiting.push(Folder {
+                path: region.to_owned(),
+                is_in_policy_folder: search.is_in_policy_folder(region, &closed),
+            }),
+            Ok(_) => {}
+            Err(error) if is_out_of_reach(&error, region) => {}
+            Err(_) => search.made.unsearched.push(region.to_owned()),
+        }
+    }
+    // A program in a tent can make folders so deep that a call for each level would use up the stack.
+    while let Some(folder) = search.waiting.pop() {
+        search.go_through(&folder);
+    }
+    search.made.names.sort();
+    search.made.unsearched.sort();
+    search.made
+}
+
+/// A folder that is to be searched.
+struct Folder {
+    path: PathBuf,
+    /// Whether the policy itself opens the folder, and not only a pack.
+    is_in_policy_folder: bool,
+}
+
+/// A search through what a list opens for writing.
+struct Search<'a> {
+    /// The places of the list, which are not gone into from the folder around them.
+    places: HashSet<&'a Path>,
+    /// The protected names that were there when the list was made.
+    known: HashSet<&'a Path>,
+    policy_folders: HashSet<&'a Path>,
+    waiting: Vec<Folder>,
+    made: Made,
+}
+
+impl Search<'_> {
+    /// Reports whether the policy itself opens the folder, or one around it with nothing closed on the way.
+    fn is_in_policy_folder(&self, folder: &Path, closed: &HashSet<&Path>) -> bool {
+        let mut decided = folder.ancestors().filter_map(|around| {
+            let is_opened = self.policy_folders.contains(around);
+            (is_opened || closed.contains(around)).then_some(is_opened)
+        });
+        decided.next().unwrap_or(false)
+    }
+
+    /// Notes the made names in the folder, and the folders in it that are to be searched.
+    /// It passes over a folder that is gone, and one of another user's that is closed to this one:
+    /// no program in a tent can open that one either.
+    fn go_through(&mut self, folder: &Folder) {
+        let entries = match fs::read_dir(&folder.path) {
+            Ok(entries) => entries,
+            Err(error) if is_out_of_reach(&error, &folder.path) => return,
+            Err(_) => {
+                self.made.unsearched.push(folder.path.clone());
+                return;
+            }
+        };
+        let mut is_whole = true;
+        for entry in entries {
+            match entry.and_then(|entry| name_and_kind(&entry)) {
+                Ok((name, is_folder)) => self.look_at(folder, name, is_folder),
+                Err(_) => is_whole = false,
+            }
+        }
+        if !is_whole {
+            self.made.unsearched.push(folder.path.clone());
+        }
+    }
+
+    /// Notes what lies in the folder under the name when it is a made name, or a folder to be searched.
+    fn look_at(&mut self, folder: &Folder, name: OsString, is_folder: bool) {
+        let is_guarded = is_guarded(name.as_bytes(), folder.is_in_policy_folder);
+        // Most names are those of ordinary files, and putting a path together for each takes most of the time.
+        if !is_guarded && !is_folder {
+            return;
+        }
+        let path = folder.path.join(name);
+        if self.places.contains(path.as_path()) {
+            return;
+        }
+        if is_guarded && !self.known.contains(path.as_path()) {
+            self.made.names.push(path);
+        } else if is_folder {
+            self.waiting.push(Folder {
+                is_in_policy_folder: folder.is_in_policy_folder
+                    || self.policy_folders.contains(path.as_path()),
+                path,
+            });
+        }
+    }
+}
+
+/// Returns the name of what the entry stands for, and whether it is a folder.
+fn name_and_kind(entry: &DirEntry) -> io::Result<(OsString, bool)> {
+    Ok((entry.file_name(), entry.file_type()?.is_dir()))
+}
+
+/// Reports whether tenter protects the name in a folder that the policy opens, or that only a pack does.
+fn is_guarded(name: &[u8], is_in_policy_folder: bool) -> bool {
+    matches!(name, b".git" | b"_tenter") || is_in_policy_folder && policy::is_protected(name)
+}
+
+/// Reports whether the error means that the folder is gone, or that another user's folder closes it to this one.
+fn is_out_of_reach(error: &io::Error, folder: &Path) -> bool {
+    match error.kind() {
+        ErrorKind::NotFound => true,
+        // Whoever owns a folder can change its rights.
+        ErrorKind::PermissionDenied => fs::symlink_metadata(folder)
+            // When the folder cannot be looked at, the one around it is what closes it.
+            .or_else(|_| fs::symlink_metadata(folder.parent().unwrap_or(folder)))
+            .is_ok_and(|about| about.uid() != geteuid().as_raw()),
+        _ => false,
+    }
+}

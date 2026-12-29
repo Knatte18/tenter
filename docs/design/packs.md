@@ -83,7 +83,7 @@ Tenter knows the checksum of every pack it has shipped, a number that shows whet
 `tenter show` marks each pack that is not one of them.
 A pack and the folder beside it, such as `claude.yaml` and `claude/`, count as one:
 a change in either is a change of the pack.
-`tenter up` compares each copy with the packs this tenter has shipped:
+`tenter up` compares each copy with the packs this tenter has shipped, and [`tenter-tent`](rust.md#what-go-asks-for) does the work:
 
 - A copy of an earlier version, which nobody has changed, is replaced.
 - Any other copy is kept: you have changed it, or it comes from a newer tenter.
@@ -146,10 +146,12 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
 - A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
-- A program tenter itself starts outside the tents, such as `bwrap`, `git` or the program in
-  [`renew`](network.md#logins-the-agent-never-sees), is never taken from a folder the policy or a pack opens for writing,
-  since an agent could have put it there. The same goes for tenter's own two files, `tenter` and `tenter-tent`.
-  No tent is made while one of them lies in such a folder, also when `--write` leaves the folder out.
+- `bwrap`, `git` and the program in [`renew`](network.md#logins-the-agent-never-sees),
+  which tenter starts outside the tents, are never taken from a folder the policy or a pack opens for writing,
+  since an agent could have put them there.
+  No tent is made while one of these programs, or `tenter` or `tenter-tent`, lies in such a folder,
+  also when `--write` leaves the folder out,
+  but [`tenter-tent` can be asked](rust.md#what-go-asks-for) before that is known.
   For `git`, this holds also when the policy does not list it.
   For a program of `renew`, the program that its first line names counts too,
   and so do the folders that other live tents have open for writing.

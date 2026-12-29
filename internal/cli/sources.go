@@ -1,10 +1,11 @@
-// sources.go reads the policy and the packs in use, and brings the copies of the shipped packs up to date.
+// sources.go reads the policy and the packs in use, and has the copies of the shipped packs brought up to date.
 // Whoever reads or writes them holds the lock on .tenter, so that nobody sees a part of a pack.
 
 package cli
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/policy"
 )
@@ -21,6 +23,28 @@ const defaultPack = "default"
 
 // packsName is the folder in _tenter that holds the packs.
 const packsName = "packs"
+
+// packsWord is the argument that has the packs of a camp brought up to date.
+const packsWord = "bring-packs-up-to-date"
+
+// packsQuestion asks for a move that was cut off to be finished, and then for packs to be brought up to date.
+type packsQuestion struct {
+	TenterFolder form.Bytes `json:"tenter_folder"`
+	// Packs holds each name once. Those that are not shipped are passed over.
+	Packs []form.Bytes `json:"packs"`
+	// OnlyMissing is true when a copy that is there stays as it is.
+	OnlyMissing bool `json:"only_missing"`
+}
+
+// packsAnswer says what was done with each pack. A pack that was up to date is in none of the lists.
+type packsAnswer struct {
+	Copied   []form.Bytes `json:"copied"`
+	Replaced []form.Bytes `json:"replaced"`
+	// Kept holds the packs whose copy is none that was ever shipped.
+	Kept []form.Bytes `json:"kept"`
+	// Error says why the packs could not all be brought up to date, and is nil when they were.
+	Error *form.Bytes `json:"error"`
+}
 
 // sources is the policy and the packs in use, as they were read.
 type sources struct {
@@ -131,45 +155,57 @@ func (p program) completePacks(names []string, tenterFolder string) error {
 		return err
 	}
 	defer records.Release()
-	folders := packFolders(records, tenterFolder)
-	if err := packs.Shipped().FinishMove(folders); err != nil {
+	question := packsQuestion{TenterFolder: form.Bytes(tenterFolder), Packs: form.Texts(names), OnlyMissing: true}
+	if err := p.changePacks(question, records); err != nil {
 		return err
 	}
-	copied, err := packs.Shipped().CopyMissing(names, folders)
-	p.noteCopied(copied, folders)
-	return err
-}
-
-// updatePacks brings the default pack and the shipped ones among names up to date.
-// The records must be locked for one writer, and no move may be cut off.
-func (p program) updatePacks(names []policy.Name, folders packs.Folders) error {
-	shipped := []string{defaultPack}
+	// The program passes over a pack that it does not ship, which would be asked for again and again.
 	for _, name := range names {
-		if packs.Shipped().Has(name.Text) && !slices.Contains(shipped, name.Text) {
-			shipped = append(shipped, name.Text)
+		_, err := os.Lstat(filepath.Join(tenterFolder, packsName, packs.FileName(name)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s, which must be from the same version as tenter, does not have the pack %s",
+				p.settings.TentMaker.Path, name)
+		}
+		if err != nil {
+			return err
 		}
 	}
-	done, err := packs.Shipped().Update(shipped, folders)
-	p.noteCopied(done.Copied, folders)
+	return nil
+}
+
+// updatePacks finishes a move that was cut off, and brings the default pack and the shipped ones among names up to date.
+// The records must be locked for one writer.
+func (p program) updatePacks(names []policy.Name, tenterFolder string, records camp.Records) error {
+	used := []string{defaultPack}
+	for _, name := range names {
+		if !slices.Contains(used, name.Text) {
+			used = append(used, name.Text)
+		}
+	}
+	return p.changePacks(packsQuestion{TenterFolder: form.Bytes(tenterFolder), Packs: form.Texts(used)}, records)
+}
+
+// changePacks has the program in Rust do what question asks for, and tells the user what it did with the packs.
+// The records must be locked for one writer.
+func (p program) changePacks(question packsQuestion, records camp.Records) error {
+	var done packsAnswer
+	if err := p.askRust(packsWord, records.Lock, question, &done); err != nil {
+		return err
+	}
+	folder := filepath.Join(string(question.TenterFolder), packsName)
+	for _, name := range done.Copied {
+		p.tell("copied the pack %s to %s", name, filepath.Join(folder, packs.FileName(string(name))))
+	}
 	for _, name := range done.Replaced {
-		p.tell("replaced the pack %s in %s, which nobody had changed, with the one of this tenter", name, folders.Packs)
+		p.tell("replaced the pack %s in %s, which nobody had changed, with the one of this tenter", name, folder)
 	}
 	for _, name := range done.Kept {
+		file := packs.FileName(string(name))
 		p.warn("kept the pack %s, which differs from the one of this tenter: compare %s with %s", name,
-			filepath.Join(folders.Packs, packs.FileName(name)),
-			filepath.Join(packs.OwnCopies(folders.Records), packs.FileName(name)))
+			filepath.Join(folder, file), filepath.Join(packs.OwnCopies(records.Folder), file))
 	}
-	return err
-}
-
-// noteCopied tells the user which packs were copied.
-func (p program) noteCopied(names []string, folders packs.Folders) {
-	for _, name := range names {
-		p.tell("copied the pack %s to %s", name, filepath.Join(folders.Packs, packs.FileName(name)))
+	if done.Error != nil {
+		return errors.New(string(*done.Error))
 	}
-}
-
-// packFolders returns where the packs of tenterFolder lie.
-func packFolders(records camp.Records, tenterFolder string) packs.Folders {
-	return packs.Folders{Packs: filepath.Join(tenterFolder, packsName), Records: records.Folder}
+	return nil
 }
