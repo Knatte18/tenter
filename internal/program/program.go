@@ -1,10 +1,12 @@
 // Package program is the camp daemon, which each camp has in the background for as long as the camp is started.
 // It is tenter's own file, started in a hidden mode, and depends on nothing of the terminal or folder it is started from.
-// It is made of parts, which each serve the live tents through sockets in each tent's folder.
-// It can have helper processes beside its parts, which hold its lock, and it ends when one of them does.
+// It has two helper processes, the git guard and the proxy.
+// They serve the live tents through sockets in each tent's folder.
+// The helpers hold the daemon's lock too, and the daemon ends when one of them does.
 // The package starts the daemon, runs as it, and asks it to serve a new tent.
 // It also has the login files of live tents renewed by the Rust program.
 // Each is renewed in a process of its own that can outlive the daemon.
+// For a helper in Go, it holds the messages, and what the helper shares with the daemon.
 package program
 
 import (
@@ -33,7 +35,7 @@ const argument = "camp-daemon"
 const (
 	// answerNumber is where the daemon says whether it serves.
 	answerNumber = 3
-	// environmentNumber is where the daemon reads the variables for its helpers.
+	// environmentNumber is where the daemon reads the variables for the git guard.
 	environmentNumber = 4
 )
 
@@ -65,7 +67,7 @@ type answer struct {
 }
 
 // Start starts the camp daemon at place, and returns when it serves the camp's live tents.
-// environment holds variables for the helpers of the daemon, each as NAME=value. The daemon itself has none.
+// environment holds variables for the git guard, each as NAME=value. The daemon itself has none.
 // The daemon lives on when this process ends. After an error there is none.
 // The camp must have no other daemon.
 func Start(place Place, environment []string) error {
@@ -112,26 +114,27 @@ func Start(place Place, environment []string) error {
 
 // Settings says what a camp daemon works with.
 type Settings struct {
-	// Program is the full path of the Rust program, which renews the login files and is every helper.
-	Program string
-	// Helpers holds the word that starts each helper.
-	Helpers []string
+	// Renewer is the full path of the Rust program, which renews the login files.
+	Renewer string
+	// Guard and Proxy each begin the command line of a helper: the full path of its program, and its first arguments.
+	// The path of the camp's folder and that of .tenter follow them.
+	Guard, Proxy []string
 	// Waits says how long each helper is waited for.
 	Waits Waits
 }
 
 // RunWhenAsked runs as a camp daemon when arguments ask for that. It never returns then.
-// arguments are all those of this process, with its own file first. The daemon is made of parts.
-func RunWhenAsked(arguments []string, settings Settings, parts ...Part) {
+// arguments are all those of this process, with its own file first.
+func RunWhenAsked(arguments []string, settings Settings) {
 	const all = 4
 	if len(arguments) == all && arguments[1] == argument {
-		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, settings, parts))
+		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, settings))
 	}
 }
 
 // run runs as the camp daemon at place and returns its exit code.
 // It returns when it is asked to end, the camp is gone or a helper fails.
-func run(place Place, settings Settings, parts []Part) (code int) {
+func run(place Place, settings Settings) (code int) {
 	// The kernel ends a helper with the thread that started it.
 	runtime.LockOSThread()
 	syscall.CloseOnExec(answerNumber)
@@ -161,7 +164,7 @@ func run(place Place, settings Settings, parts []Part) (code int) {
 		return refuse(err)
 	}
 	defer held.release()
-	tents, err := beginServing(asked, place, settings, parts, environment, held, faults)
+	tents, err := beginServing(asked, place, settings, environment, held, faults)
 	if err != nil {
 		return refuse(err)
 	}

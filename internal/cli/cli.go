@@ -49,6 +49,8 @@ type Settings struct {
 	KilledWait time.Duration
 	// TentMaker is the program that makes the tents.
 	TentMaker TentMaker
+	// Proxy is the full path of the program that carries the network traffic of the tents.
+	Proxy string
 	// CommandLine begins the command that does a command line which is not done here.
 	// It holds the full path of the program, and the arguments that go before all others.
 	CommandLine []string

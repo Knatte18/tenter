@@ -64,9 +64,9 @@ The tests start tents, so they run outside the tents.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
   A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
-  which it knows by the path of the list, or by the camp's folder when it is the git guard.
+  which it knows by the path of the list, and the git guard and the proxy, which it knows by the camp's folder.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
-- Nothing waits for time to pass, with twelve exceptions:
+- Nothing waits for time to pass, with thirteen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -78,11 +78,12 @@ The tests start tents, so they run outside the tents.
   the five seconds that the program that makes a git room has to end after it was killed,
   the second that a login file which is being written gets to become whole, in the tests in Rust,
   the two seconds that a git which ignores `TERM` has before the git guard kills it, in the tests in Rust,
+  the time that a test holds the lock of a camp daemon that is gone, while something waits for that daemon to end,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All twelve are real, since they wait for real processes, files, folders and connections.
+  All thirteen are real, since they wait for real processes, files, folders and connections.
   The tests shorten the first six,
   and leave the seventh, the eighth, the ninth, the tenth and the eleventh as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
@@ -94,9 +95,11 @@ The tests start tents, so they run outside the tents.
 ### The proxy in a test
 
 The proxy refuses every address on this machine, and a test's servers are on this machine.
-The test therefore builds a proxy of its own from the same code,
+The camp daemon of a test therefore starts the test program itself as its proxy.
+That runs the same code as `tenter-proxy`,
 where the part that looks up names, the part that connects and the certificates it trusts are replaced.
-The program you run has no setting for this, since such a setting would be a way out.
+`tenter-proxy` has no setting for this, since such a setting would be a way out.
+A test in `internal/roomtest` builds `tenter` and `tenter-proxy` as they are released, and runs a camp with them.
 The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
 
 ### A change while a tent is made
@@ -246,6 +249,13 @@ From step 3:
   A `tenter run` started meanwhile waits.
 - The camp daemon ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
   but never through a link or in a pipe.
+- No proxy and no git guard is left after `tenter down`, or when the daemon was killed,
+  also when the proxy was stopped with `STOP` before that.
+- When the proxy or the git guard is killed, the camp has crashed,
+  and `tenter up` brings the network back to the same tents.
+- A proxy that hangs holds up only its own camp: `tenter down` in another camp goes through meanwhile.
+  When the time for its answer has passed, its camp has crashed.
+- `tenter up` and `tenter down` wait while something still holds the lock of a daemon that is gone.
 - 120 tents at once start, reach the proxy, and end.
 - When the camp daemon is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.

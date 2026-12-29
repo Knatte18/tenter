@@ -14,6 +14,7 @@ import (
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/program"
 )
 
 // loginHeaders holds the headers that often hold a login, and that a request with a real key never brings from the tent.
@@ -27,11 +28,13 @@ const longestHeadersWithLogin = 4 << 10
 
 // entryHandler answers the requests of one tent to one address with rules.
 type entryHandler struct {
-	proxy *Proxy
+	proxy *campProxy
 	entry place.Entry
 	// falseKey is that of the tent.
 	falseKey string
 	log      *netlog.Tent
+	// waitForLogin waits until the expired key of the entry's login is renewed, or ctx is done.
+	waitForLogin func(ctx context.Context) program.WaitResult
 }
 
 // notPassedOn is why a request to an address with rules is not passed on.
@@ -137,9 +140,12 @@ func (handler *entryHandler) waitAndReadLogin(ctx context.Context, wordBefore st
 		if asked.Renew == nil || !errors.As(err, &refused) || refused.outcome != netlog.RefusedLoginExpired {
 			return filled, err
 		}
-		if waited := handler.proxy.waitForLogin(ctx, asked); errors.Is(waited, login.ErrNotRenewed) {
+		switch handler.waitForLogin(ctx) {
+		case program.Renewed:
+			// The file is read again.
+		case program.NotRenewed:
 			return nil, err
-		} else if waited != nil {
+		default:
 			return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginRenewing,
 				"the key in the login file %s has expired and is being renewed, so try again soon", asked.File)
 		}

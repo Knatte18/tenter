@@ -1,5 +1,4 @@
-// serve.go serves the live tents of the camp, with the helpers and the parts of the daemon, until each tent ends.
-// Each part has its sockets in each tent's folder.
+// serve.go has the helpers of the daemon serve the live tents of the camp, until each tent ends.
 
 package program
 
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -18,6 +16,12 @@ import (
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
+)
+
+// The names of the helpers, as the user reads them.
+const (
+	guardName = "guard-git"
+	proxyName = "tenter-proxy"
 )
 
 var (
@@ -32,7 +36,6 @@ var (
 type served struct {
 	camps      camp.Camps
 	campFolder string
-	parts      []Part
 	faults     faultFile
 	renewals   *login.Renewals
 	// requests is the camp's own socket.
@@ -48,16 +51,12 @@ type served struct {
 	mutex sync.Mutex
 	// tents holds the tents that are served or about to be, by name, and is nil when the daemon is ending.
 	tents map[string]*servedTent
-	// serving counts the calls of Serve that have not returned. It grows only while mutex is held and tents is not nil.
-	serving sync.WaitGroup
 }
 
 // servedTent is a tent that the daemon serves or is about to serve.
 type servedTent struct {
 	held *camp.HeldTent
 	list place.List
-	// listeners holds those of each part, in the order of the parts.
-	listeners [][]net.Listener
 	// ended is done when the serving of the tent is closed, which end does.
 	ended context.Context
 	end   context.CancelFunc
@@ -71,56 +70,45 @@ type servedTent struct {
 	helpers []*helper
 }
 
-// close ends what the parts have of the tent. It must be called only once.
+// close ends the waits for the tent's logins and the renewing of them.
 func (tent *servedTent) close() {
 	tent.end()
 	tent.release()
-	closeAll(slices.Concat(tent.listeners...))
 }
 
-// beginServing starts the parts and the helpers, and serves the live tents of the camp at place.
+// beginServing starts the helpers, and has them serve the live tents of the camp at place.
 // It also answers requests to serve more.
 // held is that camp.
-// environment holds the variables that the helpers are given.
+// environment holds the variables that the camp was started with.
 // ctx is done when the daemon is asked to end, and no wait goes on after that.
 // The caller must be locked to a thread that lives for as long as the daemon serves.
-func beginServing(ctx context.Context, at Place, settings Settings, parts []Part, environment []string,
+func beginServing(ctx context.Context, at Place, settings Settings, environment []string,
 	held *heldCamp, faults faultFile) (*served, error) {
 	// The file stays open until the process ends, since another version can take its place on the disk.
-	opened, err := os.Open(settings.Program)
+	renewer, err := os.Open(settings.Renewer)
 	if err != nil {
 		return nil, err
 	}
 	all := &served{
 		camps:      camp.Camps{Folder: filepath.Dir(at.CampFolder)},
 		campFolder: at.CampFolder,
-		parts:      parts,
 		faults:     faults,
 		endWait:    settings.Waits.End,
-		failed:     make(chan string, len(settings.Helpers)),
 		tents:      map[string]*servedTent{},
 	}
 	all.renewals = &login.Renewals{
 		Renew: func(file string, expires []string) string {
-			return login.Job{Program: opened, CampFolder: at.CampFolder, File: file, Expires: expires}.Run()
+			return login.Job{Program: renewer, CampFolder: at.CampFolder, File: file, Expires: expires}.Run()
 		},
 		Report: faults.write,
 		Now:    time.Now,
 		Guard:  all.guard,
 	}
-	given := Given{CampFolder: at.CampFolder, Records: faults.records,
-		WaitForLogin: all.renewals.Wait, Report: faults.write}
-	for started, part := range parts {
-		if err := part.Start(given); err != nil {
-			stopParts(parts[:started])
-			return nil, err
-		}
-	}
-	if err := all.startHelpers(ctx, at, settings, environment, held.lock.File()); err != nil {
+	if err := all.startHelpers(ctx, all.kindsOfHelpers(at, settings, environment), settings.Waits, held.lock.File()); err != nil {
 		all.end()
 		return nil, err
 	}
-	if all.requests, err = listenAt(filepath.Join(at.CampFolder, campSocket)); err != nil {
+	if all.requests, err = ListenAt(filepath.Join(at.CampFolder, campSocket)); err != nil {
 		all.end()
 		return nil, err
 	}
@@ -132,22 +120,31 @@ func beginServing(ctx context.Context, at Place, settings Settings, parts []Part
 	return all, nil
 }
 
-// startHelpers starts the helpers of the camp at place, each with the lock of the camp, and waits until all are ready.
+// kindsOfHelpers returns what helpers the daemon of the camp at place has.
+// environment holds the variables that the camp was started with.
+func (all *served) kindsOfHelpers(at Place, settings Settings, environment []string) []helperKind {
+	inCamp := func(command []string) []string { return slices.Concat(command, []string{at.CampFolder, at.Records}) }
+	return []helperKind{
+		{name: guardName, command: inCamp(settings.Guard), environment: environment, askToServe: askGuard},
+		{name: proxyName, command: inCamp(settings.Proxy), askToServe: askProxy, waitForLogin: all.waitForLogin},
+	}
+}
+
+// startHelpers starts a helper of each of kinds, with the lock of the camp, and waits until all are ready.
 // The caller must be locked to a thread that lives as long as the helpers should.
-func (all *served) startHelpers(ctx context.Context, at Place, settings Settings, environment []string,
-	lock *os.File) error {
-	for _, word := range settings.Helpers {
-		command := exec.Command(settings.Program, word, at.CampFolder, at.Records)
-		one, err := startHelper(command, lock, environment, settings.Waits, all.faults.write, all.guard)
+func (all *served) startHelpers(ctx context.Context, kinds []helperKind, waits Waits, lock *os.File) error {
+	all.failed = make(chan string, len(kinds))
+	for _, kind := range kinds {
+		one, err := startHelper(kind, lock, waits, all.faults.write, all.guard)
 		if err != nil {
-			return fmt.Errorf("start its helper %s: %w", word, err)
+			return fmt.Errorf("start its helper %s: %w", kind.name, err)
 		}
 		all.helpers = append(all.helpers, one)
 		go all.guard(func() { all.failed <- helperFailed(one, <-one.failed).Error() })
 	}
 	for _, one := range all.helpers {
 		if err := one.waitUntilReady(ctx); err != nil {
-			return fmt.Errorf("its helper %s is not ready: %w", one.command.Args[1], err)
+			return fmt.Errorf("its helper %s is not ready: %w", one.kind.name, err)
 		}
 	}
 	return nil
@@ -155,7 +152,7 @@ func (all *served) startHelpers(ctx context.Context, at Place, settings Settings
 
 // helperFailed says which helper failed, and for what reason.
 func helperFailed(one *helper, reason error) error {
-	return fmt.Errorf("its helper %s failed: %w", one.command.Args[1], reason)
+	return fmt.Errorf("its helper %s failed: %w", one.kind.name, reason)
 }
 
 // serveLiveTents serves the camp's live tents, and writes in the file of faults which of them cannot be served.
@@ -197,7 +194,7 @@ func (all *served) serveLiveTents(ctx context.Context) error {
 	return nil
 }
 
-// beginTent listens for the parts on the sockets of a held tent, and records it as being served.
+// beginTent records a held tent as being served.
 // It returns the record that there is when the tent has one, and lets go of held then, as it does after an error.
 func (all *served) beginTent(held *camp.HeldTent) (*servedTent, error) {
 	all.mutex.Lock()
@@ -215,14 +212,8 @@ func (all *served) beginTent(held *camp.HeldTent) (*servedTent, error) {
 		held.Release()
 		return nil, err
 	}
-	listeners, err := all.listenFor(list, held.SocketFolder)
-	if err != nil {
-		held.Release()
-		return nil, err
-	}
 	ended, end := context.WithCancel(context.Background())
-	tent := &servedTent{held: held, list: list, listeners: listeners, ended: ended, end: end,
-		release: all.renewals.Use(list)}
+	tent := &servedTent{held: held, list: list, ended: ended, end: end, release: all.renewals.Use(list)}
 	all.tents[held.Name] = tent
 	return tent, nil
 }
@@ -234,7 +225,8 @@ func (all *served) serve(ctx context.Context, tent *servedTent) error {
 	return tent.refusal
 }
 
-// complete has the helpers serve a tent that is begun, and then the parts. After an error the tent is not served.
+// complete has the helpers serve a tent that is begun, and forgets the tent when it ends.
+// After an error the tent is not served.
 func (all *served) complete(ctx context.Context, tent *servedTent) error {
 	err := all.askHelpers(ctx, tent)
 	if err == nil {
@@ -246,8 +238,8 @@ func (all *served) complete(ctx context.Context, tent *servedTent) error {
 	all.mutex.Lock()
 	isEnding := all.tents == nil || ctx.Err() != nil
 	if err == nil && !isEnding {
-		all.beginParts(tent)
 		all.mutex.Unlock()
+		go all.guard(func() { all.forgetWhenEnded(tent) })
 		return nil
 	}
 	// A daemon that is ending closes every tent that it has a record of.
@@ -285,62 +277,54 @@ func (all *served) askHelpers(ctx context.Context, tent *servedTent) error {
 	return errors.Join(refusals...)
 }
 
-// beginParts has each part serve the tent, and forgets the tent when it ends.
-// The caller must hold mutex, and tents must not be nil.
-func (all *served) beginParts(tent *servedTent) {
-	given := Tent{List: tent.list}
-	for i, part := range all.parts {
-		all.serving.Go(func() { all.guard(func() { part.Serve(tent.ended, given, tent.listeners[i]) }) })
-	}
-	go all.guard(func() {
-		if err := tent.held.WaitForEnd(); err != nil {
-			all.faults.write("a tent lost its network: " + err.Error())
-		}
-		all.forget(tent.held.Name)
-	})
-}
-
-// listenFor listens in folder on the sockets that each part has for the tent of list.
-// It returns the listeners of each part, in the order of the parts.
-func (all *served) listenFor(list place.List, folder string) ([][]net.Listener, error) {
-	listeners := make([][]net.Listener, len(all.parts))
-	for i, part := range all.parts {
-		for _, name := range part.SocketNames(list) {
-			listener, err := listenAt(filepath.Join(folder, name))
-			if err != nil {
-				closeAll(slices.Concat(listeners...))
-				return nil, err
-			}
-			listeners[i] = append(listeners[i], listener)
-		}
-	}
-	return listeners, nil
-}
-
-// closeAll closes the listeners.
-func closeAll(listeners []net.Listener) {
-	for _, listener := range listeners {
-		listener.Close()
-	}
-}
-
-// forget stops serving the tent called name.
-func (all *served) forget(name string) {
+// waitForLogin waits until the login of an entry of the tent called name is renewed, and returns what came of it.
+// entry is the place of the entry in the tent's list, and the error says that there is none with such a login there.
+func (all *served) waitForLogin(name string, entry int) (WaitResult, error) {
 	all.mutex.Lock()
 	tent, isServed := all.tents[name]
+	all.mutex.Unlock()
+	if !isServed {
+		// The question can have been on its way when the tent ended.
+		return StillRenewing, nil
+	}
+	if entry < 0 || entry >= len(tent.list.Entries) {
+		return "", errors.New("it asked about an entry that the tent has not")
+	}
+	asked := tent.list.Entries[entry].Login
+	if asked == nil || asked.Renew == nil {
+		return "", errors.New("it asked about an entry without a login that is renewed")
+	}
+	err := all.renewals.Wait(tent.ended, asked)
+	switch {
+	case err == nil:
+		return Renewed, nil
+	case errors.Is(err, login.ErrNotRenewed):
+		return NotRenewed, nil
+	}
+	return StillRenewing, nil
+}
+
+// forgetWhenEnded waits for the end of a tent that is served, and stops serving it.
+func (all *served) forgetWhenEnded(tent *servedTent) {
+	if err := tent.held.WaitForEnd(); err != nil {
+		all.faults.write("a tent lost its network: " + err.Error())
+	}
+	all.mutex.Lock()
+	// A daemon that is ending has closed the tent already.
+	isServed := all.tents != nil
 	if isServed {
 		tent.close()
-		delete(all.tents, name)
+		delete(all.tents, tent.held.Name)
 	}
 	all.mutex.Unlock()
 	if isServed {
 		for _, one := range tent.helpers {
-			one.forget(name)
+			one.forget(tent.held.Name)
 		}
 	}
 }
 
-// end stops serving every tent, and returns when each part has stopped and each helper is gone.
+// end stops serving every tent, and returns when each helper is gone.
 func (all *served) end() {
 	if all.requests != nil {
 		all.requests.Close()
@@ -351,18 +335,7 @@ func (all *served) end() {
 	}
 	all.tents = nil
 	all.mutex.Unlock()
-	var helpers sync.WaitGroup
-	helpers.Go(func() { all.guard(func() { endHelpers(all.helpers, all.endWait) }) })
-	all.serving.Wait()
-	stopParts(all.parts)
-	helpers.Wait()
-}
-
-// stopParts stops the parts, one after the other.
-func stopParts(parts []Part) {
-	for _, part := range parts {
-		part.Stop()
-	}
+	endHelpers(all.helpers, all.endWait)
 }
 
 // guard calls work, and ends the daemon with a line in the file of faults when work panics.

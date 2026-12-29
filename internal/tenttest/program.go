@@ -1,11 +1,13 @@
-// program.go finds the camp daemons of a project and their git guards, and ends the daemons.
-// It also says how long the program from rust/tester lets a login be renewed and git run.
+// program.go finds the camp daemons of a project and their helpers, and ends the daemons.
+// It also says how long a daemon waits for a helper, and how long a login may take to be renewed and git to run.
 
 package tenttest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,17 +15,71 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Knatte18/tenter/internal/program"
+	"github.com/Knatte18/tenter/internal/proxy"
 )
 
 // The files in the folder Machine that hold how long something may take.
-// Each holds a whole number of milliseconds, which the program in rust/tester reads.
+// Each holds a whole number of milliseconds.
 const (
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
+	// answerWaitFile is for each answer of a helper to its daemon. Without it, the wait is that of a released tenter.
+	answerWaitFile = "answer-wait"
 )
 
-// guardWord is the word that starts the git guard of a camp daemon.
-const guardWord = "guard-git"
+// The words that start the helpers of a camp daemon.
+const (
+	guardWord = "guard-git"
+	proxyWord = "run-as-proxy"
+)
+
+// daemonSettings returns the settings of a camp daemon of the project that has the folder machine.
+func daemonSettings(machine string) program.Settings {
+	renewer := programPathIn(machine, renewerFile)
+	return program.Settings{
+		Renewer: renewer,
+		Guard:   []string{renewer, guardWord},
+		Proxy:   []string{programPathIn(machine, proxyFile), proxyWord},
+		// A helper has less time to end than the three seconds that a daemon gets here.
+		Waits: program.Waits{Answer: answerWait(machine), End: 2500 * time.Millisecond},
+	}
+}
+
+// answerWait returns how long a camp daemon of the project that has the folder machine waits for a helper's answer.
+func answerWait(machine string) time.Duration {
+	content, err := os.ReadFile(filepath.Join(machine, answerWaitFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 20 * time.Second
+	}
+	milliseconds, parseErr := strconv.Atoi(string(content))
+	if err := errors.Join(err, parseErr); err != nil {
+		panic(err)
+	}
+	return time.Duration(milliseconds) * time.Millisecond
+}
+
+// runProxyWhenAsked runs as the proxy of a camp, on the test's network, when arguments ask for that.
+// It never returns then. machine is the folder of the project.
+func runProxyWhenAsked(arguments []string, machine string) {
+	const all = 4
+	if len(arguments) != all || arguments[1] != proxyWord {
+		return
+	}
+	socket, err := program.BecomeHelper()
+	if err != nil {
+		panic(err)
+	}
+	os.Exit(proxy.Run(socket, program.Place{CampFolder: arguments[2], Records: arguments[3]}, outside(machine)))
+}
+
+// AnswerWithin gives each answer of a helper only the time wait.
+// It holds for the daemons that the project's camps start from now on.
+func (project *Project) AnswerWithin(t *testing.T, wait time.Duration) {
+	t.Helper()
+	project.writeWait(t, answerWaitFile, wait)
+}
 
 // EndRenewsAfter gives each renew command that the project's camps start from now on only the time wait.
 func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
@@ -49,6 +105,18 @@ func (project *Project) writeWait(t *testing.T, name string, wait time.Duration)
 // GuardID returns the process id of the git guard of the daemon of the project's one camp.
 func (project *Project) GuardID(t *testing.T) int {
 	t.Helper()
+	return project.helperID(t, guardWord)
+}
+
+// ProxyID returns the process id of the proxy of the project's one camp.
+func (project *Project) ProxyID(t *testing.T) int {
+	t.Helper()
+	return project.helperID(t, proxyWord)
+}
+
+// helperID returns the process id of the helper that word starts, of the daemon of the project's one camp.
+func (project *Project) helperID(t *testing.T, word string) int {
+	t.Helper()
 	daemon := project.ProgramID(t)
 	lists, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", daemon))
 	if err != nil {
@@ -59,7 +127,7 @@ func (project *Project) GuardID(t *testing.T) int {
 		children, _ := os.ReadFile(list)
 		for child := range strings.FieldsSeq(string(children)) {
 			arguments, _ := os.ReadFile(filepath.Join("/proc", child, "cmdline"))
-			if words := strings.Split(string(arguments), "\x00"); len(words) > 1 && words[1] == guardWord {
+			if words := strings.Split(string(arguments), "\x00"); len(words) > 1 && words[1] == word {
 				number, err := strconv.Atoi(child)
 				if err != nil {
 					t.Fatal(err)
@@ -68,18 +136,8 @@ func (project *Project) GuardID(t *testing.T) int {
 			}
 		}
 	}
-	t.Fatalf("the daemon %d has no git guard", daemon)
+	t.Fatalf("the daemon %d has no helper %s", daemon, word)
 	return 0
-}
-
-// renewerOf returns the path of the program from rust/tester for the camp daemon with the arguments given.
-// It returns nothing for a process that is no such daemon.
-func renewerOf(arguments []string) string {
-	machine, isKnown := machineOf(arguments)
-	if !isKnown {
-		return ""
-	}
-	return programPathIn(machine, renewerFile)
 }
 
 // machineOf returns the folder Machine of the project whose camp a process works for, given all its arguments.

@@ -272,7 +272,7 @@ func (p program) explain(err error, pathLine place.Position) error {
 	return explainState(err)
 }
 
-// noteOpenFiles says so when the camp daemon cannot have the open files that several busy tents take.
+// noteOpenFiles says so when the camp's proxy cannot have the open files that several busy tents take.
 func (p program) noteOpenFiles() error {
 	// A tent has at most this many connections at once.
 	const connections = 256

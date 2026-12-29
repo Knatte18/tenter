@@ -62,13 +62,15 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if session, err := unix.Getsid(first); err != nil || session != first {
 		t.Errorf("the daemon is in the session %d, %v; want one of its own, %d", session, err, first)
 	}
-	limits, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", first))
-	if err != nil || !strings.Contains(strings.Join(strings.Fields(string(limits)), " "), "Max core file size 0 0 ") {
-		t.Errorf("the daemon has the limits\n%s, %v; want no core dumps", limits, err)
-	}
-	// The kernel closes this file for others when the process gives no core dump, whatever takes the dumps.
-	if _, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", first)); !errors.Is(err, fs.ErrPermission) {
-		t.Errorf("reading the daemon's variables gives %v; want them closed", err)
+	for name, number := range map[string]int{"daemon": first, "proxy": project.ProxyID(t)} {
+		limits, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", number))
+		if err != nil || !strings.Contains(strings.Join(strings.Fields(string(limits)), " "), "Max core file size 0 0 ") {
+			t.Errorf("the %s has the limits\n%s, %v; want no core dumps", name, limits, err)
+		}
+		// The kernel closes this file for others when the process gives no core dump, whatever takes the dumps.
+		if _, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", number)); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("reading the variables of the %s gives %v; want them closed", name, err)
+		}
 	}
 
 	tent := project.Command(append([]string{"run"}, tenttest.Attack(t, "wait")...)...)
@@ -120,9 +122,14 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Errorf("tenter up of a camp being replaced ended with %v; want it to wait", err)
 	}
 
-	guard := project.GuardID(t)
+	guard, proxy := project.GuardID(t), project.ProxyID(t)
+	// A process that is stopped does nothing by itself, so only the kernel can end this one.
+	if err := syscall.Kill(proxy, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
 	project.KillProgram(t)
 	waitUntilEnded(t, guard)
+	waitUntilEnded(t, proxy)
 	mustRefuse(t, project, hasCrashed, "run", "true")
 	if said, code := project.Tenter(t, "show"); code != 0 {
 		t.Errorf("tenter show in a crashed camp ended with %d: %s", code, said)
@@ -142,25 +149,40 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	}
 	project.MustRun(t, "run", "true")
 
-	if err := syscall.Kill(project.GuardID(t), syscall.SIGKILL); err != nil {
-		t.Fatal(err)
+	programLock := filepath.Join(campFolder, "program.lock")
+	for name, helperID := range map[string]func(*testing.T) int{"guard-git": project.GuardID, "tenter-proxy": project.ProxyID} {
+		if err := syscall.Kill(helperID(t), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		tenttest.WaitForLock(t, programLock)
+		mustRefuse(t, project, hasCrashed, "run", "true")
+		ended := "the camp daemon ended, since its helper " + name + " failed: "
+		faults, err := os.ReadFile(filepath.Join(project.Folder, ".tenter", "faults"))
+		if err != nil || !strings.Contains(string(faults), ended) {
+			t.Errorf("the file of faults holds %q, %v; want %q in it", faults, err, ended)
+		}
+		project.MustRun(t, "up")
+		project.MustRun(t, "run", "true")
 	}
-	tenttest.WaitForLock(t, filepath.Join(campFolder, "program.lock"))
-	mustRefuse(t, project, hasCrashed, "run", "true")
-	const ended = "the camp daemon ended, since its helper guard-git failed: "
-	faults, err := os.ReadFile(filepath.Join(project.Folder, ".tenter", "faults"))
-	if err != nil || !strings.Contains(string(faults), ended) {
-		t.Errorf("the file of faults holds %q, %v; want %q in it", faults, err, ended)
-	}
-	project.MustRun(t, "up")
-	project.MustRun(t, "run", "true")
 	if err := errors.Join(endInput(), tent.Wait()); err != nil {
 		t.Errorf("the tent from before ended with %v; want it to have lived on", err)
 	}
 
-	project.KillProgram(t)
-	project.MustRun(t, "down")
+	for _, command := range []string{"up", "down"} {
+		project.KillProgram(t)
+		// The test holds the lock for a while, as a proxy does that is still ending when its daemon is gone.
+		ending, err := os.Open(programLock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Flock(int(ending.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(time.Second, func() { ending.Close() })
+		project.MustRun(t, command)
+	}
 	project.MustRun(t, "up")
+	guard, proxy = project.GuardID(t), project.ProxyID(t)
 	last, err := os.Open(filepath.Join(campFolder, "program.lock"))
 	if err != nil {
 		t.Fatal(err)
@@ -170,9 +192,68 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if err := syscall.Flock(int(last.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Errorf("the daemon lives after tenter down: %v", err)
 	}
+	waitUntilEnded(t, guard)
+	waitUntilEnded(t, proxy)
 	if left, err := os.ReadDir(filepath.Dir(campFolder)); err != nil || len(left) != 1 || left[0].Name() != "lock" {
 		t.Errorf("tenter down left %v, %v; want only the lock", left, err)
 	}
+}
+
+func TestProxyThatHangsHoldsUpOnlyItsOwnCamp(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	project.AnswerWithin(t, 10*time.Second)
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]")
+	project.MustRun(t, "up")
+	campFolder, proxy := project.CampFolder(t), project.ProxyID(t)
+	other := besides(t, project, "other")
+	other.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]")
+	other.MustRun(t, "up")
+	if err := syscall.Kill(proxy, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+
+	waiting := project.Command("run", "true")
+	if err := waiting.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if waiting.ProcessState == nil {
+			_ = waiting.Process.Kill()
+			_ = waiting.Wait()
+		}
+	})
+	// The git guard is asked together with the proxy, and makes this socket for a tent that has git.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		doors, err := filepath.Glob(filepath.Join(campFolder, "tents", "*", "sockets", "door"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doors) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon was not asked to serve the tent")
+		}
+	}
+	other.MustRun(t, "down")
+	if isFree(t, filepath.Join(campFolder, "program.lock")) {
+		t.Error("the camp crashed before the other one was stopped; want the tent to wait meanwhile")
+	}
+
+	if err := waiting.Wait(); waiting.ProcessState.ExitCode() != 125 {
+		t.Errorf("the tenter run that waited ended with %v; want 125", err)
+	}
+	tenttest.WaitForLock(t, filepath.Join(campFolder, "program.lock"))
+	waitUntilEnded(t, proxy)
+	mustRefuse(t, project, "the camp of "+filepath.Join(project.Folder, "_tenter")+" has crashed: run tenter up", "run", "true")
+	const reason = "the camp daemon ended, since its helper tenter-proxy failed: it gave no answer in time"
+	faults, err := os.ReadFile(filepath.Join(project.Folder, ".tenter", "faults"))
+	if err != nil || !strings.Contains(string(faults), reason) {
+		t.Errorf("the file of faults holds %q, %v; want %q in it", faults, err, reason)
+	}
+	project.MustRun(t, "up")
+	project.MustRun(t, "run", "true")
 }
 
 func TestDaemonEndsWithTheFolderOfItsCamp(t *testing.T) {

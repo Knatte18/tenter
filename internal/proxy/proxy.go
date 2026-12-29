@@ -1,7 +1,9 @@
-// Package proxy is the part of the camp daemon that carries the network traffic of the tents.
+// Package proxy is the program that carries the network traffic of the tents of one camp.
+// It is a helper of the camp's daemon.
 // It judges each request by the finished list of the tent it comes from, and lets it through or refuses it.
 // It puts the real key in the requests to an address with a login, and never gives the key to a tent.
 // It never connects to this machine or the local network, and it logs what each tent asks for.
+// It alone reads the private key that vouches for it in the tents, and leaves the certificate for others to read.
 package proxy
 
 import (
@@ -42,61 +44,39 @@ const (
 	encryptedPort = 443
 )
 
-// Proxy is the proxy of one camp. Proxies are made by New, and implement program.Part.
-type Proxy struct {
-	outside Outside
-	report  func(text string)
-	// waitForLogin is that of program.Given.
-	waitForLogin func(ctx context.Context, login *place.Login) error
-	authority    *authority
-	log          *netlog.Writer
+// campProxy is the proxy of one camp.
+type campProxy struct {
+	outside   Outside
+	daemon    *daemon
+	authority *authority
+	log       *netlog.Writer
+	// tents holds the tents that are served, by name. Only the goroutine that reads the daemon's messages uses it.
+	tents map[string]servedTent
+	// serving counts the tents whose last requests are not over.
+	serving sync.WaitGroup
 }
 
-// New returns a proxy that reaches the world through outside.
-func New(outside Outside) *Proxy {
-	return &Proxy{outside: outside}
-}
-
-// SocketNames implements program.Part.
-func (*Proxy) SocketNames(list place.List) []string {
-	names := []string{SocketName}
-	for _, entry := range list.Entries {
-		if entry.Trust == "" {
-			names = append(names, EntrySocketName(entry))
-		}
-	}
-	return names
-}
-
-// Start implements program.Part.
-func (proxy *Proxy) Start(given program.Given) error {
-	var err error
-	if proxy.authority, err = openAuthority(given.CampFolder); err != nil {
-		return fmt.Errorf("the camp's own certificate cannot be used: %w", err)
-	}
-	proxy.report, proxy.waitForLogin = given.Report, given.WaitForLogin
-	proxy.log = netlog.NewWriter(given.Records, given.Report, netlog.LongestFile)
-	return nil
-}
-
-// Stop implements program.Part.
-func (proxy *Proxy) Stop() {
-	proxy.log.Stop()
-}
-
-// Serve implements program.Part.
-func (proxy *Proxy) Serve(ended context.Context, served program.Tent, listeners []net.Listener) {
-	list := served.List
+// serveTent serves the tent called name, whose finished list says about the network what list says, until ended is done.
+// It returns when each request of the tent is over.
+// The first of listeners is for ordinary requests, and each of the others for an entry that has a port in the tent.
+func (proxy *campProxy) serveTent(ended context.Context, name string, list place.List, listeners []net.Listener) {
 	log := proxy.log.Tent(seenFrom(list.ProjectFolder, list.StartFolder))
 	limit := newConnectionLimit(func() { log.Add(netlog.Request{Outcome: netlog.RefusedTooMany}) })
 	tent := &tentHandler{proxy: proxy, ended: ended, list: list, log: log, trusted: map[string]*handedListener{}}
 	var serving sync.WaitGroup
 	serve := func(listener net.Listener, handler http.Handler) {
-		serving.Go(func() { proxy.serveAt(ended, listener, handler) })
+		serving.Go(func() {
+			defer proxy.endOnPanic()
+			proxy.serveAt(ended, listener, handler)
+		})
 	}
 	ordinary, others := listeners[0], listeners[1:]
-	for _, entry := range list.Entries {
-		handler := &entryHandler{proxy: proxy, entry: entry, falseKey: list.FalseKey, log: log}
+	waits := make(chan struct{}, mostWaits)
+	for i, entry := range list.Entries {
+		handler := &entryHandler{proxy: proxy, entry: entry, falseKey: list.FalseKey, log: log,
+			waitForLogin: func(ctx context.Context) program.WaitResult {
+				return proxy.daemon.waitForLogin(ctx, name, i, waits)
+			}}
 		if entry.Trust == "" {
 			serve(limitedListener{Listener: others[0], limit: limit}, handler)
 			others = others[1:]
@@ -120,7 +100,7 @@ func seenFrom(project, folder string) string {
 }
 
 // serveAt has handler answer the requests to listener until ended is done, and returns when handler is done with each.
-func (proxy *Proxy) serveAt(ended context.Context, listener net.Listener, handler http.Handler) {
+func (proxy *campProxy) serveAt(ended context.Context, listener net.Listener, handler http.Handler) {
 	// The library takes this much more than it is told to.
 	const slack = 4 << 10
 	var calls runningCalls
@@ -142,12 +122,12 @@ func (proxy *Proxy) serveAt(ended context.Context, listener net.Listener, handle
 }
 
 // reportPanics returns a handler that does as handler does, and reports a panic before it cuts the request off.
-func (proxy *Proxy) reportPanics(handler http.Handler) http.Handler {
+func (proxy *campProxy) reportPanics(handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
 		defer func() {
 			if caught := recover(); caught != nil {
 				if caught != http.ErrAbortHandler {
-					proxy.report("the proxy cut off a request, since tenter has a fault: " + program.DescribePanic(caught))
+					proxy.daemon.report("the proxy cut off a request, since tenter has a fault: " + program.DescribePanic(caught))
 				}
 				panic(http.ErrAbortHandler)
 			}
@@ -158,7 +138,7 @@ func (proxy *Proxy) reportPanics(handler http.Handler) http.Handler {
 
 // tentHandler answers the ordinary requests of one tent.
 type tentHandler struct {
-	proxy *Proxy
+	proxy *campProxy
 	// ended is done when the tent has ended.
 	ended context.Context
 	list  place.List
@@ -299,7 +279,7 @@ type destination struct {
 // passOn sends a request to its destination, and the answer back.
 // It calls record once, as soon as the server is reached or is known not to be.
 // It calls change with the request that goes out, right before it does.
-func (proxy *Proxy) passOn(to http.ResponseWriter, request *http.Request, asked destination,
+func (proxy *campProxy) passOn(to http.ResponseWriter, request *http.Request, asked destination,
 	record func(netlog.Outcome), change func(*http.Request)) {
 	var recorded sync.Once
 	recordOnce := func(outcome netlog.Outcome) { recorded.Do(func() { record(outcome) }) }

@@ -89,22 +89,30 @@ Each camp has one program in the background, the camp daemon, which is the file 
 
 - **It takes nothing with it from where `tenter up` was run.**
   It has a session of its own, starts in `/`, and gets no open files and an empty environment.
-  Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
-  `tenter up` hands it the variables as data, for the helpers that need them, and nothing in them changes what the proxy does.
-- **It serves the tents through sockets.**
+  Its helpers start in the same way.
+  Variables such as `SSL_CERT_FILE` would otherwise change which servers the proxy trusts.
+  `tenter up` hands the daemon the variables as data, and it tells them to the git guard alone.
+- **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
-  It then listens in a folder of that tent's own, and stops when the `tenter run` ends, also when that was killed.
-- **It has as many open files as the machine allows it.**
+  Its helpers then listen in a folder of that tent's own, and stop when the `tenter run` ends, also when that was killed.
+- **It and its helpers have as many open files as the machine allows them.**
   `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
-- **It starts the [git guard](git.md#the-git-door) as a helper**, a process of its own, and ends it with itself.
-  The guard holds the daemon's lock too.
-  When the guard ends by itself, the daemon ends as well, and writes why in `faults`.
+- **It has two helpers**, each a process of its own: the [git guard](git.md#the-git-door), which is `tenter-tent`,
+  and the [proxy](network.md), which is `tenter-proxy`.
+  - It speaks with each [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
+  - They end with it. When it is asked to end, they get eight seconds, and are then killed.
+    When it is killed, the kernel kills them.
+  - They hold the daemon's lock too, so the lock is free only when all three are gone.
+  - When one of them ends by itself, or does not answer within 20 seconds, the daemon ends as well,
+    and writes why in `faults`. The camp has then crashed.
+    Only that camp waits meanwhile, and commands for your other camps go on.
+- **It reads no real key.** Only the proxy does, and only the proxy opens the camp's private key.
 - **It says when a login is renewed, and [`tenter-tent` renews it](rust.md#the-renewal-of-a-login)**,
   in a process that lives on when the daemon ends.
   The daemon opens that file when it starts, and does not start without it.
-- **It gives no core dumps**, since its memory can hold logins.
+- **It and its helpers give no core dumps**, since their memory can hold logins.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
   That file never holds a key, a header or what a program wrote.
@@ -126,7 +134,7 @@ and those of any camp that keep logins from [being renewed](network.md#renewing-
 A policy with a fault, or a no, leaves the old daemon running and the settled logins as they were.
 The packs may have been updated by then.
 The old daemon is asked to end, and is killed after ten seconds.
-`tenter up` and `tenter down` wait for its lock too, which a program that it started with the lock holds until it ends.
+`tenter up` and `tenter down` wait for its lock too, which its helpers hold until they end, also when the daemon is gone.
 When the lock is still held ten seconds after the kill, they name the `_tenter` folder and the lock,
 and say to run the command again.
 A login that is being renewed is no part of it, and goes on.
@@ -352,7 +360,7 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate with its private key, what each tent was started with, a note of each git command that runs, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

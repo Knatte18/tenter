@@ -56,7 +56,9 @@ tenter down                         # stops every tent, and the camp
 
 ![A camp with one tent: the agent reads and writes real folders, reaches the network through the proxy, and commits through the git door](figures/tent.svg)
 
-Tenter is two programs: `tenter`, which you run, and [`tenter-tent`](rust.md), which decides what a tent holds and makes it.
+Tenter is three programs: `tenter`, which you run,
+[`tenter-tent`](rust.md), which decides what a tent holds and makes it,
+and `tenter-proxy`, which carries the network traffic of the tents.
 `tenter-tent` also does some of the commands for `tenter`.
 It makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
@@ -64,7 +66,7 @@ It makes a tent with `bwrap`, a small program that most Linux systems have a pac
 The agent has two ways out of the tent:
 
 1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
-   It is in the camp daemon, a program of tenter's that runs outside the tent.
+   It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it, a process of `tenter` in the background.
 2. **The git door** takes `git add` and `git commit` to the git guard outside, which runs them,
    since the agent itself cannot write in `.git`.
    The guard is a process of its own that the camp daemon starts.
@@ -83,5 +85,6 @@ The agent has two ways out of the tent:
 There is no weaker mode for a machine that cannot make tents.
 
 Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
-Its two files, `tenter` and `tenter-tent`, are built from the same commit and lie side by side there.
-Without the second, every command but `tenter down` says that it is missing.
+Its three files, `tenter`, `tenter-tent` and `tenter-proxy`, are built from the same commit and lie side by side there.
+Without `tenter-tent`, every command but `tenter down` says that it is missing.
+Without `tenter-proxy`, `tenter up` and `tenter run` say so.

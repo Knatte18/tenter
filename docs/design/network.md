@@ -3,8 +3,9 @@
 Part of [the design](README.md).
 
 A tent has a network of its own that leads nowhere.
-The only way out is the proxy, a part of [the camp daemon](camp.md#the-camp-daemon).
-It runs outside the tent.
+The only way out is the proxy, `tenter-proxy`, a program of its own that runs outside the tent.
+[The camp daemon](camp.md#the-camp-daemon) starts one for the camp,
+and it [ends with the daemon](rust.md#the-proxy-as-a-helper).
 The proxy lets traffic through to the addresses that are opened, and refuses the rest.
 
 ## Which addresses are open
@@ -76,8 +77,8 @@ An IPv6 number that holds an IPv4 number is judged by that one.
 Tenter's own first program in the tent listens on localhost, the tent's address for itself,
 and carries the traffic to the proxy through [the tent's own socket](camp.md#what-every-tent-has).
 Its port is fixed, and lies below those that Linux gives out by itself.
-When the camp daemon does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
-When it cannot reach the daemon for another reason, such as a lack of open files,
+When the proxy does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
+When it cannot reach the proxy for another reason, such as a lack of open files,
 the code is `503` too, and the text says that the tent has too many connections open.
 
 Tenter sets `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms to that local address,
@@ -234,6 +235,7 @@ that holds the certificates your machine trusts and one of the camp's own.
 - **The proxy ends the encryption only for the exact address and port of such an entry**, in the list of that tent.
   Traffic to every other address, also to names below it, is encrypted all the way, and the proxy cannot read it.
 - The camp's private key lies in the camp's folder, never comes into a tent, and is gone with the camp.
+  Only the proxy opens that file. It writes the certificate in another, which `tenter run` reads.
   Tenter installs the certificate nowhere outside the tents.
 - The proxy checks the real server's certificate as for `via`.
 - It speaks only HTTP/1.1, and refuses a connection or a `Host` that names another address than the entry.
@@ -249,6 +251,7 @@ Until then the camp runs it again, twice a minute at most.
 
 **A request that comes after the key has expired** waits up to 30 seconds for a new one, and then gets the code `503`,
 which makes a program such as Claude try again by itself.
+The proxy asks the camp daemon to say when the file is renewed, and then reads the key itself.
 When five minutes of tries have not helped, or there is no `renew`, the code is `401`,
 with a text that says that someone must log in outside.
 The camp then tries once every five minutes. A login renewed outside works at once.

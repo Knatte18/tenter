@@ -642,10 +642,20 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 		}
 	}
 
-	for _, planted := range []string{"planted-bwrap", "planted-git", "planted-maker"} {
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, planted := range []string{"planted-bwrap", "planted-git", "planted-proxy", "planted-maker"} {
 		folder := filepath.Join(project.Folder, planted)
 		project.Variables = []string{"PATH=" + folder + ":" + tenttest.SearchPath()}
-		if planted == "planted-maker" {
+		project.CarryTrafficWith(t, own)
+		switch planted {
+		case "planted-proxy":
+			proxy := filepath.Join(folder, "tenter-proxy")
+			writeProgram(t, proxy, `exec '`+own+`' "$@"`)
+			project.CarryTrafficWith(t, proxy)
+		case "planted-maker":
 			// tenter asks this program before it knows that an agent could replace it, but makes no tent then.
 			project.MakeTentsWith(t, tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent")))
 		}

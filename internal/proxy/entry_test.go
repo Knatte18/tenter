@@ -18,8 +18,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
+	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
@@ -80,7 +80,7 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 	expired := &place.Login{File: loginFile, Key: access, Header: "Authorization", Expires: []string{"past"}}
 	renewed, stillRenewed := *expired, *expired
 	renewed.Renew, stillRenewed.Renew = []string{"renewer"}, []string{"renewer"}
-	waited := map[*place.Login]error{&renewed: login.ErrNotRenewed, &stillRenewed: login.ErrStillRenewing}
+	waited := map[*place.Login]program.WaitResult{&renewed: program.NotRenewed, &stillRenewed: program.StillRenewing}
 
 	const own = "Authorization: Bearer " + falseKey
 	const notListed, noFalseKey, wrongHeader = "under allow", "needs the login that this tent was given", "may stand only in"

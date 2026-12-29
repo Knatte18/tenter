@@ -87,7 +87,7 @@ func readNames(machine string) (map[string]destination, error) {
 }
 
 // ServeAs runs handler as an encrypting server for host until the test ends, and makes host lead there.
-// number is what host is looked up as. A camp daemon trusts the server when it is started after this.
+// number is what host is looked up as. The proxy of a camp trusts the server when it is started after this.
 func (project *Project) ServeAs(t *testing.T, host, number string, handler http.Handler) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -126,14 +126,10 @@ func testRoots(machine string) *x509.CertPool {
 	return roots
 }
 
-// outside returns the test's network for a camp daemon, when arguments are those that such a daemon has.
-// It returns the real one for a project that uses it.
-func outside(arguments []string) proxy.Outside {
+// outside returns the network that the proxies of the project with the folder machine reach.
+// It is the real one for a project that uses it, and otherwise the test's.
+func outside(machine string) proxy.Outside {
 	real := proxy.Real()
-	machine, isKnown := machineOf(arguments)
-	if !isKnown {
-		return real
-	}
 	if _, err := os.Stat(filepath.Join(machine, realNetworkFile)); err == nil {
 		return real
 	}

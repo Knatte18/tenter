@@ -25,7 +25,6 @@ import (
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/program"
-	"github.com/Knatte18/tenter/internal/proxy"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
@@ -33,7 +32,7 @@ import (
 const tenterWord = "run-as-tenter"
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else.
-// It is then tenter itself, or what tenter starts itself as for a camp.
+// It is then tenter itself, a camp daemon, or the proxy of a camp.
 // It can also be a false git or the attacking program.
 // Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
@@ -43,10 +42,10 @@ func Main(m *testing.M) {
 		endLeftovers(os.Stdin)
 		os.Exit(0)
 	}
-	// A helper has less time to end than the three seconds that a daemon gets here.
-	daemon := program.Settings{Program: renewerOf(os.Args), Helpers: []string{guardWord},
-		Waits: program.Waits{Answer: 20 * time.Second, End: 2500 * time.Millisecond}}
-	program.RunWhenAsked(os.Args, daemon, proxy.New(outside(os.Args)))
+	if machine, isKnown := machineOf(os.Args); isKnown {
+		program.RunWhenAsked(os.Args, daemonSettings(machine))
+		runProxyWhenAsked(os.Args, machine)
+	}
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
@@ -70,6 +69,7 @@ func settings(userNumber int, machine string) cli.Settings {
 		TentMark:      filepath.Join(machine, "tent-mark"),
 		LingerFolder:  filepath.Join(machine, "linger"),
 		TentMaker:     makerIn(strconv.Itoa(userNumber), machine),
+		Proxy:         programPathIn(machine, proxyFile),
 		CommandLine:   []string{programPathIn(machine, renewerFile), machineWord, strconv.Itoa(userNumber), machine},
 	}
 }
@@ -124,6 +124,11 @@ func NewProject(t *testing.T) *Project {
 	t.Cleanup(func() { project.endPrograms(t) })
 	project.MakeTentsWith(t, tentMaker(t))
 	project.HandCommandsTo(t, rustProgramsOf(t).renewer)
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.CarryTrafficWith(t, own)
 	return project
 }
 

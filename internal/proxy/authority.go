@@ -1,5 +1,5 @@
 // authority.go holds the certificate authority of a camp, which vouches for the proxy in the tents of that camp alone.
-// Its private key never leaves the camp's folder and the camp daemon.
+// Its private key never leaves the camp's folder and the proxy. The certificate has a file of its own there too.
 
 package proxy
 
@@ -19,8 +19,13 @@ import (
 	"time"
 )
 
-// authorityFile is the name of the file in the camp's folder that holds the private key and the certificate.
-const authorityFile = "authority.pem"
+// The names of the files of the authority in the camp's folder.
+const (
+	// authorityFile holds the private key and the certificate.
+	authorityFile = "authority.pem"
+	// certificateFile holds the certificate alone.
+	certificateFile = "certificate.pem"
+)
 
 // The types of the parts of the authorityFile.
 const (
@@ -39,6 +44,7 @@ type authority struct {
 }
 
 // openAuthority returns the certificate authority of the camp in campFolder, and makes it when there is none.
+// It writes the certificate in the certificateFile.
 func openAuthority(campFolder string) (*authority, error) {
 	path := filepath.Join(campFolder, authorityFile)
 	content, err := os.ReadFile(path)
@@ -51,6 +57,10 @@ func openAuthority(campFolder string) (*authority, error) {
 	pair, err := tls.X509KeyPair(content, content)
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read: %w", path, err)
+	}
+	certificate := pem.EncodeToMemory(&pem.Block{Type: certificateType, Bytes: pair.Certificate[0]})
+	if err := writeWhole(filepath.Join(campFolder, certificateFile), certificate); err != nil {
+		return nil, err
 	}
 	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	return &authority{pair: pair, serverKey: serverKey}, err
@@ -82,31 +92,23 @@ func makeAuthority(path string) ([]byte, error) {
 	}
 	content := append(pem.EncodeToMemory(&pem.Block{Type: privateKeyType, Bytes: private}),
 		pem.EncodeToMemory(&pem.Block{Type: certificateType, Bytes: certificate})...)
-	// The file gets its name only when it is whole, so that a program that was killed leaves none that cannot be read.
+	return content, writeWhole(path, content)
+}
+
+// writeWhole writes content in the file at path, which only the user can read.
+// The file has either its old content or all of the new one, whatever happens meanwhile.
+func writeWhole(path string, content []byte) error {
 	unfinished := path + ".new"
 	if err := os.WriteFile(unfinished, content, 0o600); err != nil {
-		return nil, err
+		return err
 	}
-	return content, os.Rename(unfinished, path)
+	return os.Rename(unfinished, path)
 }
 
 // CampCertificate returns the certificate of the authority of the camp in campFolder, as text.
-// It leaves out the private key.
-// The camp daemon must have been started.
+// The camp daemon must have been started. The private key is not read.
 func CampCertificate(campFolder string) ([]byte, error) {
-	path := filepath.Join(campFolder, authorityFile)
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		var block *pem.Block
-		if block, content = pem.Decode(content); block == nil {
-			return nil, fmt.Errorf("%s holds no certificate", path)
-		} else if block.Type == certificateType {
-			return pem.EncodeToMemory(block), nil
-		}
-	}
+	return os.ReadFile(filepath.Join(campFolder, certificateFile))
 }
 
 // certificateFor returns a new certificate for the server called host.

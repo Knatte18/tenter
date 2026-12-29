@@ -192,7 +192,9 @@ func (tt standInCase) checkListQuestion(t *testing.T, project *tenttest.Project,
 	for _, program := range programs {
 		names = append(names, filepath.Base(string(program)))
 	}
-	if want := []string{filepath.Base(os.Args[0]), "bwrap", "git", "stand-in"}; !slices.Equal(names, want) {
+	// The test binary is both tenter and the proxy.
+	own := filepath.Base(os.Args[0])
+	if want := []string{own, "bwrap", "git", "stand-in", own}; !slices.Equal(names, want) {
 		t.Errorf("%s: the question names the programs %q; want %q", tt.name, names, want)
 	}
 	if hasKey := string(asked["false_key"]) != "null"; hasKey != isRun {

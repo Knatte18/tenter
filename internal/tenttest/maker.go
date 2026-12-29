@@ -1,4 +1,4 @@
-// maker.go builds the Rust programs, and says which of them a project has.
+// maker.go builds the Rust programs, and says which programs a project has.
 // The released one makes the tents and git rooms.
 // One that takes its times and its machine from a test renews logins, is the git guard,
 // and does the commands that are done in Rust.
@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/cli"
@@ -27,6 +28,8 @@ const (
 	// renewerFile is for the program from rust/tester, which renews logins, is the git guard,
 	// and does the commands that are done in Rust.
 	renewerFile = "renewer"
+	// proxyFile is for the program that carries the network traffic of the tents.
+	proxyFile = "proxy"
 )
 
 // machineWord is the argument that has the program in rust/tester work for the machine of a test.
@@ -69,6 +72,13 @@ func (project *Project) HandCommandsTo(t *testing.T, path string) {
 	project.writeProgramPath(t, renewerFile, path)
 }
 
+// CarryTrafficWith has the program at path, which must be a full path, be the proxy of the project.
+// It holds for the camps that are started from now on.
+func (project *Project) CarryTrafficWith(t *testing.T, path string) {
+	t.Helper()
+	project.writeProgramPath(t, proxyFile, path)
+}
+
 // writeProgramPath puts the path of a program in the file name of the folder Machine.
 func (project *Project) writeProgramPath(t *testing.T, name, path string) {
 	t.Helper()
@@ -88,7 +98,11 @@ func CopyTentMaker(t *testing.T, path string) string {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, content, 0o755); err != nil {
+	// A process that another test starts would keep the file open for writing, and the kernel then refuses to run it.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(path, content, 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return path

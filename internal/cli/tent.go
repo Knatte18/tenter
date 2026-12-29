@@ -50,10 +50,12 @@ type startedPrograms struct {
 	git string
 	// maker is the program that makes the tents.
 	maker string
+	// proxy is the program that carries the network traffic of the tents.
+	proxy string
 }
 
-// findStartedPrograms looks bwrap and git up in PATH, and looks for the program that makes the tents where it must lie.
-// When bwrap or that program cannot be found, the others come beside the error.
+// findStartedPrograms looks bwrap and git up in PATH, and looks for tenter's own programs where they must lie.
+// When one of them other than git cannot be found, the others come beside the error.
 func (p program) findStartedPrograms() (startedPrograms, error) {
 	var found startedPrograms
 	found.git, _, _ = safepath.FindProgram(safepath.FullFolders(os.Getenv("PATH")), gitName)
@@ -63,21 +65,26 @@ func (p program) findStartedPrograms() (startedPrograms, error) {
 	} else if errors.Is(bwrapErr, exec.ErrNotFound) {
 		bwrapErr = errors.New("tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap")
 	}
-	maker, makerErr := p.findMaker()
-	found.maker = maker
-	return found, cmp.Or(bwrapErr, makerErr)
+	var makerErr, proxyErr error
+	found.maker, makerErr = p.findMaker()
+	found.proxy, proxyErr = findOwnProgram(p.settings.Proxy, "carries the network traffic of tents")
+	return found, cmp.Or(bwrapErr, makerErr, proxyErr)
 }
 
 // findMaker returns the full path of the program that makes the tents, when it lies where it must.
 func (p program) findMaker() (string, error) {
-	maker := p.settings.TentMaker.Path
-	_, err := os.Stat(maker)
+	return findOwnProgram(p.settings.TentMaker.Path, "makes tents")
+}
+
+// findOwnProgram returns path when a program of tenter's own lies there. does says what tenter does with it.
+func findOwnProgram(path, does string) (string, error) {
+	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("tenter makes tents with %s, and there is no such file: install it from the same version as tenter", maker)
+		return "", fmt.Errorf("tenter %s with %s, and there is no such file: install it from the same version as tenter", does, path)
 	} else if err != nil {
 		return "", err
 	}
-	return maker, nil
+	return path, nil
 }
 
 // tentFrom returns the list that a tent with the finished list given is made from, but for its program and its way out.

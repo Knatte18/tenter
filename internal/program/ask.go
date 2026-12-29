@@ -22,8 +22,8 @@ const (
 	campSocket = "socket"
 	// requestVersion is the form of a request.
 	// It changes with the form of the answer too.
-	// It also changes when an older daemon does not give what a new tent needs, such as reading a new form of its list.
-	requestVersion = 3
+	// It also changes when an older daemon does not give what a new tent needs, such as the camp's certificate in a file.
+	requestVersion = 4
 	// longestRequest is more bytes than a request has.
 	longestRequest = 4096
 	// longestAsk is how long one request and its answer may take.
@@ -130,8 +130,9 @@ func (all *served) serveAsked(ctx context.Context, asked request) error {
 	return all.serve(ctx, tent)
 }
 
-// listenAt listens on a socket at path, in the place of one that an earlier daemon left there.
-func listenAt(path string) (net.Listener, error) {
+// ListenAt listens on a socket at path, in the place of one that an earlier process left there.
+// Closing the listener leaves the socket on the disk.
+func ListenAt(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -139,7 +140,7 @@ func listenAt(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Another daemon can have taken the path over by the time this one closes its socket.
+	// Another process can have taken the path over by the time this one closes its socket.
 	listener.SetUnlinkOnClose(false)
 	return listener, nil
 }

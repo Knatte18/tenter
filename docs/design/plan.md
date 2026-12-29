@@ -91,12 +91,14 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
 makes the finished list, guards git, brings the shipped packs up to date and renews logins.
-It also does `init`, `list`, `camps`, `log` and `completion`, and Go does `up`, `run`, `show` and `down`.
+It also does `init`, `list`, `camps`, `log` and `completion`.
+In Go there are two programs: `tenter`, which does `up`, `run`, `show` and `down` and is the camp daemon,
+and `tenter-proxy`, which the daemon starts.
 For a tent or a git room, Go hands it the finished list and the facts of the start,
 and Rust adds all that follows from them.
-In `v1.0.0` those parts are in Go too.
+In `v1.0.0` all of it is one program in Go.
 All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
-Parts 1 and 2 are done.
+Parts 1 and 2 are done, and of part 3 the renewing of logins and the proxy as a program of its own.
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).

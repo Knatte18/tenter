@@ -10,7 +10,8 @@ And it [renews a login](#the-renewal-of-a-login) when the camp daemon says so,
 and is [the git guard](#the-git-guard-as-a-helper) that the daemon starts.
 It does [the commands that Go hands on](#the-commands-that-go-hands-on): `init`, `list`, `camps`, `log` and `completion`.
 Only Rust reads a policy and a pack.
-Go keeps the commands `up`, `run`, `show` and `down`, the camp daemon and the proxy.
+Go keeps the commands `up`, `run`, `show` and `down`, and the camp daemon, which are the program `tenter`.
+It also keeps the proxy, which is [a program of its own](#the-proxy-as-a-helper), `tenter-proxy`.
 
 In `v1.0.0`, `tenter` makes the tents itself, in Go.
 [The first measurement](../research/rust-tent-memory.md) shows how much less memory this program holds
@@ -20,13 +21,15 @@ than that `tenter run` while a tent lives.
 
 | Command | What it makes |
 | --- | --- |
-| `go build ./cmd/tenter` | `tenter` |
+| `go build -o <folder> ./cmd/tenter ./cmd/tenter-proxy` | `tenter` and `tenter-proxy` |
 | `cargo build --release --locked` | `tenter-tent` |
 
 Neither build starts the other, but [the tests in Go](#tests) start the second.
 The second leaves out [a program that only the tests use](#tests).
-A release holds both files, from the same commit and side by side in one folder.
-`tenter` finds the other beside its own file, and every command but `tenter down` says so when it is missing.
+A release holds the three files, from the same commit and side by side in one folder.
+`tenter` finds the other two beside its own file.
+Every command but `tenter down` says so when `tenter-tent` is missing,
+and `tenter up` and `tenter run` say so when `tenter-proxy` is.
 
 `tenter-tent` is static, since it is mounted in tents that hold no shared library.
 `.cargo/config.toml` says how.
@@ -44,7 +47,8 @@ None of these modules but `tent` starts a program, and `tent` calls none of them
 **`decide` checks, as it makes the finished list:**
 
 - every rule of the policy, second names, and links on the way to a place;
-- that no agent can write where a program lies that tenter is or starts: `tenter`, `tenter-tent`, `bwrap` and `git`.
+- that no agent can write where a program lies that tenter is or starts:
+  `tenter`, `tenter-tent`, `tenter-proxy`, `bwrap` and `git`.
 
 It names the file and the line.
 Go may ask `tenter-tent` a question before anything has shown that no agent can replace it.
@@ -607,6 +611,7 @@ A start that fails before the answer writes why to its errors and ends with 125.
 
 The messages are one JSON object on each line, under the rules of [the list](#the-list):
 bytes in base64, every field written, and anything unknown, missing or there twice refused.
+The camp daemon, which is in Go, does not see a field that is there twice.
 
 | From | Message | Fields |
 | --- | --- | --- |
@@ -617,7 +622,7 @@ bytes in base64, every field written, and anything unknown, missing or there twi
 | Daemon | `forget` | `tent` |
 | Helper | `report` | `text` |
 
-The last four have the field `message` with that word.
+All but the first of each side have the field `message` with that word.
 `list` is [the finished list](#the-finished-list-in-its-file) as the object itself.
 Another version is refused in the answer, and a message that cannot be read ends the helper with a report.
 
@@ -632,6 +637,42 @@ The process ends when all of them are over and cleared up after.
 
 Whoever starts `guard-git` can have commits made in the name of a list that they write.
 It works only outside a tent, and only with an open socket as number 3, which the daemon alone hands over.
+
+## The proxy as a helper
+
+`tenter-proxy <folder of the camp> <.tenter>` carries the network traffic of the tents of one camp,
+until the camp daemon ends it.
+It is a program in Go, in `cmd/tenter-proxy` and `internal/proxy`.
+The daemon starts it as it starts [the git guard](#the-git-guard-as-a-helper), with the same two open files,
+and it too turns off core dumps and ends when its parent is not the process that made the socket pair.
+Before it answers that it is ready, it opens the camp's private key, or makes it,
+and writes [the certificate](network.md#a-program-that-takes-only-https) in a file of its own.
+
+The messages are those of the git guard, with these differences:
+
+| From | Message | Fields |
+| --- | --- | --- |
+| Daemon | the first | `environment` is empty: the proxy is not to know the variables |
+| Daemon | `serve` | `tent`, `socket_folder` and `network` |
+| Proxy | `wait` | `number`, `tent` and `entry`: the place of an entry in the list of that tent, from 0 |
+| Daemon | `waited` | `number` of the `wait` that it answers, and `result`: `renewed`, `still-renewing` or `not-renewed` |
+
+- **`network` is the part of the finished list that the proxy needs**, in the form of that list:
+  `network`, `every_address`, `entries`, `false_key`, and `start_folder` and `project_folder` for the log.
+  `renew_environment` is always empty in it.
+  The proxy is told no other path that the policy opens, and never reads the policy.
+- **A `wait` asks the daemon to say when an expired key is renewed.**
+  The proxy names an entry of a list that the daemon gave it, and never a file or a command.
+  An entry that the tent does not have, or that has no login that is renewed, ends the proxy as a fault.
+  So does a `wait` from the git guard.
+- The proxy is in Go, as the camp daemon is, and does not see a field that is there twice either.
+- For each `serve`, the proxy listens on [its sockets](#what-go-and-rust-both-know) in the socket folder,
+  in the place of earlier ones.
+- After `forget`, the tent's connections are cut off. Once the daemon closes its socket, this holds for all tents.
+  The process ends when the log is written.
+
+The proxy alone reads the real keys and the camp's private key.
+The daemon reads of a login file only when its key ends.
 
 ## The git shim
 
@@ -753,6 +794,7 @@ Tenter works after each part, and a part leaves nothing out that worked before.
 | 4 | The commands. The program in Rust is then `tenter` |
 
 Until part 4 is whole, Go starts `tenter-tent` with one word for each thing that has moved.
+Of part 3, the renewing of a login has moved, and the proxy is a program of its own.
 Of part 4, `init`, `list`, `camps`, `log`, the completion and the table of commands have moved.
 
 ### What Go and Rust both know
@@ -765,13 +807,13 @@ Within a part more can stand in both.
 
 | What | Why both need it |
 | --- | --- |
-| The messages between the camp daemon and the proxy | They are two programs |
+| [The messages between the camp daemon and the proxy](#the-proxy-as-a-helper), and the part of the finished list in them | They are two programs |
 | [A line of the network log, and the name of a day's file](#the-network-log-in-its-files) | The proxy writes the files and removes old ones by their names, and `tenter log` finds and reads them |
 | The form of a host name, the default port, and which parts of a path are ambiguous | The policy checks them when it is read, and the proxy for each request |
 | How a login file is read: through no link, only an ordinary file of at most 1 MiB that holds a whole JSON object, with up to a second of patience while it is being written | The daemon reads the end of the key in it, and the proxy the key |
 | Where a key ends: a number, a date or a JWT, in a login file | The daemon decides when to renew, and the proxy whether a key can be used |
 | The names of the proxy's sockets in a tent's folder: `proxy`, and `via-` with a port | The proxy makes them, and `tenter run` leads the tent's ports to them |
-| The name and content of the file with the camp's certificate | The proxy writes it, and `tenter run` reads it |
+| The name and content of the file with the camp's certificate: `certificate.pem` in the camp's folder, with that one certificate as PEM | The proxy writes it, and `tenter run` reads it |
 | How a file in `.tenter` is opened: through no link, never waiting, and only an ordinary file | The daemon writes faults there, the proxy writes the log, and `tenter log` reads it |
 | How `.tenter` is made when it is missing: with the rights 0700, and a `.gitignore` that holds `*` and gets its name only when it is whole. Of the daemon and the proxy, only the one that made the folder writes it, under a name that `tenter up` does not use for its own | The same |
 | The most connections that one tent has at once, 256 | The proxy refuses more, and `tenter up` counts with it when it warns about the limit on open files |
@@ -820,7 +862,8 @@ Both sides read them, but for `v1.1.0`:
 of that, Rust still writes the outcome file in the same form,
 refuses the settled logins,
 reads the tent's record for `tenter list` but not to choose the tent whose login counts,
-and leaves the finished list to Go:
+and leaves the finished list to Go.
+Of the messages of the helpers, only Go reads those that the proxy alone has, until the camp daemon has moved:
 
 | Example | What it is |
 | --- | --- |
@@ -834,7 +877,7 @@ and leaves the finished list to Go:
 | `ends-of-keys.json` | A login file with ends of keys in every form, and with values that look like one. Each end is in seconds since 1970 |
 | `renewal-of-a-login.json` | The arguments that ask for [a renewal](#the-renewal-of-a-login), how long before its end a key is due, and an answer of each sort |
 | `clearing-up-after-git.json` | The question that clears up after git, and an answer of each sort |
-| `messages-of-the-git-guard.json` | The arguments that start [the git guard](#the-git-guard-as-a-helper), and each message between it and the daemon. An empty object stands for the finished list |
+| `messages-of-the-helpers.json` | The arguments that start [the git guard](#the-git-guard-as-a-helper) and [the proxy](#the-proxy-as-a-helper), and each message between them and the daemon. An empty object stands for the finished list of the git guard |
 | `record-of-a-tent.json`, `record-of-a-camp.json` | The records of a tent and of a camp, as Go writes them |
 | `network-log.json` | Names of files that hold a day of [the network log](#the-network-log-in-its-files) and names that do not, and a line of each sort |
 | `commands.json` | The commands that Go does, each with its options, and the line of help of each |

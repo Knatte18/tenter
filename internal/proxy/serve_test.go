@@ -1,0 +1,213 @@
+// serve_test.go tests the proxy as a helper: what it does with each message of the camp daemon, and what it says.
+// The test plays the daemon.
+
+package proxy_test
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Knatte18/tenter/internal/program"
+	"github.com/Knatte18/tenter/internal/proxy"
+)
+
+// playedDaemon is the test's end of a proxy.
+type playedDaemon struct {
+	socket net.Conn
+	lines  *bufio.Reader
+	// stopped is closed when the proxy has ended, with code.
+	stopped chan struct{}
+	code    int
+}
+
+// startProxy starts a proxy in the world w for the camp at place, which ends with the test.
+func startProxy(t *testing.T, w *world, at program.Place) *playedDaemon {
+	t.Helper()
+	ours, theirs := net.Pipe()
+	daemon := &playedDaemon{socket: ours, lines: bufio.NewReader(ours), stopped: make(chan struct{})}
+	go func() {
+		defer close(daemon.stopped)
+		daemon.code = proxy.Run(theirs, at, w.outside())
+	}()
+	t.Cleanup(func() {
+		ours.Close()
+		<-daemon.stopped
+	})
+	return daemon
+}
+
+// say sends the proxy a message.
+func (daemon *playedDaemon) say(t *testing.T, message string) {
+	t.Helper()
+	if _, err := io.WriteString(daemon.socket, message+"\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// next returns what the proxy says next.
+func (daemon *playedDaemon) next(t *testing.T) string {
+	t.Helper()
+	line, err := daemon.lines.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSuffix(line, "\n")
+}
+
+// socketFolder returns a new folder, whose path is short enough for a socket.
+func socketFolder(t *testing.T) string {
+	t.Helper()
+	// The folder that the test framework makes has the test's name in its path.
+	folder, err := os.MkdirTemp("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(folder); err != nil {
+			t.Error(err)
+		}
+	})
+	return folder
+}
+
+// inBase64 returns text as the messages have it.
+func inBase64(text string) string {
+	return base64.StdEncoding.EncodeToString([]byte(text))
+}
+
+// readMessages returns a function that gives a message of the example, on one line.
+func readMessages(t *testing.T) func(whose, name string) string {
+	t.Helper()
+	content, err := os.ReadFile("../../examples/messages-of-the-helpers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(content, &example); err != nil {
+		t.Fatal(err)
+	}
+	return func(whose, name string) string {
+		t.Helper()
+		var line bytes.Buffer
+		if err := json.Compact(&line, example[whose][name]); err != nil {
+			t.Fatal(err)
+		}
+		return line.String()
+	}
+}
+
+func TestProxyServesATentUntilTheDaemonForgetsIt(t *testing.T) {
+	t.Parallel()
+	message := readMessages(t)
+	got := &receiver{keyHeader: "Authorization"}
+	server := httptest.NewTLSServer(got)
+	t.Cleanup(server.Close)
+	w := &world{server: server.Listener.Addr().String(), roots: x509.NewCertPool()}
+	w.roots.AddCert(server.Certificate())
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginFile := filepath.Join(home, "login.json")
+	writeLogin := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(loginFile, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLogin(`{"token": "KEY-OLD", "end": 1}`)
+	// serve returns the message for a tent with the name given, whose sockets come to lie in folder.
+	serve := func(name, folder string) string {
+		return strings.NewReplacer(
+			inBase64("shop")+`","socket_folder"`, inBase64(name)+`","socket_folder"`,
+			inBase64("/run/user/1000/tenter/0123456789ab/shop"), inBase64(folder),
+			inBase64("/home/me/.shop/login.json"), inBase64(loginFile),
+		).Replace(message("proxy", "serve"))
+	}
+	at := program.Place{CampFolder: t.TempDir(), Records: filepath.Join(home, ".tenter")}
+
+	other := startProxy(t, w, at)
+	other.say(t, strings.Replace(message("proxy", "first"), `"version":1`, `"version":2`, 1))
+	if said := other.next(t); said != message("helper", "not_ready") {
+		t.Errorf("to a daemon of another version, the proxy said %s; want %s", said, message("helper", "not_ready"))
+	}
+	if <-other.stopped; other.code == 0 {
+		t.Error("the proxy that was not ready ended with 0")
+	}
+
+	daemon := startProxy(t, w, at)
+	daemon.say(t, message("proxy", "first"))
+	if said := daemon.next(t); said != message("helper", "ready") {
+		t.Fatalf("the proxy said %s; want %s", said, message("helper", "ready"))
+	}
+	certificate, err := os.ReadFile(filepath.Join(at.CampFolder, "certificate.pem"))
+	if err != nil || !strings.HasPrefix(string(certificate), "-----BEGIN CERTIFICATE-----\n") ||
+		strings.Contains(string(certificate), "PRIVATE") {
+		t.Errorf("a ready proxy has left the certificate %q, %v; want it without the private key", certificate, err)
+	}
+	shop, two, three := socketFolder(t), socketFolder(t), socketFolder(t)
+	mustServe := func(name, folder string) {
+		t.Helper()
+		daemon.say(t, serve(name, folder))
+		want := strings.Replace(message("helper", "serves"), inBase64("shop"), inBase64(name), 1)
+		if said := daemon.next(t); said != want {
+			t.Errorf("asked to serve %s, the proxy said %s; want %s", name, said, want)
+		}
+	}
+	mustServe("shop", shop)
+	mustServe("two", two)
+	daemon.say(t, serve("gone", filepath.Join(home, "gone")))
+	if said := daemon.next(t); strings.Contains(said, `"refusal":null`) {
+		t.Errorf("asked to serve a tent without a socket folder, the proxy said %s; want a refusal", said)
+	}
+
+	connection, err := net.Dial("unix", filepath.Join(shop, "via-28129"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	if _, err := io.WriteString(connection, "GET / HTTP/1.1\r\nHost: here\r\nAuthorization: Bearer "+falseKey+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if said := daemon.next(t); said != message("helper", "wait") {
+		t.Errorf("for a key that has expired, the proxy said %s; want %s", said, message("helper", "wait"))
+	}
+	writeLogin(`{"token": "KEY-NEW", "end": 4102444800}`)
+	daemon.say(t, message("daemon", "waited"))
+	if answer, whole := readAnswer(t, bufio.NewReader(connection)); answer.StatusCode != http.StatusFound {
+		t.Errorf("after the renewal, the answer is\n%s; want that of the server", whole)
+	}
+	got.mutex.Lock()
+	if keys := strings.Join(got.keys, " and "); keys != "Bearer KEY-NEW" {
+		t.Errorf("the server got the keys %q; want the new one", keys)
+	}
+	got.mutex.Unlock()
+
+	daemon.say(t, message("daemon", "forget"))
+	// The proxy takes the messages in their order, so its next answer comes after it has forgotten the tent.
+	mustServe("three", three)
+	for folder, isServed := range map[string]bool{shop: false, two: true, three: true} {
+		connection, err := net.Dial("unix", filepath.Join(folder, proxy.SocketName))
+		if (err == nil) != isServed {
+			t.Errorf("connecting to a tent gives %v; it is served: %v", err, isServed)
+		}
+		if err == nil {
+			connection.Close()
+		}
+	}
+	daemon.socket.Close()
+	if <-daemon.stopped; daemon.code != 0 {
+		t.Errorf("the proxy ended with %d; want 0 when the daemon closes its socket", daemon.code)
+	}
+}

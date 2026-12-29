@@ -246,17 +246,20 @@ func formOfList(list List) listForm {
 		PolicyFolders:  form.Texts(list.PolicyFolders),
 		Caches:         form.Texts(list.Caches),
 		OpenedInCaches: form.Texts(list.OpenedInCaches),
-		Network: form.Each(list.Network, func(one Address) addressForm {
-			return addressForm{form.Bytes(one.Host), one.Port, formOfPosition(one.Decider)}
-		}),
-		EveryAddress: list.EveryAddress,
-		Entries:      form.Each(list.Entries, formOfEntry),
-		Logins:       form.Each(list.Logins, formOfWrittenLogin),
-		FalseKey:     form.OrNull(form.Bytes(list.FalseKey)),
-		Home:         form.Bytes(list.Home),
-		OutsidePath:  form.Bytes(list.OutsidePath),
-		Widest:       form.Each(list.Widest, formOfPlace),
+		Network:        form.Each(list.Network, formOfAddress),
+		EveryAddress:   list.EveryAddress,
+		Entries:        form.Each(list.Entries, formOfEntry),
+		Logins:         form.Each(list.Logins, formOfWrittenLogin),
+		FalseKey:       form.OrNull(form.Bytes(list.FalseKey)),
+		Home:           form.Bytes(list.Home),
+		OutsidePath:    form.Bytes(list.OutsidePath),
+		Widest:         form.Each(list.Widest, formOfPlace),
 	}
+}
+
+// formOfAddress returns an address as it is written.
+func formOfAddress(one Address) addressForm {
+	return addressForm{form.Bytes(one.Host), one.Port, formOfPosition(one.Decider)}
 }
 
 // formOfPosition returns a position as it is written.
@@ -339,17 +342,20 @@ func (written listForm) list() List {
 		PolicyFolders:  textsRead(written.PolicyFolders),
 		Caches:         textsRead(written.Caches),
 		OpenedInCaches: textsRead(written.OpenedInCaches),
-		Network: eachRead(written.Network, func(one addressForm) Address {
-			return Address{string(one.Host), one.Port, one.Decider.position()}
-		}),
-		EveryAddress: written.EveryAddress,
-		Entries:      eachRead(written.Entries, entryForm.entry),
-		Logins:       eachRead(written.Logins, writtenLoginForm.login),
-		FalseKey:     string(form.OrZero(written.FalseKey)),
-		Home:         string(written.Home),
-		OutsidePath:  string(written.OutsidePath),
-		Widest:       eachRead(written.Widest, placeForm.place),
+		Network:        eachRead(written.Network, addressForm.address),
+		EveryAddress:   written.EveryAddress,
+		Entries:        eachRead(written.Entries, entryForm.entry),
+		Logins:         eachRead(written.Logins, writtenLoginForm.login),
+		FalseKey:       string(form.OrZero(written.FalseKey)),
+		Home:           string(written.Home),
+		OutsidePath:    string(written.OutsidePath),
+		Widest:         eachRead(written.Widest, placeForm.place),
 	}
+}
+
+// address returns the address that the form stands for.
+func (written addressForm) address() Address {
+	return Address{string(written.Host), written.Port, written.Decider.position()}
 }
 
 // position returns the position that the form stands for.

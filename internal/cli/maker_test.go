@@ -1,4 +1,4 @@
-// maker_test.go tests what tenter up says when the machine makes no tents.
+// maker_test.go tests what tenter up says when the machine makes no tents, or lacks a program of tenter's own.
 // It also tests what tenter tells about a tent that the program of an older version made.
 
 package cli_test
@@ -25,6 +25,9 @@ func TestUpSaysWhatTheMachineLacksToMakeTents(t *testing.T) {
 	}
 
 	project.Variables = nil
+	missingProxy := filepath.Join(project.Machine, "tenter-proxy")
+	project.CarryTrafficWith(t, missingProxy)
+	mustRefuse(t, project, "tenter carries the network traffic of tents with "+missingProxy+", and there is no such file", "up")
 	missing := filepath.Join(project.Machine, "tenter-tent")
 	project.MakeTentsWith(t, missing)
 	mustRefuse(t, project, "tenter makes tents with "+missing+", and there is no such file", "up")

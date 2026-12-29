@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,11 +30,12 @@ func mustWrite(t *testing.T, path string, content []byte) {
 	}
 }
 
-// answerAsOldDaemon takes the place of the camp's daemon at its socket, and answers as that of v1.1.0 does.
-// It ends when the listener is closed.
-func answerAsOldDaemon(t *testing.T, socket string) net.Listener {
+// answerAsOldDaemon takes the place of the camp's daemon at its socket.
+// It answers as an older daemon does, which takes only requests of the version given.
+// It ends when the listener is closed, which removes the socket.
+func answerAsOldDaemon(t *testing.T, socket string, version int) net.Listener {
 	t.Helper()
-	if err := os.Remove(socket); err != nil {
+	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", socket)
@@ -50,7 +53,7 @@ func answerAsOldDaemon(t *testing.T, socket string) net.Listener {
 				Version int `json:"version"`
 			}
 			answer := `{"serves":true,"reason":""}`
-			if err := json.NewDecoder(connection).Decode(&asked); err != nil || asked.Version != 1 {
+			if err := json.NewDecoder(connection).Decode(&asked); err != nil || asked.Version != version {
 				answer = `{"serves":false,"reason":"it is of another version of tenter, so run tenter up"}`
 			}
 			_, _ = connection.Write([]byte(answer + "\n"))
@@ -119,9 +122,12 @@ network:
 	}
 	mustWrite(t, settledFile, oldLogins.Bytes())
 
-	daemon := answerAsOldDaemon(t, filepath.Join(project.CampFolder(t), "socket"))
-	mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
-	daemon.Close()
+	// The first version is that of v1.1.0, and the other that of a daemon that carries the network traffic itself.
+	for _, version := range []int{1, 3} {
+		daemon := answerAsOldDaemon(t, filepath.Join(project.CampFolder(t), "socket"), version)
+		mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
+		daemon.Close()
+	}
 
 	// Without --yes and a terminal, a question about a login would be refused.
 	const keepsLogins = "was made by an older version of tenter, so no login is renewed while it lives"

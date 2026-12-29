@@ -83,7 +83,7 @@ type world struct {
 	// roots vouches for the server, when it encrypts.
 	roots *x509.CertPool
 	// waited is what waiting for an expired login gives.
-	waited error
+	waited program.WaitResult
 
 	mutex sync.Mutex
 	// lookedUp holds the names that were looked up, and reached the numbers that were connected to.
@@ -143,12 +143,13 @@ func connectTo(t *testing.T, w *world, list place.List, name string) (connection
 
 // servedTent is a tent that a proxy of its own serves.
 type servedTent struct {
-	// addresses holds where each socket of the tent listens, by its name.
-	addresses  map[string]string
+	// sockets is the folder of the tent's sockets.
+	sockets    string
 	campFolder string
 	// records is the folder that holds the log.
 	records string
-	end     func()
+	// end ends the proxy, and with it the tent.
+	end func()
 	// stopped is closed when the proxy no longer serves the tent.
 	stopped <-chan struct{}
 }
@@ -156,7 +157,7 @@ type servedTent struct {
 // connect returns a connection from the tent to the socket called name.
 func (tent servedTent) connect(t *testing.T, name string) net.Conn {
 	t.Helper()
-	connection, err := net.Dial("tcp", tent.addresses[name])
+	connection, err := net.Dial("unix", filepath.Join(tent.sockets, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,43 +194,50 @@ func (tent servedTent) logged(t *testing.T) (string, []netlog.Line) {
 // serveList serves a tent with the list given until the test ends.
 func serveList(t *testing.T, w *world, list place.List) servedTent {
 	t.Helper()
-	tent := servedTent{addresses: map[string]string{}, campFolder: t.TempDir(), records: filepath.Join(t.TempDir(), ".tenter")}
-	served := proxy.New(w.outside())
-	err := served.Start(program.Given{CampFolder: tent.campFolder, Records: program.RecordsFolder{Path: tent.records},
-		WaitForLogin: func(context.Context, *place.Login) error { return w.waited },
-		Report:       func(text string) { t.Error(text) }})
+	tent := servedTent{sockets: socketFolder(t), campFolder: t.TempDir(), records: filepath.Join(t.TempDir(), ".tenter")}
+	answered := make(chan struct{})
+	// This runs once the proxy has ended.
+	t.Cleanup(func() { <-answered })
+	daemon := startProxy(t, w, program.Place{CampFolder: tent.campFolder, Records: tent.records})
+	tent.end, tent.stopped = func() { daemon.socket.Close() }, daemon.stopped
+	network, err := list.EncodeNetwork()
 	if err != nil {
+		close(answered)
 		t.Fatal(err)
 	}
-	names := served.SocketNames(list)
-	listeners := make([]net.Listener, len(names))
-	for i, name := range names {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { listener.Close() })
-		listeners[i], tent.addresses[name] = listener, listener.Addr().String()
-	}
-	ended, cancel := context.WithCancel(t.Context())
-	tent.end = func() {
-		cancel()
-		for _, listener := range listeners {
-			listener.Close()
-		}
-	}
-	stopped := make(chan struct{})
-	tent.stopped = stopped
 	go func() {
-		defer close(stopped)
-		served.Serve(ended, program.Tent{List: list}, listeners)
+		defer close(answered)
+		answerProxy(t, daemon, w.waited)
 	}()
-	t.Cleanup(func() {
-		tent.end()
-		<-stopped
-		served.Stop()
-	})
+	daemon.say(t, `{"version":1,"environment":[]}`)
+	daemon.say(t, fmt.Sprintf(`{"message":"serve","tent":"b25l","socket_folder":%q,"network":%s}`,
+		inBase64(tent.sockets), network))
+	// The proxy listens once it takes the next message.
+	daemon.say(t, `{"message":"forget","tent":"b3RoZXI="}`)
 	return tent
+}
+
+// answerProxy answers each question of the proxy about a login with waited, until the proxy ends.
+// Every refusal and every report fails the test.
+func answerProxy(t *testing.T, daemon *playedDaemon, waited program.WaitResult) {
+	for {
+		line, err := daemon.lines.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var said struct {
+			Message string  `json:"message"`
+			Number  int     `json:"number"`
+			Refusal *string `json:"refusal"`
+		}
+		if err := json.Unmarshal(line, &said); err != nil || said.Refusal != nil || said.Message == program.ReportKind {
+			t.Errorf("the proxy said %s, %v", line, err)
+		}
+		if said.Message == program.WaitKind {
+			// This fails when the test has ended the proxy.
+			_, _ = fmt.Fprintf(daemon.socket, `{"message":"waited","number":%d,"result":%q}`+"\n", said.Number, waited)
+		}
+	}
 }
 
 // ask sends a request, and returns the code of the answer, and its text unless a tunnel was opened.

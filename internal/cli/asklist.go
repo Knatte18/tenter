@@ -102,7 +102,7 @@ func (p program) listQuestion(startFolder string, found camp.Camp, started start
 		return listQuestion{}, err
 	}
 	ownPrograms := []string{own}
-	for _, path := range []string{started.bwrap, started.git, started.maker} {
+	for _, path := range []string{started.bwrap, started.git, started.maker, started.proxy} {
 		if path != "" {
 			ownPrograms = append(ownPrograms, path)
 		}

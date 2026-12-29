@@ -1264,12 +1264,9 @@ fn takes_of_an_add_and_a_commit_only_what_it_can() {
     }
 }
 
-/// Returns the arguments and the messages of the guard and its daemon as both sides know them.
+/// Returns the arguments and the messages of the helpers and their daemon as both sides know them.
 fn messages() -> Value {
-    serde_json::from_str(include_str!(
-        "../../examples/messages-of-the-git-guard.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../../examples/messages-of-the-helpers.json")).unwrap()
 }
 
 /// The guard as a helper process, with the test in the place of the camp daemon. It is killed when this is dropped.
@@ -1292,7 +1289,7 @@ impl Helper {
             .args(["-c", script])
             .arg(project.around.join("lock"))
             .arg(TENTER_TENT)
-            .arg(messages()["arguments"][0].as_str().unwrap())
+            .arg(messages()["guard"]["arguments"][0].as_str().unwrap())
             .arg(project.around.join("camp"))
             .arg(project.around.join(".tenter"))
             .stdin(OwnedFd::from(theirs))
@@ -1342,7 +1339,7 @@ fn serve(project: &Project, name: &str, git: &Path, places: &[(&str, &str)]) -> 
     list["programs"] = json!([{"name": raw("git"), "path": raw("/usr/bin/git")}]);
     let socket_folder = project.around.join(name);
     fs::create_dir(&socket_folder).unwrap();
-    let mut serve = messages()["daemon"]["serve"].take();
+    let mut serve = messages()["guard"]["serve"].take();
     serve["tent"] = raw(name);
     serve["socket_folder"] = raw(socket_folder.as_os_str().as_bytes());
     serve["git"] = raw(git.as_os_str().as_bytes());
@@ -1357,7 +1354,7 @@ fn first_message(project: &Project, version: u32) -> Value {
         "[user]\n\tname = me\n\temail = me@example.com\n",
     );
     let home = [b"HOME=", project.around.join("home").as_os_str().as_bytes()].concat();
-    let mut first = messages()["daemon"]["first"].take();
+    let mut first = messages()["guard"]["first"].take();
     first["version"] = json!(version);
     first["environment"] = json!([raw(home)]);
     first

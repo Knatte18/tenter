@@ -1,0 +1,64 @@
+{
+  "guard": {
+    "arguments": ["guard-git", "/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
+    "first": {"version": 1, "environment": ["SE9NRT0vaG9tZS9tZQ=="]},
+    "serve": {
+      "message": "serve",
+      "tent": "c2hvcA==",
+      "socket_folder": "L3J1bi91c2VyLzEwMDAvdGVudGVyLzAxMjM0NTY3ODlhYi9zaG9w",
+      "bwrap": "L3Vzci9iaW4vYndyYXA=",
+      "git": "L3Vzci9iaW4vZ2l0",
+      "list": {}
+    }
+  },
+  "proxy": {
+    "arguments": ["/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
+    "first": {"version": 1, "environment": []},
+    "serve": {
+      "message": "serve",
+      "tent": "c2hvcA==",
+      "socket_folder": "L3J1bi91c2VyLzEwMDAvdGVudGVyLzAxMjM0NTY3ODlhYi9zaG9w",
+      "network": {
+        "start_folder": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL2FwcA==",
+        "project_folder": "L2hvbWUvbWUvQ29kZS93ZWJzaG9w",
+        "network": [
+          {"host": "bnJrLm5v", "port": 443, "decider": {"file": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcG9saWN5LnlhbWw=", "line": 3}}
+        ],
+        "every_address": false,
+        "entries": [
+          {
+            "host": "YXBpLmV4YW1wbGUuY29t",
+            "port": 443,
+            "decider": {"file": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcG9saWN5LnlhbWw=", "line": 4},
+            "variable": "U0hPUF9VUkw=",
+            "local_port": 28129,
+            "trust": null,
+            "allow": [{"method": "R0VU", "path": "Lw=="}],
+            "login": {
+              "file": "L2hvbWUvbWUvLnNob3AvbG9naW4uanNvbg==",
+              "key": ["dG9rZW4="],
+              "header": "QXV0aG9yaXphdGlvbg==",
+              "adds": [],
+              "expires": ["ZW5k"],
+              "renew": ["c2hvcA==", "bG9naW4="],
+              "renew_environment": []
+            }
+          }
+        ],
+        "false_key": "RkFMU0VLRVkyMzQ1Njc="
+      }
+    }
+  },
+  "daemon": {
+    "forget": {"message": "forget", "tent": "c2hvcA=="},
+    "waited": {"message": "waited", "number": 1, "result": "renewed"}
+  },
+  "helper": {
+    "ready": {"version": 1, "refusal": null},
+    "not_ready": {"version": 1, "refusal": "dGhlIGNhbXAgZGFlbW9uIGlzIG9mIGFub3RoZXIgdmVyc2lvbiBvZiB0ZW50ZXIgdGhhbiB0aGUgcHJvZ3JhbSB0aGF0IGhlbHBzIGl0"},
+    "serves": {"message": "serves", "tent": "c2hvcA==", "refusal": null},
+    "refused": {"message": "serves", "tent": "c2hvcA==", "refusal": "dGhlIHNvY2tldCBmb2xkZXIgaXMgZ29uZQ=="},
+    "wait": {"message": "wait", "number": 1, "tent": "c2hvcA==", "entry": 0},
+    "report": {"message": "report", "text": "YSBjb21tYW5kIG9mIGdpdCB3YXMgbm90IGNsZWFyZWQgdXAgYWZ0ZXI="}
+  }
+}

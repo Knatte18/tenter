@@ -1,5 +1,5 @@
 // network_test.go tests the way out of real tents: which addresses each one reaches.
-// It also tests what happens to that when the camp daemon ends.
+// It also tests what happens to that when the camp daemon or the proxy ends.
 
 package cli_test
 
@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -199,6 +200,11 @@ done`
 	if want := "  api.example.com:443  through EXAMPLE_URL  ("; code != 0 || !strings.Contains(shown, want) || strings.Contains(shown, second) {
 		t.Errorf("tenter show ended with %d and printed\n%s; want it to hold %q and no real key", code, shown, want)
 	}
+	look := tenttest.Run(t, exec.Command("grep", "-rlFs", "-e", first, "-e", second,
+		filepath.Join(project.Folder, ".tenter"), filepath.Join(project.Machine, "run")))
+	if look.Output != "" {
+		t.Errorf("tenter wrote a real key in\n%s", look.Output)
+	}
 }
 
 func TestTrustEndsOnlyTheEncryptionOfItsOwnAddress(t *testing.T) {
@@ -244,8 +250,13 @@ files: {~/.false: login}`)
 			lines, got.Errors)
 	}
 
-	authority, err := os.ReadFile(filepath.Join(project.CampFolder(t), "authority.pem"))
+	authorityFile := filepath.Join(project.CampFolder(t), "authority.pem")
+	authority, err := os.ReadFile(authorityFile)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The next tenter run would fail if it read the private key.
+	if err := os.Chmod(authorityFile, 0); err != nil {
 		t.Fatal(err)
 	}
 	_, private, _ := strings.Cut(string(authority), "-----BEGIN PRIVATE KEY-----\n")
@@ -264,7 +275,7 @@ files: {~/.false: login}`)
 
 func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
 	t.Parallel()
-	// mostMemory is in KiB, and far below what the server sends if the camp daemon would keep it all.
+	// mostMemory is in KiB, and far below what the server sends if the proxy would keep it all.
 	const mostMemory = 128 << 10
 	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['endless.test:80', 'open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
@@ -314,9 +325,9 @@ func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
 		mustServe("while one tent wrote " + strings.TrimSpace(want))
 	}
 	memory := peakMemory(t, project)
-	t.Logf("with %d unread answers, the camp daemon took at most %d KiB of memory", tenttest.UnreadAnswers, memory)
+	t.Logf("with %d unread answers, the proxy took at most %d KiB of memory", tenttest.UnreadAnswers, memory)
 	if memory > mostMemory {
-		t.Errorf("with %d unread answers, the camp daemon took %d KiB of memory; want at most %d",
+		t.Errorf("with %d unread answers, the proxy took %d KiB of memory; want at most %d",
 			tenttest.UnreadAnswers, memory, mostMemory)
 	}
 	input.Close()
@@ -325,10 +336,10 @@ func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
 	}
 }
 
-// peakMemory returns the most memory that the daemon of the project's camp has had at once, in KiB.
+// peakMemory returns the most memory that the proxy of the project's camp has had at once, in KiB.
 func peakMemory(t *testing.T, project *tenttest.Project) int {
 	t.Helper()
-	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", project.ProgramID(t)))
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", project.ProxyID(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,8 +429,15 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	nothing := map[string]string{plain: hasEnded, encrypted: "Service Unavailable", other: hasEnded}
 	mustGive("without the camp daemon, in the first tent", fetchFirst, nothing)
 	mustGive("without the camp daemon, in the second tent", fetchSecond, nothing)
-	for range 2 {
-		// The second time replaces a daemon that lives.
+	for i := range 3 {
+		// The second time replaces a daemon that lives, and the third one that ended with its proxy.
+		if i == 2 {
+			if err := syscall.Kill(project.ProxyID(t), syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			tenttest.WaitForLock(t, filepath.Join(project.CampFolder(t), "program.lock"))
+			mustGive("without the proxy, in the first tent", fetchFirst, nothing)
+		}
 		said := project.MustRun(t, "up")
 		if want := fmt.Sprintf("a tent, which process %d runs, was made by another version", oldForm.Process.Pid); !strings.Contains(said, want) {
 			t.Errorf("tenter up said %q; want %q in it", said, want)
@@ -505,7 +523,7 @@ func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 			t.Errorf("a tent ended with %v: %s", err, tent.errors)
 		}
 	}
-	t.Logf("%d tents took %v, and the camp daemon at most %d KiB of memory", count, time.Since(begun), peakMemory(t, project))
+	t.Logf("%d tents took %v, and the proxy at most %d KiB of memory", count, time.Since(begun), peakMemory(t, project))
 	if left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*")); err != nil || len(left) > 0 {
 		t.Errorf("the tents left %v, %v; want nothing", left, err)
 	}

@@ -1,4 +1,4 @@
-// released_test.go tests the two released files beside each other, with the camp daemon that cmd/tenter builds.
+// released_test.go tests the released files beside each other, with the camp daemon and the proxy that cmd builds.
 
 package roomtest_test
 
@@ -63,18 +63,21 @@ func TestReleasedFilesMakeACommitTogether(t *testing.T) {
 	main := project.MakeRepository(t, "main")
 	folder := t.TempDir()
 	maker := tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent"))
-	tenter := filepath.Join(folder, "tenter")
-	// Go keeps the result of a test run until a file changes that the run has looked at.
-	if _, err := os.Stat(filepath.Join("..", "..", "cmd", "tenter", "main.go")); err != nil {
-		t.Fatal(err)
-	}
-	if got := tenttest.Run(t, exec.Command("go", "build", "-o", tenter, "github.com/Knatte18/tenter/cmd/tenter")); got.Code != 0 {
-		t.Fatalf("go build ended with %d: %s", got.Code, got.Errors)
+	for _, name := range []string{"tenter", "tenter-proxy"} {
+		// Go keeps the result of a test run until a file changes that the run has looked at.
+		if _, err := os.Stat(filepath.Join("..", "..", "cmd", name, "main.go")); err != nil {
+			t.Fatal(err)
+		}
+		build := exec.Command("go", "build", "-o", filepath.Join(folder, name), "github.com/Knatte18/tenter/cmd/"+name)
+		if got := tenttest.Run(t, build); got.Code != 0 {
+			t.Fatalf("go build ended with %d: %s", got.Code, got.Errors)
+		}
 	}
 
 	campFolder := project.CampFolder(t)
 	project.KillProgram(t)
-	startReleasedDaemon(t, project, tenter, campFolder)
+	// The daemon serves only once the proxy beside it is ready.
+	startReleasedDaemon(t, project, filepath.Join(folder, "tenter"), campFolder)
 	arguments, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", project.GuardID(t)))
 	if err != nil || !strings.HasPrefix(string(arguments), maker+"\x00") {
 		t.Errorf("the git guard was started as %q, %v; want from %s", arguments, err, maker)

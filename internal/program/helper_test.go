@@ -5,6 +5,7 @@ package program
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,9 @@ const (
 const relayWord = "relay-"
 
 const readyAnswer = `{"version":1,"refusal":null}`
+
+// lastReport is what a stand-in that replies says once the daemon sends no more. Its text is "ending".
+const lastReport = `{"message":"report","text":"ZW5kaW5n"}`
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && strings.HasPrefix(os.Args[1], relayWord) {
@@ -79,6 +83,7 @@ func standIn(way string, arguments []string) {
 	for {
 		line, err := lines.ReadBytes('\n')
 		if err != nil {
+			_, _ = io.WriteString(socket, lastReport+"\n")
 			return
 		}
 		if _, err := read.Write(line); err != nil {
@@ -203,11 +208,11 @@ func startPlayedDaemon(t *testing.T) *playedDaemon {
 	daemon.ctx, daemon.askedToEnd = context.WithCancel(context.Background())
 	t.Cleanup(daemon.askedToEnd)
 	daemon.faults = faultFile{records: RecordsFolder{Path: filepath.Join(folder, ".tenter")}}
-	settings := Settings{Program: os.Args[0], Helpers: []string{relayWord + "first", relayWord + "second"},
-		Waits: Waits{Answer: time.Minute, End: time.Minute}}
+	settings := Settings{Renewer: os.Args[0], Guard: []string{os.Args[0], relayWord + "first"},
+		Proxy: []string{os.Args[0], relayWord + "second"}, Waits: Waits{Answer: time.Minute, End: time.Minute}}
 	runtime.LockOSThread()
 	daemon.all, err = beginServing(daemon.ctx, Place{CampFolder: replacement.Folder, Records: daemon.faults.records.Path},
-		settings, nil, nil, daemon.held, daemon.faults)
+		settings, nil, daemon.held, daemon.faults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +228,16 @@ func startPlayedDaemon(t *testing.T) *playedDaemon {
 		_ = daemon.maker.Process.Kill()
 		_ = daemon.maker.Wait()
 	})
-	list, err := place.List{}.Encode()
+	// The key ends in the year 2100, so that nothing is renewed.
+	loginFile := filepath.Join(folder, "login.json")
+	if err := os.WriteFile(loginFile, []byte(`{"token": "KEY", "end": 4102444800}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := place.List{Entries: []place.Entry{
+		{Host: "api.example.com", Port: 443, Login: &place.Login{File: loginFile, Key: []string{"token"},
+			Header: "Authorization", Expires: []string{"end"}, Renew: []string{"shop", "login"}}},
+		{Host: "open.example.com", Port: 443},
+	}}.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +289,7 @@ func TestTentIsServedOnlyByEveryHelper(t *testing.T) {
 		daemon.first.answer(t, daemon.first.expect(t, "serve"), "null")
 
 		reason := daemon.held.waitUntilGone(daemon.ctx.Done(), daemon.all.failed, daemon.faults)
-		if want := "its helper relay-second failed: it gave no answer in time"; reason != want {
+		if want := "its helper tenter-proxy failed: it gave no answer in time"; reason != want {
 			t.Errorf("waitUntilGone = %q; want %q", reason, want)
 		}
 		refusedFor(t, <-result, "it gave no answer in time")
@@ -315,13 +329,48 @@ func TestTentIsServedOnlyByEveryHelper(t *testing.T) {
 	})
 }
 
-// startStandIn starts the test binary as a helper, and locks the test to its thread, which the helper lives by.
-func startStandIn(t *testing.T, lock *os.File, environment []string, waits Waits, report func(string),
+func TestProxyWaitsOnlyForLoginsThatAreRenewed(t *testing.T) {
+	t.Parallel()
+	daemon := startPlayedDaemon(t)
+	result := daemon.ask()
+	daemon.first.answer(t, daemon.first.expect(t, "serve"), "null")
+	tent := daemon.second.expect(t, "serve")
+	daemon.second.answer(t, tent, "null")
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	wait := func(number int, tent string, entry int) {
+		t.Helper()
+		_, err := fmt.Fprintf(daemon.second.connection,
+			`{"message":"wait","number":%d,"tent":%q,"entry":%d}`+"\n", number, tent, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wait(7, tent, 0)
+	if got, err := daemon.second.lines.ReadString('\n'); got != `{"message":"waited","number":7,"result":"renewed"}`+"\n" {
+		t.Errorf("about a key that has not expired, the daemon said %q, %v; want that it is renewed", got, err)
+	}
+	wait(8, "Z29uZQ==", 0)
+	if got, err := daemon.second.lines.ReadString('\n'); got != `{"message":"waited","number":8,"result":"still-renewing"}`+"\n" {
+		t.Errorf("about a tent that is gone, the daemon said %q, %v; want that it is still being renewed", got, err)
+	}
+	wait(9, tent, 1)
+	reason := daemon.held.waitUntilGone(daemon.ctx.Done(), daemon.all.failed, daemon.faults)
+	if want := "its helper tenter-proxy failed: it asked about an entry without a login that is renewed"; reason != want {
+		t.Errorf("waitUntilGone = %q; want %q", reason, want)
+	}
+}
+
+// startStandIn starts the test binary as a helper of the kind given, whose command it sets.
+// It locks the test to its thread, which the helper lives by.
+func startStandIn(t *testing.T, kind helperKind, lock *os.File, waits Waits, report func(string),
 	arguments ...string) *helper {
 	t.Helper()
 	runtime.LockOSThread()
-	command := exec.Command(os.Args[0], append([]string{standInArgument}, arguments...)...)
-	one, err := startHelper(command, lock, environment, waits, report, func(work func()) { work() })
+	kind.command = append([]string{os.Args[0], standInArgument}, arguments...)
+	one, err := startHelper(kind, lock, waits, report, func(work func()) { work() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,25 +380,71 @@ func startStandIn(t *testing.T, lock *os.File, environment []string, waits Waits
 
 func TestMessagesToAHelperHaveTheAgreedForm(t *testing.T) {
 	t.Parallel()
-	content, err := os.ReadFile(filepath.Join("..", "..", "examples", "messages-of-the-git-guard.json"))
+	content, err := os.ReadFile(filepath.Join("..", "..", "examples", "messages-of-the-helpers.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var example struct {
-		Daemon map[string]map[string]any  `json:"daemon"`
-		Helper map[string]json.RawMessage `json:"helper"`
-	}
+	var example map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(content, &example); err != nil {
 		t.Fatal(err)
 	}
 	said := func(name string) string {
-		var line strings.Builder
-		encoder := json.NewEncoder(&line)
-		if err := encoder.Encode(example.Helper[name]); err != nil {
+		var line bytes.Buffer
+		if err := json.Compact(&line, example["helper"][name]); err != nil {
 			t.Fatal(err)
 		}
-		return strings.TrimSuffix(line.String(), "\n")
+		return line.String()
 	}
+	renewed := func(tent string, entry int) (WaitResult, error) {
+		if tent != "shop" || entry != 0 {
+			t.Errorf("the proxy waits for the entry %d of %q; want the first of shop", entry, tent)
+		}
+		return Renewed, nil
+	}
+	tests := []struct {
+		name    string
+		kind    helperKind
+		replies []string
+		// messages holds where in the example each message is that the helper must read.
+		messages [][2]string
+	}{
+		{"guard", helperKind{environment: []string{"HOME=/home/me"}, askToServe: askGuard},
+			[]string{said("ready"), said("report") + "\n" + said("serves"), said("refused")},
+			[][2]string{{"guard", "first"}, {"guard", "serve"}, {"guard", "serve"}, {"daemon", "forget"}}},
+		// The report follows the answer to the wait, so that the order of the messages is known.
+		{"proxy", helperKind{askToServe: askProxy, waitForLogin: renewed},
+			[]string{said("ready"), said("wait") + "\n" + said("serves"), said("report"), said("refused")},
+			[][2]string{{"proxy", "first"}, {"proxy", "serve"}, {"daemon", "waited"}, {"proxy", "serve"}, {"daemon", "forget"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			lines := talkWithStandIn(t, tt.kind, said("not_ready"), tt.replies)
+			if len(lines) != len(tt.messages) {
+				t.Fatalf("the helper read %d lines; want %d", len(lines), len(tt.messages))
+			}
+			for i, at := range tt.messages {
+				var got, want map[string]any
+				err := errors.Join(json.Unmarshal([]byte(lines[i]), &got), json.Unmarshal(example[at[0]][at[1]], &want))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The finished list has an example of its own, and an empty object stands for it in this one.
+				if list, isList := got["list"].(map[string]any); isList && len(list) > 0 {
+					got["list"] = map[string]any{}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("message %s = %v; want %v", at, got, want)
+				}
+			}
+		})
+	}
+}
+
+// talkWithStandIn has a stand-in of the kind given serve a tent and refuse it the next time, and returns what it read.
+// The stand-in says replies. Another one says notReady, and must then count as not ready.
+func talkWithStandIn(t *testing.T, kind helperKind, notReady string, replies []string) []string {
+	t.Helper()
 	lock, err := os.Create(filepath.Join(t.TempDir(), "lock"))
 	if err != nil {
 		t.Fatal(err)
@@ -358,14 +453,28 @@ func TestMessagesToAHelperHaveTheAgreedForm(t *testing.T) {
 	waits := Waits{Answer: time.Minute, End: time.Minute}
 	reports := make(chan string, 1)
 	read := filepath.Join(t.TempDir(), "read")
-	one := startStandIn(t, lock, []string{"HOME=/home/me"}, waits, func(text string) { reports <- text },
-		standInReplies, read, said("ready"), said("report")+"\n"+said("serves"), said("refused"))
+	one := startStandIn(t, kind, lock, waits, func(text string) { reports <- text },
+		append([]string{standInReplies, read}, replies...)...)
 	ctx := context.Background()
+	policy := "/home/me/Code/webshop/_tenter/policy.yaml"
 	tent := helperTent{
 		name:         "shop",
 		socketFolder: "/run/user/1000/tenter/0123456789ab/shop",
 		bwrap:        "/usr/bin/bwrap",
 		git:          "/usr/bin/git",
+		list: place.List{
+			StartFolder:   "/home/me/Code/webshop/app",
+			ProjectFolder: "/home/me/Code/webshop",
+			Network:       []place.Address{{Host: "nrk.no", Port: 443, Decider: place.Position{File: policy, Line: 3}}},
+			Entries: []place.Entry{{Host: "api.example.com", Port: 443, Decider: place.Position{File: policy, Line: 4},
+				Variable: "SHOP_URL", LocalPort: 28129, Allow: []place.Request{{Method: "GET", Path: "/"}},
+				Login: &place.Login{File: "/home/me/.shop/login.json", Key: []string{"token"}, Header: "Authorization",
+					Expires: []string{"end"}, Renew: []string{"shop", "login"},
+					RenewEnvironment: []place.Variable{{Name: "SHOP_SECRET", Value: "secret"}}}}},
+			FalseKey: "FALSEKEY234567",
+			// No helper but the git guard may know the home folder.
+			Home: "/home/me",
+		},
 	}
 
 	if err := one.waitUntilReady(ctx); err != nil {
@@ -383,36 +492,25 @@ func TestMessagesToAHelperHaveTheAgreedForm(t *testing.T) {
 	}
 	one.forget(tent.name)
 	endHelpers([]*helper{one}, time.Minute)
-
-	notReady := startStandIn(t, lock, nil, waits, nil,
-		standInReplies, filepath.Join(t.TempDir(), "read"), said("not_ready"))
-	const unready = "the camp daemon is of another version of tenter than the program that helps it"
-	if err := notReady.waitUntilReady(ctx); err == nil || err.Error() != unready {
-		t.Errorf("waitUntilReady = %v; want %q", err, unready)
+	select {
+	case got := <-reports:
+		if got != "ending" {
+			t.Errorf("report of an ending helper = %q; want %q", got, "ending")
+		}
+	default:
+		t.Error("the report of an ending helper is not taken")
 	}
 
+	other := startStandIn(t, kind, lock, waits, func(string) {}, standInReplies, filepath.Join(t.TempDir(), "read"), notReady)
+	const unready = "the camp daemon is of another version of tenter than the program that helps it"
+	if err := other.waitUntilReady(ctx); err == nil || err.Error() != unready {
+		t.Errorf("waitUntilReady = %v; want %q", err, unready)
+	}
 	written, err := os.ReadFile(read)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(written), "\n"), "\n")
-	names := []string{"first", "serve", "serve", "forget"}
-	if len(lines) != len(names) {
-		t.Fatalf("the helper read %d lines; want %d", len(lines), len(names))
-	}
-	for i, name := range names {
-		var got map[string]any
-		if err := json.Unmarshal([]byte(lines[i]), &got); err != nil {
-			t.Fatal(err)
-		}
-		// The finished list has an example of its own, and an empty object stands for it in this one.
-		if list, isList := got["list"].(map[string]any); isList && len(list) > 0 {
-			got["list"] = map[string]any{}
-		}
-		if want := example.Daemon[name]; !reflect.DeepEqual(got, want) {
-			t.Errorf("message %s = %v; want %v", name, got, want)
-		}
-	}
+	return strings.Split(strings.TrimSuffix(string(written), "\n"), "\n")
 }
 
 func TestHelperThatFailsSaysWhy(t *testing.T) {
@@ -436,6 +534,8 @@ func TestHelperThatFailsSaysWhy(t *testing.T) {
 		{"never reads a large list", []string{standInSleeps}, time.Minute, short, true, "reads no more", true},
 		{"another version", replies(`{"version":2,"refusal":null}`), time.Minute, time.Minute, false,
 			"another version", true},
+		{"asks about a login as a guard", replies(readyAnswer, `{"message":"wait","number":1,"tent":"c2hvcA==","entry":0}`),
+			time.Minute, time.Minute, false, "is not to know of any", true},
 		{"ends by itself", []string{standInEnds}, time.Minute, time.Minute, false, "no such word", true},
 		{"ignores the closing of its socket", []string{standInSleeps}, time.Minute, time.Minute, false, "", false},
 	}
@@ -453,7 +553,7 @@ func TestHelperThatFailsSaysWhy(t *testing.T) {
 				arguments = append([]string{standInReplies, read}, arguments[1:]...)
 			}
 			waits := Waits{Answer: tt.answer, End: time.Minute}
-			one := startStandIn(t, lock.File(), nil, waits, nil, arguments...)
+			one := startStandIn(t, helperKind{askToServe: askGuard}, lock.File(), waits, func(string) {}, arguments...)
 			lock.Release()
 
 			tent := helperTent{name: "shop"}

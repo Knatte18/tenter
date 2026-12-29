@@ -198,7 +198,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **The network log can lack names, and some requests are not even counted.**
   This happens for a tent that floods [the log](network.md#the-log),
   and for every tent of the camp for the rest of the day once the file of that day is full.
-  When the camp daemon is killed, the counts of its last minute are lost,
+  When the proxy or the camp daemon is killed, the counts of the last minute are lost,
   and so are those since the file was full or could not be written.
   A request whose headers take more than 64 KiB, are cut off or have the wrong form is refused without a line or a count.
   An agent outside the tents can change or remove the log.

@@ -15,7 +15,7 @@
 
 ## What runs unseen
 
-- `PATTERN-nothing-forgotten` — a process or goroutine in the background: it has one owner and a clear end. A camp has [one daemon](docs/design/camp.md#the-camp-daemon).
+- `PATTERN-nothing-forgotten` — a process, thread or goroutine in the background: it has one owner and a clear end. A camp has [one daemon](docs/design/camp.md#the-camp-daemon), and the daemon has one proxy, which ends with it.
 
 ## Secrets and text
 

@@ -23,9 +23,6 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-// helperVersion is the version of the messages.
-const helperVersion = 1
-
 // The most that is kept of what a helper says.
 const (
 	// maxHelperLine is the most that one message holds.
@@ -42,15 +39,33 @@ type Waits struct {
 	End time.Duration
 }
 
+// helperKind is what sets one helper apart from the others.
+type helperKind struct {
+	// name is what the user knows the helper by.
+	name string
+	// command holds the full path of the program, and its arguments.
+	command []string
+	// environment holds the variables that the helper is told, each as NAME=value.
+	environment []string
+	// askToServe returns the message that asks the helper to serve a tent.
+	askToServe func(tent helperTent) (any, error)
+	// waitForLogin waits until the login of an entry of the tent is renewed, given the place of the entry in its list.
+	// It gives an error for an entry that the helper may not ask about.
+	// It is nil for a helper that may not ask at all.
+	waitForLogin func(tent string, entry int) (WaitResult, error)
+}
+
 // helper is a process that helps the daemon. It is safe for use by several goroutines at once.
 //
 // A helper that has failed stays failed, and every later call that waits for it returns the same reason.
 // The reason holds bytes of the helper as they are.
 type helper struct {
+	kind    helperKind
 	command *exec.Cmd
 	socket  net.Conn
 	waits   Waits
 	report  func(text string)
+	guard   func(work func())
 	// said is written until gone is closed, and read only after that.
 	said errorText
 
@@ -64,6 +79,8 @@ type helper struct {
 	failing sync.Once
 	// gone is closed when the process has been waited for.
 	gone chan struct{}
+	// deaf is closed when nothing more of what the helper says is read.
+	deaf chan struct{}
 
 	// sending is held while a message is written.
 	sending sync.Mutex
@@ -82,6 +99,30 @@ type helperTent struct {
 	list       place.List
 }
 
+// askGuard returns the message that asks the git guard to serve the tent.
+func askGuard(tent helperTent) (any, error) {
+	list, err := tent.list.Encode()
+	return guardServeMessage{
+		Message:      ServeKind,
+		Tent:         form.Bytes(tent.name),
+		SocketFolder: form.Bytes(tent.socketFolder),
+		Bwrap:        form.Bytes(tent.bwrap),
+		Git:          form.OrNull(form.Bytes(tent.git)),
+		List:         list,
+	}, err
+}
+
+// askProxy returns the message that asks the proxy to serve the tent.
+func askProxy(tent helperTent) (any, error) {
+	network, err := tent.list.EncodeNetwork()
+	return ProxyServeMessage{
+		Message:      ServeKind,
+		Tent:         form.Bytes(tent.name),
+		SocketFolder: form.Bytes(tent.socketFolder),
+		Network:      network,
+	}, err
+}
+
 // helperMessage is a message of a helper. The answer to the first message has an empty Message.
 type helperMessage struct {
 	Message string      `json:"message"`
@@ -89,6 +130,8 @@ type helperMessage struct {
 	Tent    form.Bytes  `json:"tent"`
 	Refusal *form.Bytes `json:"refusal"`
 	Text    form.Bytes  `json:"text"`
+	Number  int         `json:"number"`
+	Entry   int         `json:"entry"`
 }
 
 // errorText keeps the start of what is written to it, up to maxHelperErrors.
@@ -102,13 +145,13 @@ func (text *errorText) Write(written []byte) (int, error) {
 	return len(written), nil
 }
 
-// startHelper starts command as a helper and sends it the first message, with the variables in environment.
+// startHelper starts a helper of the kind given, and sends it the first message.
 // The helper gets its socket to the daemon as number 3 and lock as number 4.
 // report gets each text that the helper has for the user, not escaped, and guard runs the work of each goroutine.
 // The kernel kills the helper when the calling thread ends,
 // so the caller must be locked to a thread that lives as long as the helper should.
-func startHelper(command *exec.Cmd, lock *os.File, environment []string, waits Waits,
-	report func(text string), guard func(work func())) (*helper, error) {
+func startHelper(kind helperKind, lock *os.File, waits Waits, report func(text string),
+	guard func(work func())) (*helper, error) {
 	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -120,15 +163,19 @@ func startHelper(command *exec.Cmd, lock *os.File, environment []string, waits W
 	if err != nil {
 		return nil, err
 	}
+	command := exec.Command(kind.command[0], kind.command[1:]...)
 	one := &helper{
+		kind:    kind,
 		command: command,
 		socket:  socket,
 		waits:   waits,
 		report:  report,
+		guard:   guard,
 		ready:   make(chan *form.Bytes, 1),
 		failed:  make(chan error, 1),
 		down:    make(chan struct{}),
 		gone:    make(chan struct{}),
+		deaf:    make(chan struct{}),
 		asked:   map[string][]chan *form.Bytes{},
 	}
 	command.Dir = "/"
@@ -148,10 +195,7 @@ func startHelper(command *exec.Cmd, lock *os.File, environment []string, waits W
 		close(one.gone)
 	})
 	go guard(one.read)
-	one.send(struct {
-		Version     int          `json:"version"`
-		Environment []form.Bytes `json:"environment"`
-	}{helperVersion, form.Texts(environment)})
+	one.send(FirstMessage{Version: HelperVersion, Environment: form.Texts(kind.environment)})
 	return one, nil
 }
 
@@ -164,7 +208,7 @@ func (one *helper) waitUntilReady(ctx context.Context) error {
 // serve asks the helper to serve the tent, and returns when it does.
 // It returns an error when the helper refuses the tent, has failed or gives no answer in time, or when ctx is done.
 func (one *helper) serve(ctx context.Context, tent helperTent) error {
-	list, err := tent.list.Encode()
+	message, err := one.kind.askToServe(tent)
 	if err != nil {
 		return err
 	}
@@ -172,30 +216,13 @@ func (one *helper) serve(ctx context.Context, tent helperTent) error {
 	one.mutex.Lock()
 	one.asked[tent.name] = append(one.asked[tent.name], answer)
 	one.mutex.Unlock()
-	one.send(struct {
-		Message      string          `json:"message"`
-		Tent         form.Bytes      `json:"tent"`
-		SocketFolder form.Bytes      `json:"socket_folder"`
-		Bwrap        form.Bytes      `json:"bwrap"`
-		Git          *form.Bytes     `json:"git"`
-		List         json.RawMessage `json:"list"`
-	}{
-		Message:      "serve",
-		Tent:         form.Bytes(tent.name),
-		SocketFolder: form.Bytes(tent.socketFolder),
-		Bwrap:        form.Bytes(tent.bwrap),
-		Git:          form.OrNull(form.Bytes(tent.git)),
-		List:         list,
-	})
+	one.send(message)
 	return one.await(ctx, answer)
 }
 
 // forget tells the helper that the tent called name has ended.
 func (one *helper) forget(name string) {
-	one.send(struct {
-		Message string     `json:"message"`
-		Tent    form.Bytes `json:"tent"`
-	}{"forget", form.Bytes(name)})
+	one.send(ForgetMessage{Message: ForgetKind, Tent: form.Bytes(name)})
 }
 
 // await waits for an answer of the helper, and returns its refusal or why none came.
@@ -262,6 +289,7 @@ func (one *helper) fail(reason error) {
 
 // read takes what the helper says until it can be heard no longer, and has the helper count as failed then.
 func (one *helper) read() {
+	defer close(one.deaf)
 	lines := bufio.NewScanner(one.socket)
 	lines.Buffer(nil, maxHelperLine)
 	for lines.Scan() {
@@ -295,7 +323,7 @@ func (one *helper) take(line []byte) error {
 		default:
 			return errors.New("it answered the first message twice")
 		}
-	case "serves":
+	case ServesKind:
 		name := string(message.Tent)
 		one.mutex.Lock()
 		defer one.mutex.Unlock()
@@ -305,10 +333,25 @@ func (one *helper) take(line []byte) error {
 		}
 		waiting[0] <- message.Refusal
 		one.asked[name] = waiting[1:]
-	case "report":
+	case WaitKind:
+		if one.kind.waitForLogin == nil {
+			return errors.New("it asked about a login, and is not to know of any")
+		}
+		go one.guard(func() { one.answerWait(message) })
+	case ReportKind:
 		one.report(string(message.Text))
 	}
 	return nil
+}
+
+// answerWait tells the helper what comes of waiting for the login that its message asks about.
+func (one *helper) answerWait(message helperMessage) {
+	result, err := one.kind.waitForLogin(string(message.Tent), message.Entry)
+	if err != nil {
+		one.fail(err)
+		return
+	}
+	one.send(WaitedMessage{Message: WaitedKind, Number: message.Number, Result: result})
 }
 
 // readHelperMessage returns the message that line holds.
@@ -322,13 +365,15 @@ func readHelperMessage(line []byte) (helperMessage, error) {
 	var wanted []string
 	switch message.Message {
 	case "":
-		if message.Version != helperVersion {
+		if message.Version != HelperVersion {
 			return helperMessage{}, errors.New("it is of another version of tenter")
 		}
 		wanted = []string{"refusal", "version"}
-	case "serves":
+	case ServesKind:
 		wanted = []string{"message", "refusal", "tent"}
-	case "report":
+	case WaitKind:
+		wanted = []string{"entry", "message", "number", "tent"}
+	case ReportKind:
 		wanted = []string{"message", "text"}
 	default:
 		return helperMessage{}, errors.New("it said a message of an unknown kind")
@@ -339,11 +384,13 @@ func readHelperMessage(line []byte) (helperMessage, error) {
 	return message, nil
 }
 
-// endHelpers closes the sockets of the helpers and waits for all of them together for as long as wait.
+// endHelpers tells the helpers that nothing more comes, and waits for all of them together for as long as wait.
 // It kills those that are left, and returns when each process is gone.
+// What a helper reports until then is still taken.
 func endHelpers(helpers []*helper, wait time.Duration) {
 	for _, one := range helpers {
-		one.socket.Close()
+		// This fails for a socket that is closed already.
+		_ = one.socket.(*net.UnixConn).CloseWrite()
 	}
 	waited, stop := context.WithTimeout(context.Background(), wait)
 	defer stop()
@@ -355,5 +402,11 @@ func endHelpers(helpers []*helper, wait time.Duration) {
 			_ = one.command.Process.Kill()
 			<-one.gone
 		}
+		// A process that the helper leaves behind can hold its socket open.
+		select {
+		case <-one.deaf:
+		case <-waited.Done():
+		}
+		one.socket.Close()
 	}
 }

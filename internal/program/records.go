@@ -1,4 +1,5 @@
-// records.go opens and removes files in .tenter for a camp daemon, which never takes the lock on that folder.
+// records.go opens and removes files in .tenter for a camp daemon and its proxy.
+// Neither of them takes the lock on that folder.
 
 package program
 
@@ -11,7 +12,7 @@ import (
 	"syscall"
 )
 
-// RecordsFolder is the .tenter folder of a camp's project, as the camp daemon writes in it.
+// RecordsFolder is the .tenter folder of a camp's project, as the camp daemon and the proxy write in it.
 // An agent may have replaced it or what lies in it, so nothing in it is reached through a link.
 type RecordsFolder struct {
 	// Path need not exist.
