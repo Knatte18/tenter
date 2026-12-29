@@ -6,9 +6,17 @@
   },
   "answers": {
     "done": {
-      "copied": ["ZGVmYXVsdA=="],
+      "copied": [
+        {"name": "ZGVmYXVsdA==", "file": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcGFja3MvZGVmYXVsdC55YW1s"}
+      ],
       "replaced": ["Y2xhdWRl"],
-      "kept": ["Z28="],
+      "kept": [
+        {
+          "name": "Z28=",
+          "file": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcGFja3MvZ28ueWFtbA==",
+          "shipped": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wLy50ZW50ZXIvcGFja3MvZ28ueWFtbA=="
+        }
+      ],
       "error": null
     },
     "failed": {

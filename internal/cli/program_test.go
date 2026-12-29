@@ -92,9 +92,21 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForBlockedProcess(t, meanwhile.Process.Pid)
+	// A tenter up waits for the mark too, after its list was answered, and nobody else may then change the packs.
+	replacing := project.Command("up")
+	if err := replacing.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForBlockedProcess(t, replacing.Process.Pid)
+	if isFree(t, filepath.Join(project.Folder, ".tenter")) {
+		t.Error("tenter up has let go of .tenter before the new daemon serves")
+	}
 	mark.Close()
 	if err := meanwhile.Wait(); err != nil {
 		t.Errorf("tenter run of a camp being replaced ended with %v; want it to wait", err)
+	}
+	if err := replacing.Wait(); err != nil {
+		t.Errorf("tenter up of a camp being replaced ended with %v; want it to wait", err)
 	}
 
 	project.KillProgram(t)

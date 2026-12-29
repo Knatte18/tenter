@@ -18,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
@@ -320,7 +319,7 @@ func (room *room) inputWith(places []place.Place) handover.Input {
 	return handover.Input{
 		Bwrap:       room.bwrap,
 		List:        place.List{Places: places, Home: room.asking.Home},
-		SystemLinks: compile.SystemLinks,
+		SystemLinks: place.SystemLinks,
 		User:        handover.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
 	}
 }

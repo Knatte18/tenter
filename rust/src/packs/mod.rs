@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use asked::{WORD, answer};
 
+/// The pack that is always in, without being listed.
+pub(crate) const DEFAULT_PACK: &str = "default";
+
 /// The packs that one version of tenter ships.
 pub struct Collection(pub Vec<Pack>);
 
@@ -34,6 +37,13 @@ pub struct Folders {
     pub packs: PathBuf,
     /// Holds what tenter writes for itself. It must exist, and be no link.
     pub records: PathBuf,
+}
+
+impl Folders {
+    /// Returns the folder among the records that holds the shipped version of each pack that was kept.
+    fn own_copies(&self) -> PathBuf {
+        self.records.join("packs")
+    }
 }
 
 /// Which copies are brought up to date.
@@ -105,7 +115,7 @@ impl Collection {
             }
             let sum = files::checksum(&folders.packs, &folders.packs, name)?;
             if !pack.was_shipped_as(sum.as_deref()) {
-                let own = folders.records.join("packs");
+                let own = folders.own_copies();
                 files::make_folder(&own)?;
                 files::write(pack, &own)?;
                 done.kept.push(name);
@@ -116,6 +126,15 @@ impl Collection {
             }
         }
         Ok(())
+    }
+
+    /// Reports whether the copy of the pack in the folder is one that was shipped at some time.
+    /// The copy must be there.
+    pub(crate) fn is_unchanged(&self, name: &str, packs: &Path) -> Result<bool, Failure> {
+        let Some(pack) = self.pack(name.as_bytes()) else {
+            return Ok(false);
+        };
+        Ok(pack.was_shipped_as(files::checksum(packs, packs, name)?.as_deref()))
     }
 
     /// Returns the pack with the name.
@@ -129,6 +148,11 @@ impl Pack {
     fn was_shipped_as(&self, sum: Option<&str>) -> bool {
         sum.is_some_and(|sum| self.checksums.contains(&sum))
     }
+}
+
+/// Reports whether the copying of a pack was cut off, as the folder of records shows.
+pub(crate) fn has_move(records: &Path) -> Result<bool, Failure> {
+    files::is_there(&records.join(moving::MOVE_NAME))
 }
 
 /// Reports whether the folder holds a copy of the pack.

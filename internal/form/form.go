@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 )
 
 // Bytes is text or content of any bytes, which JSON has in base64.
@@ -55,6 +56,26 @@ func OrZero[T any](written *T) T {
 		return absent
 	}
 	return *written
+}
+
+// CheckFields refuses content with a field that read has not, or without one that read has, in any order.
+// read must be what was read from content. A field that is there twice is not seen.
+func CheckFields(content []byte, read any) error {
+	again, err := json.Marshal(read)
+	if err != nil {
+		return err
+	}
+	var written, wanted any
+	if err := json.Unmarshal(content, &written); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(again, &wanted); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(written, wanted) {
+		return errors.New("a field is unknown or missing, or has a value of a wrong form")
+	}
+	return nil
 }
 
 // Check refuses content that is anything else than read as JSON, but for the space between its parts.

@@ -9,8 +9,9 @@
 ## What a tent opens
 
 - `PATTERN-closed-until-opened` — anything a tent of a camp can reach: only the policy and the packs it uses open it. Code opens nothing on its own beyond [what every tent has](docs/design/camp.md#what-every-tent-has) and [the camp's `_tenter`](docs/design/paths.md#tenters-own-folders).
-- `PATTERN-general` — Go code outside the tests: what one program needs, such as Claude, lies in a pack. Go code may know only git, the programs tenter itself starts, the protected names in `internal/policy`, the list of shipped packs in `internal/packs`, and names in help and examples.
-- `PATTERN-decide-then-build` — making a tent of a camp: `internal/compile` makes the finished list from the policy and its packs, and starts no program. In the program in `rust/`, the code that makes a tent builds what the list says, never reads the policy, and decides nothing about what is open. What that program reads of a policy, it does in modules of their own, which start no program and which the code that makes a tent does not call. (test, for the Go code)
+- `PATTERN-general` — code outside the tests, in Go and in Rust: what one program needs, such as Claude, lies in a pack. Code may know only git, the programs tenter itself starts, the protected names in `rust/src/policy`, the list of shipped packs in `rust/src/packs`, and names in help and examples.
+- `PATTERN-decide-then-build` — making a tent of a camp: the Rust module `decide` makes the finished list from the policy and its packs, and starts no program. The module `tent` builds what the list says, never reads the policy, and decides nothing about what is open. (test)
+- `PATTERN-one-form` — what Go and Rust both read or decide: it stands in `docs/design/rust.md`, with examples in one folder that the tests of both languages read. Nothing else is kept in both. (test)
 
 ## What runs unseen
 

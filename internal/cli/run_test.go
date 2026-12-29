@@ -390,8 +390,12 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		pathWord:     {`{"tenter_folder":"` + tenterFolder + `"}`, `"refusal":null`},
 		packsWord:    {`{"tenter_folder":"` + tenterFolder + `","packs":[],"only_missing":true}`, `"error":null`},
 		goneTentWord: {`{"list":` + list + `,"program":null}`, `"names":[]`},
+		listWord: {`{"tenter_folder":"` + tenterFolder + `","project_folder":"` + inBase64(project.Folder) +
+			`","start_folder":"` + inBase64(project.Folder) + `","runtime_folder":"` + inBase64(project.Machine) +
+			`","user":"` + inBase64("me") + `","only_write":null,"own_programs":[],"false_key":null,"with_uncopied":true}`,
+			`"refusal":null`},
 	}
-	for _, word := range []string{"make", pathWord, packsWord, goneTentWord, "unknown"} {
+	for _, word := range []string{"make", pathWord, packsWord, goneTentWord, listWord, "unknown"} {
 		const isTent = "this is a tent"
 		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
 		if got.Code != 125 || !strings.Contains(got.Errors, isTent) {

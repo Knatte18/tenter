@@ -3,7 +3,6 @@
 package place
 
 import (
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,6 +110,9 @@ const ProxyPort = 28128
 // They are those of the machine and that of the camp.
 const CertificatesFile = "/run/tenter/certificates.pem"
 
+// SystemLinks holds the links that every tent has, whatever the policy opens.
+var SystemLinks = []string{"/bin", "/sbin", "/lib", "/lib64"}
+
 // Address is an open network address, which covers the names below it too.
 type Address struct {
 	// Host is in small letters.
@@ -126,7 +128,9 @@ type Entry struct {
 	Host    string
 	Port    int
 	Decider Position
-	// Variable is the variable of the tent that holds the LocalAddress. It is empty for an entry with Trust.
+	// Variable is the variable of the tent that holds the address http://127.0.0.1 with the LocalPort.
+	// Programs send their requests to that address.
+	// It is empty for an entry with Trust.
 	Variable string
 	// LocalPort is the port of the tent's own address 127.0.0.1 that leads to the proxy for this entry alone.
 	// It is 0 for an entry with Trust.
@@ -138,11 +142,6 @@ type Entry struct {
 	Allow []Request
 	// Login is nil when no login is put in.
 	Login *Login
-}
-
-// LocalAddress returns the address that programs in the tent send their requests to.
-func (entry Entry) LocalAddress() string {
-	return fmt.Sprintf("http://127.0.0.1:%d", entry.LocalPort)
 }
 
 // Request is a kind of request that is let through.

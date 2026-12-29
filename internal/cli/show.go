@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,9 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/escape"
-	"github.com/Knatte18/tenter/internal/packs"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
 	"github.com/Knatte18/tenter/internal/sockets"
@@ -64,31 +61,34 @@ func (p program) show(arguments []string) error {
 	if err != nil {
 		return err
 	}
+	// lock stays nil when there is no .tenter, and nothing then holds back another tenter.
+	var lock *camp.Lock
 	records, err := camp.ShareRecords(found.TenterFolder)
 	if err == nil {
 		defer records.Release()
-		if hasMove, err := packs.HasMove(records.Folder); err != nil {
-			return err
-		} else if hasMove {
-			return errors.New("the copying of a pack was cut off: run tenter up to finish it")
-		}
+		lock = records.Lock
 	} else if !errors.Is(err, camp.ErrNoRecords) {
 		return err
 	}
-	used, err := readSources(found.TenterFolder)
-	if err != nil {
-		return err
-	}
-	// Without the programs that make tents the list is the same, and tenter up says that they are missing.
+	// Without bwrap the list is the same, and tenter up says that it is missing.
 	started, _ := p.findStartedPrograms()
-	input, err := p.compileInput(used, folder, found, started)
+	question, err := p.listQuestion(folder, found, started)
 	if err != nil {
 		return err
 	}
-	list, err := compile.Compile(input)
+	question.WithUncopied = true
+	asked, err := p.askForList(lock, question)
 	if err != nil {
 		return err
 	}
+	if asked.Unready != nil {
+		return errors.New("the copying of a pack was cut off: run tenter up to finish it")
+	}
+	read := *asked.Read
+	if read.Refused != nil {
+		return read.Refused.asError()
+	}
+	list := read.list
 	if err := place.CheckOwnPlaces(list); err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (p program) show(arguments []string) error {
 		return err
 	}
 	if len(arguments) == 0 {
-		if err := p.printPacks(used, found.TenterFolder); err != nil {
+		if err := p.printPacks(read); err != nil {
 			return err
 		}
 		return p.printList(list, covered)
@@ -110,58 +110,11 @@ func (p program) show(arguments []string) error {
 	return err
 }
 
-// compileInput gathers what the finished list of a tent started in startFolder is made from.
-// The paths in started may be empty when no tent is made.
-// The ready-made files that the list puts in are added to the files of used when the list is made.
-func (p program) compileInput(used *sources, startFolder string, found camp.Camp, started startedPrograms) (compile.Input, error) {
-	home, err := homeFolder()
-	if err != nil {
-		return compile.Input{}, err
-	}
-	owner, err := userName(p.settings.UserNumber)
-	if err != nil {
-		return compile.Input{}, err
-	}
-	own, err := os.Executable()
-	if err != nil {
-		return compile.Input{}, err
-	}
-	ownPrograms := []string{own}
-	for _, path := range []string{started.bwrap, started.git, started.maker} {
-		if path != "" {
-			ownPrograms = append(ownPrograms, path)
-		}
-	}
-	return compile.Input{
-		Policy:        used.policy,
-		Packs:         used.packs,
-		ProjectFolder: found.Path,
-		TenterFolder:  found.TenterFolder,
-		RuntimeFolder: p.settings.RuntimeFolder,
-		StartFolder:   startFolder,
-		Home:          home,
-		User:          owner,
-		Variable:      os.LookupEnv,
-		OwnPrograms:   ownPrograms,
-		Used: func(path string, content []byte) {
-			used.files[strings.TrimPrefix(path, found.TenterFolder+"/")] = content
-		},
-	}, nil
-}
-
 // printPacks prints the packs in use, and which of them are not as some version of tenter shipped them.
-func (p program) printPacks(used *sources, tenterFolder string) error {
+func (p program) printPacks(read readList) error {
 	text := "packs:\n"
-	for _, pack := range used.packs {
-		about := "as tenter shipped it"
-		if slices.Contains(used.missing, pack.Name) {
-			about = "not copied yet"
-		} else if isUnchanged, err := packs.Shipped().IsUnchanged(pack.Name, filepath.Join(tenterFolder, packsName)); err != nil {
-			return err
-		} else if !isUnchanged {
-			about = "not one that this tenter has shipped"
-		}
-		text += "  " + escape.Text(pack.Name+"  ("+about+")") + "\n"
+	for _, pack := range read.Packs {
+		text += "  " + escape.Text(string(pack.Name)+"  ("+packStateTexts[pack.State]+")") + "\n"
 	}
 	_, err := io.WriteString(p.output, text)
 	return err
@@ -313,7 +266,7 @@ func explainPath(list place.List, covered []string, path string) (string, error)
 		name += " does not exist, and"
 	}
 	for _, link := range found.Links {
-		if list.HasLink(link.Path) || slices.Contains(compile.SystemLinks, link.Path) {
+		if list.HasLink(link.Path) || slices.Contains(place.SystemLinks, link.Path) {
 			continue
 		}
 		around, isDecided := list.Decide(link.Path)

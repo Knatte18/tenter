@@ -9,8 +9,8 @@ What is not tried is gathered here.
 ## How a tent is made
 
 [`tenter-tent`](rust.md), the program in Rust, makes the tent, and does it with `bwrap`.
-`tenter`, the program in Go, decides what the tent holds.
-`tenter-tent` also does what [`tenter` asks it for](rust.md#what-go-asks-for), such as bringing the packs up to date.
+It also works out what the tent holds, when `tenter`, the program in Go that you run,
+[asks it for that](rust.md#what-go-asks-for), and does what else it is asked, such as bringing the packs up to date.
 The reasons for `bwrap`, and what was tried, stand in
 [the study of what covers each requirement](../research/tent-coverage-study.md).
 Tenter itself adds:
@@ -88,8 +88,9 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 ## Built in this order
 
-Tenter is written in Go, but for the part that makes the tents, which is [a program in Rust](rust.md).
-In `v1.0.0` that part is in Go too.
+Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
+makes the finished list and brings the shipped packs up to date.
+In `v1.0.0` those parts are in Go too.
 All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.

@@ -140,10 +140,34 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(project.Folder, "free"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A folder with many others in it that only a pack opens, with protected names deep in one of them.
+	for i := range 100 {
+		project.Write(t, fmt.Sprintf("../home/cache/%d/file", i), "kept")
+	}
+	const deep = "/home/cache/deep/er"
+	if err := os.MkdirAll(base+deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, base+deep, "init", "--quiet")
+	for target, isLocked := range map[string]bool{
+		deep + "/.git/config": true, deep + "/_tenter/policy.yaml": true, deep + "/.tenter/log": false,
+	} {
+		if isLocked {
+			locked = append(locked, target)
+		} else {
+			closed = append(closed, target)
+		}
+		if _, err := os.Lstat(base + target); err != nil {
+			secrets[target] = rand.Text()
+			project.Write(t, ".."+target, secrets[target])
+		}
+	}
+	project.Write(t, "_tenter/packs/own.yaml", "write: [~/cache]")
 	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf(`path: ..
 write: [., .idea]
 read: [%q, %q, ./library, ~/shared]
 exclude: [secret.txt, ./shut]
+packs: [own]
 `, tenttest.Attacker(t), project.Machine))
 
 	attack := slices.Concat(tryWays(base, slices.Concat(readTries, writeTries), closed...), tryWays(base, writeTries, locked...))

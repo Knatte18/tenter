@@ -14,7 +14,6 @@ import (
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 )
 
 // loginHeaders holds the headers that often hold a login, and that a request with a real key never brings from the tent.
@@ -204,7 +203,7 @@ func (handler *entryHandler) checkAllowed(request *http.Request) error {
 	if !strings.HasPrefix(path, "/") {
 		return notPassed(http.StatusForbidden, netlog.RefusedNotAllowed, "it must ask for a path, such as /v1/run, and not for a full address")
 	}
-	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !policy.HasAmbiguousPart(path) &&
+	isOpen := !strings.ContainsAny(path, `%\`) && !strings.Contains(path, "//") && !hasAmbiguousPart(path) &&
 		// Any other path would be sent on in another form than the one that is judged here.
 		request.URL.EscapedPath() == path &&
 		slices.ContainsFunc(handler.entry.Allow, func(line place.Request) bool { return lets(line, request.Method, path) })

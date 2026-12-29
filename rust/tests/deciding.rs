@@ -1,0 +1,1144 @@
+//! Tests which finished list the lines of a policy and a pack become, on real files.
+
+#[expect(dead_code, reason = "this file uses only a part of it")]
+mod lists;
+#[expect(dead_code, reason = "this file uses only a part of it")]
+mod questions;
+mod tents;
+
+use std::env;
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions, Permissions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Stdio};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use rustix::process::geteuid;
+use serde_json::{Value, json};
+
+use lists::raw;
+use questions::in_project;
+use tents::Project;
+
+const EXAMPLE: &str = include_str!("../../examples/list-of-the-camp.json");
+
+/// Asks the program for a finished list with only the variables given, and returns what it answers.
+fn answer_to(question: &Value, variables: &[(&str, &OsStr)]) -> Value {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_tenter-tent"))
+        .arg("finished-list")
+        .env_clear()
+        .envs(variables.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = program.stdin.take().unwrap();
+    input.write_all(question.to_string().as_bytes()).unwrap();
+    drop(input);
+    let ended = program.wait_with_output().unwrap();
+    assert!(ended.status.success(), "{ended:?}");
+    serde_json::from_slice(&ended.stdout).unwrap()
+}
+
+/// Runs git in the folder, with no settings of the machine.
+fn git(folder: &Path, arguments: &[&str]) {
+    let ended = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .args(arguments)
+        .current_dir(folder)
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .env("HOME", folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "me")
+        .env("GIT_AUTHOR_EMAIL", "me@example.com")
+        .env("GIT_COMMITTER_NAME", "me")
+        .env("GIT_COMMITTER_EMAIL", "me@example.com")
+        .output()
+        .expect("git can be started");
+    assert!(ended.status.success(), "git {arguments:?}: {ended:?}");
+}
+
+/// A folder with a project, a home, a camp and folders of programs, which is gone when this is dropped.
+struct Machine {
+    base: PathBuf,
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        // What is left behind lies in the system's temporary folder.
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+impl Machine {
+    /// Makes a machine with the files in the tree.
+    /// A name that ends in a slash is a folder, `a -> b` is a link, and `a = b` is a second name of the file b.
+    /// `\xff` in a name stands for that byte.
+    /// No two machines at one time may have the same name.
+    fn new(name: &str, tree: &[&str]) -> Self {
+        let base = env::temp_dir().join(format!("tenter-deciding-{name}-{}", process::id()));
+        match fs::remove_dir_all(&base) {
+            Err(error) if error.kind() != ErrorKind::NotFound => panic!("{error}"),
+            _ => {}
+        }
+        fs::create_dir_all(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+        let always = ["camp/_tenter/packs/", "home/", "project/", "run/tenter/"];
+        for entry in always.iter().chain(tree) {
+            let (entry, target) = match entry.split_once(" -> ") {
+                Some((name, target)) => (name, Some(target)),
+                None => (*entry, None),
+            };
+            let (name, same_file) = match entry.split_once(" = ") {
+                Some((name, same_file)) => (name, Some(same_file)),
+                None => (entry, None),
+            };
+            let mut bytes = name.as_bytes().to_vec();
+            while let Some(at) = bytes.windows(4).position(|part| part == br"\xff") {
+                bytes.splice(at..at + 4, [0xff]);
+            }
+            let path = base.join(OsStr::from_bytes(&bytes));
+            if name.ends_with('/') {
+                fs::create_dir_all(&path).unwrap();
+                continue;
+            }
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if let Some(target) = target {
+                symlink(target, path).unwrap();
+            } else if let Some(same_file) = same_file {
+                fs::hard_link(base.join(same_file), path).unwrap();
+            } else {
+                let mut options = OpenOptions::new();
+                options.write(true).create_new(true).mode(0o755);
+                options.open(path).unwrap();
+            }
+        }
+        Self { base }
+    }
+
+    /// Returns the text with `BASE` replaced by the machine's folder.
+    fn filled(&self, text: &str) -> String {
+        text.replace("BASE", self.base.to_str().unwrap())
+    }
+
+    /// Returns a path in the machine in the form that a question has it in.
+    fn raw(&self, path: &str) -> Value {
+        json!(STANDARD.encode(self.base.join(path).as_os_str().as_bytes()))
+    }
+
+    /// Writes the policy and the pack, and returns what the program answers.
+    /// The policy starts on line 2, after its path line, and names the packs in `packs` on its last line.
+    fn ask(&self, asked: &Asked) -> Value {
+        let tenter_folder = self.base.join("camp/_tenter");
+        for (name, content) in asked.files {
+            let file = tenter_folder.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+        let policy = format!(
+            "path: ..\n{}\npacks: [{}]\n",
+            self.filled(asked.policy),
+            asked.packs
+        );
+        fs::write(tenter_folder.join("policy.yaml"), policy).unwrap();
+        fs::write(tenter_folder.join("packs/default.yaml"), "commands: []\n").unwrap();
+        let pack = match std::str::from_utf8(asked.pack) {
+            Ok("") => b"commands: []\n".to_vec(),
+            Ok(text) => self.filled(text).into_bytes(),
+            Err(_) => asked.pack.to_vec(),
+        };
+        fs::write(tenter_folder.join("packs/pack.yaml"), pack).unwrap();
+        let only_write = asked.only_write.map(|folder| vec![self.raw(folder)]);
+        let own_programs: Vec<Value> = asked.own.iter().map(|own| self.raw(own)).collect();
+        let start_folder = match asked.start {
+            Some(start) => self.raw(start),
+            None => raw("/home/me/Søk_1"),
+        };
+        let question = json!({
+            "tenter_folder": self.raw("camp/_tenter"),
+            "project_folder": self.raw("project"),
+            "start_folder": start_folder,
+            "runtime_folder": self.raw("run/tenter"),
+            "user": STANDARD.encode("me"),
+            "only_write": only_write,
+            "own_programs": own_programs,
+            "false_key": asked.false_key.map(|key| STANDARD.encode(key)),
+            "with_uncopied": asked.with_uncopied,
+        });
+        let folders = [
+            "guard/first",
+            "bin2/shut",
+            "scripts",
+            "bin2",
+            "bin1",
+            "bin3",
+            "none",
+        ];
+        let folders = folders.map(|folder| format!("BASE/{folder}"));
+        let path = self.filled(&format!("relative::{}", folders.join(":")));
+        let home = self.base.join("home");
+        let filled: Vec<(&str, String)> = asked
+            .variables
+            .iter()
+            .map(|&(name, value)| (name, self.filled(value)))
+            .collect();
+        let mut variables = vec![
+            ("HOME", home.as_os_str()),
+            ("PATH", OsStr::new(&path)),
+            ("EDITOR", OsStr::new("vi")),
+        ];
+        variables.extend(
+            filled
+                .iter()
+                .map(|(name, value)| (*name, OsStr::new(value))),
+        );
+        let set_rights = |rights| {
+            if let Some(folder) = asked.unsearchable {
+                let folder = self.base.join(folder);
+                fs::set_permissions(folder, Permissions::from_mode(rights)).unwrap();
+            }
+        };
+        set_rights(0o400);
+        let answer = answer_to(&question, &variables);
+        // The folder's removal at the end needs the right again.
+        set_rights(0o755);
+        answer
+    }
+
+    /// Returns a text of an answer, with the machine's folder left out of it and the two files under their short names.
+    fn short(&self, text: &Value) -> String {
+        let text = read(text);
+        let base = format!("{}/", self.base.display());
+        text.replace(&format!("{base}camp/_tenter/policy.yaml"), "policy")
+            .replace(&format!("{base}camp/_tenter/packs/pack.yaml"), "pack")
+            .replace(&base, "")
+    }
+
+    /// Returns each place of the list as its kind, its path in the machine and the line that decided it.
+    fn describe(&self, list: &Value) -> Vec<String> {
+        let places = list["places"].as_array().unwrap();
+        places
+            .iter()
+            .map(|place| {
+                let kind = place["kind"].as_str().unwrap();
+                let mut text = format!("{kind} {}", self.short(&place["path"]));
+                let decider = &place["decider"];
+                if !decider.is_null() {
+                    let file = self.short(&decider["file"]);
+                    text += &format!(" {file}:{}", decider["line"]);
+                }
+                text
+            })
+            .collect()
+    }
+}
+
+/// What a machine is asked about.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    policy: &'a str,
+    pack: &'a [u8],
+    packs: &'a str,
+    /// A folder in the machine that is given with `--write`.
+    only_write: Option<&'a str>,
+    /// A program in the machine that tenter itself starts.
+    own: Option<&'a str>,
+    /// Each file that is written in the camp's `_tenter`, with what it holds.
+    files: &'a [(&'a str, &'a str)],
+    /// The variables that the program has beside `HOME`, `PATH` and `EDITOR`.
+    variables: &'a [(&'a str, &'a str)],
+    false_key: Option<&'a str>,
+    with_uncopied: bool,
+    /// A folder in the machine that the tent is started in, in place of one that is on no machine.
+    start: Option<&'a str>,
+    /// A folder in the machine that can be listed, and not searched.
+    unsearchable: Option<&'a str>,
+}
+
+const ASKED: Asked = Asked {
+    policy: "",
+    pack: b"",
+    packs: "pack",
+    only_write: None,
+    own: None,
+    files: &[],
+    variables: &[],
+    false_key: None,
+    with_uncopied: false,
+    start: None,
+    unsearchable: None,
+};
+
+/// Returns each variable or place of an answer as the texts of its two fields.
+fn pairs(all: &Value, first: &str, second: &str) -> Vec<(String, String)> {
+    let all = all.as_array().unwrap().iter();
+    all.map(|one| (read(&one[first]), read(&one[second])))
+        .collect()
+}
+
+/// Returns the text that stands in base64 in an answer, with `\xff` for each byte that is part of no character.
+fn read(text: &Value) -> String {
+    let decoded = STANDARD.decode(text.as_str().unwrap()).unwrap();
+    let mut read = String::new();
+    for chunk in decoded.utf8_chunks() {
+        read += chunk.valid();
+        for byte in chunk.invalid() {
+            read += &format!("\\x{byte:02x}");
+        }
+    }
+    read
+}
+
+#[test]
+#[rustfmt::skip]
+fn takes_the_most_precise_and_then_the_strictest_line() {
+    // Each row holds its name, the tree, the policy, the pack, the places beside the camp's own _tenter,
+    // and a part of each warning.
+    type Row<'a> = (&'a str, &'a [&'a str], &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+    let cases: &[Row] = &[
+        ("nested folders", &["project/web/private/"],
+            "write: [./web]\nread: [.]\nexclude: [./web/private]", "",
+            &["read project policy:3", "write project/web policy:2", "closed-folder project/web/private policy:4"], &[]),
+        ("equal lines", &["project/a/", "project/b"],
+            "write: [., ./a]\nread: [./a, ./b]\nexclude: [./b]", "write: [BASE/project/a]",
+            &["write project policy:2", "read project/a policy:3", "closed-file project/b policy:4"], &[]),
+        ("scripts", &["project/scripts/", "tools/"],
+            "write: [.]\nscripts: [./scripts, BASE/tools]", "",
+            &["write project policy:2", "read tools policy:3"], &[]),
+        ("sockets", &["project/work/service/sub/", "project/both/", "project/shut/"],
+            "write: [., ./both, ./new]\nread: [./both, ./work/service/sub]\nexclude: [./shut]\n\
+             sockets: [./work/service, ./both, ./shut, ./new, ./gone]", "",
+            &["write project policy:2", "sockets project/both policy:5", "sockets project/new policy:5",
+                "closed-folder project/shut policy:4", "sockets project/work/service policy:5"], &[]),
+        ("star over protected names", &["project/.git/", "project/.tenter/", "project/.vscode/", "project/a/"],
+            "write: ['./*']", "",
+            &["locked project/.git policy:2", "locked project/.vscode policy:2", "write project/a policy:2"], &[]),
+        ("star before protected names",
+            &["project/.vscode/x", "project/.vscode/y", "project/_tenter/x", "project/a/x", "project/a/c -> ../.vscode"],
+            "write: ['./*/x', './*/c/y']\nread: [.]", "",
+            &["read project policy:3", "write project/a/x policy:2"], &[]),
+        ("star in protected names that are listed, or outside the policy's folders",
+            &["project/.vscode/x", "home/.claude/x", "certs/.vscode/x"],
+            "write: [., .vscode, 'BASE/project/.vscode/*', '~/.claude/*']",
+            "write: [BASE/certs, 'BASE/certs/.vscode/*']",
+            &["write certs pack:1", "write home/.claude/x policy:2", "write project policy:2"], &[]),
+        ("open folder in a closed one", &["project/shut/open/"],
+            "write: [., ./shut/open]\nexclude: [./shut]", "",
+            &["write project policy:2", "closed-folder project/shut policy:3", "write project/shut/open policy:2"], &[]),
+        ("links",
+            &["home/shared -> ../step", "step -> data", "data/a/", "project/in -> ../more", "more/", "home/ring -> ring"],
+            "read: [., ~/shared/a, ./in, ~/ring]", "",
+            &["read data/a policy:2", "link home/shared policy:2", "read more policy:2", "read project policy:2",
+                "link step policy:2"], &[]),
+        ("star", &["project/a/x.pem", "project/a/y", "project/.git/x.pem", "project/deep/er/x.pem",
+                "project/shut/x.pem", "project/shut/doc/", "project/b/doc/", "project/linked -> b", "project/data/",
+                "project/shut/x -> ../data"],
+            "write: [.]\nread: ['./*/doc', './*/x']\nexclude: ['./*/x.*', ./shut]", "",
+            &["write project policy:2", "locked project/.git", "closed-file project/a/x.pem policy:4",
+                "read project/b/doc policy:3", "closed-folder project/shut policy:4"], &[]),
+        ("bare names", &["project/.env", "project/a/k.pem", "project/.git/k.pem", "project/hub.git/k.pem",
+                "project/shut/.env", "project/keys", "certs/c.pem", "certs/.git/", "certs/.vscode/", "certs/.tenter/"],
+            "write: [.]\nexclude: [.env, '*.pem', ./shut, keys/]", "write: [BASE/certs]",
+            &["write certs pack:1", "locked certs/.git", "closed-folder certs/.tenter", "write project policy:2",
+                "closed-file project/.env policy:3", "locked project/.git", "closed-file project/a/k.pem policy:3",
+                "closed-file project/hub.git/k.pem policy:3", "closed-folder project/shut policy:3"], &[]),
+        ("protected names", &["project/.git/", "project/.idea/", "project/.vscode/", "project/sub/.vscode/",
+                "project/sub/.git", "project/_tenter/.vscode/", "project/.tenter/", "home/.claude/"],
+            "write: [., .vscode, ~/.claude]", "",
+            &["write home/.claude policy:2", "write project policy:2", "locked project/.git", "locked project/.idea",
+                "closed-folder project/.tenter", "locked project/_tenter", "locked project/sub/.git"], &[]),
+        ("--write", &["project/fix/.env", "project/fix/.git/", "project/other/.vscode/", "home/own/",
+                "home/cache/sub/"],
+            "write: [., .vscode, ~/own, ~/cache/sub]\nexclude: [.env]", "write: [~/cache]",
+            &["write home/cache pack:1", "read home/own policy:2", "read project policy:2",
+                "write project/fix policy:2", "closed-file project/fix/.env policy:3", "locked project/fix/.git"], &[]),
+        ("names of any bytes", &["project/a\\xff\n/.env", "project/s*[r/.git/"],
+            "write: [.]\nexclude: [.env]", "",
+            &["write project policy:2", "closed-file project/a\\xff\n/.env policy:3", "locked project/s*[r/.git"], &[]),
+        ("links under exclude", &["project/a.pem -> data/a", "project/data/a", "project/b.pem -> ../certs/b",
+                "certs/b", "certs/c", "project/c.pem -> /tmp", "project/d.pem -> gone", "project/e.pem -> kept",
+                "project/kept/.git/", "project/kept/x/y", "project/named -> ../certs/c", "project/both.pem -> own",
+                "project/own", "project/f -> ../run",
+                // The link leads to where only another user can look.
+                "project/star/k.key", "project/star/z.key -> /proc/1/cwd"],
+            "write: [.]\nread: ['./*/x']\nexclude: ['*.pem', ./named, ./own, './f/*', './star/*.key']",
+            "read: [BASE/certs]",
+            &["read certs pack:1", "closed-file certs/c policy:4", "write project policy:2",
+                "closed-file project/data/a policy:4", "closed-folder project/kept policy:4",
+                "closed-file project/own policy:4", "closed-file project/star/k.key policy:4"],
+            &["project/named to certs/c, which is closed only while",
+                "project/f to run/tenter, which tenter makes",
+                "project/a.pem to project/data/a, which is closed only while",
+                "project/b.pem to certs/b, which is left open",
+                "project/c.pem to /tmp, which tenter makes",
+                "project/e.pem to project/kept, which is closed only while"]),
+        ("second names that are closed or locked too, or not reached",
+            &["project/.env", "project/a/.env = project/.env", "project/shut/s", "unseen = project/shut/s",
+                "project/.git/HEAD", "project/.git/refs/",
+                "project/.git/objects/ab/0123456789abcdef0123456789abcdef012345",
+                "project/copy = project/.git/objects/ab/0123456789abcdef0123456789abcdef012345",
+                "project/.git/objects/pack/multi-pack-index", "project/index = project/.git/objects/pack/multi-pack-index",
+                "project/.git/objects/info/packs", "project/packs = project/.git/objects/info/packs",
+                "project/.git/objects/pack/tmp_pack_x", "project/unfinished = project/.git/objects/pack/tmp_pack_x",
+                "project/.git/config", "project/b/.git/config = project/.git/config",
+                "seen/config = project/.git/config"],
+            "write: [.]\nread: [BASE/seen]\nexclude: [.env, ./shut]", "",
+            &["write project policy:2", "closed-file project/.env policy:4", "locked project/.git",
+                "closed-file project/a/.env policy:4", "locked project/b/.git", "closed-folder project/shut policy:4",
+                "read seen policy:3"], &[]),
+        ("files put in", &["home/.example -> dots", "home/dots/", "project/login.json", "project/shut/login.json",
+                "camp/_tenter/files/a", "camp/_tenter/packs/pack/b"],
+            "write: [.]\nexclude: [./shut, login.json]\nfiles: {./login.json: a, ~/.example/new: a}",
+            "files: {BASE/project/shut/login.json: b}",
+            &["link home/.example policy:4", "put-in home/dots/new policy:4", "write project policy:2",
+                "put-in project/login.json policy:4", "closed-folder project/shut policy:3",
+                "put-in project/shut/login.json pack:1"], &[]),
+        ("protected name that is a link in a folder for reading", &["project/.vscode -> ../editor", "editor/"],
+            "read: [.]", "",
+            &["read project policy:2"], &[]),
+    ];
+    for (number, &(name, tree, policy, pack, places, warnings)) in cases.iter().enumerate() {
+        let machine = Machine::new(&format!("precise-{number}"), tree);
+        let only_write = (name == "--write").then_some("project/fix");
+        let answer = machine.ask(&Asked { policy, pack: pack.as_bytes(), only_write, ..ASKED });
+        let list = &answer["read"]["list"];
+        assert!(!list.is_null(), "{name}: {answer}");
+        let want = [&["locked camp/_tenter"], places].concat();
+        assert_eq!(machine.describe(list), want, "{name}");
+        let widest = list["widest"].as_array().unwrap().iter();
+        for place in widest.filter(|place| place["kind"] == "put-in") {
+            assert_eq!(place["content"], "", "{name}: {place}");
+        }
+        let told: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|w| machine.short(w)).collect();
+        assert_eq!(told.len(), warnings.len(), "{name}: {told:?}");
+        for (warning, part) in told.iter().zip(warnings) {
+            assert!(warning.contains(part), "{name}: {warning}");
+        }
+    }
+}
+
+#[test]
+fn makes_or_skips_missing_folders() {
+    let tree = [
+        "project/a/",
+        "project/.git/",
+        "project/file",
+        "project/b -> a",
+        "seen/",
+    ];
+    let machine = Machine::new("missing", &tree);
+    let answer = machine.ask(&Asked {
+        policy: "write: [., ./new/deep, ~/cache]\n\
+                 read: [./absent, BASE/seen]\n\
+                 exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache]\n\
+                 sockets: [./.git]",
+        pack: b"write: [~/shut-cache]",
+        ..ASKED
+    });
+    let list = &answer["read"]["list"];
+    assert!(!list.is_null(), "{answer}");
+    let places = [
+        "locked camp/_tenter",
+        "write home/cache policy:2",
+        "write project policy:2",
+        "locked project/.git",
+        "closed-folder project/a/private policy:4",
+        "closed-folder project/shut policy:4",
+        "read seen policy:3",
+    ];
+    assert_eq!(machine.describe(list), places);
+    let texts = |key: &str, field: &str| -> Vec<String> {
+        let all = list[key].as_array().unwrap().iter();
+        all.map(|one| machine.short(&one[field])).collect()
+    };
+    let to_make = [
+        "project/new/deep",
+        "home/cache",
+        "home/shut-cache",
+        "project/a/private",
+        "project/shut",
+    ];
+    assert_eq!(texts("folders_to_make", "path"), to_make);
+    let skipped = [
+        "./absent",
+        "./gone",
+        "nothing/",
+        "seen/private/",
+        "project/.git",
+    ];
+    assert_eq!(texts("skipped", "text"), skipped);
+}
+
+#[test]
+#[rustfmt::skip]
+fn settles_programs_and_variables() {
+    let tree = [
+        "bin1/shared", "bin1/tool -> ../opt/tool", "opt/tool", "bin2/other", "bin3/unlisted", "scripts/tool",
+        "guard/first/shared", "guard/first/only", "bin2/shut/tool", "scripts/only",
+    ];
+    let machine = Machine::new("programs", &tree);
+    let answer = machine.ask(&Asked {
+        policy: "read: [BASE/bin2]\n\
+                 scripts: [BASE/scripts]\n\
+                 commands: [tool, gone, only]\n\
+                 env: [EDITOR, NOT_SET, \"A=~/x\", \"NAME=${folder-as-name}\"]\n\
+                 network: [NRK.no]\n\
+                 exclude: [shut]",
+        pack: b"commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]",
+        packs: "pack, second",
+        files: &[("packs/second.yaml", "commands: [shared]")],
+        ..ASKED
+    });
+    let list = &answer["read"]["list"];
+    assert!(!list.is_null(), "{answer}");
+    let places = [
+        "read bin1/shared pack:1", "link bin1/tool policy:4", "read bin2 policy:2", "closed-folder bin2/shut policy:7",
+        "locked camp/_tenter", "read guard/first/only policy:4", "read opt/tool policy:4", "read scripts policy:3",
+    ];
+    assert_eq!(machine.describe(list), places);
+    let at = |path: &str| machine.filled(&format!("BASE/{path}"));
+    let programs = [("only", "guard/first/only"), ("shared", "bin1/shared"), ("tool", "bin1/tool")];
+    let programs = programs.map(|(name, path)| (name.to_owned(), at(path)));
+    assert_eq!(pairs(&list["programs"], "name", "path"), programs);
+    let search_path: Vec<String> = list["search_path"].as_array().unwrap().iter().map(read).collect();
+    assert_eq!(search_path, ["bin1", "guard/first", "bin2", "scripts"].map(at));
+    let network: Vec<(String, u64, String, u64)> = list["network"].as_array().unwrap().iter()
+        .map(|open| {
+            let file = machine.short(&open["decider"]["file"]);
+            (read(&open["host"]), open["port"].as_u64().unwrap(), file, open["decider"]["line"].as_u64().unwrap())
+        })
+        .collect();
+    let nrk = |port, file: &str, line| ("nrk.no".to_owned(), port, file.to_owned(), line);
+    assert_eq!(network, [nrk(443, "policy", 6), nrk(80, "pack", 3)]);
+    assert_eq!(list["every_address"], false);
+    let proxy = "http://127.0.0.1:28128";
+    let direct = "localhost,127.0.0.1,::1";
+    let home = at("home");
+    let under_home = at("home/x");
+    let variables = [
+        ("HOME", home.as_str()), ("USER", "me"), ("LANG", "C.UTF-8"),
+        ("HTTPS_PROXY", proxy), ("HTTP_PROXY", proxy), ("NO_PROXY", direct),
+        ("https_proxy", proxy), ("http_proxy", proxy), ("no_proxy", direct),
+        ("EDITOR", "vi"), ("A", under_home.as_str()), ("NAME", "-home-me-S-k-1"),
+    ];
+    let variables = variables.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!(pairs(&list["environment"], "name", "value"), variables);
+    let skipped = pairs(&list["skipped"], "key", "text");
+    assert!(skipped.contains(&("commands".to_owned(), "gone".to_owned())), "{skipped:?}");
+}
+
+#[test]
+#[rustfmt::skip]
+fn takes_addresses_with_rules_and_their_logins() {
+    let tree = ["real/login.json", "home/.example -> ../real", "home/beside/", "project/fix/", "bin1/renewer"];
+    let machine = Machine::new("addresses", &tree);
+    let answer = machine.ask(&Asked {
+        policy: "write: [.]\n\
+                 read: [~/beside]\n\
+                 exclude: [~/.example/login.json]\n\
+                 network:\n  \
+                   - example.com\n  \
+                   - {address: open.example.com, via: OPEN_URL, allow: [POST /b, GET /a, GET /a]}\n  \
+                   - address: login.example.com\n    \
+                     via: LOGIN_URL\n    \
+                     allow: [GET /]\n    \
+                     login: {file: ~/.example/login.json, key: token, adds: {X-B: b, X-A: a.c}}\n  \
+                   - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d, renew: renewer}}\n\
+                 env: [C=3, \"D=~/d\"]\n\
+                 files: {~/.example/login.json: \"false\", ~/settings: settings}",
+        pack: b"env: [B=2, A]\n\
+                network:\n  \
+                  - {address: trust2.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token}}\n  \
+                  - {address: OPEN.example.com:443, via: OPEN_URL, allow: [GET /a, POST /b]}\n  \
+                  - address: login.example.com\n    \
+                    via: LOGIN_URL\n    \
+                    allow: [GET /]\n    \
+                    login: {file: BASE/real/login.json, key: token, header: authorization, adds: {X-A: a.c, X-B: b}}\n  \
+                  - {address: trust.example.com, trust: CERTIFICATES, allow: [GET /], login: {file: ~/.example/login.json, key: token, expires: a.d, renew: renewer}}\n  \
+                  - {address: login.example.com:8443, via: GONE_URL, allow: [GET /], login: {file: ~/gone/login.json, key: token, expires: b, renew: no-renewer -x}}",
+        files: &[
+            ("files/false", r#"{"token": "a.b.${false-key}"}"#),
+            ("files/settings", "${via:OPEN_URL}/v1 ${via:LOGIN_URL} ${via:OPEN_URL} ${other}"),
+        ],
+        false_key: Some("FALSE"),
+        only_write: Some("project/fix"),
+        ..ASKED
+    });
+    let list = &answer["read"]["list"];
+    assert!(!list.is_null(), "{answer}");
+
+    // The entries of `open.` have no login, and are checked on their own below.
+    let entries: Vec<String> = list["entries"].as_array().unwrap().iter()
+        .filter(|entry| !read(&entry["host"]).starts_with("open."))
+        .map(|entry| {
+            let optional = |value: &Value| if value.is_null() { "-".to_owned() } else { read(value) };
+            let allow: Vec<String> = pairs(&entry["allow"], "method", "path").into_iter()
+                .map(|(method, path)| format!("{method} {path}"))
+                .collect();
+            let words = |words: &Value| if words.is_null() {
+                "-".to_owned()
+            } else {
+                words.as_array().unwrap().iter().map(read).collect::<Vec<_>>().join(" ")
+            };
+            let login = &entry["login"];
+            let adds: Vec<String> = login["adds"].as_array().unwrap().iter()
+                .map(|added| format!("{}={}", read(&added["name"]), words(&added["field"])))
+                .collect();
+            format!(
+                "{}:{} {}:{} via {} {} trust {} [{}] {} {} {} [{}] expires {} renew {} {:?}",
+                read(&entry["host"]), entry["port"],
+                machine.short(&entry["decider"]["file"]), entry["decider"]["line"],
+                optional(&entry["variable"]), entry["local_port"], optional(&entry["trust"]), allow.join(", "),
+                machine.short(&login["file"]), words(&login["key"]), read(&login["header"]), adds.join(", "),
+                words(&login["expires"]), words(&login["renew"]),
+                pairs(&login["renew_environment"], "name", "value"),
+            )
+        })
+        .collect();
+    let d = machine.filled("BASE/home/d");
+    let want = [
+        "login.example.com:443 policy:8 via LOGIN_URL 28130 trust - [GET /] real/login.json token Authorization \
+         [X-A=a c, X-B=b] expires - renew - []".to_owned(),
+        format!("trust.example.com:443 policy:12 via - null trust CERTIFICATES [GET /] real/login.json token Authorization \
+                 [] expires a d renew renewer [(\"C\", \"3\"), (\"D\", {d:?})]"),
+        "trust2.example.com:443 pack:3 via - null trust CERTIFICATES [GET /] real/login.json token Authorization \
+         [] expires - renew - []".to_owned(),
+        "login.example.com:8443 pack:10 via GONE_URL 28131 trust - [GET /] home/gone/login.json token Authorization \
+         [] expires b renew no-renewer -x [(\"B\", \"2\")]".to_owned(),
+    ];
+    assert_eq!(entries, want);
+    let open = &list["entries"][0];
+    assert_eq!((read(&open["host"]), open["local_port"].as_u64()), ("open.example.com".to_owned(), Some(28129)));
+    let allowed = [("GET", "/a"), ("POST", "/b")].map(|(method, path)| (method.to_owned(), path.to_owned()));
+    assert_eq!(pairs(&open["allow"], "method", "path"), allowed);
+    assert!(open["login"].is_null(), "{open}");
+    assert_eq!(read(&list["false_key"]), "FALSE");
+    assert_eq!(read(&list["home"]), machine.filled("BASE/home"));
+    assert!(read(&list["outside_path"]).starts_with("relative::"));
+
+    // --write leaves the project out, and another tent of the same policy can write there all the same.
+    assert!(machine.describe(list).contains(&"read project policy:2".to_owned()));
+    let widest = serde_json::json!({ "places": list["widest"] });
+    assert!(machine.describe(&widest).contains(&"write project policy:2".to_owned()));
+    let network: Vec<String> = list["network"].as_array().unwrap().iter().map(|open| read(&open["host"])).collect();
+    assert_eq!(network, ["example.com"]);
+    let environment = pairs(&list["environment"], "name", "value");
+    let last = [
+        ("OPEN_URL", "http://127.0.0.1:28129"), ("LOGIN_URL", "http://127.0.0.1:28130"),
+        ("CERTIFICATES", "/run/tenter/certificates.pem"), ("GONE_URL", "http://127.0.0.1:28131"),
+    ];
+    let last = last.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!(environment[environment.len() - last.len()..], last);
+
+    let logins: Vec<(String, String, Vec<String>, Vec<String>)> = list["logins"].as_array().unwrap().iter()
+        .map(|login| {
+            let all = |key: &str| login[key].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
+            (machine.short(&login["file"]), read(&login["address"]), all("rules"), all("environment"))
+        })
+        .collect();
+    let written = |file: &str, address: &str, rules: &[&str]| {
+        let environment: &[&str] = if file == "policy" { &["C=3", "D=~/d"] } else { &["A", "B=2"] };
+        let owned = |texts: &[&str]| texts.iter().map(|&text| text.to_owned()).collect::<Vec<_>>();
+        (file.to_owned(), address.to_owned(), owned(rules), owned(environment))
+    };
+    let file = "file: ~/.example/login.json";
+    let want = [
+        written("policy", "login.example.com:443", &["via: LOGIN_URL", "allow: GET /", file, "key: token",
+            "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"]),
+        written("policy", "trust.example.com:443", &["trust: CERTIFICATES", "allow: GET /", file, "key: token",
+            "header: Authorization", "expires: a.d", "renew: renewer"]),
+        written("pack", "trust2.example.com:443", &["trust: CERTIFICATES", "allow: GET /", file, "key: token",
+            "header: Authorization"]),
+        written("pack", "login.example.com:443", &["via: LOGIN_URL", "allow: GET /", "file: real/login.json",
+            "key: token", "header: Authorization", "adds: X-A from a.c", "adds: X-B from b"]),
+        written("pack", "trust.example.com:443", &["trust: CERTIFICATES", "allow: GET /", file, "key: token",
+            "header: Authorization", "expires: a.d", "renew: renewer"]),
+        written("pack", "login.example.com:8443", &["via: GONE_URL", "allow: GET /", "file: ~/gone/login.json",
+            "key: token", "header: Authorization", "expires: b", "renew: no-renewer -x"]),
+    ];
+    assert_eq!(logins, want);
+    assert_eq!(answer["read"]["logins"], list["logins"]);
+
+    let put_in: Vec<(String, String)> = list["places"].as_array().unwrap().iter()
+        .filter(|place| place["kind"] == "put-in")
+        .map(|place| (machine.short(&place["path"]), read(&place["content"])))
+        .collect();
+    let settings = "http://127.0.0.1:28129/v1 http://127.0.0.1:28130 http://127.0.0.1:28129 ${other}";
+    let want = [("home/settings", settings), ("real/login.json", r#"{"token": "a.b.FALSE"}"#)];
+    assert_eq!(put_in, want.map(|(path, content)| (path.to_owned(), content.to_owned())));
+    let files: Vec<String> = answer["read"]["files"].as_array().unwrap().iter().map(|file| read(&file["path"])).collect();
+    assert!(files.ends_with(&["files/false".to_owned(), "files/settings".to_owned()]), "{files:?}");
+
+    let warnings: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
+    let parts = ["the login file home/gone/login.json is missing", "login.example.com is not renewed (pack:10): no-renewer"];
+    assert_eq!(warnings.len(), parts.len(), "{warnings:?}");
+    for (warning, part) in warnings.iter().zip(parts) {
+        assert!(warning.contains(part), "{warning}");
+    }
+}
+
+#[test]
+fn opens_only_its_own_account_for_the_pack_claude() {
+    // Each row holds its name, the variable's account, and where the false login and the file about
+    // the first start are put in.
+    let cases = [
+        (
+            "without a variable",
+            None,
+            "home/.claude/.credentials.json",
+            "home/.claude.json",
+        ),
+        (
+            "with a variable",
+            Some("BASE/accounts/two"),
+            "accounts/two/.credentials.json",
+            "accounts/two/.claude.json",
+        ),
+    ];
+    for (number, (name, account, login, start)) in cases.into_iter().enumerate() {
+        let tree = [
+            "bin1/claude",
+            "home/.claude/.credentials.json",
+            "home/.claude/settings.json",
+            "accounts/two/.credentials.json",
+            "accounts/two/settings.json",
+            "accounts/two/history",
+        ];
+        let machine = Machine::new(&format!("claude-{number}"), &tree);
+        let variables = account.map(|account| [("CLAUDE_CONFIG_DIR", account)]);
+        let answer = machine.ask(&Asked {
+            policy: "write: [.]",
+            packs: "claude",
+            variables: variables.as_ref().map_or(&[], |one| one.as_slice()),
+            false_key: Some("FALSE"),
+            with_uncopied: true,
+            ..ASKED
+        });
+        let list = &answer["read"]["list"];
+        assert!(!list.is_null(), "{name}: {answer}");
+        let entries = list["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "{name}: {entries:?}");
+        assert_eq!(machine.short(&entries[0]["login"]["file"]), login, "{name}");
+        assert_eq!(list["warnings"], json!([]), "{name}");
+
+        let places = list["places"].as_array().unwrap();
+        let put_in: Vec<(String, Value)> = places
+            .iter()
+            .filter(|place| place["kind"] == "put-in")
+            .map(|place| (machine.short(&place["path"]), read(&place["content"])))
+            .filter(|(path, _)| path.ends_with(".json"))
+            .map(|(path, content)| (path, serde_json::from_str(&content).unwrap()))
+            .collect();
+        let file = |wanted: &str| &put_in.iter().find(|(path, _)| path == wanted).unwrap().1;
+        assert_eq!(put_in.len(), 3, "{name}: {put_in:?}");
+        assert_eq!(
+            file(login)["claudeAiOauth"]["accessToken"],
+            "FALSE",
+            "{name}"
+        );
+        assert_eq!(file(start)["hasCompletedOnboarding"], true, "{name}");
+
+        let account = login.strip_suffix("/.credentials.json").unwrap();
+        let wanted = [
+            ("projects/-home-me-S-k-1/a", Some("write")),
+            ("projects/-home-me-S-k-1/memory/a", Some("closed-folder")),
+            ("settings.json", Some("read")),
+            ("projects/other", None),
+            ("history", None),
+        ];
+        for (inside, kind) in wanted {
+            let path = machine.filled(&format!("BASE/{account}/{inside}"));
+            let decider = places
+                .iter()
+                .map(|place| (read(&place["path"]), place["kind"].as_str()))
+                .filter(|(around, _)| path == *around || path.starts_with(&format!("{around}/")))
+                .max_by_key(|(around, _)| around.len());
+            assert_eq!(decider.and_then(|(_, kind)| kind), kind, "{name}: {inside}");
+        }
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn refuses_lines_with_file_and_line() {
+    const MADE_BY_AGENT: &str = "an agent could have made";
+    let user_folder = format!("/run/user/{}", geteuid().as_raw());
+    let in_user_folder = format!("read: [{user_folder}]");
+    let tenter_in_user_folder = format!("read: [{user_folder}/tenter/x]");
+    let utf16: Vec<u8> = [0xff, 0xfe].into_iter()
+        .chain("read: [/usr]".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    const OPENS_LOGIN: &str = "with it the login file";
+    const REAL_LOGIN: &str = "home/.example/login.json";
+    const EXAMPLE_LOGIN: &str = "~/.example/login.json";
+    // Returns the line, and one below it for an address whose login lies in the file.
+    let with_login = |line: &str, file: &str| -> &'static str {
+        format!("{line}\nnetwork: [{{address: api.example.com, via: API_URL, allow: [GET /], login: {{file: {file}, key: token}}}}]").leak()
+    };
+    let asked = |policy| Asked { policy, ..ASKED };
+    let packed = |policy, pack: &'static str| Asked { policy, pack: pack.as_bytes(), ..ASKED };
+    let narrowed = |policy, only_write| Asked { policy, only_write: Some(only_write), ..ASKED };
+    let owned = |policy, own| Asked { policy, own: Some(own), ..ASKED };
+    // Each row holds its name, what the tree has beside what every machine here has, what is asked,
+    // the file and the line that are refused, and a part of the reason. A line of 0 stands for no line.
+    type Row<'a> = (&'a str, &'a [&'a str], Asked<'a>, &'a str, u64, &'a str);
+    let cases: &[Row] = &[
+        ("file under sockets", &[], asked("sockets: [~/open/file]"), "policy", 2, "sockets takes the folder"),
+        ("own program", &[], owned("write: [., BASE/bin1]", "bin1/bwrap"), "policy", 2, "bwrap"),
+        ("own program left out by --write", &[],
+            Asked { own: Some("bin1/bwrap"), ..narrowed("write: [., BASE/bin1]", "project") }, "policy", 2, "bwrap"),
+        ("own program behind a link", &[], owned("write: [., BASE/bin2]", "bin2/bwrap"), "policy", 2, "bwrap"),
+        ("folder of git", &["bin1/git"], owned("write: [BASE/bin1]", "bin1/git"), "policy", 2, "bin1/git"),
+        ("folder in _tenter", &[], asked("write:\n  - .\n  - ./_tenter/packs"), "policy", 4, "_tenter"),
+        ("folder in _tenter through a link", &[], asked("write: [./linked]"), "policy", 2, "_tenter"),
+        ("file in .tenter", &[], asked("read: [./.tenter/log]"), "policy", 2, ".tenter"),
+        ("write through a dead link", &[], asked("write: [./dead]"), "policy", 2, "cannot be looked up"),
+        ("--write outside the policy", &[], narrowed("write: [.]", "home"), "", 0, "--write"),
+        ("--write in a locked folder", &[], narrowed("write: [.]", "project/.git"), "", 0, "--write"),
+        ("protected name is a link", &["project/.vscode -> real"], asked("write: [.]"), "policy", 2,
+            ".vscode is a link"),
+        ("_tenter is a link", &["cache/_tenter -> x"], packed("", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2,
+            "_tenter is a link"),
+        (".tenter is a link", &["cache/.tenter -> x"], packed("", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2,
+            ".tenter is a link"),
+        ("link in a folder that cannot be searched", &["project/d/z.pem -> x"],
+            Asked { unsearchable: Some("project/d"), ..asked("write: [.]\nexclude: ['*.pem']") },
+            "policy", 3, "cannot be looked up"),
+        ("folder that cannot be looked at", &["project/d/e/"],
+            Asked { unsearchable: Some("project/d"), ..asked("write: [.]") }, "", 0, "project/d/e"),
+        ("closed file open by another name", &["project/.env", "project/copy = project/.env"],
+            asked("write: [.]\nexclude: [.env]"), "policy", 3, "project/copy"),
+        ("closed file open in .git", &["project/.env", "project/.git/copy = project/.env"],
+            asked("read: [.]\nexclude: [.env]"), "policy", 3, ".git/copy"),
+        ("file in a closed folder open by another name", &["project/shut/in/s", "cache/s = project/shut/in/s"],
+            packed("write: [.]\nexclude: [./shut]", "env: [A=2]\nread: [BASE/cache]"), "policy", 3, "cache/s"),
+        ("locked file open by another name", &["project/.git/config", "project/copy = project/.git/config"],
+            asked("write: [.]"), "policy", 2, "project/copy"),
+        ("closed file under a file put in open by another name",
+            &["project/login.json", "project/copy = project/login.json"],
+            asked("write: [.]\nexclude: [login.json]\nfiles: {./login.json: a}"), "policy", 3, "project/copy"),
+        ("file in a closed folder that only looks like git's objects",
+            &["project/HEAD", "project/refs/", "project/objects/s", "project/copy = project/objects/s"],
+            asked("write: [.]\nexclude: [./objects]"), "policy", 3, "project/copy"),
+        ("file in _tenter open by another name",
+            &["camp/_tenter/files/a", "cache/policy = camp/_tenter/files/a"],
+            packed("read: [.]", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2, "cache/policy"),
+        ("--write that is missing", &[], narrowed("write: [.]", "project/gone"), "", 0, "does not exist"),
+        ("link under write", &[], asked("write: [., ./way]"), "policy", 2, MADE_BY_AGENT),
+        ("link under read", &[], asked("write: [.]\nread: [./way/in]"), "policy", 3, MADE_BY_AGENT),
+        ("link that a * matches", &[], asked("write: [.]\nread: ['./w*']"), "policy", 3, MADE_BY_AGENT),
+        ("link under scripts", &[], asked("write: [.]\nscripts: [./way]"), "policy", 3, MADE_BY_AGENT),
+        ("link in a folder that --write leaves out", &[],
+            narrowed("write: [.]\nread: [./way]", "project/real"), "policy", 3, MADE_BY_AGENT),
+        ("protected name by its full path", &[],
+            asked("read: [.]\nwrite: [BASE/project/.idea/x]"), "policy", 3, ".idea"),
+        ("protected name through a link", &["home/tasks -> ../project/.idea"],
+            asked("read: [.]\nwrite: [~/tasks]"), "policy", 3, ".idea"),
+        ("* in a protected name by its full path", &[],
+            asked("read: [.]\nwrite: ['BASE/project/.idea/*']"), "policy", 3, "leads to .idea"),
+        ("* in a protected name in the home folder", &["home/open/.vscode/x"],
+            asked("read: [~/open]\nwrite: ['~/open/.vscode/*']"), "policy", 3, "leads to .vscode"),
+        ("* that matches nothing in a missing protected name", &[],
+            asked("read: [.]\nwrite: ['BASE/project/.husky/*']"), "policy", 3, "leads to .husky"),
+        ("* in a protected name through a link", &["home/tasks -> ../project/.idea"],
+            asked("read: [.]\nwrite: ['~/tasks/*']"), "policy", 3, "leads to .idea"),
+        (".git through a link", &["home/hooks -> ../project/.git"], asked("write: [~/hooks]"), "policy", 2, ".git"),
+        ("* that matches nothing in .git through a link", &["home/hooks -> ../project/.git"],
+            asked("write: ['~/hooks/*']"), "policy", 2, "lies in a .git"),
+        ("refused /", &[], asked("read: [/]"), "policy", 2, "no line can name it"),
+        ("refused /etc", &[], asked("write: [/etc]"), "policy", 2, "no line can name it"),
+        ("refused /etc/hosts", &[], asked("read: [/etc/hosts]"), "policy", 2, "no line can name it"),
+        ("refused /etc/gitconfig", &[], asked("read: [/etc/gitconfig]"), "policy", 2, "no line can name it"),
+        ("refused /etc/tenter", &[], asked("read: [/etc/tenter]"), "policy", 2, "no line can name it"),
+        ("refused /run", &[], asked("scripts: [/run]"), "policy", 2, "no line can name it"),
+        ("refused /run/user", &[], asked("read: [/run/user]"), "policy", 2, "no line can name it"),
+        ("refused user folder", &[], asked(&in_user_folder), "policy", 2, "no line can name it"),
+        ("refused tenter in the user folder", &[], asked(&tenter_in_user_folder), "policy", 2, "no line can name it"),
+        ("refused folder of the camp", &[], asked("read: [BASE/run/tenter/x]"), "policy", 2, "no line can name it"),
+        ("refused in /run/tenter", &[], asked("read: [/run/tenter/x]"), "policy", 2, "no line can name it"),
+        ("refused in /proc", &[], asked("read: [/proc/version]"), "policy", 2, "no line can name it"),
+        ("refused /dev in a pack", &[], packed("read: [.]", "env: [A=2]\nwrite: [/dev]"), "pack", 2,
+            "no line can name it"),
+        ("refused /tmp under exclude", &[], asked("exclude: [/tmp]"), "policy", 2, "no line can name it"),
+        ("refused by a *", &[], asked("read: ['/e*c']"), "policy", 2, "no line can name it"),
+        ("refused through a link", &["home/out -> /tmp"], asked("read: [~/out]"), "policy", 2, "no line can name it"),
+        // The policy and the packs cannot be read.
+        ("pack that is not there", &[], Asked { packs: "pack, gone", ..asked("read: [.]") }, "policy", 3,
+            "is not shipped"),
+        ("U+2028 before a line of a pack", &[], packed("read: [.]", "env: [A=2]\n# x\u{2028}exclude: [./a]"),
+            "pack", 2, "U+2028"),
+        ("pack in UTF-16", &[], Asked { pack: &utf16, ..asked("read: [.]") }, "pack", 1, "UTF-8"),
+        // The programs, the variables, the addresses, the logins and the files that are put in.
+        ("program of renew", &[], asked(with_login("write: [BASE/bin1]", "~/a, expires: b, renew: bwrap")),
+            "policy", 2, "to renew a login"),
+        ("program of renew by its full path", &[],
+            asked(with_login("write: [BASE/bin1]", "~/a, expires: b, renew: BASE/bin1/bwrap")),
+            "policy", 2, "to renew a login"),
+        ("program of renew left out by --write", &[],
+            narrowed(with_login("write: [., BASE/bin1]", "~/a, expires: b, renew: bwrap"), "project"),
+            "policy", 2, "to renew a login"),
+        ("program of renew behind a link", &[],
+            asked(with_login("write: [BASE/bin2]", "~/a, expires: b, renew: bwrap")), "policy", 2, "to renew a login"),
+        ("two values", &[], packed("env: [A=1]\nread: [.]", "env: [A=2]"), "pack", 1, "line 2 of policy"),
+        ("link under commands", &[], asked("write: [BASE/bin2]\ncommands: [bwrap]"), "policy", 3, MADE_BY_AGENT),
+        ("link under files", &[], asked("write: [.]\nfiles: {./way/file: a}"), "policy", 3, MADE_BY_AGENT),
+        ("refused under files", &[], asked("files: {/etc/passwd: a}"), "policy", 2, "no line can name it"),
+        ("file put in _tenter", &[], asked("files: {./_tenter/x: a}"), "policy", 2, "_tenter"),
+        ("file put in a .tenter", &[], asked("files: {./.tenter/log: a}"), "policy", 2, ".tenter"),
+        ("file put in an open folder without one", &[], asked("write: [.]\nfiles: {./real/new: a}"),
+            "policy", 3, "there is no file"),
+        ("file put in the place of a folder", &[], asked("write: [.]\nfiles: {./real: a}"),
+            "policy", 3, "not an ordinary file"),
+        ("file put in that is not there", &[], asked("files: {~/new: gone}"), "policy", 2, "cannot be read"),
+        ("two files for one place", &[], packed("files: {~/new: a}", "env: [A=2]\nfiles: {~/new: b}"),
+            "pack", 2, "another file"),
+        ("link under an equal second files line", &[],
+            asked("write: [.]\nfiles: {BASE/home/open/file: a, ./way/file: a}"), "policy", 3, MADE_BY_AGENT),
+        ("file put in inside another", &[], asked("files: {~/new: a, ~/new/b: a}"), "policy", 2, "puts a file in as"),
+        ("file put in where a folder is made", &[], asked("write: [~/made]\nfiles: {~/made: a}"),
+            "policy", 3, "makes a folder"),
+        ("line that opens a login file", &[REAL_LOGIN],
+            asked(with_login("read: [~/.example/login.json]", EXAMPLE_LOGIN)), "policy", 2, OPENS_LOGIN),
+        ("line that opens a folder above a login file", &[REAL_LOGIN],
+            asked(with_login("write: [~/]", EXAMPLE_LOGIN)), "policy", 2, OPENS_LOGIN),
+        ("line above a login file that is closed again", &[REAL_LOGIN],
+            asked(with_login("read: [~/.example]\nexclude: [~/.example/login.json]", EXAMPLE_LOGIN)),
+            "policy", 2, OPENS_LOGIN),
+        ("line with a * for a login file in a closed folder", &[REAL_LOGIN],
+            asked(with_login("read: ['~/.example/*']\nexclude: [~/.example]", EXAMPLE_LOGIN)),
+            "policy", 2, OPENS_LOGIN),
+        ("line above a login file that --write leaves out", &["project/login.json"],
+            narrowed(with_login("write: [.]", "./login.json"), "project/real"), "policy", 2, OPENS_LOGIN),
+        ("scripts beside a login file", &[REAL_LOGIN], asked(with_login("scripts: [~/.example]", EXAMPLE_LOGIN)),
+            "policy", 2, OPENS_LOGIN),
+        ("program that is a login file", &["bin1/login"], asked(with_login("commands: [login]", "BASE/bin1/login")),
+            "policy", 2, OPENS_LOGIN),
+        ("pack above a login file behind a link", &["real/login.json", "home/.example -> ../real"],
+            packed(with_login("", EXAMPLE_LOGIN), "env: [A=2]\nread: [BASE/real]"), "pack", 2, OPENS_LOGIN),
+        ("missing login file below an opened folder", &["home/.example/"],
+            asked(with_login("read: [~/.example]", EXAMPLE_LOGIN)), "policy", 2, OPENS_LOGIN),
+        ("scripts for the missing folder of a login file", &[],
+            asked(with_login("scripts: [~/.example]", EXAMPLE_LOGIN)), "policy", 2, OPENS_LOGIN),
+        ("line with a * for a missing login file", &["home/.example/"],
+            asked(with_login("read: ['~/.example/*']", EXAMPLE_LOGIN)), "policy", 2, OPENS_LOGIN),
+        ("line for a missing login file", &[], asked(with_login("read: [~/.example/login.json]", EXAMPLE_LOGIN)),
+            "policy", 2, OPENS_LOGIN),
+        ("login file in _tenter", &[], asked(with_login("", "BASE/camp/_tenter/login.json")),
+            "policy", 3, "which tenter opens"),
+        ("login file put in as it is", &[REAL_LOGIN, "camp/_tenter/files/login -> ../../../home/.example/login.json"],
+            asked(with_login("files: {~/copy: login}", EXAMPLE_LOGIN)), "policy", 2, "it is the login file"),
+        ("login file with a second name", &[REAL_LOGIN, "copy = home/.example/login.json"],
+            asked(with_login("", EXAMPLE_LOGIN)), "policy", 3, "second name"),
+        ("login file that is a link", &["real/login.json", "home/.example/login.json -> ../../real/login.json"],
+            asked(with_login("", EXAMPLE_LOGIN)), "policy", 3, "is a link"),
+        ("login file that is a folder", &["home/.example/login.json/"],
+            asked(with_login("", EXAMPLE_LOGIN)), "policy", 3, "not an ordinary file"),
+        ("login file behind a link that an agent can replace", &[],
+            asked(with_login("write: [.]", "./way/login.json")), "policy", 3, MADE_BY_AGENT),
+        ("two sets of rules for one address", &[], packed(with_login("", "~/a"),
+            "env: [A=2]\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /]}]"),
+            "pack", 2, "other rules"),
+        ("line without rules beside an address with them", &[], packed(with_login("", "~/a"),
+            "env: [A=2]\nnetwork: [api.example.com]"), "pack", 2, "has rules"),
+        ("two addresses for one variable", &[], packed(with_login("", "~/a"),
+            "env: [A=2]\nnetwork: [{address: other.example.com, via: API_URL, allow: [GET /]}]"),
+            "pack", 2, "is set for api.example.com already"),
+        ("one variable under via and trust", &[], packed(with_login("", "~/a"),
+            "env: [A=2]\nnetwork: [{address: other.example.com, trust: API_URL, allow: [GET /], login: {file: ~/a, key: b}}]"),
+            "pack", 2, "is set for api.example.com already"),
+        ("variable of an address under env", &[], asked(with_login("env: [API_URL]", "~/a")),
+            "policy", 2, "API_URL gets"),
+        ("variable under trust and env", &[], packed("env: [FILE=/a]",
+            "env: [A=2]\nnetwork: [{address: other.example.com, trust: FILE, allow: [GET /], login: {file: ~/a, key: b}}]"),
+            "policy", 2, "FILE gets"),
+        ("false key without a login", &[], asked("files: {~/new: key}"),
+            "policy", 2, "no address in this tent has a login"),
+        ("address of an unknown variable", &[], asked(with_login("files: {~/new: url}", "~/a")),
+            "policy", 2, "${via:GONE_URL}"),
+    ];
+    let files = [
+        ("files/a", ""), ("files/key", "${false-key}"), ("files/url", "${via:GONE_URL}"), ("packs/pack/b", "b"),
+    ];
+    let always = [
+        "bin1/bwrap", "bin2/bwrap -> ../bin1/bwrap", "project/_tenter/packs/", "project/linked -> _tenter",
+        "project/.tenter/log", "project/.git/", "project/dead -> gone/../real", "project/real/",
+        "project/way -> ../home/open", "home/open/in/", "home/open/file", "project/.idea/x",
+    ];
+    for (number, &(name, tree, asked, file, line, reason)) in cases.iter().enumerate() {
+        let machine = Machine::new(&format!("refused-{number}"), &[&always[..], tree].concat());
+        let answer = machine.ask(&Asked { files: &files, ..asked });
+        // What cannot be read stands beside what was read, and not in it.
+        let unread = ["pack that is not there", "U+2028 before a line of a pack", "pack in UTF-16"].contains(&name);
+        let refused = if unread { &answer["refusal"] } else { &answer["read"]["refused"] };
+        assert!(!refused.is_null(), "{name}: {answer}");
+        let said = machine.short(&refused["text"]);
+        assert!(said.contains(reason), "{name}: {said}");
+        let position = &refused["position"];
+        if line == 0 {
+            assert!(position.is_null(), "{name}: {position}");
+        } else {
+            assert_eq!(machine.short(&position["file"]), file, "{name}: {said}");
+            assert_eq!(position["line"], line, "{name}: {said}");
+        }
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn locks_or_opens_the_repositories_of_worktrees() {
+    let tree = [
+        "project/main/", "project/false/", "project/made/", "far/main/", "project/fake/HEAD", "project/fake/objects/",
+        "project/fake/refs/", "project/fake/.env", "project/fake/worktrees/w/",
+    ];
+    let machine = Machine::new("worktrees", &tree);
+    let at = |path: &str| machine.base.join(path);
+    let full = |path: &str| machine.filled(&format!("BASE/{path}"));
+    for folder in ["project/main", "far/main"] {
+        git(&at(folder), &["init", "-q"]);
+        git(&at(folder), &["commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+    git(&at("project/main"), &["submodule", "--quiet", "add", &full("far/main"), "lib"]);
+    git(&at("project/main"), &["worktree", "add", "-q", &full("project/tree")]);
+    // The object files of the clone are second names of those in main.
+    git(&at("project"), &["clone", "-q", "--bare", "main", "shop.git"]);
+    git(&at("project/shop.git"), &["worktree", "add", "-q", &full("project/shop.git/inner"), "-b", "inner"]);
+    git(&at("far/main"), &["worktree", "add", "-q", &full("project/far")]);
+    git(&at("far"), &["clone", "-q", "--bare", "main", "bare"]);
+    git(&at("far/bare"), &["worktree", "add", "-q", &full("project/near"), "-b", "near"]);
+    git(&at("far/bare"), &["worktree", "add", "-q", &full("far/bare/other"), "-b", "other"]);
+    let written = [
+        ("project/false/.git", "gitdir: BASE/far/main/.git/worktrees/far\n"),
+        ("project/made/.git", "gitdir: ../fake/worktrees/w\n"),
+        ("project/fake/worktrees/w/commondir", "../..\n"),
+        ("project/fake/worktrees/w/gitdir", "BASE/project/made/.git\n"),
+        ("project/shop.git/x.pem", ""),
+    ];
+    for (name, content) in written {
+        fs::write(at(name), machine.filled(content)).unwrap();
+    }
+    let files = [("files/start.json", r#"{"${repository}": 1}"#), ("packs/git.yaml", "commands: []")];
+    let asked = |policy, packs| Asked { policy, packs, files: &files, ..ASKED };
+    let list_of = |asked: Asked| {
+        let answer = machine.ask(&asked);
+        let list = answer["read"]["list"].clone();
+        assert!(!list.is_null(), "{}: {answer}", asked.policy);
+        list
+    };
+    let refusal_of = |asked: Asked| {
+        let answer = machine.ask(&asked);
+        let refused = answer["read"]["refused"].clone();
+        assert!(!refused.is_null(), "{}: {answer}", asked.policy);
+        (refused["position"]["line"].as_u64(), machine.short(&refused["text"]))
+    };
+
+    let policy = "write: [., ./shop.git/inner]\nexclude: [.env, '*.pem']\nfiles: {~/start.json: start.json}";
+    let started = |packs| Asked { start: Some("project/tree"), ..asked(policy, packs) };
+    let without_pack = list_of(started("pack"));
+    let places = machine.describe(&without_pack);
+    assert!(!places.iter().any(|place| place.contains(" far/")), "{places:?}");
+    assert_eq!(without_pack["notes"], json!([]));
+
+    let list = list_of(started("git"));
+    let want = [
+        "locked camp/_tenter", "read far/bare", "closed-folder far/bare/other", "read far/main/.git",
+        "put-in home/start.json policy:4", "write project policy:2", "locked project/fake",
+        "closed-file project/fake/.env policy:3", "locked project/false/.git", "locked project/far/.git",
+        "locked project/made/.git", "locked project/main/.git", "locked project/main/lib/.git",
+        "locked project/near/.git", "locked project/shop.git", "write project/shop.git/inner policy:2",
+        "locked project/shop.git/inner/.git", "closed-file project/shop.git/x.pem policy:3", "locked project/tree/.git",
+    ];
+    assert_eq!(machine.describe(&list), want);
+    let repositories: Vec<String> = list["repositories"].as_array().unwrap().iter()
+        .map(|found| {
+            let folder = if found["folder"].is_null() { String::new() } else { machine.short(&found["folder"]) };
+            format!("{folder} {} {}", machine.short(&found["git_folder"]), machine.short(&found["common_folder"]))
+        })
+        .collect();
+    let want = [
+        " project/fake project/fake",
+        " project/shop.git project/shop.git",
+        "project/far far/main/.git/worktrees/far far/main/.git",
+        "project/made project/fake/worktrees/w project/fake",
+        "project/main project/main/.git project/main/.git",
+        "project/main/lib project/main/.git/modules/lib project/main/.git/modules/lib",
+        "project/near far/bare/worktrees/near far/bare",
+        "project/shop.git/inner project/shop.git/worktrees/inner project/shop.git",
+        "project/tree project/main/.git/worktrees/tree project/main/.git",
+    ];
+    assert_eq!(repositories, want);
+    let notes: Vec<String> = list["notes"].as_array().unwrap().iter().map(|note| machine.short(note)).collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("far/main/.git for reading"), "{notes:?}");
+    assert!(notes[1].contains("far/bare for reading"), "{notes:?}");
+    let put_in = list["places"].as_array().unwrap().iter()
+        .find(|place| place["kind"] == "put-in")
+        .map(|place| read(&place["content"]));
+    assert_eq!(put_in, Some(machine.filled(r#"{"BASE/project/main": 1}"#)));
+
+    // A line that opens the hooks of a locked repository is refused.
+    assert_eq!(refusal_of(asked("write: [., ./shop.git/hooks]", "pack")).0, Some(2));
+    // The .git of the worktree in the bare folder is not open, and the line opens only a part of that worktree.
+    list_of(asked("write: [., BASE/far/bare/other/src]", "pack"));
+    let closed_git = list_of(asked("write: [.]\nexclude: [.git]", "pack"));
+    assert!(machine.describe(&closed_git).contains(&"locked project/shop.git".to_owned()));
+
+    // The login file lies in a repository that only the pack git opens.
+    let login = "write: [.]\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /], \
+                 login: {file: BASE/far/bare/login.json, key: token}}]";
+    let (line, said) = refusal_of(asked(login, "git"));
+    assert_eq!(line, Some(3), "{said}");
+    assert!(said.contains("which tenter opens"), "{said}");
+
+    fs::hard_link(at("far/main/.git/config"), at("project/copy")).unwrap();
+    // A file put in over it leaves the file outside as it is.
+    for policy in ["write: [.]", "write: [.]\nfiles: {BASE/far/main/.git/config: start.json}"] {
+        let (_, said) = refusal_of(asked(policy, "git"));
+        assert!(said.contains("project/copy"), "{policy}: {said}");
+    }
+}
+
+#[test]
+fn answers_with_the_list_in_the_agreed_form() {
+    let example: Value = serde_json::from_str(EXAMPLE).unwrap();
+    let policy = example["policy"].as_str().unwrap();
+    // Each row holds the name of an answer and what stands after the policy.
+    let cases = [
+        ("made", ""),
+        ("no list", "exclude: [/proc]\n"),
+        ("not copied", ""),
+        ("cut off", ""),
+        ("refused at a line", "colour: red\n"),
+    ];
+    for (name, added) in cases {
+        let project = Project::new(&format!("list-of-the-camp-{}", name.replace(' ', "-")));
+        let at = |path: &str| project.folder.join(path);
+        for folder in ["_tenter/packs", "app", "home", "run/tenter"] {
+            fs::create_dir_all(at(folder)).unwrap();
+        }
+        for login in ["home/one.json", "home/two.json", "home/three.json"] {
+            fs::write(at(login), "{}").unwrap();
+        }
+        fs::write(at("_tenter/policy.yaml"), format!("{policy}{added}")).unwrap();
+        if name != "not copied" {
+            fs::write(at("_tenter/packs/default.yaml"), "commands: []\n").unwrap();
+        }
+        if name == "cut off" {
+            fs::create_dir_all(at(".tenter/move")).unwrap();
+        }
+        let question = in_project(&example["question"], &project);
+        let (home, path) = (at("home"), at("bin"));
+        let variables = [("HOME", home.as_os_str()), ("PATH", path.as_os_str())];
+        let answer = answer_to(&question, &variables);
+        assert_eq!(
+            answer,
+            in_project(&example["answers"][name], &project),
+            "{name}"
+        );
+    }
+}

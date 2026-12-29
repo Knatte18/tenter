@@ -1,4 +1,4 @@
-// programs_test.go tests whole entries, as three made-up programs would have them, from the policy to the server.
+// programs_test.go tests whole entries, as three made-up programs would have them, from the finished list to the server.
 
 package proxy_test
 
@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -16,66 +17,45 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
-// programsPolicy has an entry for each of the three programs, and two whose keys have no end that lies ahead.
-const programsPolicy = `path: ..
-network:
-  - address: one.example.com
-    via: ONE_URL
-    allow: [POST /v1/messages]
-    login: {file: ~/one.json, key: oauth.access, expires: oauth.expiresAt}
-  - address: two.example.com
-    trust: TWO_CERTIFICATES
-    allow: [POST /backend/responses, GET /backend/files/*/content]
-    login: {file: ~/two.json, key: tokens.access, adds: {X-Account: tokens.account}, expires: tokens.access}
-  - address: three.example.com
-    via: THREE_URL
-    allow: ["POST /v1internal:generate"]
-    login: {file: ~/three.json, key: token.access, expires: token.expiry}
-  - address: api.example.com
-    via: OLD_URL
-    allow: [GET /]
-    login: {file: ~/one.json, key: oauth.access, expires: oauth.issuedAt}
-  - address: here.example.com
-    via: UNKNOWN_URL
-    allow: [GET /]
-    login: {file: ~/one.json, key: oauth.access, expires: oauth.gone}
-`
-
-// programsList returns the finished list of programsPolicy, for a home folder with the content given for each file.
+// programsList returns the finished list in the example of the camp's list.
+// Its login files are in a home folder of its own, which holds the content given for each file.
+// The list has an entry for each of the three programs, and two whose keys have no end that lies ahead.
 func programsList(t *testing.T, homeFiles map[string]string) place.List {
 	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, folder := range []string{"project/_tenter", "home", "run/tenter"} {
-		if err := os.MkdirAll(filepath.Join(base, folder), 0o700); err != nil {
-			t.Fatal(err)
-		}
 	}
 	for name, content := range homeFiles {
-		if err := os.WriteFile(filepath.Join(base, "home", name), []byte(content), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	read, err := policy.ReadPolicy("policy", []byte(programsPolicy))
+	written, err := os.ReadFile("../../examples/list-of-the-camp.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := compile.Compile(compile.Input{
-		Policy: read, ProjectFolder: base + "/project", TenterFolder: base + "/project/_tenter", StartFolder: base + "/project/app",
-		RuntimeFolder: base + "/run/tenter", Home: base + "/home", User: "me", FalseKey: falseKey,
-		Variable: func(string) (string, bool) { return "", false },
-	})
+	var example struct {
+		Answers struct {
+			Made struct {
+				Read struct{ List json.RawMessage }
+			}
+		}
+	}
+	if err := json.Unmarshal(written, &example); err != nil {
+		t.Fatal(err)
+	}
+	list, err := place.Decode(example.Answers.Made.Read.List)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, entry := range list.Entries {
+		entry.Login.File = filepath.Join(home, filepath.Base(entry.Login.File))
 	}
 	return list
 }
@@ -164,7 +144,7 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 			}
 			var whole string
 			if tt.code != 0 {
-				lines := append([]string{tt.asked + " HTTP/1.1", "Host: " + orElse(tt.host, tt.entry), "Authorization: Bearer " + falseKey}, tt.headers...)
+				lines := append([]string{tt.asked + " HTTP/1.1", "Host: " + orElse(tt.host, tt.entry), "Authorization: Bearer " + list.FalseKey}, tt.headers...)
 				if _, err := io.WriteString(connection, strings.Join(lines, "\r\n")+"\r\n\r\n"); err != nil {
 					t.Fatal(err)
 				}
@@ -186,7 +166,7 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 			if len(logged) != 1 || logged[0].Address != tt.entry || logged[0].Outcome != tt.outcome || logged[0].Folder != "app" {
 				t.Errorf("the log holds %+v; want one line for %s in app: %s", logged, tt.entry, tt.outcome)
 			}
-			for _, key := range []string{"KEY-", jwt, falseKey} {
+			for _, key := range []string{"KEY-", jwt, list.FalseKey} {
 				if strings.Contains(whole+text, key) {
 					t.Errorf("the answer or the log holds the key %q:\n%s\n%s", key, whole, text)
 				}

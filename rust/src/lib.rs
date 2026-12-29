@@ -1,4 +1,4 @@
-//! Makes a tent from the list that tenter hands over, and answers what tenter asks about the policy, packs and tents.
+//! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
 //!
 //! The list says everything that the tent holds. The program refuses a list that it cannot follow to the letter.
 //! In the tent, the same file is the first program, and stands where `git` is.
@@ -21,6 +21,7 @@ pub mod packs;
 mod places;
 pub mod policy;
 mod refusal;
+pub mod repositories;
 mod rooms;
 pub mod sha256;
 mod shim;
@@ -81,10 +82,16 @@ fn run_outside(asked: &[OsString]) -> Result<ExitCode, Refusal> {
         }
         [word, lock] if word == packs::WORD => asked::answer_under_lock(lock, packs::answer),
         [word] if word == decide::WORD => asked::answer(decide::answer),
+        [word, lock] if word == decide::LIST_WORD => {
+            asked::answer_under_lock(lock, decide::answer_list)
+        }
+        [word] if word == decide::LIST_WORD => asked::answer(decide::answer_list),
         _ => Err(Refusal::new(format!(
-            "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, or tenter-tent {}",
+            "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, \
+             tenter-tent {} [<number of the lock>], or tenter-tent {}",
             camp_path::WORD,
             packs::WORD,
+            decide::LIST_WORD,
             decide::WORD
         ))),
     }

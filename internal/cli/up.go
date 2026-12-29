@@ -6,7 +6,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,15 +14,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
 )
-
-// maxFileSize is the most bytes a policy or a pack can hold,
-// and the most a file put in a tent can hold for its changed lines to be printed.
-const maxFileSize = 1 << 20
 
 // configVariable names the _tenter folder, or the folder around it, that a camp is started from without an argument.
 const configVariable = "TENTER_CONFIG_DIR"
@@ -91,7 +85,7 @@ type preparedCamp struct {
 	// records is locked for one writer, so that nobody changes the files that were read.
 	records      camp.Records
 	tenterFolder string
-	pathLine     policy.PathLine
+	pathLine     place.Position
 	// path is the looked-up path of the folder that the camp covers.
 	path string
 	// logins holds every login of the policy and the packs, and settled those that were settled before.
@@ -111,30 +105,65 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 			records.Release()
 		}
 	}()
-	used, err := readPolicy(tenterFolder)
+	// The program in Rust is asked first, so that every policy it refuses stops here.
+	var answer campPathAnswer
+	question := campPathQuestion{TenterFolder: form.Bytes(tenterFolder)}
+	if err := p.askRust(campPathWord, records.Lock, question, &answer); err != nil {
+		return preparedCamp{}, err
+	}
+	switch {
+	case answer.Refusal != nil:
+		return preparedCamp{}, answer.Refusal.asError()
+	case answer.Settled == nil:
+		return preparedCamp{}, errors.New("the program that reads the policy settled no path, and did not say why")
+	}
+	path, pathLine := string(answer.Settled.Path), answer.Settled.Position.read()
+	if err := p.updatePacks(answer.Settled.Packs, tenterFolder, records); err != nil {
+		return preparedCamp{}, err
+	}
+	found := camp.Camp{TenterFolder: tenterFolder, Path: path}
+	read, started, startedErr, err := p.askForCampList(records.Lock, found)
 	if err != nil {
 		return preparedCamp{}, err
 	}
-	path, err := settlePath(used.policy.Path, tenterFolder)
-	if err != nil {
-		return preparedCamp{}, err
+	// The lock binds only tenter, so an editor can have saved the policy since the path was settled from it.
+	if string(read.files()[policyName]) != string(answer.Settled.Policy) {
+		return preparedCamp{}, refuseAt(pathLine, "the policy was changed while tenter up read it, so run tenter up again")
 	}
-	if err := p.updatePacks(used.policy.Packs, tenterFolder, records); err != nil {
-		return preparedCamp{}, err
+	if startedErr != nil {
+		return preparedCamp{}, startedErr
 	}
-	if err := used.readPacks(tenterFolder); err != nil {
-		return preparedCamp{}, err
-	}
-	if err := p.tryTent(used, camp.Camp{TenterFolder: tenterFolder, Path: path}, records.Lock); err != nil {
+	if err := p.tryTent(read, started, found, pathLine); err != nil {
 		return preparedCamp{}, err
 	}
 	settled, err := p.settledLogins(tenterFolder)
 	if err != nil {
 		return preparedCamp{}, err
 	}
-	logins := compile.Logins(used.policy, used.packs)
-	return preparedCamp{records: records, tenterFolder: tenterFolder, pathLine: used.policy.Path, path: path,
-		logins: logins, settled: settled, changed: logins.NotIn(settled)}, nil
+	return preparedCamp{records: records, tenterFolder: tenterFolder, pathLine: pathLine, path: path,
+		logins: read.logins, settled: settled, changed: read.logins.NotIn(settled)}, nil
+}
+
+// askForCampList returns what was read for a tent that starts where the camp found lies, once its packs are up to date.
+// It also returns the programs that start the tents, and in startedErr why not all of them were found.
+// lock is the lock on .tenter.
+func (p program) askForCampList(lock *camp.Lock, found camp.Camp) (read readList, started startedPrograms, startedErr, err error) {
+	started, startedErr = p.findStartedPrograms()
+	question, err := p.listQuestion(found.Path, found, started)
+	if err != nil {
+		return readList{}, started, startedErr, err
+	}
+	question.WithUncopied = true
+	answer, err := p.askForList(lock, question)
+	if err != nil {
+		return readList{}, started, startedErr, err
+	}
+	// Every copying that was cut off is finished by now, and no pack is left to copy.
+	if answer.Unready != nil {
+		return readList{}, started, startedErr, fmt.Errorf("%s, which must be from the same version as tenter, "+
+			"asks for packs to be copied after they were brought up to date", p.settings.TentMaker.Path)
+	}
+	return *answer.Read, started, startedErr, nil
 }
 
 // startCamp settles the logins of the camp, gives it a new daemon and tells the user about it.
@@ -183,30 +212,6 @@ func (p program) replaceProgram(replacement *camp.Replacement, ready preparedCam
 	return nil
 }
 
-// readOrdinaryFile returns the content of file.
-// It must be an ordinary file or a link to one, and hold at most maxFileSize bytes.
-func readOrdinaryFile(file string) ([]byte, error) {
-	// Without O_NONBLOCK, opening a pipe waits until something writes to it.
-	opened, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer opened.Close()
-	info, err := opened.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s must be an ordinary file", file)
-	}
-	// Some files of the system count as ordinary and hold far more than memory does, whatever size they report.
-	content, err := io.ReadAll(io.LimitReader(opened, maxFileSize+1))
-	if err == nil && len(content) > maxFileSize {
-		return nil, fmt.Errorf("%s holds more than %d bytes, which no policy or pack does", file, maxFileSize)
-	}
-	return content, err
-}
-
 // namedTenterFolder returns the looked-up path of the _tenter folder that a camp is to be started from.
 func namedTenterFolder(arguments []string) (string, error) {
 	named := os.Getenv(configVariable)
@@ -245,42 +250,15 @@ func findTenterFolder(folder string) (string, error) {
 	return filepath.EvalSymlinks(tenterFolder)
 }
 
-// settlePath returns the looked-up path of the folder that the policy's path line names.
-func settlePath(line policy.PathLine, tenterFolder string) (string, error) {
-	home, err := homeFolder()
-	if err != nil {
-		return "", err
-	}
-	resolved, err := line.Resolve(policy.Environment{Home: home, Variable: os.LookupEnv})
-	if err != nil {
-		return "", err
-	}
-	start := resolved.Text
-	if resolved.Form == policy.Relative {
-		// Joined as text, since filepath.Join would drop a .. together with a link before it.
-		start = tenterFolder + "/" + resolved.Text
-	}
-	path, err := filepath.EvalSymlinks(start)
-	if err != nil {
-		return "", line.Refuse("the path cannot be used: " + err.Error())
-	}
-	if info, err := os.Stat(path); err != nil {
-		return "", line.Refuse("the path cannot be used: " + err.Error())
-	} else if !info.IsDir() {
-		return "", line.Refuse(path + " is not a folder")
-	}
-	return path, nil
-}
-
 // explain adds what the user can do to an error from the camps, and names pathLine when that line is the reason.
-func (p program) explain(err error, pathLine policy.PathLine) error {
+func (p program) explain(err error, pathLine place.Position) error {
 	var overlap *camp.OverlapError
 	var moved *camp.MovedError
 	switch {
 	case errors.As(err, &overlap):
-		return pathLine.Refuse(fmt.Sprintf("%v: a folder has at most one camp, so stop that one with tenter down first", err))
+		return refuseAt(pathLine, fmt.Sprintf("%v: a folder has at most one camp, so stop that one with tenter down first", err))
 	case errors.As(err, &moved):
-		return pathLine.Refuse(fmt.Sprintf("%v: run tenter down in %s first", err, moved.Camp.Path))
+		return refuseAt(pathLine, fmt.Sprintf("%v: run tenter down in %s first", err, moved.Camp.Path))
 	case errors.Is(err, camp.ErrNoSession):
 		return fmt.Errorf("there is no folder %s, which the system makes when you log in: log in as this user, and not with su or sudo",
 			filepath.Dir(p.settings.RuntimeFolder))

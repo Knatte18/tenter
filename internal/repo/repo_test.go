@@ -51,19 +51,18 @@ func TestOnlyWhatGitMadeIsKnown(t *testing.T) {
 		folder string
 		// want is empty for a folder that is not known.
 		want repo.Checkout
-		top  string
 	}{
-		{"main", repo.Checkout{GitFolder: at("main/.git"), CommonFolder: at("main/.git")}, "main"},
-		{"tree", repo.Checkout{GitFolder: at("main/.git/worktrees/tree"), CommonFolder: at("main/.git")}, "main"},
-		{"main/" + module, repo.Checkout{GitFolder: mainModule, CommonFolder: mainModule}, "main/" + module},
-		{"tree/" + module, repo.Checkout{GitFolder: treeModule, CommonFolder: treeModule}, "tree/" + module},
-		{"module-tree", repo.Checkout{GitFolder: mainModule + "/worktrees/module-tree", CommonFolder: mainModule}, "main/" + module},
-		{"bare.git/inner", repo.Checkout{GitFolder: at("bare.git/worktrees/inner"), CommonFolder: at("bare.git")}, "bare.git"},
-		{"bare.git", repo.Checkout{}, "bare.git"},
-		{"bare.git/refs", repo.Checkout{}, "bare.git"},
-		{"false", repo.Checkout{}, "false"},
-		{"pipe", repo.Checkout{}, "pipe"},
-		{"plain/deep", repo.Checkout{}, "plain/deep"},
+		{"main", repo.Checkout{GitFolder: at("main/.git"), CommonFolder: at("main/.git")}},
+		{"tree", repo.Checkout{GitFolder: at("main/.git/worktrees/tree"), CommonFolder: at("main/.git")}},
+		{"main/" + module, repo.Checkout{GitFolder: mainModule, CommonFolder: mainModule}},
+		{"tree/" + module, repo.Checkout{GitFolder: treeModule, CommonFolder: treeModule}},
+		{"module-tree", repo.Checkout{GitFolder: mainModule + "/worktrees/module-tree", CommonFolder: mainModule}},
+		{"bare.git/inner", repo.Checkout{GitFolder: at("bare.git/worktrees/inner"), CommonFolder: at("bare.git")}},
+		{"bare.git", repo.Checkout{}},
+		{"bare.git/refs", repo.Checkout{}},
+		{"false", repo.Checkout{}},
+		{"pipe", repo.Checkout{}},
+		{"plain/deep", repo.Checkout{}},
 	}
 	for _, tt := range tests {
 		folder := at(tt.folder)
@@ -80,9 +79,6 @@ func TestOnlyWhatGitMadeIsKnown(t *testing.T) {
 		}
 		if got != want || isKnown != (want != repo.Checkout{}) {
 			t.Errorf("%s is known as %q, %t; want %q", tt.folder, got, isKnown, want)
-		}
-		if got := repo.TopFolder(folder); got != at(tt.top) {
-			t.Errorf("TopFolder(%s) = %s; want %s", tt.folder, got, at(tt.top))
 		}
 	}
 	if _, isKnown := repo.Submodule(at("main/"+module), []string{at("lib/.git")}); isKnown {

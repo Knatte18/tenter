@@ -17,7 +17,7 @@ use super::{Collection, Failure, Folders, Pack, bytes_of};
 const READY_NAME: &str = "ready";
 
 /// The folder that holds what is left to move of a pack that is made ready.
-const MOVE_NAME: &str = "move";
+pub(super) const MOVE_NAME: &str = "move";
 
 impl Collection {
     /// Puts the pack in place of the copy, or where one is missing. No move may be cut off.

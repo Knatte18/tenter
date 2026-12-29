@@ -10,7 +10,6 @@ import (
 
 	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 )
 
 // settledLogins returns the settled logins of the camp of tenterFolder.
@@ -130,7 +129,7 @@ func (p program) checkRenewals(list place.List) error {
 		var open *login.OpenProgramError
 		// The list already warns about a program that cannot be started for another reason.
 		if _, err := login.CheckProgram(entry.Login.Renew, list.OutsidePath, writers); errors.As(err, &open) {
-			return policy.Position(entry.Decider).Refuse(open.Error())
+			return refuseAt(entry.Decider, open.Error())
 		}
 	}
 	return nil

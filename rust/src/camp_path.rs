@@ -12,14 +12,15 @@ use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::list::{Bytes, FullPath};
-use crate::policy::{self, Environment, LineError, PathForm, PathLine, Position};
+use crate::packs::DEFAULT_PACK;
+use crate::policy::{self, Environment, LineError, Name, PathForm, PathLine, Position};
 
 /// The first argument that asks for the folder that a policy settles for its camp.
 /// The number of the open lock on `.tenter` follows it.
 pub const WORD: &str = "path-of-the-camp";
 
 /// The name of the policy in its folder.
-const POLICY_NAME: &[u8] = b"policy.yaml";
+pub(crate) const POLICY_NAME: &[u8] = b"policy.yaml";
 
 /// The most bytes that a policy or a pack can hold.
 const MAX_FILE_SIZE: u64 = 1 << 20;
@@ -46,11 +47,15 @@ struct Settled {
     path: Bytes,
     /// Where the policy names it.
     position: WrittenPosition,
+    /// The names of the packs in use, the default pack first and each once.
+    packs: Vec<Bytes>,
+    /// The content of the policy that the rest was read from.
+    policy: Bytes,
 }
 
 /// Why a policy settles nothing.
 #[derive(Serialize)]
-struct Reason {
+pub(crate) struct Reason {
     /// The line that is refused, when there is one.
     position: Option<WrittenPosition>,
     text: Bytes,
@@ -58,7 +63,7 @@ struct Reason {
 
 /// A place in a policy as it is written.
 #[derive(Serialize)]
-struct WrittenPosition {
+pub(crate) struct WrittenPosition {
     file: Bytes,
     line: usize,
 }
@@ -83,7 +88,7 @@ impl From<LineError> for Reason {
 
 impl Reason {
     /// Returns a reason that no line is to blame for, which is the parts put together.
-    fn without_line(text: &[&[u8]]) -> Self {
+    pub(crate) fn without_line(text: &[&[u8]]) -> Self {
         Self {
             position: None,
             text: text.concat().into(),
@@ -104,7 +109,8 @@ pub fn answer(question: Question) -> Answer {
 fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
     let file = [tenter_folder.as_bytes(), POLICY_NAME].join(&b'/');
     let content = read_ordinary_file(&file)?;
-    let line = policy::read_policy(&file, &content)?.path;
+    let policy = policy::read_policy(&file, &content)?;
+    let line = policy.path;
     let home = env::var_os("HOME").unwrap_or_default().into_vec();
     if !home.starts_with(b"/") {
         return Err(Reason::without_line(&[
@@ -116,7 +122,23 @@ fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
     Ok(Settled {
         path: path.into(),
         position: line.position.into(),
+        packs: packs_in_use(&policy.packs),
+        policy: content.into(),
     })
+}
+
+/// Returns the default pack and then those in `named`, each once.
+fn packs_in_use(named: &[Name]) -> Vec<Bytes> {
+    let mut names = vec![DEFAULT_PACK];
+    for name in named {
+        if !names.contains(&name.text.as_str()) {
+            names.push(&name.text);
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| name.as_bytes().to_vec().into())
+        .collect()
 }
 
 /// Returns the looked-up path of the folder that the line names. A relative one is seen from `start`.
@@ -150,7 +172,7 @@ fn look_up(line: &PathLine, home: &[u8], start: &FullPath) -> Result<Vec<u8>, Li
 
 /// Returns the content of a file that a policy or a pack can be.
 /// It must be an ordinary file or a link to one, and hold at most [`MAX_FILE_SIZE`] bytes.
-fn read_ordinary_file(path: &[u8]) -> Result<Vec<u8>, Reason> {
+pub(crate) fn read_ordinary_file(path: &[u8]) -> Result<Vec<u8>, Reason> {
     let unreadable = |error: io::Error| {
         let error = format!(" cannot be read: {error}");
         Reason::without_line(&[path, error.as_bytes()])

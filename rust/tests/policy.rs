@@ -1,5 +1,6 @@
 //! Tests which policies and packs are refused and on which line, and what the others become.
 
+use serde_json::Value;
 use tenter_tent::policy::{
     AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, Path, PathForm,
     PathLine, Position, Request, Variable, read_pack, read_policy,
@@ -7,6 +8,9 @@ use tenter_tent::policy::{
 
 /// The name of the file that is read, in every position.
 const FILE: &[u8] = b"the-file";
+
+/// The hosts, the default port and the paths that both sides judge alike.
+const RULES: &str = include_str!("../../examples/rules-of-a-request.json");
 
 /// Which of the two sorts of file a case is.
 #[derive(Clone, Copy)]
@@ -198,6 +202,36 @@ fn refuses_a_wrong_line_with_file_and_line() {
         let login = if login.is_empty() { String::new() } else { format!(", login: {{{login}}}") };
         let content = format!("path: ..\nnetwork: [{{address: a.example.com, via: A, allow: ['{request}']{login}}}]");
         check_refused(name, Policy, content.as_bytes(), 2, reason);
+    }
+}
+
+#[test]
+fn judges_hosts_ports_and_paths_as_the_example_says() {
+    let example: Value = serde_json::from_str(RULES).unwrap();
+    let listed = |pointer: &str| -> Vec<&str> {
+        let list = example.pointer(pointer).and_then(Value::as_array).unwrap();
+        list.iter().map(|text| text.as_str().unwrap()).collect()
+    };
+    let port = u16::try_from(example["default_port"].as_u64().unwrap()).unwrap();
+
+    let host_line = |host: &str| format!("path: ..\nnetwork: ['{host}']");
+    for host in listed("/hosts/accepted") {
+        let policy = read_policy(FILE, host_line(host).as_bytes()).expect(host);
+        assert_eq!(policy.lines.network, [address(2, host, port)], "{host}");
+    }
+    for host in listed("/hosts/refused") {
+        check_refused(host, Sort::Policy, host_line(host).as_bytes(), 2, "");
+    }
+
+    let path_line = |path: &str| {
+        format!("path: ..\nnetwork: [{{address: a.example.com, via: A, allow: ['GET {path}']}}]")
+    };
+    for path in listed("/paths/clear") {
+        let policy = read_policy(FILE, path_line(path).as_bytes()).expect(path);
+        assert_eq!(policy.lines.entries[0].allow[0].path, path);
+    }
+    for path in listed("/paths/ambiguous") {
+        check_refused(path, Sort::Policy, path_line(path).as_bytes(), 2, "");
     }
 }
 

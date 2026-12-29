@@ -22,7 +22,7 @@ use tents::{Project, reason_of};
 const EXAMPLE: &str = include_str!("../../examples/packs-of-the-camp.json");
 
 /// The folder with the shipped packs in the repository.
-const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/packs/shipped");
+const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/packs/shipped");
 
 /// What a folder holds: the content of each file by its path, and the target of each link after "-> ".
 /// A folder with nothing in it is a name that ends in a slash.
@@ -374,7 +374,14 @@ fn brings_the_shipped_packs_up_to_date_in_the_agreed_form() {
         .keys()
         .filter_map(|name| name.strip_suffix(b".yaml"));
     question["packs"] = names.map(lists::raw).collect();
-    assert_eq!(answer(&question)["copied"], question["packs"]);
+    let copied = answer(&question)["copied"].clone();
+    let copied: Value = copied
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pack| pack["name"].clone())
+        .collect();
+    assert_eq!(copied, question["packs"]);
     assert_eq!(read_tree(&packs).unwrap(), shipped);
     let nothing: Value =
         serde_json::json!({"copied": [], "replaced": [], "kept": [], "error": null});

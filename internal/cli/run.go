@@ -16,10 +16,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/compile"
+	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 	campprogram "github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 	"github.com/Knatte18/tenter/internal/safepath"
@@ -119,7 +118,7 @@ func (p program) readyTent(asked runArguments, ready preparedList, own *camp.Own
 	list := ready.list
 	for _, missing := range list.FoldersToMake {
 		if err := safepath.MakeFolder(missing.Path); err != nil {
-			return handover.Input{}, policy.Position(missing.Decider).Refuse("the folder cannot be made: " + err.Error())
+			return handover.Input{}, refuseAt(missing.Decider, "the folder cannot be made: "+err.Error())
 		}
 	}
 	input, err := p.tentInput(list, ready.started, found)
@@ -272,26 +271,30 @@ type preparedList struct {
 // prepareList copies the packs that are missing, and returns the finished list.
 // It tells the user what the list leaves out, and refuses a list that does not open the start folder.
 func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp) (preparedList, error) {
-	records, used, err := p.openSources(found.TenterFolder)
+	// A program that is missing is told after what the policy and the packs refuse.
+	started, startedErr := p.findStartedPrograms()
+	question, err := p.listQuestion(folder, found, started)
+	if err != nil {
+		return preparedList{}, err
+	}
+	if len(onlyWrite) > 0 {
+		question.OnlyWrite = form.Texts(onlyWrite)
+	}
+	// Its capital letters and digits can stand in every form of a key, and it is no secret.
+	falseKey := form.Bytes(rand.Text())
+	question.FalseKey = &falseKey
+	records, read, err := p.openSources(question)
 	if err != nil {
 		return preparedList{}, err
 	}
 	defer records.Release()
-	started, err := p.findStartedPrograms()
-	if err != nil {
-		return preparedList{}, err
+	if startedErr != nil {
+		return preparedList{}, startedErr
 	}
-	input, err := p.compileInput(used, folder, found, started)
-	if err != nil {
-		return preparedList{}, err
+	if read.Refused != nil {
+		return preparedList{}, read.Refused.asError()
 	}
-	input.OnlyWrite = onlyWrite
-	// Its capital letters and digits can stand in every form of a key, and it is no secret.
-	input.FalseKey = rand.Text()
-	list, err := compile.Compile(input)
-	if err != nil {
-		return preparedList{}, err
-	}
+	list := read.list
 	if err := p.checkRenewals(list); err != nil {
 		return preparedList{}, err
 	}
@@ -300,7 +303,7 @@ func (p program) prepareList(onlyWrite []string, folder string, found camp.Camp)
 			"go to a folder that the policy opens", folder)
 	}
 	p.noteList(list)
-	return preparedList{list: list, started: started, files: used.files}, nil
+	return preparedList{list: list, started: started, files: read.files()}, nil
 }
 
 // noteList tells the user what the list says about itself, and which lines of the policy open nothing.

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/safepath"
 )
@@ -34,7 +33,7 @@ func (room *room) takeCovers(ctx context.Context) error {
 			room.addCover(place.Place{Path: path, Kind: place.EmptyFolder})
 		}
 	}
-	gitFiles := compile.GitNames(room.asking, room.checkout.Folder)
+	gitFiles := gitNames(room.asking, room.checkout.Folder)
 	// A folder sorts before what lies in it, so the outermost repository is covered first.
 	slices.SortFunc(gitFiles, func(a, b string) int { return strings.Compare(filepath.Dir(a), filepath.Dir(b)) })
 	for _, gitFile := range gitFiles {

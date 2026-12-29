@@ -4,12 +4,12 @@ use super::{Collection, Pack};
 
 /// A line for every version of each pack ever shipped: the pack's name and the checksum, oldest first.
 /// No released version is ever taken out, since its checksum shows that nobody has changed a copy of it.
-const CHECKSUMS: &str = include_str!("../../../internal/packs/checksums.txt");
+const CHECKSUMS: &str = include_str!("checksums.txt");
 
 /// Returns the content of a file among the shipped packs.
 macro_rules! shipped {
     ($file:literal) => {
-        include_bytes!(concat!("../../../internal/packs/shipped/", $file))
+        include_bytes!(concat!("shipped/", $file))
     };
 }
 

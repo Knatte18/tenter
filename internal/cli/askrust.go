@@ -1,4 +1,4 @@
-// askrust.go asks the program in Rust questions, one at a time, and checks the camp's path against its answer.
+// askrust.go asks the program in Rust questions, one at a time.
 
 package cli
 
@@ -17,7 +17,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/form"
-	"github.com/Knatte18/tenter/internal/policy"
+	"github.com/Knatte18/tenter/internal/place"
 )
 
 // campPathWord is the argument that asks for the folder that a policy settles for its camp.
@@ -37,10 +37,15 @@ type campPathAnswer struct {
 	Refusal *writtenRefusal `json:"refusal"`
 }
 
-// settledPath is the looked-up path of the folder that a camp covers, and the line that names it.
+// settledPath is what a policy settles for its camp.
 type settledPath struct {
+	// Path is the looked-up path of the folder that the camp covers, and Position the line that names it.
 	Path     form.Bytes      `json:"path"`
 	Position writtenPosition `json:"position"`
+	// Packs holds the names of the packs in use, the default pack first and each once.
+	Packs []form.Bytes `json:"packs"`
+	// Policy is the content of the policy that the rest was read from.
+	Policy form.Bytes `json:"policy"`
 }
 
 // writtenRefusal says why a question has no other answer. Position is nil when no line is to blame.
@@ -56,38 +61,16 @@ type writtenPosition struct {
 }
 
 // read returns the position itself.
-func (position writtenPosition) read() policy.Position {
-	return policy.Position{File: string(position.File), Line: position.Line}
+func (position writtenPosition) read() place.Position {
+	return place.Position{File: string(position.File), Line: position.Line}
 }
 
-// asError returns the refusal as an error, which is a policy.LineError when a line is to blame.
+// asError returns the refusal as an error, which names the line when one is to blame.
 func (refusal writtenRefusal) asError() error {
 	if refusal.Position == nil {
 		return errors.New(string(refusal.Text))
 	}
-	return refusal.Position.read().Refuse(string(refusal.Text))
-}
-
-// checkPath refuses the camp unless the program in Rust settles its path from the policy too.
-// lock must be the one on .tenter, for one writer.
-func (p program) checkPath(found camp.Camp, lock *camp.Lock) error {
-	question := campPathQuestion{TenterFolder: form.Bytes(found.TenterFolder)}
-	var answer campPathAnswer
-	if err := p.askRust(campPathWord, lock, question, &answer); err != nil {
-		return err
-	}
-	switch {
-	case answer.Refusal != nil:
-		return answer.Refusal.asError()
-	case answer.Settled == nil:
-		return errors.New("the program that reads the policy settled no path, and did not say why")
-	case string(answer.Settled.Path) != found.Path:
-		return answer.Settled.Position.read().Refuse(fmt.Sprintf("%s settles the path %s, and tenter %s: "+
-			"the policy was changed while tenter up read it, so run tenter up again, "+
-			"or the two are not from the same version, so install both from one",
-			p.settings.TentMaker.Path, answer.Settled.Path, found.Path))
-	}
-	return nil
+	return refuseAt(refusal.Position.read(), string(refusal.Text))
 }
 
 // cutOffError means that a question got no answer, since a signal that ends a command came first.

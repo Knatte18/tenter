@@ -1,10 +1,9 @@
-// pattern_test.go reads the imports of every Go package, and the direct libraries in Go and in Rust.
+// pattern_test.go reads the imports of every Go package, the source of the program in Rust, the names of the examples,
+// and the direct libraries in Go and in Rust.
 
 package pattern_test
 
 import (
-	"fmt"
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -12,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,9 +20,8 @@ import (
 
 const (
 	// top is the top folder of the repository, seen from this package.
-	top    = "../.."
-	module = "github.com/Knatte18/tenter/"
-	cobra  = "github.com/spf13/cobra"
+	top   = "../.."
+	cobra = "github.com/spf13/cobra"
 )
 
 // sourceFile is one Go file of the repository.
@@ -30,11 +29,8 @@ type sourceFile struct {
 	// name and folder are paths seen from the top folder.
 	name, folder string
 	isTest       bool
-	// imports holds the path of each import by the name it has in the file, the last one where two share a name.
-	imports map[string]string
 	// paths holds the path of every import.
-	paths  []string
-	syntax *ast.File
+	paths []string
 }
 
 // readSource returns every Go file of the repository, but for those in folders that the go command passes over.
@@ -58,7 +54,7 @@ func readSource(t *testing.T) []sourceFile {
 		if filepath.Ext(name) != ".go" {
 			return nil
 		}
-		syntax, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		syntax, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
@@ -66,21 +62,12 @@ func readSource(t *testing.T) []sourceFile {
 		if err != nil {
 			return err
 		}
-		file := sourceFile{name: seen, folder: filepath.Dir(seen), isTest: strings.HasSuffix(seen, "_test.go"),
-			imports: map[string]string{}, syntax: syntax}
+		file := sourceFile{name: seen, folder: filepath.Dir(seen), isTest: strings.HasSuffix(seen, "_test.go")}
 		for _, one := range syntax.Imports {
 			imported, err := strconv.Unquote(one.Path.Value)
 			if err != nil {
 				return err
 			}
-			called := path.Base(imported)
-			if one.Name != nil {
-				called = one.Name.Name
-			}
-			if _, isTaken := file.imports[called]; isTaken && called == "." && !file.isTest {
-				return fmt.Errorf("%s has two dot imports, and only one can be looked up", seen)
-			}
-			file.imports[called] = imported
 			file.paths = append(file.paths, imported)
 		}
 		files = append(files, file)
@@ -92,66 +79,131 @@ func readSource(t *testing.T) []sourceFile {
 	return files
 }
 
-// programOf returns the files of the package in folder that are no tests, and fails the test when there are none.
-func programOf(t *testing.T, files []sourceFile, folder string) []sourceFile {
+// readFile returns the text of the file at name, which is a path seen from the top folder.
+func readFile(t *testing.T, name string) string {
 	t.Helper()
-	var found []sourceFile
-	for _, file := range files {
-		if file.folder == folder && !file.isTest {
-			found = append(found, file)
-		}
+	content, err := os.ReadFile(filepath.Join(top, name))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(found) == 0 {
-		t.Fatalf("no Go file was read in %s", folder)
-	}
-	return found
+	return string(content)
 }
 
-// walkImports calls visit for the files, tests apart, of the package in from.
-// It does the same for every package of the repository that this one reaches through its imports.
-// It goes into an imported package only when follow reports true for it.
-func walkImports(t *testing.T, files []sourceFile, from string,
-	follow func(file sourceFile, folder string) bool, visit func(file sourceFile)) {
+// rustFiles returns the path of each Rust file in folder and below it. All paths are seen from the top folder.
+func rustFiles(t *testing.T, folder string) []string {
 	t.Helper()
-	reached := []string{from}
-	for next := 0; next < len(reached); next++ {
-		for _, file := range programOf(t, files, reached[next]) {
-			visit(file)
-			for _, imported := range file.paths {
-				folder, isOwn := strings.CutPrefix(imported, module)
-				if isOwn && !slices.Contains(reached, folder) && follow(file, folder) {
-					reached = append(reached, folder)
+	var names []string
+	err := filepath.WalkDir(filepath.Join(top, folder), func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(name) != ".rs" {
+			return err
+		}
+		seen, err := filepath.Rel(top, name)
+		names = append(names, seen)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+// textOrComment matches a string, a character or a comment of Rust. Only a comment begins with a slash.
+var textOrComment = regexp.MustCompile(`(?s)"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'|//[^\n]*|/\*.*?\*/`)
+
+// rustModules returns the text of each file in rust/src without its comments, by its path.
+func rustModules(t *testing.T) map[string]string {
+	t.Helper()
+	texts := map[string]string{}
+	for _, name := range rustFiles(t, "rust/src") {
+		texts[name] = textOrComment.ReplaceAllStringFunc(readFile(t, name), func(found string) string {
+			if strings.HasPrefix(found, "/") {
+				return ""
+			}
+			return found
+		})
+	}
+	return texts
+}
+
+var (
+	// declaredModule matches a line that declares a module in a file of its own.
+	declaredModule = regexp.MustCompile(`(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;`)
+	// fromAbove matches the start of a path that begins at the crate or above the module it stands in.
+	fromAbove = regexp.MustCompile(`\b(crate|super(?:::super)*)::`)
+	firstName = regexp.MustCompile(`^\s*(\w+)`)
+)
+
+// firstNames returns the first name of the path that text begins with, or of each path in the braces it begins with.
+func firstNames(text string) []string {
+	var names []string
+	addName := func(part string) {
+		if found := firstName.FindStringSubmatch(part); found != nil {
+			names = append(names, found[1])
+		}
+	}
+	inner, isBraced := strings.CutPrefix(text, "{")
+	if !isBraced {
+		addName(text)
+		return names
+	}
+	addName(inner)
+	depth := 0
+	for at, sign := range inner {
+		switch {
+		case sign == '{':
+			depth++
+		case sign == '}' && depth == 0:
+			return names
+		case sign == '}':
+			depth--
+		case sign == ',' && depth == 0:
+			addName(inner[at+1:])
+		}
+	}
+	return names
+}
+
+// walkModules returns the text of each file that the modules in from reach, those of from included, by its path.
+// A module is one that lib.rs declares, with every module below it.
+// A file reaches a module when it names it after crate, or after as many super as lead out of its own module.
+// lib.rs is not gone into.
+func walkModules(t *testing.T, texts map[string]string, from ...string) map[string]string {
+	t.Helper()
+	read := map[string]string{}
+	reached := slices.Clone(from)
+	// take reads the file of the module at the depth given, and those of the modules that it declares.
+	var take func(folder, name string, depth int)
+	take = func(folder, name string, depth int) {
+		file, below := path.Join(folder, name+".rs"), path.Join(folder, name)
+		if _, isFile := texts[file]; !isFile {
+			file = path.Join(below, "mod.rs")
+		}
+		text, isFile := texts[file]
+		if !isFile {
+			t.Fatalf("there is no file for the module %s in %s", name, folder)
+		}
+		read[file] = text
+		for _, found := range fromAbove.FindAllStringSubmatchIndex(text, -1) {
+			start := text[found[2]:found[3]]
+			if start != "crate" && strings.Count(start, "super") < depth {
+				continue
+			}
+			for _, module := range firstNames(text[found[1]:]) {
+				_, isFile := texts["rust/src/"+module+".rs"]
+				_, isFolder := texts["rust/src/"+module+"/mod.rs"]
+				if (isFile || isFolder) && !slices.Contains(reached, module) {
+					reached = append(reached, module)
 				}
 			}
 		}
-	}
-}
-
-// checkStartsNoProgram fails the test for each import and each use of a name in file that can start a program.
-// starting holds those names by the path of their package,
-// and an empty list of them means that the package may not be imported at all.
-func checkStartsNoProgram(t *testing.T, file sourceFile, starting map[string][]string) {
-	t.Helper()
-	for _, imported := range file.paths {
-		if names, isListed := starting[imported]; isListed && len(names) == 0 {
-			t.Errorf("%s imports %s, which can start a program", file.name, imported)
+		for _, declared := range declaredModule.FindAllStringSubmatch(text, -1) {
+			take(below, declared[1], depth+1)
 		}
 	}
-	if len(starting[file.imports["."]]) > 0 {
-		t.Errorf("%s has a dot import of %s, so a call that starts a program cannot be seen",
-			file.name, file.imports["."])
+	for next := 0; next < len(reached); next++ {
+		take("rust/src", reached[next], 1)
 	}
-	ast.Inspect(file.syntax, func(node ast.Node) bool {
-		selected, isSelector := node.(*ast.SelectorExpr)
-		if !isSelector {
-			return true
-		}
-		from, isName := selected.X.(*ast.Ident)
-		if isName && slices.Contains(starting[file.imports[from.Name]], selected.Sel.Name) {
-			t.Errorf("%s uses %s.%s, which can start a program", file.name, from.Name, selected.Sel.Name)
-		}
-		return true
-	})
+	return read
 }
 
 func TestOnlyTheCommandLineImportsCobra(t *testing.T) {
@@ -176,46 +228,75 @@ func TestOnlyTheCommandLineImportsCobra(t *testing.T) {
 
 func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 	t.Parallel()
-	files := readSource(t)
-
-	// An empty list of names means that the package may not be imported at all.
-	starting := map[string][]string{
-		"os":                            {"StartProcess"},
-		"os/exec":                       {},
-		"syscall":                       {"Exec", "ForkExec", "StartProcess"},
-		"golang.org/x/sys/unix":         {},
-		module + "internal/door":        {},
-		module + "internal/gitsettings": {},
-		module + "internal/login":       {"Job", "Renewals", "RunWhenAsked"},
-		module + "internal/program":     {},
+	texts := rustModules(t)
+	deciding := []string{"decide", "policy", "packs", "repositories", "finished", "camp_path"}
+	building := []string{"make", "tent"}
+	// isInModule reports whether the file at name is one of the module, or of one below it.
+	isInModule := func(name, module string) bool {
+		return name == "rust/src/"+module+".rs" || strings.HasPrefix(name, "rust/src/"+module+"/")
 	}
-	// A raw system call can start a program too. A package that compile calls makes one to open files.
-	strict := maps.Clone(starting)
-	strict["syscall"] = append(slices.Clone(starting["syscall"]), "Syscall", "Syscall6", "RawSyscall", "RawSyscall6")
-	walkImports(t, files, "internal/compile",
-		// A listed package is not gone into: of login, compile may use all but the names above.
-		func(_ sourceFile, folder string) bool {
-			_, isListed := starting[module+folder]
-			return !isListed
-		},
-		func(file sourceFile) {
-			if file.folder == "internal/compile" {
-				checkStartsNoProgram(t, file, strict)
-				return
-			}
-			checkStartsNoProgram(t, file, starting)
-		})
+	// walk walks from the modules in from, and fails the test when the walk cannot have found what it looks for.
+	walk := func(from []string, mustRead string) []string {
+		read := walkModules(t, texts, from...)
+		names := slices.Sorted(maps.Keys(read))
+		isOther := func(name string) bool {
+			return !slices.ContainsFunc(from, func(module string) bool { return isInModule(name, module) })
+		}
+		if _, isRead := read[mustRead]; !isRead || !slices.ContainsFunc(names, isOther) {
+			t.Errorf("the walk from %v read only %v; want %s and a module other than those", from, names, mustRead)
+		}
+		return names
+	}
 
-	deciding := []string{"internal/policy", "internal/packs", "internal/compile"}
-	walkImports(t, files, "internal/handover",
-		func(file sourceFile, folder string) bool {
-			if slices.Contains(deciding, folder) {
-				t.Errorf("internal/handover reaches %s through %s; it may know only the finished list", folder, file.name)
-				return false
+	// A glob or another name for the module would hide what is taken from it.
+	starting := regexp.MustCompile(`process::Command|process::\{[^}]*\bCommand\b|\bCommandExt\b|\b(?:exec|fork)\s*\(|\bunsafe\b` +
+		`|process::\*|process::\{[^}]*\*|\buse\s+(?:::)?(?:std\b|\{)[^;]*\bprocess\s+as\b|process::\{[^}]*\bself\s+as\b`)
+	for _, name := range walk(deciding, "rust/src/decide/making.rs") {
+		if found := starting.FindString(texts[name]); found != "" {
+			t.Errorf("%s has %q, and what decides may start no program", name, found)
+		}
+		if isInModule(name, "kernel") {
+			t.Errorf("what decides uses the module kernel, which %s is", name)
+		}
+	}
+	for _, name := range walk(building, "rust/src/tent/plan.rs") {
+		for _, module := range []string{"decide", "policy", "packs", "repositories", "camp_path"} {
+			if isInModule(name, module) {
+				t.Errorf("what makes a tent comes to %s, and may know only the finished list", name)
 			}
-			return true
-		},
-		func(sourceFile) {})
+		}
+	}
+}
+
+func TestExamplesAreReadOnBothSides(t *testing.T) {
+	t.Parallel()
+	var inGo, inRust strings.Builder
+	for _, file := range readSource(t) {
+		// The source of this package names examples itself, and reads none.
+		if file.isTest && file.folder != "internal/pattern" {
+			inGo.WriteString(readFile(t, file.name))
+		}
+	}
+	for _, name := range rustFiles(t, "rust/tests") {
+		inRust.WriteString(readFile(t, name))
+	}
+	entries, err := os.ReadDir(filepath.Join(top, "examples"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if !strings.Contains(inGo.String(), name) {
+			t.Errorf("no test in Go reads the example %s", entry.Name())
+		}
+		// Only Go reads the settled logins so far.
+		if name != "settled-logins" && !strings.Contains(inRust.String(), name) {
+			t.Errorf("no test in rust/tests reads the example %s", entry.Name())
+		}
+	}
 }
 
 func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
@@ -228,7 +309,6 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 		{"go.mod", goLibraries, []string{
 			"github.com/spf13/cobra",
 			"github.com/spf13/pflag",
-			"go.yaml.in/yaml/v3",
 			"golang.org/x/sys",
 			"golang.org/x/term",
 		}},
@@ -245,11 +325,7 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 		{"Cargo.toml", rustWorkspace, []string{`members = ["rust"]`}},
 	}
 	for _, tt := range tests {
-		content, err := os.ReadFile(filepath.Join(top, tt.file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		direct := tt.read(string(content))
+		direct := tt.read(readFile(t, tt.file))
 		slices.Sort(direct)
 		if !slices.Equal(direct, tt.agreed) {
 			t.Errorf("%s has %q as its direct libraries and programs; the agreed ones are %q", tt.file, direct, tt.agreed)

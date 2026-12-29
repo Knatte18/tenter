@@ -40,8 +40,10 @@ Without it, a misspelled path would look like a lock that holds.
 | **Tents** | Real tents, a real camp and a real git, with servers and logins the test makes | At every change |
 | **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
-The program in Rust, which makes every tent and git room, has [tests of its own](rust.md#tests), written in Rust.
-They hand it lists, and look at which it refuses and at the real tents that it makes of the others.
+The group **Rules** has tests in both languages.
+The program in Rust, which reads the policy and makes every tent and git room,
+has [tests of its own](rust.md#tests), written in Rust.
+They ask it questions, hand it lists, and look at what it answers or refuses and at the real tents that it makes.
 The tests in Go that make a project build it with `cargo build --release --locked`,
 so they fail on a machine without Cargo.
 
@@ -136,7 +138,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or answer a question there | Run it outside, and print its `--help` in both places |
+| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or answer a question there, such as the one for the finished list | Run it outside, and print its `--help` in both places |
 
 ### Network and logins, step 3
 
@@ -214,7 +216,8 @@ From step 2:
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
-- `tenter up` and the `tenter-tent` that it asks to bring the packs up to date end together, whichever of them a signal reaches.
+- `tenter up` and the `tenter-tent` that it asks to bring the packs up to date, or for the finished list, end together,
+  whichever of them a signal reaches.
   `Ctrl-Z` and `fg` in a terminal stop and continue both.
   Another `tenter up` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
 - A signal during the search for new protected names cuts it off, whether it reaches `tenter run` or `tenter-tent`.

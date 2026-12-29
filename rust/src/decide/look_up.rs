@@ -1,0 +1,288 @@
+//! Looks up paths one name at a time, tells which links lie on the way, and reads what lies in a folder.
+//! A path is its bytes, so that paths sort byte by byte.
+
+use std::collections::VecDeque;
+use std::error::Error;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::{Access, access};
+use rustix::io::Errno;
+use rustix::process::geteuid;
+
+/// The most links one path can lead through, as in the kernel.
+const MAX_LINKS: usize = 40;
+
+/// A symbolic link on the way to a path.
+#[derive(Clone, Debug)]
+pub struct Link {
+    /// Where the link lies. The folder it lies in is looked up.
+    pub path: Vec<u8>,
+    /// What the link holds, as it stands on the disk.
+    pub target: Vec<u8>,
+}
+
+/// What a path leads to.
+pub struct Found {
+    /// Holds no link. The names that are missing stand last in it.
+    pub path: Vec<u8>,
+    /// Whether no name is missing.
+    pub exists: bool,
+    /// In the order they are followed.
+    pub links: Vec<Link>,
+}
+
+/// An error about rights, with where it was met and the links that were followed before it.
+#[derive(Debug)]
+struct Denied {
+    at: Vec<u8>,
+    links: Vec<Link>,
+    error: io::Error,
+}
+
+impl fmt::Display for Denied {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl Error for Denied {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+/// Follows each link in the path, which must be full.
+/// A name that is missing is no error, unless a `..` follows it, which gives `ENOENT`.
+/// A file in the place of a folder gives `ENOTDIR`, and links that lead in a ring give `ELOOP`.
+pub fn look_up(path: &Path) -> io::Result<Found> {
+    let mut names: VecDeque<Vec<u8>> = parts(path.as_os_str().as_bytes());
+    let mut reached = b"/".to_vec();
+    let mut links: Vec<Link> = Vec::new();
+    while let Some(name) = names.pop_front() {
+        if name == b".." {
+            reached = parent(&reached).to_vec();
+            continue;
+        }
+        let next = join(&reached, &name);
+        let about = match fs::symlink_metadata(as_path(&next)) {
+            Ok(about) => about,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // The kernel goes up from a name only when the name is there.
+                if names.iter().any(|later| later == b"..") {
+                    return Err(Errno::NOENT.into());
+                }
+                let path = names.iter().fold(next, |path, later| join(&path, later));
+                return Ok(Found {
+                    path,
+                    exists: false,
+                    links,
+                });
+            }
+            Err(error) => return Err(with_links(error, &next, &links)),
+        };
+        if !about.is_symlink() {
+            reached = next;
+            continue;
+        }
+        if links.len() == MAX_LINKS {
+            return Err(Errno::LOOP.into());
+        }
+        // Some links can be seen and not read, as those of another user's process.
+        let target = fs::read_link(as_path(&next))
+            .map_err(|error| with_links(error, &next, &links))?
+            .into_os_string()
+            .into_vec();
+        if target.starts_with(b"/") {
+            reached = b"/".to_vec();
+        }
+        let mut followed = parts(&target);
+        followed.append(&mut names);
+        names = followed;
+        links.push(Link { path: next, target });
+    }
+    Ok(Found {
+        path: reached,
+        exists: true,
+        links,
+    })
+}
+
+/// Returns where the first program with the name lies in the folders, before any link is followed.
+/// A program is an ordinary file that this user can start.
+pub fn find_program(folders: &[PathBuf], name: &OsStr) -> Option<PathBuf> {
+    let paths = folders.iter().map(|folder| folder.join(name));
+    paths.into_iter().find(|path| {
+        look_up(path).is_ok_and(|found| {
+            let file = as_path(&found.path);
+            found.exists
+                && fs::symlink_metadata(file).is_ok_and(|about| about.is_file())
+                && access(file, Access::EXEC_OK).is_ok()
+        })
+    })
+}
+
+/// Returns the folders in a value of `PATH`, each once and cleaned, without the relative and the empty ones.
+pub fn full_folders(value: &[u8]) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    for folder in value.split(|&byte| byte == b':') {
+        if !folder.starts_with(b"/") {
+            continue;
+        }
+        let folder = clean(folder);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+/// Returns the full path without any `.`, `..` and empty part, taking each `..` as written and not as it leads.
+pub fn clean(path: &[u8]) -> PathBuf {
+    let mut kept: Vec<&[u8]> = Vec::new();
+    for name in names(path) {
+        match name {
+            b"." => {}
+            b".." => {
+                kept.pop();
+            }
+            _ => kept.push(name),
+        }
+    }
+    let cleaned = [b"/".as_slice(), &kept.join(&b'/')].concat();
+    as_path(&cleaned).to_path_buf()
+}
+
+/// Returns the error with `before` as the links that were followed ahead of its own.
+/// Only an error about rights keeps them, and `at` is where one that has no place yet was met.
+pub fn with_links(error: io::Error, at: &[u8], before: &[Link]) -> io::Error {
+    let kind = error.kind();
+    if kind != ErrorKind::PermissionDenied {
+        return error;
+    }
+    let mut denied = error.downcast::<Denied>().unwrap_or_else(|error| Denied {
+        at: at.to_vec(),
+        links: Vec::new(),
+        error,
+    });
+    denied.links.splice(0..0, before.iter().cloned());
+    io::Error::new(kind, denied)
+}
+
+/// Reports whether the error means that a folder of another user's is closed to this user,
+/// so that no program in a tent can open what lies in it either.
+pub fn is_out_of_reach(error: &io::Error) -> bool {
+    denied(error).is_some_and(|denied| !is_own(parent(&denied.at)))
+}
+
+/// Returns the links that led to what cannot be looked up because of the user's own rights, when links did.
+pub fn shut_links(error: &io::Error) -> Option<&[Link]> {
+    let denied = denied(error).filter(|_| !is_out_of_reach(error))?;
+    Some(denied.links.as_slice()).filter(|links| !links.is_empty())
+}
+
+/// Reports whether the error means that a path leads nowhere.
+pub fn is_dead_end(error: &io::Error) -> bool {
+    matches!(
+        Errno::from_io_error(error),
+        Some(Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::NAMETOOLONG)
+    )
+}
+
+/// Returns the name of each thing in the folder, and whether it is a folder, sorted by name.
+/// It returns nothing for a folder that is gone, and for one of another user's that is closed to this user:
+/// no program in a tent can open that one either.
+pub fn read_folder(folder: &[u8]) -> io::Result<Vec<(Vec<u8>, bool)>> {
+    let entries = list_folder(folder);
+    match entries {
+        Ok(entries) => {
+            let mut entries: Vec<(Vec<u8>, bool)> = entries
+                .into_iter()
+                .map(|(name, kind)| (name, kind.is_dir()))
+                .collect();
+            entries.sort();
+            Ok(entries)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied && !is_own(folder) => {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Returns the name and the kind of each thing in the folder, in no set order.
+/// A thing that goes away while the folder is read is left out.
+pub fn list_folder(folder: &[u8]) -> io::Result<Vec<(Vec<u8>, fs::FileType)>> {
+    let mut listed = Vec::new();
+    for entry in fs::read_dir(as_path(folder))? {
+        let entry = entry?;
+        // Where the file system gives no kind with the name, asking for it looks the thing up again.
+        match entry.file_type() {
+            Ok(kind) => listed.push((entry.file_name().into_vec(), kind)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(listed)
+}
+
+/// Reports whether the path belongs to the user who runs this, who can then change its rights.
+pub fn is_own(path: &[u8]) -> bool {
+    fs::symlink_metadata(as_path(path)).is_ok_and(|about| about.uid() == geteuid().as_raw())
+}
+
+/// Reports whether a folder lies at the path, and not a link to one.
+pub fn is_folder(path: &[u8]) -> bool {
+    fs::symlink_metadata(as_path(path)).is_ok_and(|about| about.is_dir())
+}
+
+/// Returns the path as the standard library takes it.
+pub fn as_path(path: &[u8]) -> &Path {
+    Path::new(OsStr::from_bytes(path))
+}
+
+/// Returns the names that a path consists of.
+pub fn names(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+    path.split(|&byte| byte == b'/')
+        .filter(|name| !name.is_empty())
+}
+
+/// Returns the path of what lies in the folder under the name. A name that is `.` or empty gives the folder itself.
+pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
+    if matches!(name, b"" | b".") {
+        return folder.to_vec();
+    }
+    let above = folder.strip_suffix(b"/").unwrap_or(folder);
+    [above, name].join(&b'/')
+}
+
+/// Returns the last name of a full path, and nothing for the top folder.
+pub fn name_of(path: &[u8]) -> &[u8] {
+    let after = path.rsplit(|&byte| byte == b'/').next();
+    after.unwrap_or_default()
+}
+
+/// Returns the folder around a full path, and the top folder for that one itself.
+pub fn parent(path: &[u8]) -> &[u8] {
+    let end = path.iter().rposition(|&byte| byte == b'/').unwrap_or(0);
+    &path[..end.max(1)]
+}
+
+/// Returns the names in a path or in what a link holds, without the empty ones and every `.`.
+fn parts(path: &[u8]) -> VecDeque<Vec<u8>> {
+    names(path)
+        .filter(|&name| name != b".")
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// Returns what the error holds beyond its message, when it is one about rights from here.
+fn denied(error: &io::Error) -> Option<&Denied> {
+    error.get_ref()?.downcast_ref()
+}

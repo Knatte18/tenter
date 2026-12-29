@@ -135,7 +135,7 @@ func repositoryFolder() (string, error) {
 // lookAtRustFiles looks at each file that the Rust program is built from.
 // Go keeps the result of a test run until a file changes that the run has looked at, and does not see what Cargo reads.
 func lookAtRustFiles(root string) error {
-	for _, name := range []string{"rust", ".cargo", "Cargo.toml", "Cargo.lock", "internal/packs"} {
+	for _, name := range []string{"rust", ".cargo", "Cargo.toml", "Cargo.lock"} {
 		err := filepath.WalkDir(filepath.Join(root, name), func(path string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err

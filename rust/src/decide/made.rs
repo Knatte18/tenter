@@ -140,12 +140,12 @@ fn name_and_kind(entry: &DirEntry) -> io::Result<(OsString, bool)> {
 }
 
 /// Reports whether tenter protects the name in a folder that the policy opens, or that only a pack does.
-fn is_guarded(name: &[u8], is_in_policy_folder: bool) -> bool {
+pub fn is_guarded(name: &[u8], is_in_policy_folder: bool) -> bool {
     matches!(name, b".git" | b"_tenter") || is_in_policy_folder && policy::is_protected(name)
 }
 
 /// Reports whether the error means that the folder is gone, or that another user's folder closes it to this one.
-fn is_out_of_reach(error: &io::Error, folder: &Path) -> bool {
+pub fn is_out_of_reach(error: &io::Error, folder: &Path) -> bool {
     match error.kind() {
         ErrorKind::NotFound => true,
         // Whoever owns a folder can change its rights.

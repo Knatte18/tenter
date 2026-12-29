@@ -1,6 +1,6 @@
 [package]
 name = "tenter-tent"
-description = "Makes a tent from the list that tenter hands over, and answers what tenter asks about the policy, packs and tents"
+description = "Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"

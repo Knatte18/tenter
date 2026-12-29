@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/compile"
 	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/gitsettings"
 	"github.com/Knatte18/tenter/internal/handover"
@@ -97,7 +96,7 @@ func (p program) tentInput(list place.List, started startedPrograms, found camp.
 		Bwrap:       started.bwrap,
 		Filter:      filter.Bytes(),
 		List:        list,
-		SystemLinks: compile.SystemLinks,
+		SystemLinks: place.SystemLinks,
 		User:        handover.User{Name: name, Number: p.settings.UserNumber, Group: os.Getgid(), Home: home},
 		Explanation: fmt.Sprintf(explanation, filepath.Join(found.TenterFolder, policyName)),
 	}
@@ -123,37 +122,25 @@ func (p program) gitConfig(git, home, folder string) string {
 	return settings.Config()
 }
 
-// tryTent has the program in Rust check the camp's path.
-// It then makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
-// lock must be the one on .tenter, for one writer.
-// When the policy and packs in used give no tent, it tells the user and starts no program.
-func (p program) tryTent(used *sources, found camp.Camp, lock *camp.Lock) error {
-	started, err := p.findStartedPrograms()
-	if err != nil {
-		return err
-	}
+// tryTent makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
+// When the lines in read give no tent, it tells the user and starts no program.
+// started holds the paths that the list was checked with, and pathLine is the line that names the camp's folder.
+func (p program) tryTent(read readList, started startedPrograms, found camp.Camp, pathLine place.Position) error {
 	// The finished list is made only for its checks: no program may be started from where an agent can write.
-	input, err := p.compileInput(used, found.Path, found, started)
-	var list place.List
-	if err == nil {
-		list, err = compile.Compile(input)
-	}
-	if err != nil {
-		p.warn("tenter has not tried whether this machine can make tents, since this policy gives none here: %v", err)
+	if read.Refused != nil {
+		p.warn("tenter has not tried whether this machine can make tents, since this policy gives none here: %v",
+			read.Refused.asError())
 		return nil
 	}
-	if err := p.checkPath(found, lock); err != nil {
-		return err
-	}
 	// Such a line stops every program, but says nothing about where bwrap lies, so the machine is still tried.
-	if err := place.CheckOwnPlaces(list); err != nil {
+	if err := place.CheckOwnPlaces(read.list); err != nil {
 		p.warn("%v", err)
 	}
 	empty, err := p.tentInput(place.List{StartFolder: found.Path}, started, found)
 	if err != nil {
 		return err
 	}
-	return p.explain(explainBwrap(p.tryWithMaker(empty)), used.policy.Path)
+	return p.explain(explainBwrap(p.tryWithMaker(empty)), pathLine)
 }
 
 // explainBwrap adds what is missing on the machine to an error from bwrap, when the error shows it.

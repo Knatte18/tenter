@@ -1,0 +1,11 @@
+{
+  "default_port": 443,
+  "hosts": {
+    "accepted": ["a1.example.com", "my-name.example.com", "my_name.example.com", "a.b.c.example.com"],
+    "refused": ["localhost", "nrk.no.", "-a.example.com", "a-.example.com", "a..example.com", "example.123"]
+  },
+  "paths": {
+    "clear": ["/...", "/.a", "/a;..", "/a;"],
+    "ambiguous": ["/.", "/..", "/v1/./x", "/v1/../x", "/;x", "/v1/.;a=b", "/v1/..;/x"]
+  }
+}

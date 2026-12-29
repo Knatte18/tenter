@@ -60,9 +60,7 @@ func (open opening) text() string {
 type OpenProgramError struct {
 	// Way is the path that an agent could replace: the program, a link on the way to it, or what runs it.
 	Way string
-	// Opened is the place that Way lies in.
-	Opened place.Place
-	by     opening
+	by  opening
 }
 
 // Error implements error.
@@ -89,7 +87,7 @@ func CheckProgram(command []string, outsidePath string, writers []Writer) (strin
 	way := program
 	for range mostFirstLines {
 		if open, isOpen := openingOf(way, found, writers); isOpen {
-			return "", &OpenProgramError{Way: way, Opened: open.place, by: open}
+			return "", &OpenProgramError{Way: way, by: open}
 		}
 		interpreter, err := interpreterOf(found.Path)
 		if err != nil || interpreter == "" {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
-	"github.com/Knatte18/tenter/internal/policy"
 )
 
 // refusal is why a request is not let through, as the agent is told.
@@ -64,7 +63,7 @@ func loggedAddress(text string, defaultPort uint16) string {
 	}
 	host, port, err := splitPort(text, defaultPort)
 	if err != nil {
-		host, port = text, policy.DefaultPort
+		host, port = text, usualPort
 	}
 	return lineFor(strings.ToLower(host[strings.LastIndexByte(host, '@')+1:]), port)
 }
@@ -101,7 +100,7 @@ func judge(text string, defaultPort uint16, list place.List) (address, error) {
 		}
 		return address{number: number, port: port}, nil
 	}
-	if !policy.IsHost(host) {
+	if !isHost(host) {
 		return address{}, refuse(netlog.RefusedForm,
 			"%q is not an ordinary name with a dot in it, so no line in the policy opens it", host)
 	}
@@ -123,7 +122,7 @@ func judge(text string, defaultPort uint16, list place.List) (address, error) {
 
 // lineFor returns the entry under network that opens a port of host.
 func lineFor(host string, port uint16) string {
-	if port == policy.DefaultPort {
+	if port == usualPort {
 		return host
 	}
 	return fmt.Sprintf("%s:%d", host, port)

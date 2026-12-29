@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,27 @@ var numbers = map[string][]string{
 	"one.example.com":    {"23.1.2.11"},
 	"two.example.com":    {"23.1.2.12"},
 	"three.example.com":  {"23.1.2.13"},
+}
+
+// rules is the example of what a request is judged by that a policy is checked against too.
+type rules struct {
+	DefaultPort uint16 `json:"default_port"`
+	Hosts       struct{ Accepted, Refused []string }
+	Paths       struct{ Clear, Ambiguous []string }
+}
+
+// readRules returns the example of the rules.
+func readRules(t *testing.T) rules {
+	t.Helper()
+	content, err := os.ReadFile("../../examples/rules-of-a-request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example rules
+	if err := json.Unmarshal(content, &example); err != nil {
+		t.Fatal(err)
+	}
+	return example
 }
 
 // world is a network where every connection goes to one server, and that remembers what the proxy did.
@@ -263,9 +285,7 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		{"another port of an address with rules", some, "GET http://api.nrk.no/", 200, "host api.nrk.no,", "23.1.2.8:80"},
 		{"below an address with rules", some, "CONNECT below.api.nrk.no:443", 200, "", "23.1.2.9:443"},
 
-		{"dot at the end", some, "CONNECT nrk.no.:443", 403, formReason, ""},
 		{"dot at the end with every address", all, "CONNECT nrk.no.:443", 403, formReason, ""},
-		{"name without a dot", all, "CONNECT localhost:443", 403, formReason, ""},
 		{"user name", some, "CONNECT user:pw@nrk.no:443", 403, "user name", ""},
 		{"user name for a page", all, "GET http://nrk.no@other.no/", 403, "user name", ""},
 		{"no port", some, "CONNECT nrk.no", 403, "port", ""},
@@ -301,6 +321,27 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		{"translated name in such a network", some, "CONNECT neighbour6.nrk.no:443", 403, localReason, ""},
 		{"name with a local and a public number", some, "CONNECT mixed.nrk.no:443", 200, "", "23.1.2.7:443"},
 		{"name that does not exist", some, "CONNECT gone.nrk.no:443", 502, "no such name", ""},
+	}
+	example := readRules(t)
+	// add appends a row for a host of the example, asked for on a port, that must be answered with 403.
+	add := func(host string, port uint16, text string) {
+		asked := fmt.Sprintf("CONNECT %s:%d", host, port)
+		row := tests[0]
+		row.name, row.every, row.asked, row.code, row.text, row.reached = asked, some, asked, 403, text, ""
+		tests = append(tests, row)
+	}
+	for _, host := range example.Hosts.Accepted {
+		add(host, example.DefaultPort, "\nnetwork: ["+host+"]\n")
+		other := example.DefaultPort + 1
+		add(host, other, fmt.Sprintf("\nnetwork: [%s:%d]\n", host, other))
+	}
+	for _, host := range example.Hosts.Refused {
+		reason := formReason
+		// The proxy asks whether a name is a number before it asks for its form.
+		if host == "example.123" {
+			reason = numberReason
+		}
+		add(host, example.DefaultPort, reason)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

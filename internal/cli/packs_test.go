@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Knatte18/tenter/internal/policy"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -30,15 +29,21 @@ func TestProgramsOfTheDefaultPackStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pack, err := policy.ReadPack(file, content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The pack holds one name on each line under commands, some in quotes.
+	_, listed, _ := strings.Cut(string(content), "\ncommands:\n")
 	var names []string
-	for _, command := range pack.Commands {
+	for line := range strings.Lines(listed) {
+		if !strings.HasPrefix(line, " ") {
+			break
+		}
+		name, isName := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if !isName {
+			continue
+		}
+		name = strings.Trim(name, `"`)
 		// A machine need not have every program, such as rg.
-		if _, err := os.Stat(filepath.Join(programs, command.Text)); err == nil {
-			names = append(names, command.Text)
+		if _, err := os.Stat(filepath.Join(programs, name)); err == nil {
+			names = append(names, name)
 		}
 	}
 	// env gives 126 or 127 for a program that cannot be started, and so does a program that lacks a library.

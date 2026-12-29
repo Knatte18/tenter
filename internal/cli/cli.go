@@ -21,6 +21,7 @@ import (
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/escape"
+	"github.com/Knatte18/tenter/internal/place"
 )
 
 // The exit codes of a command.
@@ -138,6 +139,15 @@ func (p program) warn(format string, arguments ...any) {
 // say writes one line, in which kind stands before message.
 func (p program) say(kind, message string) {
 	fmt.Fprintf(p.errors, "tenter: %s%s\n", kind, escape.Text(message))
+}
+
+// refuseAt returns an error that gives reason for refusing what stands at position.
+// Its text begins with the file, and the line when position has one.
+func refuseAt(position place.Position, reason string) error {
+	if position.Line == 0 {
+		return fmt.Errorf("%s: %s", position.File, reason)
+	}
+	return fmt.Errorf("%s:%d: %s", position.File, position.Line, reason)
 }
 
 // pathArgument returns the full path that the first argument names, or that of the current folder when there is none.

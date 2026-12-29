@@ -17,7 +17,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |
 | [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
-| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the list that Go hands it, and what Go asks it for |
+| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, and what Go asks it for |
 | [tests.md](tests.md) | How each promise is tested |
 | [glossary.md](glossary.md) | What each word means |
 
@@ -56,8 +56,8 @@ tenter down                         # stops every tent, and the camp
 
 ![A camp with one tent: the agent reads and writes real folders, reaches the network through the proxy, and commits through the git door](figures/tent.svg)
 
-Tenter is two programs: `tenter` decides what a tent holds, and [`tenter-tent`](rust.md) makes it.
-It does so with `bwrap`, a small program that most Linux systems have a package for.
+Tenter is two programs: `tenter`, which you run, and [`tenter-tent`](rust.md), which decides what a tent holds and makes it.
+It makes it with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
 The agent has two ways out, and both lead to the camp daemon, a program of tenter's that runs outside the tent:
@@ -81,4 +81,4 @@ There is no weaker mode for a machine that cannot make tents.
 
 Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
 Its two files, `tenter` and `tenter-tent`, are built from the same commit and lie side by side there.
-Without the second, `tenter up` and `tenter run` say that it is missing.
+Without the second, `tenter up`, `tenter run` and `tenter show` say that it is missing.

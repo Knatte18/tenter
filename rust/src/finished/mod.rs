@@ -12,14 +12,14 @@ pub use crate::list::KindWord as Kind;
 use crate::list::{Bytes, FullPath, Text, Variable, kind_word, nullable, nullable_object, objects};
 
 /// The only version of the form that is taken.
-const VERSION: u64 = 7;
+pub(crate) const VERSION: u64 = 7;
 
 /// The finished list. A text is empty where a list of an older version of tenter did not have it.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct List {
     #[serde(deserialize_with = "own_version")]
-    version: u64,
+    pub(crate) version: u64,
     /// Sorted by path, and no two have the same.
     #[serde(deserialize_with = "objects")]
     pub places: Vec<Place>,

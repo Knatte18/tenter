@@ -84,6 +84,19 @@ func DecodeLogins(content []byte) (WrittenLogins, error) {
 	return logins, nil
 }
 
+// DecodeListedLogins returns the logins that content holds in the form the finished list has them in.
+func DecodeListedLogins(content []byte) (WrittenLogins, error) {
+	var written []writtenLoginForm
+	if err := json.Unmarshal(content, &written); err != nil {
+		return nil, fmt.Errorf("the logins cannot be read: %w", err)
+	}
+	logins := WrittenLogins(eachRead(written, writtenLoginForm.login))
+	if err := form.CheckFields(content, form.Each(logins, formOfWrittenLogin)); err != nil {
+		return nil, fmt.Errorf("the logins cannot be read: %w", err)
+	}
+	return logins, nil
+}
+
 // formOfLogins returns logins as they are written in a file.
 func formOfLogins(logins WrittenLogins) loginsForm {
 	return loginsForm{Version: loginsVersion, Logins: form.Each(logins, formOfWrittenLogin)}

@@ -1,7 +1,25 @@
-//! Works out what a finished list means for the names that tenter protects, and for a program that a tent lacked.
+//! Makes the finished list from a policy and its packs.
+//! It also works out what a list means for the names that tenter protects, and for a program that a tent lacked.
 
 mod absent;
+mod folders;
+mod levels;
+mod lines;
+mod links;
+mod listed;
+mod logins;
+mod look_up;
 mod made;
+mod making;
+mod network;
+mod programs;
+mod put_in;
+mod refused;
+mod renewal;
+mod repositories;
+mod search;
+mod second_names;
+mod sources;
 
 use std::env;
 use std::os::unix::ffi::OsStringExt;
@@ -12,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::finished::List;
 use crate::list::{Bytes, Object, Text, nullable};
 use absent::Absence;
+pub use listed::{WORD as LIST_WORD, answer as answer_list};
 
 /// The first argument that asks about a tent that is gone.
 pub const WORD: &str = "about-a-gone-tent";

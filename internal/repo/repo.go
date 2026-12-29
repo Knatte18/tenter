@@ -98,25 +98,6 @@ func Checkouts(gitFolder string) []string {
 	return folders
 }
 
-// TopFolder returns the top folder of the repository that folder lies in, and folder itself when it lies in none.
-// In a worktree it is that of the main checkout, or the git folder itself when the repository is bare.
-// The path of folder must be looked up.
-func TopFolder(folder string) string {
-	checkout, isFound := Around(folder)
-	switch {
-	case !isFound:
-		return folder
-	case checkout.GitFolder == checkout.CommonFolder && checkout.Folder != "":
-		return checkout.Folder
-	case filepath.Base(checkout.CommonFolder) == gitName:
-		return filepath.Dir(checkout.CommonFolder)
-	}
-	if main, isSet := configuredFolder(checkout.CommonFolder); isSet {
-		return main
-	}
-	return checkout.CommonFolder
-}
-
 // Around returns the innermost checkout that folder lies in, or the bare repository, and false when it lies in none.
 // The path of folder must be looked up.
 func Around(folder string) (Checkout, bool) {

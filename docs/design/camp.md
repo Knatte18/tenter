@@ -69,8 +69,7 @@ The camp runs the proxy and the git guard, one of each, however many tents there
   A folder has at most one camp:
   `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
 - `path` is settled by `tenter up` and stays the same until `tenter down`.
-  `tenter up` works it out, and [asks `tenter-tent`](rust.md#what-go-asks-for), which reads the policy too.
-  A policy that Go refuses stops `tenter up`, and when the policy gives a list, so does one that only `tenter-tent` refuses.
+  [`tenter-tent` settles it](rust.md#what-go-asks-for), and every policy that it refuses stops `tenter up`.
   The refusal names the file, and the line when one is to blame.
   Nobody else can start the camp or update its packs until `tenter up` is done.
   When the policy leads to another `path` later, `tenter up` refuses, and says to run `tenter down` first.
@@ -209,9 +208,9 @@ So [an agent that shall not change the policy must run in a tent](limits.md#othe
 
 ## A tent
 
-`tenter run` reads the policy and makes a tent for that one run.
-It works out itself what the tent holds, and then [becomes `tenter-tent`](rust.md#how-tenter-uses-it),
-the program that makes the tent.
+`tenter run` makes a tent for that one run.
+[`tenter-tent`](rust.md#what-go-asks-for) reads the policy and works out what the tent holds.
+`tenter run` then [becomes `tenter-tent`](rust.md#how-tenter-uses-it), which makes the tent.
 That is the same process, and these files call it `tenter run` all the same.
 A changed policy therefore holds for the next tent, and the camp goes on.
 When the policy or a pack has changed since the last tent, `tenter run` prints the changed lines,

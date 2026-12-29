@@ -13,6 +13,10 @@ import (
 	"github.com/Knatte18/tenter/internal/camp"
 )
 
+// maxFileSize is the most bytes a file put in a tent can hold for its changed lines to be printed.
+// A policy or a pack can hold as much.
+const maxFileSize = 1 << 20
+
 // noteChanges prints the lines that differ from those of the files of the last tent.
 // It then keeps files as those of the last tent. They are named by their paths in tenterFolder.
 func (p program) noteChanges(tenterFolder string, files map[string][]byte) error {

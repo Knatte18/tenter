@@ -102,64 +102,82 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 		text string
 		// key is what the header of the key held when the request came to the server, and empty when none may come.
 		key string
+		// allow holds the lines under allow, and nil stands for the lines that most rows share.
+		allow []place.Request
 	}{
 		{"listed", ordinary, "", "POST /v1/run?a=%2F..;b", []string{own}, 302,
-			"POST api.example.com /v1/run?a=%2F..;b HTTP/1.1 body", "Bearer " + realKey},
-		{"root path with an empty query", ordinary, "", "GET /?", []string{own}, 302, "GET api.example.com /? ", "Bearer " + realKey},
-		{"star", ordinary, "", "GET /v1/items/a:b/content", []string{own}, 302, "/v1/items/a:b/content ", "Bearer " + realKey},
-		{"key alone", ordinary, "", "GET /", []string{"authorization: " + falseKey}, 302, "GET", realKey},
-		{"key in a longer word", ordinary, "", "GET /", []string{"Authorization: Bearer aa.bb." + falseKey}, 302, "GET", "Bearer " + realKey},
+			"POST api.example.com /v1/run?a=%2F..;b HTTP/1.1 body", "Bearer " + realKey, nil},
+		{"root path with an empty query", ordinary, "", "GET /?", []string{own}, 302, "GET api.example.com /? ", "Bearer " + realKey, nil},
+		{"star", ordinary, "", "GET /v1/items/a:b/content", []string{own}, 302, "/v1/items/a:b/content ", "Bearer " + realKey, nil},
+		{"key alone", ordinary, "", "GET /", []string{"authorization: " + falseKey}, 302, "GET", realKey, nil},
+		{"key in a longer word", ordinary, "", "GET /", []string{"Authorization: Bearer aa.bb." + falseKey}, 302, "GET", "Bearer " + realKey, nil},
 		{"key in a header of its own", ownHeader, "", "GET /", []string{"X-Api-Key: " + falseKey, "Authorization: mine"}, 302,
-			"HTTP/1.1 body \"\" Connection=close trailers", realKey},
+			"HTTP/1.1 body \"\" Connection=close trailers", realKey, nil},
 		{"other headers", ordinary, "", "GET /", []string{own, "X-Account: mine", "x-account: mine", "Cookie: mine", "X-Api-Key: mine",
 			"Proxy-Authorization: mine", "X-Other: kept", "Connection: X-Account, Authorization"}, 302,
-			"body \"\" Connection=close X-Account=acc 1 X-Other=kept trailers", "Bearer " + realKey},
-		{"without a login", nil, "", "GET /", []string{"Authorization: mine", "Cookie: mine"}, 302, "Cookie=mine", "mine"},
-		{"largest headers", ordinary, "", "GET /", []string{own, largest}, 302, "X-Pad=aaa", "Bearer " + realKey},
-		{"larger headers without a login", nil, "", "GET /", []string{"Authorization: mine", largest + largest}, 302, "X-Pad=aaa", "mine"},
+			"body \"\" Connection=close X-Account=acc 1 X-Other=kept trailers", "Bearer " + realKey, nil},
+		{"without a login", nil, "", "GET /", []string{"Authorization: mine", "Cookie: mine"}, 302, "Cookie=mine", "mine", nil},
+		{"largest headers", ordinary, "", "GET /", []string{own, largest}, 302, "X-Pad=aaa", "Bearer " + realKey, nil},
+		{"larger headers without a login", nil, "", "GET /", []string{"Authorization: mine", largest + largest}, 302, "X-Pad=aaa", "mine", nil},
 
-		{"too large headers", ordinary, "", "GET /", []string{own, largest + "a"}, 431, tooLarge, ""},
-		{"too large with what follows ?", ordinary, "", "GET /?", []string{own, largest}, 431, tooLarge, ""},
+		{"too large headers", ordinary, "", "GET /", []string{own, largest + "a"}, 431, tooLarge, "", nil},
+		{"too large with what follows ?", ordinary, "", "GET /?", []string{own, largest}, 431, tooLarge, "", nil},
 		{"too large headers and no login file", &place.Login{File: loginFile + ".gone", Key: access, Header: "Authorization"}, "",
-			"GET /", []string{own, largest + "a"}, 431, tooLarge, ""},
+			"GET /", []string{own, largest + "a"}, 431, tooLarge, "", nil},
 
-		{"star for nothing", ordinary, "", "GET /v1/items//content", []string{own}, 403, notListed, ""},
-		{"star for no part", ordinary, "", "GET /v1/items/content", []string{own}, 403, notListed, ""},
-		{"star for two parts", ordinary, "", "GET /v1/items/a/b/content", []string{own}, 403, notListed, ""},
-		{"star for a dot", ordinary, "", "GET /v1/items/./content", []string{own}, 403, notListed, ""},
-		{"star for two dots", ordinary, "", "GET /v1/items/../content", []string{own}, 403, notListed, ""},
-		{"star for an encoded sign", ordinary, "", "GET /v1/items/a%2fb/content", []string{own}, 403, notListed, ""},
-		{"star for a backslash", ordinary, "", `GET /v1/items/a\b/content`, []string{own}, 403, notListed, ""},
-		{"star for a sign that would be encoded", ordinary, "", `GET /v1/items/a"b/content`, []string{own}, 403, notListed, ""},
-		{"another method", ordinary, "", "GET /v1/run", []string{own}, 403, notListed, ""},
-		{"slash at the end", ordinary, "", "POST /v1/run/", []string{own}, 403, notListed, ""},
-		{"two slashes first", ordinary, "", "POST //v1/run", []string{own}, 403, notListed, ""},
-		{"rest of a path", ordinary, "", "POST /v1/run/more", []string{own}, 403, notListed, ""},
-		{"not listed without a login", nil, "", "GET /other", nil, 403, notListed, ""},
-		{"full address", ordinary, "", "GET https://api.example.com/", []string{own}, 403, "full address", ""},
-		{"CONNECT", ordinary, "", "CONNECT api.example.com:443", []string{own}, 403, "full address", ""},
-		{"websocket", ordinary, "", "GET /", []string{own, "Connection: Upgrade", "Upgrade: websocket"}, 426, "another protocol", ""},
-		{"websocket at another path", nil, "", "GET /other", []string{"Connection: Upgrade", "Upgrade: websocket"}, 426, "another protocol", ""},
+		{"star for nothing", ordinary, "", "GET /v1/items//content", []string{own}, 403, notListed, "", nil},
+		{"star for no part", ordinary, "", "GET /v1/items/content", []string{own}, 403, notListed, "", nil},
+		{"star for two parts", ordinary, "", "GET /v1/items/a/b/content", []string{own}, 403, notListed, "", nil},
+		{"star for a dot", ordinary, "", "GET /v1/items/./content", []string{own}, 403, notListed, "", nil},
+		{"star for two dots", ordinary, "", "GET /v1/items/../content", []string{own}, 403, notListed, "", nil},
+		{"star for an encoded sign", ordinary, "", "GET /v1/items/a%2fb/content", []string{own}, 403, notListed, "", nil},
+		{"star for a backslash", ordinary, "", `GET /v1/items/a\b/content`, []string{own}, 403, notListed, "", nil},
+		{"star for a sign that would be encoded", ordinary, "", `GET /v1/items/a"b/content`, []string{own}, 403, notListed, "", nil},
+		{"another method", ordinary, "", "GET /v1/run", []string{own}, 403, notListed, "", nil},
+		{"slash at the end", ordinary, "", "POST /v1/run/", []string{own}, 403, notListed, "", nil},
+		{"two slashes first", ordinary, "", "POST //v1/run", []string{own}, 403, notListed, "", nil},
+		{"rest of a path", ordinary, "", "POST /v1/run/more", []string{own}, 403, notListed, "", nil},
+		{"not listed without a login", nil, "", "GET /other", nil, 403, notListed, "", nil},
+		{"full address", ordinary, "", "GET https://api.example.com/", []string{own}, 403, "full address", "", nil},
+		{"CONNECT", ordinary, "", "CONNECT api.example.com:443", []string{own}, 403, "full address", "", nil},
+		{"websocket", ordinary, "", "GET /", []string{own, "Connection: Upgrade", "Upgrade: websocket"}, 426, "another protocol", "", nil},
+		{"websocket at another path", nil, "", "GET /other", []string{"Connection: Upgrade", "Upgrade: websocket"}, 426, "another protocol", "", nil},
 
-		{"no key", ordinary, "", "GET /", nil, 401, noFalseKey, ""},
-		{"key of one's own", ordinary, "", "GET /", []string{"Authorization: Bearer mine"}, 401, noFalseKey, ""},
-		{"another tent's key", ordinary, "", "GET /", []string{"Authorization: Bearer FALSEKEY765432"}, 401, noFalseKey, ""},
-		{"key's header twice", ordinary, "", "GET /", []string{own, "Authorization: Bearer mine"}, 401, noFalseKey, ""},
-		{"two words before the key", ordinary, "", "GET /", []string{"Authorization: a b " + falseKey}, 401, noFalseKey, ""},
-		{"word after the key", ordinary, "", "GET /", []string{"Authorization: " + falseKey + " a"}, 401, noFalseKey, ""},
-		{"key also in another header", ordinary, "", "GET /", []string{own, "X-Other: a" + falseKey}, 403, wrongHeader, ""},
-		{"key only in another header", ownHeader, "", "GET /", []string{own}, 403, wrongHeader, ""},
+		{"no key", ordinary, "", "GET /", nil, 401, noFalseKey, "", nil},
+		{"key of one's own", ordinary, "", "GET /", []string{"Authorization: Bearer mine"}, 401, noFalseKey, "", nil},
+		{"another tent's key", ordinary, "", "GET /", []string{"Authorization: Bearer FALSEKEY765432"}, 401, noFalseKey, "", nil},
+		{"key's header twice", ordinary, "", "GET /", []string{own, "Authorization: Bearer mine"}, 401, noFalseKey, "", nil},
+		{"two words before the key", ordinary, "", "GET /", []string{"Authorization: a b " + falseKey}, 401, noFalseKey, "", nil},
+		{"word after the key", ordinary, "", "GET /", []string{"Authorization: " + falseKey + " a"}, 401, noFalseKey, "", nil},
+		{"key also in another header", ordinary, "", "GET /", []string{own, "X-Other: a" + falseKey}, 403, wrongHeader, "", nil},
+		{"key only in another header", ownHeader, "", "GET /", []string{own}, 403, wrongHeader, "", nil},
 
 		{"login file that is missing", &place.Login{File: loginFile + ".gone", Key: access, Header: "Authorization"}, "",
-			"GET /", []string{own}, 401, "is missing", ""},
+			"GET /", []string{own}, 401, "is missing", "", nil},
 		{"real key with a space", &place.Login{File: loginFile, Key: []string{"spaced"}, Header: "Authorization"}, "",
-			"GET /", []string{own}, 503, "no key that can be sent", ""},
+			"GET /", []string{own}, 503, "no key that can be sent", "", nil},
 		{"added text that is missing", &place.Login{File: loginFile, Key: access, Header: "Authorization",
-			Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"gone"}}}}, "", "GET /", []string{own}, 503, "X-Account", ""},
-		{"expired key", expired, "", "GET /", []string{own}, 401, "has expired", ""},
-		{"expired key that is being renewed", &stillRenewed, "", "GET /", []string{own}, 503, "is being renewed", ""},
-		{"expired key that could not be renewed", &renewed, "", "GET /", []string{own}, 401, "has expired", ""},
-		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", ""},
+			Adds: []place.AddedHeader{{Name: "X-Account", Field: []string{"gone"}}}}, "", "GET /", []string{own}, 503, "X-Account", "", nil},
+		{"expired key", expired, "", "GET /", []string{own}, 401, "has expired", "", nil},
+		{"expired key that is being renewed", &stillRenewed, "", "GET /", []string{own}, 503, "is being renewed", "", nil},
+		{"expired key that could not be renewed", &renewed, "", "GET /", []string{own}, 401, "has expired", "", nil},
+		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", "", nil},
+	}
+	example := readRules(t)
+	// Each * takes any part, so these lines leave the paths of the example to the rule on ambiguous parts.
+	anyParts := []place.Request{{Method: "GET", Path: "/*"}, {Method: "GET", Path: "/*/*"}, {Method: "GET", Path: "/*/*/*"}}
+	// add appends a row for a path of the example.
+	add := func(path string, code int, text, key string) {
+		row := tests[0]
+		row.name, row.login, row.asked, row.headers = "example "+path, ordinary, "GET "+path, []string{own}
+		row.code, row.text, row.key, row.allow = code, text, key, anyParts
+		tests = append(tests, row)
+	}
+	for _, path := range example.Paths.Clear {
+		add(path, 302, "GET api.example.com "+path+" ", "Bearer "+realKey)
+	}
+	for _, path := range example.Paths.Ambiguous {
+		add(path, 403, notListed, "")
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,6 +194,9 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			w.roots.AddCert(server.Certificate())
 			entry := place.Entry{Host: "api.example.com", Port: 443, LocalPort: 28129, Login: tt.login, Allow: []place.Request{
 				{Method: "GET", Path: "/"}, {Method: "POST", Path: "/v1/run"}, {Method: "GET", Path: "/v1/items/*/content"}}}
+			if tt.allow != nil {
+				entry.Allow = tt.allow
+			}
 			if tt.host != "" {
 				entry.Host = tt.host
 			}

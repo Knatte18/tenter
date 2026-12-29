@@ -39,7 +39,8 @@ fn settles_the_path_or_says_why_not_in_the_agreed_form() {
     };
 
     let expected = |name: &str| in_project(&example["answers"][name], &project);
-    assert_eq!(answer("read: [.]\npath: .."), expected("settled"));
+    let settled = answer("read: [.]\npath: ..\npacks: [git, default, git]");
+    assert_eq!(settled, expected("settled"));
     let refused = answer("read: [.]\npath: ${env:SHOP}");
     assert_eq!(refused, expected("refused at a line"));
 

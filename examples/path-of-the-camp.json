@@ -9,7 +9,12 @@
         "position": {
           "file": "L2hvbWUvbWUvQ29kZS93ZWJzaG9wL190ZW50ZXIvcG9saWN5LnlhbWw=",
           "line": 2
-        }
+        },
+        "packs": [
+          "ZGVmYXVsdA==",
+          "Z2l0"
+        ],
+        "policy": "cmVhZDogWy5dCnBhdGg6IC4uCnBhY2tzOiBbZ2l0LCBkZWZhdWx0LCBnaXRd"
       },
       "refusal": null
     },

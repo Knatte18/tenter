@@ -123,7 +123,7 @@ func newClaudeCamp(t *testing.T) *claudeCamp {
 	}
 
 	packs := filepath.Join(project.Folder, "_tenter", "packs")
-	if err := os.CopyFS(packs, os.DirFS("../packs/shipped")); err != nil {
+	if err := os.CopyFS(packs, os.DirFS("../../rust/src/packs/shipped")); err != nil {
 		t.Fatal(err)
 	}
 	shipped, err := os.ReadFile(filepath.Join(packs, "claude.yaml"))

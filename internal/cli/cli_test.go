@@ -391,6 +391,12 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			reason:    "PROJECT/_tenter/policy.yaml:2: the sign U+2028 is not allowed",
 		},
 		{
+			name:      "such a sign in a policy that gives no list",
+			policy:    "path: ..\nwrite: [/etc]\n# all but\u2028exclude: [.env]",
+			arguments: []string{"up"},
+			reason:    "PROJECT/_tenter/policy.yaml:3: the sign U+2028 is not allowed",
+		},
+		{
 			name: "path from a variable",
 			prepare: func(_ *testing.T, project *tenttest.Project) {
 				project.Variables = []string{"WEBSHOP=/does/not/exist"}
