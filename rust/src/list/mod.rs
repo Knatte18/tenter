@@ -1,8 +1,10 @@
-//! The finished list of one tent, and the reading of it in the one exact form that this program takes.
+//! The list that one tent is made from, and the reading of it in the one exact form that this program takes.
+//! It holds the finished list, the facts of the start, and the kind of what is made.
 //!
 //! The form is described in `docs/design/rust.md`.
 
 mod check;
+mod files;
 mod text;
 
 use std::ffi::OsStr;
@@ -15,37 +17,46 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{IgnoredAny, IntoDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::escape;
+use crate::filter::Made;
 use crate::refusal::Refusal;
+use crate::{escape, finished};
+pub use files::CERTIFICATES_FILE;
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
-pub const VERSION: u64 = 1;
+const VERSION: u64 = 2;
+
+/// The paths that are links in every tent when they are links outside, whatever the policy opens.
+pub const SYSTEM_LINKS: [&[u8]; 4] = [b"/bin", b"/sbin", b"/lib", b"/lib64"];
 
 /// Everything that one tent is made from.
 ///
-/// The places are sorted by path, part by part between the slashes, and no two have the same.
-/// No readable one hides what each tent has of its own.
+/// Its program and its orders are those that its kind has.
+/// No readable place hides what each tent has of its own.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct List {
     #[serde(rename = "version")]
     _version: IgnoredAny,
+    #[serde(deserialize_with = "kind_word")]
+    pub kind: Made,
+    #[serde(deserialize_with = "object")]
+    pub finished: Finished,
     pub bwrap: FullPath,
-    /// The system call filter in the kernel's own format, which is never empty.
-    pub filter: Bytes,
-    #[serde(deserialize_with = "objects")]
-    pub places: Vec<Place>,
-    /// The home folder, which is an empty folder in memory in the tent.
-    pub home: FullPath,
-    #[serde(deserialize_with = "objects")]
-    pub files: Vec<File>,
-    /// Every variable but `PATH`.
-    #[serde(deserialize_with = "objects")]
-    pub environment: Vec<Variable>,
-    pub search_path: Vec<FullPath>,
-    pub start_folder: FullPath,
-    /// What the tent is made for. Without it, the tent takes orders, or is made, checked and ended.
+    #[serde(deserialize_with = "object")]
+    pub user: User,
+    /// What the agent can read about its tent.
+    explanation: Bytes,
+    /// The certificates of the machine and that of the camp.
+    #[serde(deserialize_with = "nullable")]
+    certificates: Option<Bytes>,
+    /// The file that the git shim is laid over.
+    #[serde(deserialize_with = "nullable")]
+    pub git: Option<FullPath>,
+    /// The settings of git that hold for the whole tent.
+    #[serde(deserialize_with = "nullable")]
+    git_settings: Option<Bytes>,
+    /// What the tent is made for. A tent without it is made, checked and ended.
     #[serde(deserialize_with = "nullable_object")]
     pub program: Option<Program>,
     /// The folder with the sockets that lead out of the tent.
@@ -63,24 +74,38 @@ pub struct List {
     /// What this program becomes when the tent is gone.
     #[serde(deserialize_with = "nullable_object")]
     pub at_end: Option<Command>,
-    /// The file that the git shim is laid over.
-    #[serde(deserialize_with = "nullable")]
-    pub git: Option<FullPath>,
-    /// Whether the program takes the place of the tent's first one. Its path is then full.
-    pub replaces_first: bool,
-    /// Whether `/tmp`, `/dev` and the home folder are closed for writing too.
-    pub read_only: bool,
-    /// The number of the open socket that orders come on. There is then no program.
+    /// The number of the open socket that orders come on.
     #[serde(deserialize_with = "nullable")]
     pub orders: Option<u32>,
-    /// The system call filter for the program of each order, which is there exactly when orders are.
-    #[serde(deserialize_with = "nullable")]
-    pub order_filter: Option<Bytes>,
+}
+
+/// What a tent is made from of its finished list.
+///
+/// The places are sorted by path, part by part between the slashes, and no two have the same.
+#[derive(Deserialize)]
+#[serde(try_from = "finished::List")]
+pub struct Finished {
+    pub places: Vec<Place>,
+    /// Every variable but `PATH`.
+    pub environment: Vec<Variable>,
+    pub search_path: Vec<FullPath>,
+    pub start_folder: FullPath,
+}
+
+/// The user who owns the tent.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct User {
+    name: Text,
+    /// The number that the user has outside.
+    number: u32,
+    /// The number of the user's group outside.
+    group: u32,
+    /// The full path of the home folder, which may lead through links.
+    pub home: Text,
 }
 
 /// A path that differs from what lies around it, and decides for everything below it down to the next place.
-#[derive(Deserialize)]
-#[serde(try_from = "PlaceForm")]
 pub struct Place {
     pub path: FullPath,
     pub kind: Kind,
@@ -119,14 +144,6 @@ impl Kind {
             Self::ClosedFolder | Self::ClosedFile | Self::Link(_) => false,
         }
     }
-}
-
-/// A small file that tenter writes in the tent, and that nobody can change there.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct File {
-    pub path: FullPath,
-    pub content: Bytes,
 }
 
 /// An environment variable of the tent. Its name is not empty and holds no `=`.
@@ -197,19 +214,6 @@ struct Versioned {
     version: u64,
 }
 
-/// A place as it is written.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlaceForm {
-    path: FullPath,
-    #[serde(deserialize_with = "kind_word")]
-    kind: KindWord,
-    #[serde(deserialize_with = "nullable")]
-    target: Option<Text>,
-    #[serde(deserialize_with = "nullable")]
-    content: Option<Bytes>,
-}
-
 /// The word that stands for a kind, which says what the tent does with a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -232,10 +236,27 @@ impl KindWord {
     }
 }
 
-impl TryFrom<PlaceForm> for Place {
+impl TryFrom<finished::List> for Finished {
     type Error = &'static str;
 
-    fn try_from(form: PlaceForm) -> Result<Self, Self::Error> {
+    fn try_from(list: finished::List) -> Result<Self, Self::Error> {
+        let places = list.places.into_iter().map(Place::try_from);
+        let mut places = places.collect::<Result<Vec<Place>, _>>()?;
+        // A folder then comes right before all that lies in it.
+        places.sort_by(|one, other| one.path.parts().cmp(other.path.parts()));
+        Ok(Self {
+            places,
+            environment: list.environment,
+            search_path: list.search_path,
+            start_folder: list.start_folder,
+        })
+    }
+}
+
+impl TryFrom<finished::Place> for Place {
+    type Error = &'static str;
+
+    fn try_from(form: finished::Place) -> Result<Self, Self::Error> {
         let kind = match (form.kind, form.target, form.content) {
             (KindWord::Link, Some(target), None) if !target.as_bytes().is_empty() => {
                 Kind::Link(target)
@@ -300,6 +321,15 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
     }
 }
 
+/// Reads a field that is an object.
+fn object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Object::deserialize(deserializer).map(|Object(value)| value)
+}
+
 /// Reads an array of objects.
 pub(crate) fn objects<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
@@ -321,12 +351,13 @@ where
 }
 
 /// Reads the word of a kind, which must be a string.
-pub(crate) fn kind_word<'de, D>(deserializer: D) -> Result<KindWord, D::Error>
+pub(crate) fn kind_word<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
+    T: Deserialize<'de>,
 {
     let word = String::deserialize(deserializer)?;
-    KindWord::deserialize(word.into_deserializer())
+    T::deserialize(word.into_deserializer())
 }
 
 /// Returns the refusal of a list that is not in the form.

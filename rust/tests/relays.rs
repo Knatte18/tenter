@@ -82,7 +82,7 @@ fn relays_carry_bytes_unchanged_and_each_side_ends_alone() {
     });
 
     let mut list = project.list("");
-    list["places"] = project.places(&[&own_program()]);
+    list["finished"]["places"] = project.places(&[&own_program()]);
     list["socket_folder"] = raw(sockets.as_os_str().as_bytes());
     list["relays"] = json!([
         {"port": SERVED, "socket": raw("server")},

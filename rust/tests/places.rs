@@ -8,19 +8,25 @@ use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{self, Command};
 
 use rustix::io::Errno;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use lists::{place, raw};
 use tents::{PART, Project, USUAL_LIMITS, own_program, reason_of, run_test_in_tent};
 
-/// Returns a place of the kind, with its path.
-fn at(path: PathBuf, kind: &str) -> (PathBuf, Value) {
-    let value = place(path.as_os_str().as_bytes(), kind);
-    (path, value)
+/// Returns a place of the kind.
+fn at(path: impl AsRef<Path>, kind: &str) -> Value {
+    place(path.as_ref().as_os_str().as_bytes(), kind)
+}
+
+/// Returns a place that is a file with the content.
+fn put_in(path: impl AsRef<Path>, content: &str) -> Value {
+    let mut place = at(path, "put-in");
+    place["content"] = raw(content);
+    place
 }
 
 /// Has the tent of the list made by a `bwrap` that first runs the script in the project.
@@ -65,21 +71,14 @@ mv outer moved 2>/dev/null || printf 'held=ok\n'
 echo spare >spare && mv spare conf 2>/dev/null || printf 'replace=ok\n'
 "#;
     let mut list = project.list(script);
-    let put_in = json!({
-        "path": raw("/tmp/made"), "kind": "put-in", "target": null, "content": raw("made-content"),
-    });
-    let conf = json!({
-        "path": raw(inside("conf").as_os_str().as_bytes()), "kind": "put-in", "target": null,
-        "content": raw("copy-conf"),
-    });
-    list["places"] = project.places_with([
+    list["finished"]["places"] = project.places_with([
         at(inside("readfile"), "read"),
         at(inside("lockfile"), "locked"),
         at(inside("secret"), "closed-file"),
         at(inside("hollow"), "empty-folder"),
         at(inside("outer/inner/kept"), "read"),
-        ("/tmp/made".into(), put_in),
-        (inside("conf"), conf),
+        put_in("/tmp/made", "made-content"),
+        put_in(inside("conf"), "copy-conf"),
     ]);
 
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
@@ -146,7 +145,7 @@ fn a_socket_outside_answers_only_in_a_sockets_place() {
         (name, is_open, listener)
     });
     let mut list = project.list("");
-    list["places"] = project.places_with([
+    list["finished"]["places"] = project.places_with([
         at(project.folder.join("readable"), "read"),
         at(project.folder.join("opened"), "sockets"),
         at(project.folder.join("opened/writable"), "write"),
@@ -190,7 +189,7 @@ fn a_socket_that_goes_away_while_the_tent_is_made_does_not_stop_it() {
     let folder = File::open(&readable).unwrap();
     let _listener = listen_in_open(&folder, Path::new("s"));
     let mut list = project.list("echo started");
-    list["places"] = project.places(&[&readable]);
+    list["finished"]["places"] = project.places(&[&readable]);
     run_before_bwrap(
         &project,
         &mut list,
@@ -212,7 +211,7 @@ fn a_folder_swapped_for_a_link_while_the_tent_is_made_stops_the_start() {
     // The swapped link leads into this folder, so bwrap still makes the tent and the check of the mounts catches it.
     fs::create_dir(project.folder.join("elsewhere")).unwrap();
     let mut list = project.list("echo started");
-    list["places"] = project.places_with([at(shut.clone(), "closed-folder")]);
+    list["finished"]["places"] = project.places_with([at(&shut, "closed-folder")]);
 
     let plain = project.tent(&list, USUAL_LIMITS).output().unwrap();
     assert_eq!(plain.stdout, b"started\n", "{plain:?}");

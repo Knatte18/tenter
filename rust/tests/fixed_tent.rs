@@ -6,12 +6,16 @@ mod tents;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::iter;
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{self, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
@@ -85,6 +89,54 @@ fn a_script_works_in_the_project_and_its_end_comes_out() {
     assert_eq!(copy, "hello\n");
 }
 
+/// Shows the files that tenter writes in a tent, and the links to the home folder and to the folders of the system.
+/// It also writes in the home folder.
+const SHOW_OWN: &str = r#"
+cat /etc/passwd /etc/group /etc/hosts /etc/tenter
+for file in /run/tenter/certificates.pem /etc/gitconfig; do test -e $file && cat $file; done
+for link in "$1" /bin /sbin /lib /lib64; do readlink "$link"; done
+echo written >"$1/file"
+"#;
+
+#[test]
+fn a_tent_has_the_files_and_links_that_its_facts_ask_for() {
+    let project = Project::new("facts");
+    let (home, real_home) = (project.around.join("home"), project.around.join("real"));
+    fs::create_dir(&real_home).unwrap();
+    symlink("real", &home).unwrap();
+    let mut list = project.list("");
+    let home_bytes = home.as_os_str().as_bytes();
+    list["user"] =
+        json!({"name": raw("you"), "number": 1234, "group": 1235, "home": raw(home_bytes)});
+    list["program"]["arguments"] = json!([raw("-c"), raw(SHOW_OWN), raw("sh"), raw(home_bytes)]);
+    let outside = |path: &str| {
+        let target = fs::read_link(path).ok();
+        target.map_or_else(String::new, |target| format!("{}\n", target.display()))
+    };
+    let users = format!(
+        "you:x:1234:1235::{}:/bin/sh\nyou:x:1235:\n127.0.0.1 localhost\n::1 localhost\n",
+        home.display()
+    );
+    let other_links = ["/bin", "/lib", "/lib64"].map(outside);
+    let [bin, lib, lib64] = &other_links;
+    let of_the_system = format!("{bin}{}{lib}{lib64}", outside("/sbin"));
+
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    let said = String::from_utf8(ended.stdout).unwrap();
+    assert_eq!(said, format!("{users}real\n{of_the_system}"));
+
+    list["explanation"] = raw("a tent\n");
+    list["certificates"] = raw("a certificate\n");
+    list["git_settings"] = raw("[user]\n");
+    list["finished"]["places"] = project.places_with([link("/sbin", "elsewhere")]);
+    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+    let said = String::from_utf8(ended.stdout).unwrap();
+    let want = format!("{users}a tent\na certificate\n[user]\nreal\n{bin}elsewhere\n{lib}{lib64}");
+    assert_eq!(said, want, "a link of the list wins");
+    let is_empty = fs::read_dir(&real_home).unwrap().next().is_none();
+    assert!(is_empty, "the tent wrote in the real home folder");
+}
+
 #[test]
 fn a_static_program_runs_in_a_tent_without_libraries() {
     if env::var_os(PART).is_some() {
@@ -92,8 +144,8 @@ fn a_static_program_runs_in_a_tent_without_libraries() {
     }
     let project = Project::new("static");
     let mut list = project.list("");
-    list["places"] = json!([place(own_program().as_os_str().as_bytes(), "read")]);
-    list["start_folder"] = raw("/");
+    list["finished"]["places"] = json!([place(own_program().as_os_str().as_bytes(), "read")]);
+    list["finished"]["start_folder"] = raw("/");
     let test = "a_static_program_runs_in_a_tent_without_libraries";
     run_test_in_tent(&mut list, test, "end with 9");
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
@@ -194,12 +246,12 @@ fn attacks_that_work_outside_fail_in_a_tent() {
     };
 
     let mut list = project.list(ATTACKS);
-    list["places"] = project.places(&[&attacker, &readable]);
+    list["finished"]["places"] = project.places(&[&attacker, &readable]);
     // A way out through one folder opens no socket anywhere else.
     let way_out = project.around.join("way-out");
     fs::create_dir(&way_out).unwrap();
     list["socket_folder"] = raw(way_out.as_os_str().as_bytes());
-    list["environment"] = variables
+    list["finished"]["environment"] = variables
         .iter()
         .map(|(name, value)| json!({"name": raw(name), "value": raw(value.as_bytes())}))
         .collect();
@@ -311,11 +363,84 @@ fn nothing_is_left_of_a_tent_that_ends_or_is_killed() {
     wait_until_gone(&processes);
 }
 
+/// Returns the numbers of all processes that the one with the number has started, and of those that they have.
+fn processes_below(process: u32) -> Vec<u32> {
+    let threads = fs::read_dir(format!("/proc/{process}/task")).unwrap();
+    let started = threads.flat_map(|thread| {
+        let children = fs::read_to_string(thread.unwrap().path().join("children")).unwrap();
+        let numbers = children.split_whitespace();
+        numbers
+            .map(|number| number.parse().unwrap())
+            .collect::<Vec<u32>>()
+    });
+    started
+        .flat_map(|child| iter::once(child).chain(processes_below(child)))
+        .collect()
+}
+
+/// Returns the processes below the one with the number, once the first program of its tent is among them.
+fn wait_for_first_program(maker: u32) -> Vec<OwnedFd> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let below = processes_below(maker);
+        // `bwrap` has another name than the file that it becomes in the tent.
+        let is_there = below.iter().any(|process| {
+            let name = fs::read_to_string(format!("/proc/{process}/comm"));
+            name.is_ok_and(|name| name == "tenter\n")
+        });
+        if is_there {
+            let held = below.into_iter().map(|process| {
+                let process = Pid::from_raw(process.try_into().unwrap()).unwrap();
+                pidfd_open(process, PidfdFlags::empty()).unwrap()
+            });
+            return held.collect();
+        }
+        assert!(Instant::now() < deadline, "no first program came");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_maker_that_is_killed_before_the_start_leaves_nothing_and_the_program_never_ran() {
+    let project = Project::new("killed-early");
+    let told = project.around.join("first-process");
+    let unfinished = project.around.join("first-process.new");
+    let ran = project.folder.join("ran");
+    let mut list = project.list("echo ran >ran");
+    list["first_process_file"] = raw(told.as_os_str().as_bytes());
+    // The maker writes this file when the tent is made, and sends the start message after that.
+    // A pipe in its place holds the maker in between, until somebody reads.
+    let begin = || {
+        let made = Command::new("mkfifo").arg(&unfinished).status();
+        assert!(made.expect("mkfifo starts").success());
+        let mut maker = project.tent(&list, USUAL_LIMITS);
+        let maker = maker.stdin(Stdio::null()).spawn().unwrap();
+        let processes = wait_for_first_program(maker.id());
+        (maker, processes)
+    };
+
+    let (mut maker, processes) = begin();
+    // Both processes of `bwrap` live beside the first program.
+    assert!(processes.len() >= 3, "the tent's processes are not found");
+    maker.kill().unwrap();
+    assert_eq!(maker.wait().unwrap().signal(), Some(9));
+    wait_until_gone(&processes);
+    assert!(!ran.exists(), "the program ran");
+    fs::remove_file(&unfinished).unwrap();
+
+    // The same tent starts its program when its maker lives.
+    let (mut maker, _) = begin();
+    assert!(!ran.exists(), "the program ran before the start");
+    assert!(!fs::read(&unfinished).unwrap().is_empty());
+    assert_eq!(maker.wait().unwrap().code(), Some(0));
+    assert!(ran.exists());
+}
+
 #[test]
 fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
     let project = Project::new("refused");
     let linked = project.around.join("linked");
-    std::os::unix::fs::symlink(&project.folder, &linked).unwrap();
+    symlink(&project.folder, &linked).unwrap();
     fs::create_dir(project.folder.join("inner")).unwrap();
     let unmarked = project.folder.join("unmarked");
     fs::write(&unmarked, "echo started\n").unwrap();
@@ -324,7 +449,7 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
 
     let with_places = |places: Value| {
         let mut list = project.list("echo started");
-        list["places"] = places;
+        list["finished"]["places"] = places;
         list
     };
     let with_program = |name: &str, path: Value| {

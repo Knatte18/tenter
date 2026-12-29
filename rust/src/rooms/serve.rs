@@ -8,30 +8,27 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::Arc;
 
-use rustix::io::Errno;
 use seccompiler::sock_filter;
 
-use super::alone::{Alone, steps_of};
+use super::alone::Alone;
 use super::orders::{Answer, Order, OrderFiles, receive};
 use crate::first::Message;
-use crate::list::Bytes;
-use crate::{kernel, limit, tent};
+use crate::{filter, kernel, limit, tent};
 
 /// Tells the maker of the tent that orders are taken, and carries out each that comes, until no more can come.
-/// Each program runs alone under the filter, with the soft limit on open files given.
+/// Each program runs alone and can make no process, with the soft limit on open files given.
 /// It returns the exit code of this process, which is 0 unless something came that is no order.
 /// This process must have only one thread. The message says why no order was taken.
 pub fn run(
-    filter: &Bytes,
     open_files: Option<u64>,
     orders: &UnixStream,
     maker: &UnixStream,
 ) -> Result<u8, Message> {
     let failed = |error: io::Error| Message::not_started(&error);
-    let steps = steps_of(filter).ok_or_else(|| failed(Errno::INVAL.into()))?;
+    let steps = filter::without_processes().into();
     limit::set_soft(open_files).map_err(failed)?;
     Message::Started.send(maker).map_err(failed)?;
-    Ok(u8::from(serve(&steps.into(), orders).is_err()))
+    Ok(u8::from(serve(&steps, orders).is_err()))
 }
 
 /// Carries out each order that comes, and answers it. An error means that no more can be taken.

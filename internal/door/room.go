@@ -18,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
@@ -277,31 +276,25 @@ func leftItsLocks(code int) bool {
 	return signal > 0 && signal <= highestSignal && !slices.Contains(removedAt, signal)
 }
 
-// inputFor returns what the room for the git that does the command is made from.
-func (room *room) inputFor(one run) handover.Input {
-	input := room.inputWith(room.placesFor(one))
-	input.Filter = filter.BytesWithoutProcesses()
-	input.List.StartFolder = room.startFolder(one)
-	input.List.Environment = append(room.environment(one), one.variables...)
-	input.Program = &handover.Program{Name: gitName, Path: room.git, Arguments: one.arguments}
-	input.ReplacesFirst = true
-	return input
+// listFor returns the list that the room for the git that does the command is made from.
+func (room *room) listFor(one run) handover.List {
+	list := room.listWith(handover.RoomForTheCommand, room.placesFor(one))
+	list.Finished.StartFolder = room.startFolder(one)
+	list.Finished.Environment = append(room.environment(one), one.variables...)
+	list.Program = &handover.Program{Name: gitName, Path: room.git, Arguments: one.arguments}
+	return list
 }
 
 // start runs git in a room of its own, which has the folder given, and returns when that room is gone.
 // It asks git to end when ctx is done.
 func (room *room) start(ctx context.Context, folder string, one run) (outcome, error) {
-	list, err := handover.ListOf(room.inputFor(one))
-	if err != nil {
-		return outcome{}, couldNotRun(err)
-	}
 	output, errorsOutput := &cappedOutput{most: one.most}, &cappedOutput{most: one.most}
 	command := room.maker.command(ctx, folder)
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
 	command.Stdin, command.Stdout, command.Stderr = bytes.NewReader(one.input), output, errorsOutput
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := startMaking(command, folder, list); err != nil {
+	if err := startMaking(command, folder, room.listFor(one)); err != nil {
 		return outcome{}, couldNotRun(err)
 	}
 	ended := command.Wait()
@@ -314,13 +307,13 @@ func (room *room) start(ctx context.Context, folder string, one run) (outcome, e
 	return did, nil
 }
 
-// inputWith returns what a room with places is made from, but for its filter and what runs in it.
-func (room *room) inputWith(places []place.Place) handover.Input {
-	return handover.Input{
-		Bwrap:       room.bwrap,
-		List:        place.List{Places: places, Home: room.asking.Home},
-		SystemLinks: place.SystemLinks,
-		User:        handover.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
+// listWith returns the list that a room of the kind given with places is made from, but for what runs in it.
+func (room *room) listWith(kind handover.Kind, places []place.Place) handover.List {
+	return handover.List{
+		Kind:     kind,
+		Finished: place.List{Places: places},
+		Bwrap:    room.bwrap,
+		User:     handover.User{Name: "tenter", Number: os.Getuid(), Group: os.Getgid(), Home: room.asking.Home},
 	}
 }
 

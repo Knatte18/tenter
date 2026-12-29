@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use lists::raw;
+use lists::{place, raw};
 use questions::{ask, in_project};
 use tenter_tent::finished::{Kind, List};
 use tents::{Project, reason_of};
@@ -27,13 +27,6 @@ const ABSENT: &str = include_str!("../../examples/absent-program.json");
 
 /// The arguments that ask about a tent that is gone.
 const ABOUT_GONE: &[&str] = &["about-a-gone-tent"];
-
-/// Returns a place of a finished list, which no line decided.
-fn place(path: impl AsRef<[u8]>, kind: &str) -> Value {
-    let mut place = lists::place(path, kind);
-    place["decider"] = Value::Null;
-    place
-}
 
 /// Returns a finished list with these places, each of which is a path in the folder and a kind.
 fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {

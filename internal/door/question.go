@@ -17,7 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
 )
@@ -47,11 +46,6 @@ type questionRoom struct {
 // asked is done when nobody waits for the command any longer, and the room then ends at once.
 // The same goroutine must call end when the command is over.
 func (room *room) openQuestions(asked context.Context, ignored []byte) (end func(), err error) {
-	list, err := handover.ListOf(room.inputForQuestions(ignored))
-	if err != nil {
-		return nil, couldNotRun(err)
-	}
-	list.Orders = &handover.Orders{Socket: ordersNumber, Filter: filter.BytesWithoutProcesses()}
 	folder, err := room.maker.newFolder()
 	if err != nil {
 		return nil, err
@@ -67,7 +61,7 @@ func (room *room) openQuestions(asked context.Context, ignored []byte) (end func
 	command.Stdout, command.Stderr = said, said
 	command.ExtraFiles = []*os.File{theirs}
 	runtime.LockOSThread()
-	err = startMaking(command, folder, list)
+	err = startMaking(command, folder, room.listForQuestions(ignored))
 	// The end of the room is seen only when this process does not hold its end too.
 	theirs.Close()
 	if err != nil {
@@ -96,13 +90,14 @@ func (room *room) openQuestions(asked context.Context, ignored []byte) (end func
 	}, nil
 }
 
-// inputForQuestions returns what the room for questions is made from, with ignored as the user's ignore file or nil.
-func (room *room) inputForQuestions(ignored []byte) handover.Input {
-	input := room.inputWith(room.placesForQuestions(ignored))
-	input.Filter, input.IsReadOnly = filter.Bytes(), true
+// listForQuestions returns the list that the room for questions is made from.
+// ignored is the content of the user's ignore file, or nil.
+func (room *room) listForQuestions(ignored []byte) handover.List {
+	list := room.listWith(handover.RoomForQuestions, room.placesForQuestions(ignored))
 	// Each order names a folder of its own.
-	input.List.StartFolder = "/"
-	return input
+	list.Finished.StartFolder = "/"
+	list.Orders = new(uint32(ordersNumber))
+	return list
 }
 
 // placesForQuestions returns the places of the room for questions.

@@ -4,7 +4,6 @@
 package door
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -42,7 +41,7 @@ type maker struct {
 // makerFor returns what makes the rooms for a command from tent.
 // It refuses a program that an agent could replace, by what the list of that tent opens.
 func (guard *Guard) makerFor(tent program.Tent) (maker, error) {
-	path := cmp.Or(tent.Maker, guard.settings.RoomMaker)
+	path := guard.settings.RoomMaker
 	if len(tent.List.Widest) == 0 {
 		return maker{}, fmt.Errorf("another version of tenter started this tent, and did not note whether an agent can replace %s, "+
 			"which makes the git rooms: start the tent again", path)

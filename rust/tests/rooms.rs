@@ -15,10 +15,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
 use lists::raw;
-use tents::{Project, USUAL_LIMITS, reason_of};
-
-/// The filter for the program of each order, which a test in Go compares with the one that Go makes.
-const ORDER_FILTER: &str = include_str!("../../internal/handover/testdata/order-filter.base64");
+use tents::{Project, USUAL_LIMITS};
 
 /// An order as Go writes it, which a test in Go pins. It runs a shell script that reads a line.
 const ORDER_OF_GO: &str = include_str!("../../internal/handover/testdata/order.json");
@@ -40,10 +37,17 @@ struct Done {
 /// Returns the list of a tent that takes orders, and where nothing can be written outside the project.
 fn list_with_orders(project: &Project) -> Value {
     let mut list = project.list("");
+    list["kind"] = json!("room-for-questions");
     list["program"] = json!(null);
-    list["read_only"] = json!(true);
     list["orders"] = json!(SOCKET);
-    list["order_filter"] = json!(ORDER_FILTER.trim_end());
+    list
+}
+
+/// Returns the list of a room where a shell script takes the place of the first program.
+fn list_for_a_command(project: &Project, script: &str) -> Value {
+    let mut list = project.list(script);
+    list["kind"] = json!("room-for-the-command");
+    list["program"]["path"] = raw("/usr/bin/sh");
     list
 }
 
@@ -166,7 +170,7 @@ fn a_tent_carries_out_one_order_after_the_other_until_the_socket_is_closed() {
     assert_eq!(got, (Some(0), &b""[..], &b""[..]));
 }
 
-/// The attacks of the program of an order. The shell gives up at the first program that it cannot start.
+/// The attacks of a program in a room. The shell gives up at the first program that it cannot start.
 const ATTACKS: &str = r#"
 for folder in /tmp /dev /dev/shm /home/me; do
     echo >$folder/planted && echo "wrote in $folder"
@@ -175,20 +179,32 @@ done
 "#;
 
 #[test]
-fn the_program_of_an_order_starts_no_other_and_writes_nowhere() {
+fn each_kind_of_room_keeps_its_program_from_what_works_in_a_tent() {
     let project = Project::new("alone");
-    let locked = list_with_orders(&project);
-    let mut open = locked.clone();
-    open["read_only"] = json!(false);
-    open["order_filter"] = open["filter"].clone();
-    let all = "wrote in /tmp\nwrote in /dev\nwrote in /dev/shm\nwrote in /home/me\nstarted\n";
-    for (name, list, want) in [("locked", locked, ""), ("without the locks", open, all)] {
-        let (_tent, orders) = begin(&project, &list);
-        let done = carry_out(&orders, &order(ATTACKS), "");
-        assert_eq!(String::from_utf8_lossy(&done.output), want, "{name}");
-        // Each attack that failed says so, and the attacker came to the last one.
-        let is_tried = done.errors.contains("Read-only") && done.errors.contains("ork");
-        assert_eq!(is_tried, want.is_empty(), "{name}: {}", done.errors);
+    let (_tent, orders) = begin(&project, &list_with_orders(&project));
+    let done = carry_out(&orders, &order(ATTACKS), "");
+    assert_eq!(String::from_utf8_lossy(&done.output), "");
+    // Each attack that failed says so, and the attacker came to the last one.
+    let is_tried = done.errors.contains("Read-only") && done.errors.contains("ork");
+    assert!(is_tried, "{}", done.errors);
+
+    let written = "wrote in /tmp\nwrote in /dev\nwrote in /dev/shm\nwrote in /home/me\n";
+    let cases = [
+        (
+            "the room for the command",
+            list_for_a_command(&project, ATTACKS),
+            written.to_owned(),
+        ),
+        (
+            "a tent",
+            project.list(ATTACKS),
+            format!("{written}started\n"),
+        ),
+    ];
+    for (name, list, want) in cases {
+        let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert_eq!(said, want, "{name}: {ended:?}");
     }
 }
 
@@ -256,31 +272,11 @@ fn what_is_no_order_ends_the_tent_without_an_answer() {
 }
 
 #[test]
-fn orders_that_the_kernel_could_not_take_are_refused() {
-    let project = Project::new("wrong-orders");
-    let too_many = vec![0; (usize::from(u16::MAX) + 1) * 8];
-    let cases = [
-        // This program opens files of its own under the lowest numbers.
-        ("orders", json!(3), "number 3, is not open"),
-        ("order_filter", raw([6, 0, 0]), "is not whole"),
-        ("order_filter", raw(too_many), "more instructions"),
-    ];
-    for (field, value, want) in cases {
-        let mut list = list_with_orders(&project);
-        list[field] = value;
-        let (tent, _orders) = begin(&project, &list);
-        let reason = reason_of(&tent.wait_with_output().unwrap());
-        assert!(reason.contains(want), "{field}: {reason}");
-    }
-}
-
-#[test]
 fn a_program_in_the_place_of_the_first_gets_the_signals_from_outside() {
     let project = Project::new("in-place");
-    let mut list = project
-        .list("trap 'echo asked; exit 5' TERM; echo \"$$ $PPID\"; while :; do sleep 0.01; done");
-    list["replaces_first"] = json!(true);
-    list["program"]["path"] = raw("/usr/bin/sh");
+    // The script cannot start a program that waits.
+    let script = "trap 'echo asked; exit 5' TERM; echo \"$$ $PPID\"; while :; do :; done";
+    let list = list_for_a_command(&project, script);
     let mut tent = project
         .tent(&list, USUAL_LIMITS)
         .stdin(Stdio::null())

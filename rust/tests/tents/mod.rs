@@ -15,13 +15,10 @@ use std::process::{self, Child, Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::lists::{link, place, raw, right_list};
+use crate::lists::{place, raw, right_list};
 
 /// The program that makes the tents.
 pub const TENTER_TENT: &str = env!("CARGO_BIN_EXE_tenter-tent");
-
-/// The system call filter that every tent runs under, which a test in Go compares with the one that Go makes.
-const FILTER: &str = include_str!("../../../internal/handover/testdata/filter.base64");
 
 /// The soft and the hard limit on open files that `tenter-tent` is started with, unless a test needs others.
 pub const USUAL_LIMITS: &str = "300:4096";
@@ -57,9 +54,8 @@ impl Project {
     /// Returns the list of a tent that can write in the project and read `/usr`, and that runs a shell script there.
     pub fn list(&self, script: &str) -> Value {
         let mut list = right_list();
-        list["filter"] = json!(FILTER.trim_end());
-        list["places"] = self.places(&[]);
-        list["start_folder"] = raw(self.folder.as_os_str().as_bytes());
+        list["finished"]["places"] = self.places(&[]);
+        list["finished"]["start_folder"] = raw(self.folder.as_os_str().as_bytes());
         list["program"] =
             json!({"name": raw("sh"), "path": null, "arguments": [raw("-c"), raw(script)]});
         list
@@ -67,30 +63,17 @@ impl Project {
 
     /// Returns the places of `list`, and those that can only be read.
     pub fn places(&self, readable: &[&Path]) -> Value {
-        self.places_with(readable.iter().map(|path| {
-            let place = place(path.as_os_str().as_bytes(), "read");
-            (path.to_path_buf(), place)
-        }))
+        let readable = readable.iter();
+        self.places_with(readable.map(|path| place(path.as_os_str().as_bytes(), "read")))
     }
 
-    /// Returns the places of `list`, and the others, each of which comes with its path.
-    pub fn places_with(&self, others: impl IntoIterator<Item = (PathBuf, Value)>) -> Value {
-        let mut places = vec![
-            (PathBuf::from("/usr"), place("/usr", "read")),
-            (
-                self.folder.clone(),
-                place(self.folder.as_os_str().as_bytes(), "write"),
-            ),
+    /// Returns the places of `list`, and the others.
+    pub fn places_with(&self, others: impl IntoIterator<Item = Value>) -> Value {
+        let own = [
+            place("/usr", "read"),
+            place(self.folder.as_os_str().as_bytes(), "write"),
         ];
-        places.extend(others);
-        for path in ["/bin", "/lib", "/lib64", "/sbin"] {
-            if let Ok(target) = fs::read_link(path) {
-                places.push((path.into(), link(path, target.as_os_str().as_bytes())));
-            }
-        }
-        // Paths are compared part by part.
-        places.sort_by(|(one, _), (other, _)| one.cmp(other));
-        places.into_iter().map(|(_, place)| place).collect()
+        own.into_iter().chain(others).collect()
     }
 
     /// Returns the command that makes the tent of the list, with the limits on open files given.
@@ -176,7 +159,7 @@ pub fn run_test_in_tent(list: &mut Value, test: &str, part: &str) {
     let path = path.as_os_str().as_bytes();
     let arguments = json!([raw(test), raw("--exact"), raw("--nocapture")]);
     list["program"] = json!({"name": raw(path), "path": raw(path), "arguments": arguments});
-    list["environment"] = json!([{"name": raw(PART), "value": raw(part)}]);
+    list["finished"]["environment"] = json!([{"name": raw(PART), "value": raw(part)}]);
 }
 
 /// Returns the reason why no tent was made or no program started, as `ended` tells it.

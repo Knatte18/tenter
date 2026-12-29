@@ -181,7 +181,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
-| Have the guard start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder |
+| Have the guard start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder, also when the file that made the tent is gone |
 | Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
@@ -213,6 +213,9 @@ From step 2:
 - `tenter down` stops no tent without a yes.
 - A `tenter down` that was killed is finished by the next one, and until then the camp takes no tent.
 - The folder of a `tenter run` that was killed is removed.
+- When `tenter-tent` is killed after `bwrap` has made the tent and before the start message,
+  the program has never run and no process of the tent is left.
+  A pipe in the place of the first process file holds `tenter-tent` at that moment.
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
@@ -238,6 +241,7 @@ From step 3:
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about no login that was settled.
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) then reaches what its own list opens.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
+- A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 - `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
 - `tenter camps` lists the camps from a folder that none of them covers, and shows one whose daemon was killed as crashed.

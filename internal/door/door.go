@@ -55,7 +55,7 @@ type Limits struct {
 // Settings says how a guard works.
 type Settings struct {
 	Limits Limits
-	// RoomMaker is the full path of the program that makes the rooms for a tent whose own maker is not known.
+	// RoomMaker is the full path of the program that makes the rooms, and must be of the same version as the guard.
 	RoomMaker string
 }
 

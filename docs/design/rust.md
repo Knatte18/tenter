@@ -3,7 +3,7 @@
 Part of [the design](README.md).
 
 `tenter-tent` is a program of its own, in `rust/`.
-It makes a tent from the finished list, sets its locks, and runs what lives in the tent.
+It makes a tent from the finished list and a few facts, sets its locks, and runs what lives in the tent.
 It also does what [Go asks it for](#what-go-asks-for): it reads the policy to check the camp's path,
 brings the packs up to date, makes the finished list, and finds the protected names that were made in a tent.
 Only Rust reads a policy and a pack.
@@ -31,8 +31,9 @@ A release holds both files, from the same commit and side by side in one folder.
 
 For a tent, Rust decides and builds, in modules apart.
 The module `decide` reads the policy and its packs and makes [the finished list](#the-finished-list-in-its-file).
-The module `tent` builds what the list says:
+The module `tent` builds what [the list that Go hands it](#the-list) says:
 it never reads a policy, it widens nothing, and what it cannot do as the list says, it refuses.
+It adds what each tent has of its own: its small files, the links of the system and the system call filter.
 The code that changes the packs or looks for made names lies in modules of its own too.
 None of these modules but `tent` starts a program, and `tent` calls none of them.
 
@@ -77,6 +78,8 @@ and every other byte is written as `\x` and two digits.
 
 `internal/handover` writes the list and `rust/src/list` reads it.
 `tenter-tent make <list>` takes the path of a file with it.
+It holds [the finished list](#the-finished-list-in-its-file), what Go knows about the user and the start,
+and the [kind](#kinds) of what is made.
 
 The list is one object in JSON, in one exact version:
 
@@ -90,46 +93,59 @@ The list is one object in JSON, in one exact version:
 
 | Field | What it is | May be `null` |
 | --- | --- | --- |
-| `version` | The number 1 | |
+| `version` | The number 2 | |
+| `kind` | [What is made](#kinds) | |
+| `finished` | The finished list, as the object itself. A tent is made from its `places`, `environment`, `search_path` and `start_folder` | |
 | `bwrap` | The path of `bwrap` | |
-| `filter` | The bytes of the system call filter, which are never none | |
-| `places` | [The places](#places) | |
-| `home` | The looked-up path of the home folder, which is an empty folder in memory | |
-| `files` | `path` and `content` of each small file that tenter writes, such as `/etc/passwd`, which has the rights `0444` | |
-| `environment` | `name` and `value` of each variable but `PATH` | |
-| `search_path` | The folders of `PATH` | |
-| `start_folder` | The folder that the program starts in | |
+| `user` | `name`, `number`, `group` and `home` of the user who owns the tent. `home` is a full path that may lead through links | |
+| `explanation` | The text of `/etc/tenter` | |
+| `certificates` | The content of `/run/tenter/certificates.pem` | Yes: the tent has no such file |
+| `git` | The file that gets the git shim. The real one is mounted at `/run/tenter/git` | Yes |
+| `git_settings` | The text of `/etc/gitconfig` | Yes: the tent has no such file |
 | `program` | `name`, `path` and `arguments` without the name. Its `path` is full or seen from the start folder, and is `null` when the name is looked up in `PATH` | Yes: the tent is made, checked and ended, or takes orders |
 | `socket_folder` | The folder with the sockets that lead out | Yes |
 | `relays` | `port` in the tent and `socket`, the name of a socket in that folder | |
 | `outcome_file` | Where Rust writes how it went | Yes |
 | `first_process_file` | Where Rust writes the number and start time of the tent's first process, before the program starts | Yes |
 | `at_end` | `path` and `arguments` of what Rust becomes when the tent is gone. It adds the exit code as the last argument | Yes |
-| `git` | The file that gets the git shim. The real one is mounted at `/run/tenter/git` | Yes |
-| `replaces_first` | Whether the program takes the place of the tent's first one, so that no process is made for it | |
-| `read_only` | Whether `/tmp`, `/dev` and the home folder are closed for writing too | |
-| `orders` | The number of an open socket where orders come | Yes |
-| `order_filter` | The stricter filter that the program of each order gets | Yes, exactly when `orders` is |
+| `orders` | The number of an open socket where orders come | Yes, for every kind but the room for questions |
 
 These rules hold too, and Rust checks them all:
 
 - A path is full, with no `.`, no `..`, no empty part and no zero byte.
-- No other text has a zero byte either. Only a content and a filter may.
+- No other text has a zero byte either. Only the content of a file may.
 - The name of a variable is not empty, has no `=` and is not `PATH`.
 - A program's path is not empty.
 - Relays need a socket folder, a port is above 0, no two have the same port, and `socket` is one name and not a path.
-- There is no program when there are orders.
-- A program that takes the place of the first one has a full path.
+- The program and the orders are those that the kind has.
 
-The filters are made only in Go.
-The one copy of each, for the tests in Rust, is compared by a test in Go.
-Rust refuses an `order_filter` that is not whole, or that has more instructions than the kernel takes.
 The number in `orders` must be that of an open file that Rust was started with.
-Rust knows nothing of users, explanations, certificates or git settings: they are small files like any other.
+
+### Kinds
+
+| `kind` | What it is | What runs | Its system call filter |
+| --- | --- | --- | --- |
+| `tent` | An ordinary tent | The program, beside the tent's first one. It may be `null` | The ordinary one |
+| `room-for-the-command` | The room where git does a command | The program, in the place of the first one, so that no process is made for it. Its path is full | The one that also refuses new processes |
+| `room-for-questions` | The room where git answers the guard | [Orders](#orders), and no program | The ordinary one for the room, and the one that refuses new processes for each order |
+
+In the room for questions, `/tmp`, `/dev` and the home folder are closed for writing too.
+
+The list names the kind and never a filter, so git in a room cannot get the filter of a tent by a mistake in Go.
+`rust/src/filter.rs` makes both filters.
+
+### What Rust adds
+
+- **The small files**, each with the rights `0444`: `/etc/passwd`, `/etc/group` and `/etc/hosts`,
+  which hold only the user, the group and `localhost`, and those with a text from the list.
+- **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
+- **The links** on the way to the home folder, and `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links.
+  Rust reads them from the disk when it makes the tent.
+  It adds none that lies in a place of the list, or that is such a place.
 
 ### Places
 
-A place has `path`, `kind`, `target` and `content`.
+A place has `path`, `kind`, `decider`, `target` and `content`. The tent is the same whatever the `decider` is.
 
 | `kind` | What it is |
 | --- | --- |
@@ -144,13 +160,10 @@ A place has `path`, `kind`, `target` and `content`.
 
 - A `link` has a target that is not empty and a `put-in` has a content, which may be empty.
   They are `null` for every other kind.
-- Places are sorted by path, compared part by part between the slashes, and none comes twice.
-  A folder then comes right before all that lies in it: `/p`, `/p/x`, `/p-old`.
-- No readable place covers `/proc`, `/dev`, tenter's own files in the tent or one of `files`, and none lies in `/proc`.
+- Places come in any order, and none comes twice.
+- No readable place covers `/proc`, `/dev`, tenter's own files in the tent or one of the small files,
+  and none lies in `/proc`.
   Every kind is readable but the closed ones and `link`.
-- The links of the system, such as `/bin`, and those on the way to the home folder are places of the kind `link`.
-  Go reads them from the disk.
-  It writes none that lies in a readable place or in a closed folder, or that is in the list already.
 
 ### What else passes between the two
 
@@ -158,7 +171,8 @@ It is JSON under the same rules for bytes and for what is unknown or missing.
 
 - **An order** and **its answer** are [one line each](#orders).
   Neither has a version, since the list that opened the socket has one.
-- **The outcome file** has the version of the list, and [a form of its own](#the-outcome-file).
+- **The outcome file** has [a form and a version of its own](#the-outcome-file),
+  since the `tenter` that is installed when a tent ends can be newer than the program that made it.
 - **The first process file** holds the number and the start time under the names that they have in the tent's record,
   `first_process` and `first_process_start`.
   Its form never changes, since every version of tenter must be able to stop a tent.
@@ -168,7 +182,7 @@ Both files are written under another name and then renamed, so a reader finds a 
 
 ### Orders
 
-A tent with `orders` runs one program after the other, each of which is an order on that socket.
+A room for questions runs one program after the other, each of which is an order on that socket.
 The next order may be sent only when the one before has its answer.
 
 | Field of an order | What it is |
@@ -187,7 +201,7 @@ The program's input, output and errors are sent beside the order, in this order,
 
 Exactly one of the two is there, and the other is `null`.
 
-- **Each program is alone.** It gets `order_filter` beside the filter of the tent, so it can start no other process.
+- **Each program is alone.** It gets the filter that refuses new processes beside that of the room.
   Landlock shuts it off from the first program, which has the socket and is not under the stricter filter.
   Both are set in the process that becomes the program. A Linux without Landlock goes without that part.
 - **The tent ends when the socket does**, with the exit code 0.
@@ -195,7 +209,8 @@ Exactly one of the two is there, and the other is `null`.
 
 ### The outcome file
 
-It is one object with `version`, `kind` and the fields below. A field that its kind does not have is `null`.
+It is one object with `version`, which is the number 1, `kind` and the fields below.
+A field that its kind does not have is `null`.
 
 | `kind` | What happened | Its fields |
 | --- | --- | --- |
@@ -367,15 +382,17 @@ An empty value in braces, as in `{via:` with `}` on the next line, is refused on
 
 Each tent's folder in the camp has a file `list`, with [the finished list](plan.md#how-a-tent-is-made) that the policy gave.
 The camp daemon, the renewing of logins and the end of the tent read it.
-It says more than [the list that Rust makes the tent from](#the-list), such as which line opened what.
 `internal/place` writes and reads it.
-`rust/src/finished` reads it too, as a part of [the question about a gone tent](#what-go-asks-for).
+For a git room and for the tent that `tenter up` tries,
+Go writes a finished list that holds only what the tent is made from, and nothing in the other fields.
+`rust/src/finished` reads the finished list too, as a part of [the list that a tent is made from](#the-list)
+and of [the question about a gone tent](#what-go-asks-for).
 It refuses any other version, and a field that is unknown, missing or there twice,
 and also a text with a zero byte.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where Go writes `null`, it also takes an empty list, or an empty text that is no path.
 
-It is JSON under the rules of that other list: bytes in base64, and every field written each time.
+It is JSON under the rules of [the list that a tent is made from](#the-list): bytes in base64, and every field written each time.
 Go refuses a field that is unknown, missing, there twice or out of its order, and any version but this one.
 The kinds are [the same words](#places).
 
@@ -421,7 +438,7 @@ A field of `cli.Settings` names the program, and says how the command in `at_end
 No command, option, variable or file changes it.
 
 - **`tenter run` becomes this program.**
-  It works out the finished list, writes it in the tent's own folder in the camp,
+  It asks for the finished list, writes [the list with it and the facts](#the-list) in the tent's own folder in the camp,
   and becomes `tenter-tent make <list>` by exec.
   So one process waits outside, with the process id, the terminal and the parent that it had.
   The lock on the tent's record stays open through this, so the camp still sees the tent as live.
@@ -454,16 +471,17 @@ A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for i
 ## The git rooms
 
 The git guard makes [its rooms](git.md#the-git-door) with this program.
-It starts the file that made the asking tent.
-For a tent that `v1.0.0` made, it starts the one that a field of `door.Settings` names,
-which `cmd/tenter` sets to the file beside its own.
+It starts the file that belongs to the guard that runs, whatever file made the asking tent:
+a field of `door.Settings` names it, and `cmd/tenter` sets that to the file beside its own.
+So the two always fit together, and a tent goes on when the file that made it is gone.
 
 - **The guard refuses the command when an agent could replace that program**, by what the list of the asking tent opens for writing.
   It also refuses when the list is of a form that does not say so.
 - **Each room is a child of the camp daemon**: `tenter-tent make <list>`, with nothing to become at the end.
   The kernel kills it when the daemon ends.
-  - The room for a command that writes has git as its program, with `replaces_first`.
-  - The room for questions has `read_only` and `orders`, and each question is an order.
+  - The room for a command that writes is a `room-for-the-command`, with git as its program.
+  - The other is a `room-for-questions`, and each question is an order.
+  - In both, the user is called `tenter`.
 - **Each room has a folder of its own**, in `rooms` in the camp's folder.
   It holds the list, the outcome file, the first process file and a lock, which the child holds for as long as it lives.
   The guard removes the folder when the room is over.
@@ -501,7 +519,7 @@ The owner of the repository has said yes to these, and [`PATTERN.md`](../../PATT
 | `rustix` | Kernel calls without `unsafe` |
 | `landlock` | The rules for sockets, and those that close the program of an order off from other processes |
 | `signal-hook` | Catch signals without `unsafe` |
-| `seccompiler` | Set the filter for each order in a tent that already runs |
+| `seccompiler` | The form of a step in a filter, and to set the filter for each order in a tent that already runs |
 
 The compiler refuses `unsafe` in the whole program, but for one file, `rust/src/kernel.rs`.
 It is allowed there to run calls between fork and exec, to take over an open file by its number,
@@ -516,6 +534,7 @@ That is nothing yet but the arguments of the process.
 The library also shows some modules to the tests:
 `policy`, since no answer says line by line what a policy or a pack holds, `packs`, for packs with earlier versions,
 `repositories`, since it answers no question of its own, `sha256`,
+`filter`, since a filter is judged call by call,
 and `finished`, for the look-ups that nothing in Rust uses yet.
 
 These pieces answer questions:
@@ -531,14 +550,18 @@ These pieces answer questions:
 | `finished` | Holds the finished list and the look-ups in it |
 | `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found |
 
-The making of a tent, in `rust/src/tent`, calls these folders at fixed places:
+Two pieces serve more than one other: `list` holds the list that a tent is made from and the small files that follow from it,
+and `look_up.rs` follows a path link by link, for the finished list and for the home folder.
 
-| Folder | What it is asked for |
+The making of a tent, in `rust/src/tent`, calls these at fixed places:
+
+| Piece | What it is asked for |
 | --- | --- |
+| `filter.rs` | The system call filter of the tent's kind, and that of each order |
 | `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts |
 | `shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
-| `stay`, `rooms` | What the first program does: whether it becomes the program, stays beside it or takes orders |
-| `rooms` | The tent's own folders that are closed for writing, and the signals to a program that took the first one's place |
+| `stay`, `rooms` | What the first program does when it stays beside the program, and when it takes orders |
+| `rooms` | The room's own folders that are closed for writing, and the signals to a program that took the first one's place |
 | `stay` | The mount of the socket folder, and the signals that come outside while the tent is made and while it lives |
 | `terminal` | What the program reads and writes through, the copying between that and the streams outside, and the terminal of the session in the tent |
 | `ending` | The two files that a tent is told about in, and the command that this program becomes |
@@ -592,8 +615,7 @@ Within a part more can stand in both.
 | The git shim's request and answer, and the orders to the room for questions | Today | Part 2 |
 | Escaping text, and finding sockets in `/proc/net/unix` | Today | Part 4 |
 | The paths of what every tent has of its own, such as `/etc/tenter`, `/run/tenter/sockets` and `/run/tenter/certificates.pem` | Today | Part 4 |
-| The paths of the small files that tenter writes in `/etc`: `passwd`, `group`, `hosts` and `gitconfig`. Rust refuses a line that names one, and Go writes them | Part 1 | Part 2 |
-| The links that every tent has, `place.SystemLinks` | Part 1 | Part 4 |
+| The links that every tent has, `place.SystemLinks`: Rust makes them, and `tenter show` leaves them out | Part 1 | Part 4 |
 | The port in the tent that leads to the proxy, 28128: Rust writes it in the tent's variables, and `tenter run` names it for the relays | Part 1 | Part 4 |
 | The names `_tenter`, `.tenter`, `policy.yaml` and `packs`, the folder `tenter` in the user's folder under `/run/user`, and the most that a policy or a pack holds, 1 MiB | Part 1 | Part 4 |
 | [The finished list in its file](#the-finished-list-in-its-file), and the look-ups in it | Part 1 | Part 4 |
@@ -619,7 +641,9 @@ and neither depends on how the other does it.
 The folder `examples` holds one example of each form in the first table,
 and of each one in the second that is a file or a message of its own.
 Tests on both sides read them, so that neither side changes a form alone.
-It has these so far. Both sides read them, but for `settled-logins.json` and `v1.1.0`, which only Go reads yet:
+It has these so far.
+Both sides read them, but for `settled-logins.json`, which only Go reads yet,
+and `v1.1.0`, of which Rust reads only the outcome file:
 
 | Example | What it is |
 | --- | --- |
@@ -629,7 +653,7 @@ It has these so far. Both sides read them, but for `settled-logins.json` and `v1
 | `list-of-the-camp.json` | A policy, the question for its finished list, and an answer of each sort |
 | `names-made-in-a-tent.json`, `absent-program.json` | The two forms of the question about a gone tent, and an answer of each sort. An empty object stands for the finished list |
 | `finished-list.json`, `settled-logins.json` | The two forms as they are written now, with names that are not UTF-8. The space between the parts is for the reader |
-| `v1.1.0` | A tent's record, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
+| `v1.1.0` | A tent's record, its outcome file, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
 
 What passes between Go and `tenter-tent` today has its examples in `internal/handover/testdata`.
 
@@ -643,8 +667,9 @@ These tests run the program that Cargo builds for them, and make real tents with
   `rust/tests/questions` asks what Go asks, with the examples.
 - Each `tenter-tent` that could outlive the test run is started by `setpriv --pdeathsig`,
   so the kernel ends it, and its tent, when the test run is killed.
-- The files in `internal/handover/testdata` tie the two sides together: lists and an order as Go writes them, and the system call filters.
+- The files in `internal/handover/testdata` tie the two sides together: a list of each kind and an order, as Go writes them.
   Both sides read them, and a test in Go fails when Go writes anything else.
+- The two system call filters lie there too, byte for byte, and a test in Rust compares what each kind gets with them.
 
 **The tests of `tenter` stay in Go.**
 `internal/tenttest` builds the release program with Cargo for them, and they fail without it.

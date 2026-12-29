@@ -9,43 +9,64 @@ pub fn raw(text: impl AsRef<[u8]>) -> Value {
     json!(STANDARD.encode(text))
 }
 
-/// Returns a place without a target and a content.
+/// Returns a place that no line decided, without a target and a content.
 pub fn place(path: impl AsRef<[u8]>, kind: &str) -> Value {
-    json!({"path": raw(path), "kind": kind, "target": null, "content": null})
+    json!({"path": raw(path), "kind": kind, "decider": null, "target": null, "content": null})
 }
 
 /// Returns a place that is a symbolic link.
 pub fn link(path: impl AsRef<[u8]>, target: impl AsRef<[u8]>) -> Value {
-    json!({"path": raw(path), "kind": "link", "target": raw(target), "content": null})
+    let mut link = place(path, "link");
+    link["target"] = raw(target);
+    link
 }
 
 /// Returns a list that breaks no rule and holds nothing but what a fixed tent needs. Its places are on no machine.
 pub fn right_list() -> Value {
     json!({
-        "version": 1,
+        "version": 2,
+        "kind": "tent",
+        "finished": {
+            "version": 7,
+            "places": [
+                link("/bin", "usr/bin"),
+                place("/p", "write"),
+                place("/p-old", "read"),
+                place(b"/p/\xff", "read"),
+            ],
+            "skipped": [],
+            "folders_to_make": [],
+            "repositories": [],
+            "warnings": [],
+            "notes": [],
+            "environment": [{"name": raw("EDITOR"), "value": raw("")}],
+            "search_path": [raw("/usr/bin")],
+            "programs": [],
+            "start_folder": raw("/p"),
+            "project_folder": raw(""),
+            "protected_names": [],
+            "policy_folders": [],
+            "network": [],
+            "every_address": false,
+            "entries": [],
+            "logins": [],
+            "false_key": null,
+            "home": raw(""),
+            "outside_path": raw(""),
+            "widest": [],
+        },
         "bwrap": raw("/usr/bin/bwrap"),
-        "filter": raw([6, 0, 0, 0, 0, 0, 0xff, 0x7f]),
-        "places": [
-            link("/bin", "usr/bin"),
-            place("/p", "write"),
-            place(b"/p/\xff", "read"),
-            place("/p-old", "read"),
-        ],
-        "home": raw("/home/me"),
-        "files": [{"path": raw("/etc/passwd"), "content": raw("")}],
-        "environment": [{"name": raw("EDITOR"), "value": raw("")}],
-        "search_path": [raw("/usr/bin")],
-        "start_folder": raw("/p"),
+        "user": {"name": raw("me"), "number": 1000, "group": 1001, "home": raw("/home/me")},
+        "explanation": raw(""),
+        "certificates": null,
+        "git": null,
+        "git_settings": null,
         "program": {"name": raw("true"), "path": null, "arguments": [raw("")]},
         "socket_folder": null,
         "relays": [],
         "outcome_file": null,
         "first_process_file": null,
         "at_end": null,
-        "git": null,
-        "replaces_first": false,
-        "read_only": false,
         "orders": null,
-        "order_filter": null,
     })
 }

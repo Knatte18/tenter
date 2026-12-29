@@ -1,9 +1,11 @@
 // maker_test.go tests what tenter up says when the machine makes no tents.
+// It also tests what tenter tells about a tent that the program of an older version made.
 
 package cli_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/tenttest"
@@ -26,4 +28,31 @@ func TestUpSaysWhatTheMachineLacksToMakeTents(t *testing.T) {
 	missing := filepath.Join(project.Machine, "tenter-tent")
 	project.MakeTentsWith(t, missing)
 	mustRefuse(t, project, "tenter makes tents with "+missing+", and there is no such file", "up")
+}
+
+func TestTentMadeByTheVersionBeforeEndsWithItsCodeAndItsNewNames(t *testing.T) {
+	t.Parallel()
+	example, err := filepath.Abs(filepath.Join("..", "..", "examples", "v1.1.0", "outcome.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := tenttest.NewCamp(t, "write: [.]")
+	made := filepath.Join(project.Folder, "new", ".git")
+	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "maker"))
+	standIn := filepath.Join(project.Machine, "stand-in")
+	// The stand-in does what is seen of such a program: it leaves its outcome, and becomes tenter with the lock still held.
+	writeProgram(t, standIn, `test "$1" = make || exec '`+maker+`' "$@"
+folder=$(dirname "$2")
+mkdir -p '`+made+`'
+cp '`+example+`' "$folder/outcome"
+for file in /proc/$$/fd/*; do
+	test "$(readlink "$file")" != "$folder/lock" || number=${file##*/}
+done
+exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder" "$number" 7`)
+	project.MakeTentsWith(t, standIn)
+
+	got := tenttest.Run(t, project.Command("run", "true"))
+	if want := made + " was not there when the tent started"; got.Code != 7 || !strings.Contains(got.Errors, want) {
+		t.Errorf("the tent ended with %d and said %q; want 7 and %q", got.Code, got.Errors, want)
+	}
 }

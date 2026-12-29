@@ -10,13 +10,6 @@ use rustix::io::Errno;
 use seccompiler::{apply_filter, sock_filter};
 
 use crate::first::{from_landlock, is_missing};
-use crate::list::Bytes;
-
-/// The most instructions that a filter can have, since the kernel gets their number in 16 bits.
-const MOST_STEPS: usize = u16::MAX as usize;
-
-/// The size of an instruction in the kernel's own format.
-const STEP_SIZE: usize = 8;
 
 /// The locks for one program, ready to be set.
 pub struct Alone {
@@ -26,7 +19,7 @@ pub struct Alone {
 }
 
 impl Alone {
-    /// Makes the locks ready, with the instructions of a system call filter.
+    /// Makes the locks ready, with the steps of a system call filter.
     pub fn ready(steps: Arc<[sock_filter]>) -> io::Result<Self> {
         Ok(Self {
             rules: rules()?,
@@ -46,22 +39,6 @@ impl Alone {
             _ => Errno::INVAL.into(),
         })
     }
-}
-
-/// Returns the instructions of a system call filter in the kernel's own format.
-/// It returns `None` when there are none, when the last is cut off, and when they are more than the kernel takes.
-pub fn steps_of(filter: &Bytes) -> Option<Vec<sock_filter>> {
-    let (steps, rest) = filter.as_bytes().as_chunks::<STEP_SIZE>();
-    if steps.is_empty() || !rest.is_empty() || steps.len() > MOST_STEPS {
-        return None;
-    }
-    let step = |&[code_0, code_1, jt, jf, k @ ..]: &[u8; STEP_SIZE]| sock_filter {
-        code: u16::from_ne_bytes([code_0, code_1]),
-        jt,
-        jf,
-        k: u32::from_ne_bytes(k),
-    };
-    Some(steps.iter().map(step).collect())
 }
 
 /// Returns the rules that shut a process off from all that run already, or `None` on a Linux without Landlock.

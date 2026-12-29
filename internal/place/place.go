@@ -178,7 +178,7 @@ type AddedHeader struct {
 
 // List is the finished list of one tent.
 type List struct {
-	// Places are sorted by path, and no two have the same.
+	// Places are in any order. No two may have the same path.
 	Places        []Place
 	Skipped       []Skipped
 	FoldersToMake []Folder

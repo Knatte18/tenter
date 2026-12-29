@@ -42,21 +42,36 @@ fn check_refused(cases: &[Case]) {
     }
 }
 
+/// Changes the list so that these are its only places.
+fn set_places(list: &mut Value, places: Value) {
+    list["finished"]["places"] = places;
+}
+
+/// Returns a place that the right list can be written in.
+fn writable(list: &mut Value) -> &mut Value {
+    &mut list["finished"]["places"][1]
+}
+
 #[test]
-fn refuses_a_list_that_breaks_a_rule() {
+fn refuses_a_list_in_another_form() {
     check_refused(&[
         (
             "another version",
-            |l| l["version"] = json!(2),
+            |l| l["version"] = json!(1),
             "run tenter up",
         ),
         (
             "another version with a field of its own",
             |l| {
-                l["version"] = json!(2);
+                l["version"] = json!(3);
                 l["new"] = json!(1);
             },
-            "version 2",
+            "version 3",
+        ),
+        (
+            "another version of the finished list",
+            |l| l["finished"]["version"] = json!(6),
+            "the finished list has version 6",
         ),
         (
             "an unknown field",
@@ -65,13 +80,18 @@ fn refuses_a_list_that_breaks_a_rule() {
         ),
         (
             "an unknown field in a place",
-            |l| l["places"][1]["new"] = json!(1),
+            |l| writable(l)["new"] = json!(1),
             "unknown field `new`",
         ),
         (
             "a missing target",
-            |l| drop(l["places"][1].as_object_mut().unwrap().remove("target")),
+            |l| drop(writable(l).as_object_mut().unwrap().remove("target")),
             "missing field `target`",
+        ),
+        (
+            "a missing group of the user",
+            |l| drop(l["user"].as_object_mut().unwrap().remove("group")),
+            "missing field `group`",
         ),
         (
             "a missing path of the program",
@@ -80,78 +100,107 @@ fn refuses_a_list_that_breaks_a_rule() {
         ),
         (
             "a null that may not be",
-            |l| l["places"] = json!(null),
+            |l| set_places(l, json!(null)),
             "null",
         ),
         (
-            "an unknown kind, printed safely",
-            |l| l["places"][1]["kind"] = json!("a ~\\\n\t\u{1b}\u{7f}é"),
+            "an unknown kind of tent",
+            |l| l["kind"] = json!("room"),
+            "`room`",
+        ),
+        (
+            "an unknown kind of place, printed safely",
+            |l| writable(l)["kind"] = json!("a ~\\\n\t\u{1b}\u{7f}é"),
             r"`a ~\\\x0a\x09\x1b\x7f\xc3\xa9`",
         ),
         (
+            "a user written as an array",
+            |l| l["user"] = json!([raw("me"), 1000, 1001, raw("/home/me")]),
+            "wrong form",
+        ),
+        (
             "a place written as an array",
-            |l| l["places"][1] = json!([raw("/p"), "write", null, null]),
+            |l| *writable(l) = json!([raw("/p"), "write", null, null, null]),
             "wrong form",
         ),
         (
             "a kind written as an object",
-            |l| l["places"][1]["kind"] = json!({"read": null}),
+            |l| writable(l)["kind"] = json!({"read": null}),
             "wrong form",
         ),
         (
+            "text that is not base64",
+            |l| l["bwrap"] = json!("/home"),
+            "wrong form",
+        ),
+    ]);
+
+    let right = right_list();
+    for field in right.as_object().unwrap().keys() {
+        let mut list = right.clone();
+        list.as_object_mut().unwrap().remove(field);
+        let refusal = refusal_of(&list.to_string());
+        let want = format!("missing field `{field}`");
+        assert!(refusal.contains(&want), "without {field}: {refusal}");
+    }
+
+    let twice = right.to_string().replacen('{', r#"{"git":null,"#, 1);
+    let refusal = refusal_of(&twice);
+    assert!(refusal.contains("duplicate field `git`"), "{refusal}");
+}
+
+#[test]
+fn refuses_a_list_that_breaks_a_rule_about_paths_and_places() {
+    check_refused(&[
+        (
             "a link without a target",
-            |l| l["places"][0]["target"] = json!(null),
+            |l| l["finished"]["places"][0]["target"] = json!(null),
             "must have a target",
         ),
         (
             "a link with an empty target",
-            |l| l["places"][0]["target"] = raw(""),
+            |l| l["finished"]["places"][0]["target"] = raw(""),
             "must have a target",
         ),
         (
             "a target of another kind",
-            |l| l["places"][1]["target"] = raw("a"),
+            |l| writable(l)["target"] = raw("a"),
             "only a link",
         ),
         (
             "a put-in without a content",
-            |l| l["places"][1]["kind"] = json!("put-in"),
+            |l| writable(l)["kind"] = json!("put-in"),
             "must have a content",
         ),
         (
             "a content of another kind",
-            |l| l["places"][1]["content"] = raw("a"),
+            |l| writable(l)["content"] = raw("a"),
             "only a put-in",
         ),
         (
-            "an empty filter",
-            |l| l["filter"] = raw(""),
-            "empty system call filter",
-        ),
-        (
-            "text that is not base64",
-            |l| l["home"] = json!("/home"),
-            "wrong form",
-        ),
-        (
             "a path that is not full",
-            |l| l["home"] = raw("home"),
+            |l| l["bwrap"] = raw("home"),
+            "not full",
+        ),
+        (
+            "a home folder whose path is not full",
+            |l| l["user"]["home"] = raw("home"),
             "not full",
         ),
         (
             "a path with ..",
-            |l| l["home"] = raw("/home/../etc"),
+            |l| l["bwrap"] = raw("/home/../etc"),
             "a ..",
         ),
-        ("a path with .", |l| l["home"] = raw("/home/."), "a .."),
+        ("a path with .", |l| l["bwrap"] = raw("/home/."), "a .."),
         (
             "a path with an empty part",
-            |l| l["home"] = raw("/home/"),
+            |l| l["bwrap"] = raw("/home/"),
             "empty part",
         ),
         (
             "a path with a zero byte",
-            |l| l["home"] = raw("/a\0b"),
+            |l| l["bwrap"] = raw("/a\0b"),
             "zero byte",
         ),
         (
@@ -160,59 +209,67 @@ fn refuses_a_list_that_breaks_a_rule() {
             "zero byte",
         ),
         (
-            "places sorted as plain text",
+            "a place twice, with another between",
             |l| {
-                l["places"] = json!([
-                    place("/p", "read"),
-                    place("/p-old", "read"),
-                    place("/p/x", "read")
-                ]);
+                let places = [
+                    (&b"/p\xff"[..], "read"),
+                    (b"/p", "read"),
+                    (b"/p\xff", "write"),
+                ];
+                set_places(
+                    l,
+                    places
+                        .map(|(path, kind)| place(path, kind))
+                        .into_iter()
+                        .collect(),
+                );
             },
-            "/p-old comes too late",
-        ),
-        (
-            "a place twice",
-            |l| l["places"] = json!([place(b"/p\xff", "read"), place(b"/p\xff", "write")]),
             r"/p\xff comes twice",
         ),
         (
             "a place over everything",
-            |l| l["places"] = json!([place("/", "read")]),
+            |l| set_places(l, json!([place("/", "read")])),
             "of its own",
         ),
         (
             "a place over /proc",
-            |l| l["places"] = json!([place("/proc", "read")]),
+            |l| set_places(l, json!([place("/proc", "read")])),
             "of its own",
         ),
         (
             "a place in /proc",
-            |l| l["places"] = json!([place("/proc/self", "read")]),
+            |l| set_places(l, json!([place("/proc/self", "read")])),
             "of its own",
         ),
         (
             "a place over /dev",
-            |l| l["places"] = json!([place("/dev", "write")]),
+            |l| set_places(l, json!([place("/dev", "write")])),
             "of its own",
         ),
         (
             "a place over tenter's own file",
-            |l| l["places"] = json!([place("/run/tenter", "locked")]),
+            |l| set_places(l, json!([place("/run/tenter", "locked")])),
             "of its own",
         ),
         (
-            "a place over a file that the list writes",
-            |l| l["places"] = json!([place("/etc/passwd", "read")]),
+            "a place over a file that each tent has",
+            |l| set_places(l, json!([place("/etc/passwd", "read")])),
             "of its own",
         ),
+    ]);
+}
+
+#[test]
+fn refuses_a_list_that_breaks_a_rule_about_what_runs() {
+    check_refused(&[
         (
             "a variable with = in its name",
-            |l| l["environment"][0]["name"] = raw("A=B"),
+            |l| l["finished"]["environment"][0]["name"] = raw("A=B"),
             "wrong name \"A=B\"",
         ),
         (
             "a variable named PATH",
-            |l| l["environment"][0]["name"] = raw("PATH"),
+            |l| l["finished"]["environment"][0]["name"] = raw("PATH"),
             "wrong name \"PATH\"",
         ),
         (
@@ -238,59 +295,54 @@ fn refuses_a_list_that_breaks_a_rule() {
             "two relays",
         ),
         (
-            "orders beside a program",
-            |l| {
-                l["orders"] = json!(3);
-                l["order_filter"] = raw("a");
-            },
-            "both a program and orders",
-        ),
-        (
-            "orders without a filter",
-            |l| {
-                l["program"] = json!(null);
-                l["orders"] = json!(3);
-            },
-            "no filter",
-        ),
-        (
-            "an empty filter for orders",
-            |l| {
-                l["program"] = json!(null);
-                l["orders"] = json!(3);
-                l["order_filter"] = raw("");
-            },
-            "empty filter for orders",
-        ),
-        (
-            "a filter for orders without orders",
-            |l| l["order_filter"] = raw("a"),
-            "no orders",
-        ),
-        (
             "an empty path of the program",
             |l| l["program"]["path"] = raw(""),
             "empty path",
         ),
         (
-            "a program without a full path that replaces the first",
-            |l| l["replaces_first"] = json!(true),
-            "full path",
+            "a tent with orders",
+            |l| l["orders"] = json!(3),
+            "only a room for questions takes orders",
+        ),
+        (
+            "a room for the command with orders",
+            |l| {
+                l["kind"] = json!("room-for-the-command");
+                l["program"]["path"] = raw("/usr/bin/true");
+                l["orders"] = json!(3);
+            },
+            "only a room for questions takes orders",
+        ),
+        (
+            "a room for the command whose program has no full path",
+            |l| l["kind"] = json!("room-for-the-command"),
+            "a program with a full path",
+        ),
+        (
+            "a room for the command without a program",
+            |l| {
+                l["kind"] = json!("room-for-the-command");
+                l["program"] = json!(null);
+            },
+            "a program with a full path",
+        ),
+        (
+            "a room for questions with a program",
+            |l| {
+                l["kind"] = json!("room-for-questions");
+                l["orders"] = json!(3);
+            },
+            "has no program",
+        ),
+        (
+            "a room for questions without orders",
+            |l| {
+                l["kind"] = json!("room-for-questions");
+                l["program"] = json!(null);
+            },
+            "has a socket for orders",
         ),
     ]);
-
-    let right = right_list();
-    for field in right.as_object().unwrap().keys() {
-        let mut list = right.clone();
-        list.as_object_mut().unwrap().remove(field);
-        let refusal = refusal_of(&list.to_string());
-        let want = format!("missing field `{field}`");
-        assert!(refusal.contains(&want), "without {field}: {refusal}");
-    }
-
-    let twice = right.to_string().replacen('{', r#"{"git":null,"#, 1);
-    let refusal = refusal_of(&twice);
-    assert!(refusal.contains("duplicate field `git`"), "{refusal}");
 }
 
 #[test]
@@ -307,6 +359,10 @@ fn takes_every_right_list() {
         (
             include_str!("../../internal/handover/testdata/program.json"),
             "the place /run/user/1000/tenter/s cannot be opened",
+        ),
+        (
+            include_str!("../../internal/handover/testdata/command.json"),
+            "the place /p cannot be opened",
         ),
         (
             include_str!("../../internal/handover/testdata/orders.json"),

@@ -36,12 +36,11 @@ type TentMaker struct {
 	Tenter []string
 }
 
-// becomeMaker turns this process into the program that makes the tent of input, whose record is own.
+// becomeMaker turns this process into the program that makes the tent of list, whose record is own.
 // It returns only when that fails.
-func (p program) becomeMaker(input handover.Input, own *camp.OwnTent) error {
+func (p program) becomeMaker(list handover.List, own *camp.OwnTent) error {
 	maker, files := p.settings.TentMaker, own.HandedFiles()
-	list, err := handover.ListOf(input)
-	if err != nil {
+	if err := place.CheckOwnPlaces(list.Finished); err != nil {
 		return err
 	}
 	list.OutcomeFile, list.FirstProcessFile = files.Outcome, files.FirstProcess
@@ -55,7 +54,7 @@ func (p program) becomeMaker(input handover.Input, own *camp.OwnTent) error {
 	if err := own.KeepWhenReplaced(); err != nil {
 		return err
 	}
-	err = syscall.Exec(maker.Path, []string{maker.Path, makeWord, files.List}, os.Environ())
+	err := syscall.Exec(maker.Path, []string{maker.Path, makeWord, files.List}, os.Environ())
 	return fmt.Errorf("%s, which makes the tents, cannot be started: %w", maker.Path, err)
 }
 
@@ -126,17 +125,13 @@ func (p program) tellOutcome(own *camp.OwnTent) (refusal error) {
 	return nil
 }
 
-// tryWithMaker has the program that makes the tents make that of input, which has no program, and end it again.
-func (p program) tryWithMaker(input handover.Input) (err error) {
+// tryWithMaker has the program that makes the tents make that of list, which has no program, and end it again.
+func (p program) tryWithMaker(list handover.List) (err error) {
 	tried, err := p.camps.AddTriedTent()
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, tried.Remove()) }()
-	list, err := handover.ListOf(input)
-	if err != nil {
-		return err
-	}
 	files := tried.HandedFiles()
 	list.OutcomeFile = files.Outcome
 	if err := writeList(files, list); err != nil {

@@ -50,7 +50,8 @@ The git door is the whole way out of the tent for `git add` and `git commit`, an
 - **The git shim** stands where `git` is in the tent, and sends the two commands out.
 - **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
-- **A git room** is a small tent that the guard runs git in. [`tenter-tent`](rust.md#the-git-rooms) makes it.
+- **A git room** is a small tent that the guard runs git in.
+  The [`tenter-tent`](rust.md#the-git-rooms) that was installed with the guard makes it.
 
 **The guard makes two rooms for each command**, and both are gone when the command is over:
 

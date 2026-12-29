@@ -12,7 +12,7 @@ use super::look_up::{Found, as_path, find_program, look_up, name_of, parent};
 use super::making::{Refused, position_text, refuse_at};
 use super::refused::refused_reason;
 use crate::finished::{Kind, List, Program};
-use crate::list::{Text, Variable, is_covered};
+use crate::list::{CERTIFICATES_FILE, SYSTEM_LINKS, Text, Variable, is_covered};
 use crate::policy::{self, FOLDER_AS_NAME, Name};
 
 /// The port of the tent's own address that leads to the proxy.
@@ -20,12 +20,6 @@ pub const PROXY_PORT: u16 = 28128;
 
 /// The key that programs are listed under.
 const COMMANDS_KEY: &str = "commands";
-
-/// The links that every tent has, whatever the policy opens.
-const SYSTEM_LINKS: [&[u8]; 4] = [b"/bin", b"/sbin", b"/lib", b"/lib64"];
-
-/// Where the certificates that a variable under `trust` leads to lie in the tent.
-const CERTIFICATES_FILE: &[u8] = b"/run/tenter/certificates.pem";
 
 /// A listed program that is on the machine.
 pub struct FoundProgram {
@@ -228,7 +222,7 @@ impl Gathered<'_> {
         self.add_line_variables(&mut variables)?;
         for entry in &self.entries {
             let added = match (&entry.rules.trust, &entry.rules.variable) {
-                (Some(trust), _) => variable(trust.as_bytes(), CERTIFICATES_FILE),
+                (Some(trust), _) => variable(trust.as_bytes(), CERTIFICATES_FILE.as_bytes()),
                 (None, name) => {
                     let name = name.as_deref().unwrap_or_default();
                     variable(name.as_bytes(), &entry.local_address())

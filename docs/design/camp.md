@@ -210,7 +210,8 @@ So [an agent that shall not change the policy must run in a tent](limits.md#othe
 
 `tenter run` makes a tent for that one run.
 [`tenter-tent`](rust.md#what-go-asks-for) reads the policy and works out what the tent holds.
-`tenter run` then [becomes `tenter-tent`](rust.md#how-tenter-uses-it), which makes the tent.
+`tenter run` then [becomes `tenter-tent`](rust.md#how-tenter-uses-it), which makes the tent
+from that and from [what `tenter run` knows of you and the start](rust.md#the-list).
 That is the same process, and these files call it `tenter run` all the same.
 A changed policy therefore holds for the next tent, and the camp goes on.
 When the policy or a pack has changed since the last tent, `tenter run` prints the changed lines,

@@ -15,7 +15,7 @@ use std::process::Stdio;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
-use lists::{place, raw};
+use lists::raw;
 use tents::{Project, USUAL_LIMITS, reason_of};
 
 /// Shows what the command at the end was started with: its arguments, limit, environment, folder and open files.
@@ -24,6 +24,9 @@ echo "$1 $2 $(ulimit -Sn) $KEPT $(pwd)"
 readlink /proc/$$/fd/9
 ls /proc/$$/fd | tr '\n' ' '
 "#;
+
+/// The outcome of a program that ended with 7, which a test in Go reads too.
+const OUTCOME_OF_V1_1_0: &str = include_str!("../../examples/v1.1.0/outcome.json");
 
 /// Adds the files that a tent is told about in and a command for the end to the list.
 /// The command writes `end` and the exit code. Returns the outcome file and the first process file.
@@ -75,7 +78,8 @@ fn the_end_is_told_in_a_file_and_the_command_gets_what_this_program_was_started_
         project.around.join("list.json").display()
     );
     assert_eq!(String::from_utf8_lossy(&ended.stdout), want);
-    assert_eq!(read_json(&file), outcome("ended", json!({"exit_code": 7})));
+    let want: Value = serde_json::from_str(OUTCOME_OF_V1_1_0).unwrap();
+    assert_eq!(read_json(&file), want);
 
     let mut list = project.list("echo out");
     list["outcome_file"] = raw(file.as_os_str().as_bytes());
@@ -144,23 +148,23 @@ fn a_failure_is_told_by_its_kind_with_the_bytes_as_they_are() {
     );
     let cases = [
         (
-            json!({"program": {"name": raw(b"no\xffne"), "path": null, "arguments": []}}),
+            json!({"/program": {"name": raw(b"no\xffne"), "path": null, "arguments": []}}),
             outcome("not-found", json!({"name": raw(b"no\xffne")})),
         ),
         (
-            json!({"program": {"name": raw("shut"), "path": raw(closed.as_os_str().as_bytes()), "arguments": []}}),
+            json!({"/program": {"name": raw("shut"), "path": raw(closed.as_os_str().as_bytes()), "arguments": []}}),
             outcome("not-started", json!({"name": raw("shut"), "number": 13})),
         ),
         (
-            json!({"bwrap": refuses}),
+            json!({"/bwrap": refuses}),
             outcome("bwrap", json!({"text": raw(b"a\\\x01\xffb")})),
         ),
         (
-            json!({"bwrap": covers, "socket_folder": raw(sockets.as_os_str().as_bytes())}),
+            json!({"/bwrap": covers, "/socket_folder": raw(sockets.as_os_str().as_bytes())}),
             outcome("misplaced", json!({"path": raw("/run/tenter/sockets")})),
         ),
         (
-            json!({"places": project.places(&[nowhere])}),
+            json!({"/finished/places": project.places(&[nowhere])}),
             outcome(
                 "other",
                 json!({"text": raw(
@@ -173,7 +177,7 @@ fn a_failure_is_told_by_its_kind_with_the_bytes_as_they_are() {
         let mut list = project.list("echo started");
         let (file, _) = tell_in_files(&project, &mut list);
         for (field, value) in changes.as_object().unwrap() {
-            list[field] = value.clone();
+            *list.pointer_mut(field).unwrap() = value.clone();
         }
         let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
         assert_eq!(read_json(&file), want);
@@ -194,12 +198,7 @@ fn a_tent_without_a_program_is_made_checked_and_ended() {
     assert_eq!(read_json(&file), outcome("made", json!({})));
 
     // A place that lies nowhere shows that the tent is not only said to be made.
-    let mut places = project.places(&[]);
-    places
-        .as_array_mut()
-        .unwrap()
-        .insert(0, place("/a-place-that-is-not-there", "read"));
-    list["places"] = places;
+    list["finished"]["places"] = project.places(&[Path::new("/a-place-that-is-not-there")]);
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
     assert_eq!(ended.stdout, b"end 125\n", "{ended:?}");
     assert_eq!(read_json(&file)["kind"], "other");

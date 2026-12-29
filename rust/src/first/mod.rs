@@ -46,9 +46,9 @@ fn follow(sockets: &[OsString]) -> io::Result<u8> {
         Ok(SocketLock::Set | SocketLock::Missing) => match &start.role {
             Role::Becomes => Err(become_program(&start, &socket)),
             Role::Stays => stay::run(&start, &socket),
-            Role::Serves { filter } => take_socket(sockets.get(1))
+            Role::Serves => take_socket(sockets.get(1))
                 .map_err(|error| Message::not_started(&error))
-                .and_then(|orders| rooms::run(filter, start.open_files, &orders, &socket)),
+                .and_then(|orders| rooms::run(start.open_files, &orders, &socket)),
         },
         Err(error) => Err(Message::not_started(&error)),
     };

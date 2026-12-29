@@ -1,4 +1,5 @@
 // Package handover holds the list that the Rust program makes a tent from, and writes it in the form that program reads.
+// The list says what is to be made, and what tenter knows about the tent, its user and the machine.
 // It also reads what that program tells about how the tent went.
 // It also gives orders to a tent that takes them, and reads the answers.
 // All these forms are described in docs/design/rust.md, and both sides must be of the same version.
@@ -6,30 +7,45 @@ package handover
 
 import (
 	"encoding/json"
-	"slices"
-	"strings"
 
 	"github.com/Knatte18/tenter/internal/form"
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-// version is the form of the list.
-const version = 1
+// listVersion is the form of the list.
+const listVersion = 2
+
+// Kind is what a list has made. It decides the system call filter, and what the tent does.
+type Kind string
+
+const (
+	// Tent runs its Program beside the tent's first one.
+	Tent Kind = "tent"
+	// RoomForTheCommand has its Program take the place of the tent's first one, and that program can start no other.
+	// The program's path must be full.
+	RoomForTheCommand Kind = "room-for-the-command"
+	// RoomForQuestions takes orders and has no Program. Nothing can be written in its /tmp, /dev and home folder,
+	// and the program of an order can start no other.
+	RoomForQuestions Kind = "room-for-questions"
+)
 
 // List is everything that one tent is made from. A path in it is full and clean, unless its field says otherwise.
 type List struct {
+	Kind Kind
+	// Finished is the finished list. Its places can come in any order, but no two have the same path.
+	Finished place.List
+	// Bwrap must lie where no agent can write.
 	Bwrap string
-	// Filter is the system call filter, in the kernel's own format.
-	Filter []byte
-	// Places can come in any order, and no two have the same path. Their Decider is not handed over.
-	Places []place.Place
-	// Home is the looked-up path of the home folder, which is an empty folder in memory in the tent.
-	Home  string
-	Files []File
-	// Environment holds every variable but PATH.
-	Environment []place.Variable
-	SearchPath  []string
-	StartFolder string
+	User  User
+	// Explanation is what the agent can read about its tent.
+	Explanation string
+	// Certificates are those that a variable under trust leads to. When there are none, the tent has no file for them.
+	Certificates []byte
+	// Git is the looked-up path of the file that the name git leads to in the tent, and that the git shim is laid over.
+	// When it is empty, the tent has no git.
+	Git string
+	// GitSettings are the settings of git that hold for the whole tent. When it is empty, the tent has no file for them.
+	GitSettings string
 	// Program is nil when the tent is made, checked and ended, or takes orders.
 	Program *Program
 
@@ -45,21 +61,17 @@ type List struct {
 	// AtEnd is what the Rust program becomes when the tent is gone. It may be nil.
 	AtEnd *Command
 
-	// Git is the file that the git shim is laid over. When it is empty, the tent has no git.
-	Git string
-
-	// ReplacesFirst makes the program take the place of the tent's first one. The program's path must then be full.
-	ReplacesFirst bool
-	// IsReadOnly closes /tmp, /dev and the home folder for writing too.
-	IsReadOnly bool
-	// Orders is nil for a tent that takes none, and Program is nil for one that does.
-	Orders *Orders
+	// Orders is the number of the open socket that a RoomForQuestions takes orders from, and nil for any other kind.
+	Orders *uint32
 }
 
-// File is a small file that tenter writes in the tent, and that nobody can change there.
-type File struct {
-	Path    string
-	Content []byte
+// User is the user who owns the tent.
+type User struct {
+	Name string
+	// Number and Group are those the user has outside.
+	Number, Group int
+	// Home is the full path of the home folder, which may lead through links.
+	Home string
 }
 
 // Program is what a tent is made for.
@@ -86,53 +98,35 @@ type Command struct {
 	Arguments []string
 }
 
-// Orders says where a tent takes orders from.
-type Orders struct {
-	// Socket is the number of the open socket that they come on.
-	Socket uint32
-	// Filter is the system call filter that the program of each order gets.
-	Filter []byte
-}
-
 // raw is the short name that the forms here have for text or content of any bytes.
 type raw = form.Bytes
 
 // listForm is a List as it is written. What a pointer leads to may be absent, and is then null.
 type listForm struct {
-	Version          int                  `json:"version"`
-	Bwrap            raw                  `json:"bwrap"`
-	Filter           raw                  `json:"filter"`
-	Places           []placeForm          `json:"places"`
-	Home             raw                  `json:"home"`
-	Files            []fileForm           `json:"files"`
-	Environment      []place.VariableForm `json:"environment"`
-	SearchPath       []raw                `json:"search_path"`
-	StartFolder      raw                  `json:"start_folder"`
-	Program          *programForm         `json:"program"`
-	SocketFolder     *raw                 `json:"socket_folder"`
-	Relays           []relayForm          `json:"relays"`
-	OutcomeFile      *raw                 `json:"outcome_file"`
-	FirstProcessFile *raw                 `json:"first_process_file"`
-	AtEnd            *commandForm         `json:"at_end"`
-	Git              *raw                 `json:"git"`
-	ReplacesFirst    bool                 `json:"replaces_first"`
-	ReadOnly         bool                 `json:"read_only"`
-	Orders           *uint32              `json:"orders"`
-	OrderFilter      *raw                 `json:"order_filter"`
+	Version          int             `json:"version"`
+	Kind             Kind            `json:"kind"`
+	Finished         json.RawMessage `json:"finished"`
+	Bwrap            raw             `json:"bwrap"`
+	User             userForm        `json:"user"`
+	Explanation      raw             `json:"explanation"`
+	Certificates     *raw            `json:"certificates"`
+	Git              *raw            `json:"git"`
+	GitSettings      *raw            `json:"git_settings"`
+	Program          *programForm    `json:"program"`
+	SocketFolder     *raw            `json:"socket_folder"`
+	Relays           []relayForm     `json:"relays"`
+	OutcomeFile      *raw            `json:"outcome_file"`
+	FirstProcessFile *raw            `json:"first_process_file"`
+	AtEnd            *commandForm    `json:"at_end"`
+	Orders           *uint32         `json:"orders"`
 }
 
-// placeForm is a place as it is written.
-type placeForm struct {
-	Path    raw        `json:"path"`
-	Kind    place.Kind `json:"kind"`
-	Target  *raw       `json:"target"`
-	Content *raw       `json:"content"`
-}
-
-// fileForm is a File as it is written.
-type fileForm struct {
-	Path    raw `json:"path"`
-	Content raw `json:"content"`
+// userForm is a User as it is written.
+type userForm struct {
+	Name   raw `json:"name"`
+	Number int `json:"number"`
+	Group  int `json:"group"`
+	Home   raw `json:"home"`
 }
 
 // programForm is a Program as it is written.
@@ -156,23 +150,25 @@ type commandForm struct {
 
 // Encode returns the list in the form that the Rust program reads.
 func (list List) Encode() ([]byte, error) {
+	finished, err := list.Finished.Encode()
+	if err != nil {
+		return nil, err
+	}
 	written := listForm{
-		Version:          version,
+		Version:          listVersion,
+		Kind:             list.Kind,
+		Finished:         finished,
 		Bwrap:            raw(list.Bwrap),
-		Filter:           raw(list.Filter),
-		Places:           form.Each(sorted(list.Places), formOfPlace),
-		Home:             raw(list.Home),
-		Files:            form.Each(list.Files, func(one File) fileForm { return fileForm{raw(one.Path), raw(one.Content)} }),
-		Environment:      form.Each(list.Environment, place.FormOfVariable),
-		SearchPath:       form.Texts(list.SearchPath),
-		StartFolder:      raw(list.StartFolder),
+		User:             userForm{raw(list.User.Name), list.User.Number, list.User.Group, raw(list.User.Home)},
+		Explanation:      raw(list.Explanation),
+		Certificates:     form.OrNull(raw(list.Certificates)),
+		Git:              form.OrNull(raw(list.Git)),
+		GitSettings:      form.OrNull(raw(list.GitSettings)),
 		SocketFolder:     form.OrNull(raw(list.SocketFolder)),
 		Relays:           form.Each(list.Relays, func(one Relay) relayForm { return relayForm{one.Port, raw(one.Socket)} }),
 		OutcomeFile:      form.OrNull(raw(list.OutcomeFile)),
 		FirstProcessFile: form.OrNull(raw(list.FirstProcessFile)),
-		Git:              form.OrNull(raw(list.Git)),
-		ReplacesFirst:    list.ReplacesFirst,
-		ReadOnly:         list.IsReadOnly,
+		Orders:           list.Orders,
 	}
 	if program := list.Program; program != nil {
 		written.Program = &programForm{raw(program.Name), form.OrNull(raw(program.Path)), form.Texts(program.Arguments)}
@@ -180,28 +176,5 @@ func (list List) Encode() ([]byte, error) {
 	if command := list.AtEnd; command != nil {
 		written.AtEnd = &commandForm{raw(command.Path), form.Texts(command.Arguments)}
 	}
-	if orders := list.Orders; orders != nil {
-		filter := raw(orders.Filter)
-		written.Orders, written.OrderFilter = &orders.Socket, &filter
-	}
 	return json.Marshal(written)
-}
-
-// sorted returns the places in the order of their paths, compared part by part between the slashes.
-// A folder then comes right before all that lies in it.
-func sorted(places []place.Place) []place.Place {
-	return slices.SortedFunc(slices.Values(places), func(one, other place.Place) int {
-		return slices.Compare(strings.Split(one.Path, "/"), strings.Split(other.Path, "/"))
-	})
-}
-
-// formOfPlace returns a place as it is written.
-func formOfPlace(one place.Place) placeForm {
-	written := placeForm{Path: raw(one.Path), Kind: one.Kind, Target: form.OrNull(raw(one.Target))}
-	// A file put in may be empty.
-	if one.Kind == place.PutIn || len(one.Content) > 0 {
-		content := raw(one.Content)
-		written.Content = &content
-	}
-	return written
 }

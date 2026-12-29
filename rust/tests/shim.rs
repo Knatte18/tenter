@@ -5,18 +5,15 @@ mod lists;
 mod tents;
 
 use std::env;
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use lists::{link, raw};
@@ -56,7 +53,7 @@ fn repository(name: &str) -> Project {
 /// Returns the list of a tent with git, where the project can be changed but not its git folder.
 fn list_with_git(project: &Project, script: &str) -> Value {
     let mut list = project.list(script);
-    list["places"] = project.places(&[&project.folder.join(".git"), &own_program()]);
+    list["finished"]["places"] = project.places(&[&project.folder.join(".git"), &own_program()]);
     list["git"] = raw(git_file().as_os_str().as_bytes());
     list
 }
@@ -332,12 +329,8 @@ fn add_and_commit_reach_the_guard_as_requests() {
         "start git",
     );
     // The lock on sockets lets a program in the tent use only a socket that was made there.
-    let places = list["places"].as_array_mut().unwrap();
+    let places = list["finished"]["places"].as_array_mut().unwrap();
     places.push(link("/run/tenter/sockets", "/tmp/sockets"));
-    places.sort_by_key(|place| {
-        let path = STANDARD.decode(place["path"].as_str().unwrap()).unwrap();
-        PathBuf::from(OsString::from_vec(path))
-    });
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
     assert!(ended.status.success(), "{ended:?}");
     let said = String::from_utf8_lossy(&ended.stdout);

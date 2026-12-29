@@ -20,7 +20,7 @@ pub(crate) const VERSION: u64 = 7;
 pub struct List {
     #[serde(deserialize_with = "own_version")]
     pub(crate) version: u64,
-    /// Sorted by path, and no two have the same.
+    /// In any order. No two may have the same path.
     #[serde(deserialize_with = "objects")]
     pub places: Vec<Place>,
     #[serde(deserialize_with = "objects")]

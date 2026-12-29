@@ -1,6 +1,8 @@
 //! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
 //!
-//! The list says everything that the tent holds. The program refuses a list that it cannot follow to the letter.
+//! The list says everything that the tent opens,
+//! and the program adds what every tent has of its own.
+//! The program refuses a list that it cannot follow to the letter.
 //! In the tent, the same file is the first program, and stands where `git` is.
 //! The function `run` does all that the program is started for.
 //! The code that answers questions is in modules of its own, which start no program,
@@ -11,11 +13,13 @@ mod camp_path;
 mod decide;
 mod ending;
 mod escape;
+pub mod filter;
 pub mod finished;
 mod first;
 mod kernel;
 mod limit;
 mod list;
+mod look_up;
 mod make;
 pub mod packs;
 mod places;

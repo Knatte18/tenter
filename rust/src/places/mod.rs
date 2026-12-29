@@ -26,7 +26,7 @@ pub fn add_mounts(list: &List, plan: &mut Plan) -> Result<Vec<Vec<u8>>, Refusal>
         let path = place.path.as_bytes();
         git != Some(path) && !covered.contains(path)
     };
-    let places: Vec<&Place> = list.places.iter().filter(is_mounted).collect();
+    let places: Vec<&Place> = list.finished.places.iter().filter(is_mounted).collect();
     let mut held = folders_to_hold(&places, git);
     let mut sealed = Vec::new();
     for place in places {
@@ -168,7 +168,7 @@ fn folders_to_hold<'a>(
 
 /// Reports whether something that is not closed lies below the folder.
 fn has_open_place_below(list: &List, folder: &FullPath) -> bool {
-    list.places.iter().any(|Place { path, kind }| {
+    list.finished.places.iter().any(|Place { path, kind }| {
         path.as_bytes() != folder.as_bytes()
             && !matches!(kind, Kind::ClosedFolder | Kind::ClosedFile)
             && folder.covers(path.as_bytes())
@@ -178,7 +178,8 @@ fn has_open_place_below(list: &List, folder: &FullPath) -> bool {
 /// Returns the place of the list that decides for a looked-up `path`, and `None` when none does.
 pub fn decide<'a>(list: &'a List, path: &[u8]) -> Option<&'a Place> {
     // A folder comes before what lies in it, so the last one is the nearest.
-    list.places.iter().rfind(|place| place.path.covers(path))
+    let mut places = list.finished.places.iter();
+    places.rfind(|place| place.path.covers(path))
 }
 
 /// Returns the folder that the full path `path` lies in. The top folder lies in itself.

@@ -1,10 +1,10 @@
 //! The rules of a list that concern more than one value, all of which can be checked from the list alone.
 
-use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use super::{List, Place, Relay, Variable};
+use super::{CERTIFICATES_FILE, List, Place, Relay, Variable};
 use crate::escape;
+use crate::filter::Made;
 use crate::refusal::Refusal;
 
 /// What each tent has of its own, whatever the list says.
@@ -15,46 +15,39 @@ const OWN_PLACES: [&str; 7] = [
     "/run/tenter/tenter",
     "/run/tenter/git",
     "/run/tenter/sockets",
-    "/run/tenter/certificates.pem",
+    CERTIFICATES_FILE,
 ];
 
 /// Refuses a list that breaks a rule.
 pub fn check(list: &List) -> Result<(), Refusal> {
-    if list.filter.is_empty() {
-        return Err(Refusal::new("the list has an empty system call filter"));
-    }
-    check_order(&list.places)?;
+    check_no_place_twice(&list.finished.places)?;
     check_own_places(list)?;
-    check_variables(&list.environment)?;
+    check_variables(&list.finished.environment)?;
+    if !list.user.home.as_bytes().starts_with(b"/") {
+        return Err(Refusal::new("the path of the home folder is not full"));
+    }
     check_relays(&list.relays, list.socket_folder.is_some())?;
     check_what_runs(list)
 }
 
-/// Refuses places that are not sorted part by part between the slashes, or that come twice.
-fn check_order(places: &[Place]) -> Result<(), Refusal> {
+/// Refuses places that come twice. They must be sorted.
+fn check_no_place_twice(places: &[Place]) -> Result<(), Refusal> {
     for pair in places.windows(2) {
-        let (before, after) = (&pair[0].path, &pair[1].path);
-        let fault = match before.parts().cmp(after.parts()) {
-            Ordering::Less => continue,
-            Ordering::Equal => "comes twice",
-            Ordering::Greater => "comes too late",
-        };
-        let path = escape::text(before.as_bytes());
-        return Err(Refusal::new(format!("the place {path} {fault}")));
+        let path = pair[0].path.as_bytes();
+        if path == pair[1].path.as_bytes() {
+            let path = escape::text(path);
+            return Err(Refusal::new(format!("the place {path} comes twice")));
+        }
     }
     Ok(())
 }
 
 /// Refuses a readable place that would hide what each tent has of its own, or that opens something in `/proc`.
 fn check_own_places(list: &List) -> Result<(), Refusal> {
-    let written = list.files.iter().map(|file| file.path.as_bytes());
-    let own: Vec<&[u8]> = OWN_PLACES
-        .iter()
-        .map(|path| path.as_bytes())
-        .chain(written)
-        .collect();
-    for Place { path, kind } in &list.places {
-        let hides_own = own.iter().any(|own| path.covers(own));
+    let written = list.files().into_iter().map(|file| file.path);
+    let own: Vec<&str> = OWN_PLACES.into_iter().chain(written).collect();
+    for Place { path, kind } in &list.finished.places {
+        let hides_own = own.iter().any(|own| path.covers(own.as_bytes()));
         if kind.is_readable() && (hides_own || path.lies_in(b"/proc")) {
             let path = escape::text(path.as_bytes());
             return Err(Refusal::new(format!(
@@ -99,7 +92,7 @@ fn check_relays(relays: &[Relay], has_socket_folder: bool) -> Result<(), Refusal
     Ok(())
 }
 
-/// Refuses a list whose program has an empty path, or whose program, orders and filter for orders do not fit together.
+/// Refuses a list whose program has an empty path, or whose program and orders are not those that its kind has.
 fn check_what_runs(list: &List) -> Result<(), Refusal> {
     let path = list
         .program
@@ -108,17 +101,17 @@ fn check_what_runs(list: &List) -> Result<(), Refusal> {
     if path.is_some_and(|path| path.as_bytes().is_empty()) {
         return Err(Refusal::new("the program has an empty path"));
     }
-    let reason = match (&list.program, list.orders, &list.order_filter) {
-        (Some(_), Some(_), _) => "the list has both a program and orders",
-        (_, Some(_), None) => "the list has orders and no filter for them",
-        (_, None, Some(_)) => "the list has a filter for orders and no orders",
-        (_, _, Some(filter)) if filter.is_empty() => "the list has an empty filter for orders",
-        _ => {
-            if !list.replaces_first || path.is_some_and(|path| path.as_bytes().starts_with(b"/")) {
-                return Ok(());
-            }
-            "only a program with a full path can replace the first one"
+    let has_full_path = path.is_some_and(|path| path.as_bytes().starts_with(b"/"));
+    let reason = match (list.kind, &list.program, list.orders) {
+        (Made::Tent | Made::RoomForTheCommand, _, Some(_)) => {
+            "only a room for questions takes orders"
         }
+        (Made::RoomForTheCommand, _, None) if !has_full_path => {
+            "a room for the command has a program with a full path"
+        }
+        (Made::RoomForQuestions, Some(_), _) => "a room for questions has no program",
+        (Made::RoomForQuestions, None, None) => "a room for questions has a socket for orders",
+        _ => return Ok(()),
     };
     Err(Refusal::new(reason))
 }

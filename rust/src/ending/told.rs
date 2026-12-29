@@ -13,8 +13,11 @@ use serde::Serialize;
 
 use super::Outcome;
 use crate::escape;
-use crate::list::{Bytes, FullPath, VERSION};
+use crate::list::{Bytes, FullPath};
 use crate::refusal::Refusal;
+
+/// The version of the form that an outcome is written in.
+const VERSION: u64 = 1;
 
 /// The place of the start time among the fields of `/proc/<pid>/stat` that follow the program's name.
 const START_TIME: usize = 19;

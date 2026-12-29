@@ -35,8 +35,6 @@ type Tent struct {
 	// Bwrap and Git are the full paths of those programs outside, which no line of the policy lets an agent change.
 	// Git is empty when the machine has none.
 	Bwrap, Git string
-	// Maker is the full path of the program that made the tent, and empty for a tent that v1.0.0 made.
-	Maker string
 }
 
 // Given is what a part gets from the daemon.

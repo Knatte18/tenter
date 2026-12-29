@@ -92,11 +92,11 @@ func (p program) runProgram(asked runArguments) error {
 	}
 	defer p.removeRecord(own)
 
-	input, err := p.readyTent(asked, ready, own, found)
+	tent, err := p.readyTent(asked, ready, own, found)
 	if err != nil {
 		return err
 	}
-	return p.becomeMaker(input, own)
+	return p.becomeMaker(tent, own)
 }
 
 // removeRecord removes the record of a tent that is gone, and tells the user when that fails.
@@ -107,29 +107,29 @@ func (p program) removeRecord(own *camp.OwnTent) {
 }
 
 // readyTent has the tent served, tells what has changed since the last one, and makes the folders that are missing.
-// It returns what the tent is made from.
-func (p program) readyTent(asked runArguments, ready preparedList, own *camp.OwnTent, found camp.Camp) (handover.Input, error) {
+// It returns the list that the tent is made from.
+func (p program) readyTent(asked runArguments, ready preparedList, own *camp.OwnTent, found camp.Camp) (handover.List, error) {
 	if err := p.askToBeServed(own, found.TenterFolder); err != nil {
-		return handover.Input{}, err
+		return handover.List{}, err
 	}
 	if err := p.noteChanges(found.TenterFolder, ready.files); err != nil {
-		return handover.Input{}, err
+		return handover.List{}, err
 	}
 	list := ready.list
 	for _, missing := range list.FoldersToMake {
 		if err := safepath.MakeFolder(missing.Path); err != nil {
-			return handover.Input{}, refuseAt(missing.Decider, "the folder cannot be made: "+err.Error())
+			return handover.List{}, refuseAt(missing.Decider, "the folder cannot be made: "+err.Error())
 		}
 	}
-	input, err := p.tentInput(list, ready.started, found)
+	tent, err := p.tentFrom(list, ready.started, found)
 	if err != nil {
-		return handover.Input{}, err
+		return handover.List{}, err
 	}
-	input.Program = &handover.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
-	input.SocketFolder = own.SocketFolder()
-	input.Relays = relaysFor(list)
-	input.Certificates, err = certificatesFor(list, own.CampFolder())
-	return input, err
+	tent.Program = &handover.Program{Name: asked.program, Path: pathOf(asked.program, list), Arguments: asked.rest}
+	tent.SocketFolder = own.SocketFolder()
+	tent.Relays = relaysFor(list)
+	tent.Certificates, err = certificatesFor(list, own.CampFolder())
+	return tent, err
 }
 
 // warnOfLostOutput says that a part of the program's output is lost, and why.

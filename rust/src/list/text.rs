@@ -24,11 +24,6 @@ impl Bytes {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
-
-    /// Reports whether there are none.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 impl From<Vec<u8>> for Bytes {

@@ -2,12 +2,12 @@
 
 use std::os::fd::{AsRawFd, OwnedFd};
 
+use super::ground::Ground;
 use super::open;
-use crate::limit;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
-use crate::{rooms, shim, stay};
+use crate::{filter, limit, rooms, shim, stay};
 
 /// Where this program's own file lies in the tent.
 pub const OWN_FILE: &str = "/run/tenter/tenter";
@@ -37,21 +37,21 @@ pub struct Finished {
 }
 
 impl Plan {
-    /// Returns the plan of the whole tent, with each place of the list opened.
-    pub fn of(list: &List) -> Result<Self, Refusal> {
+    /// Returns the plan of the whole tent, with each place of the list opened. The ground must be that of the list.
+    pub fn of(list: &List, ground: &Ground) -> Result<Self, Refusal> {
         let mut plan = Self {
             arguments: Vec::new(),
             files: Vec::new(),
             checks: Checks::default(),
         };
-        plan.add_ground(list)?;
+        plan.add_ground(list, ground)?;
         plan.add_files(list)?;
         stay::add_mounts(list, &mut plan)?;
         let sealed = places::add_mounts(list, &mut plan)?;
         shim::add_mounts(list, &mut plan)?;
         // The shim can lie in a folder that these make read-only.
         plan.arguments.extend(sealed);
-        rooms::seal_own_folders(list, &mut plan);
+        rooms::seal_own_folders(list, &ground.home, &mut plan);
         plan.add(&[b"--remount-ro", b"/"]);
         Ok(plan)
     }
@@ -98,8 +98,8 @@ impl Plan {
         })
     }
 
-    /// Adds the namespaces, the filter, and the folders that each tent has of its own.
-    fn add_ground(&mut self, list: &List) -> Result<(), Refusal> {
+    /// Adds the namespaces, the filter of the tent's kind, and the folders and links that each tent has of its own.
+    fn add_ground(&mut self, list: &List, ground: &Ground) -> Result<(), Refusal> {
         self.add(&[
             b"--unshare-user",
             b"--unshare-pid",
@@ -113,21 +113,24 @@ impl Plan {
             b"--chdir",
             b"/",
         ]);
-        let filter = self.pass(open::content(list.filter.as_bytes())?)?;
+        let filter = filter::to_bytes(&list.kind.filter());
+        let filter = self.pass(open::content(&filter)?)?;
         self.add(&[b"--seccomp", filter.as_bytes()]);
         self.add(&[b"--proc", b"/proc", b"--dev", b"/dev"]);
         self.add(&[b"--perms", b"1777", b"--tmpfs", b"/tmp"]);
-        let home = list.home.as_bytes();
-        if home != b"/" {
-            self.add(&[b"--perms", b"0700", b"--tmpfs", home]);
+        if ground.home != b"/" {
+            self.add(&[b"--perms", b"0700", b"--tmpfs", &ground.home]);
+        }
+        for link in &ground.links {
+            self.add(&[b"--symlink", &link.target, &link.path]);
         }
         Ok(())
     }
 
-    /// Adds the small files that the list holds, and this program's own.
+    /// Adds the small files of the tent, and this program's own.
     fn add_files(&mut self, list: &List) -> Result<(), Refusal> {
-        for file in &list.files {
-            let content = self.pass(open::content(file.content.as_bytes())?)?;
+        for file in list.files() {
+            let content = self.pass(open::content(&file.content)?)?;
             self.add(&[b"--perms", b"0444"]);
             self.add(&[b"--file", content.as_bytes(), file.path.as_bytes()]);
         }

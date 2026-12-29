@@ -12,6 +12,9 @@ import (
 	"syscall"
 )
 
+// outcomeVersion is the form of an outcome.
+const outcomeVersion = 1
+
 // Outcome is how a tent went.
 type Outcome struct {
 	// Code is the exit code of the program, and 0 when there was none to run or it was never started.
@@ -68,8 +71,8 @@ func decodeOutcome(content []byte) (outcomeForm, error) {
 	if len(fields) != reflect.TypeFor[outcomeForm]().NumField() {
 		return outcomeForm{}, errors.New("a field is missing")
 	}
-	if written.Version != version {
-		return outcomeForm{}, fmt.Errorf("it has version %d and not %d", written.Version, version)
+	if written.Version != outcomeVersion {
+		return outcomeForm{}, fmt.Errorf("it has version %d and not %d", written.Version, outcomeVersion)
 	}
 	return written, nil
 }

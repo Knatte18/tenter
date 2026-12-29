@@ -25,7 +25,8 @@ Tenter itself adds:
    In a closed folder it is mounted with `--ro-bind-data`,
    since `--file` would write in a real file if the folder became a link while the tent is made.
 2. **A clean start of `bwrap`**, with an empty environment and no open files passed on.
-3. **The filter for system calls.** It begins with the list in the study.
+3. **The filter for system calls**, one for a tent and a stricter one for git in a room.
+   `tenter-tent` picks it by [the kind](rust.md#kinds) of what it makes. It begins with the list in the study.
    A call is taken off only when the risk of it is written down.
 4. **A terminal for each tent.**
 5. **[The check before the start](camp.md#the-check-before-the-start).**
@@ -90,6 +91,8 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
 makes the finished list and brings the shipped packs up to date.
+For a tent or a git room, Go hands it the finished list and the facts of the start,
+and Rust adds all that follows from them.
 In `v1.0.0` those parts are in Go too.
 All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
 

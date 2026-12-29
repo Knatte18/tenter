@@ -8,28 +8,26 @@ mod serve;
 
 use std::os::fd::{OwnedFd, RawFd};
 
-use crate::first::Role;
+use crate::filter::Made;
 use crate::kernel;
-use crate::list::{Bytes, List};
+use crate::list::List;
 use crate::places;
 use crate::refusal::Refusal;
 use crate::tent::Plan;
 pub use replaced::signal_program;
 pub use serve::run;
 
-/// Where a tent takes orders from, and what the program of each order is kept from.
+/// Where a tent takes orders from.
 pub struct Orders {
     /// Leads to whoever gives the orders.
     socket: OwnedFd,
-    /// The system call filter for the program of each order, which the kernel can take.
-    filter: Bytes,
 }
 
 impl Orders {
     /// Takes the orders out of the list, and their socket out of `files`, when the tent takes any.
     /// `files` holds the numbers of the open files that this process was started with.
     pub fn take_from(list: &mut List, files: &mut Vec<RawFd>) -> Result<Option<Self>, Refusal> {
-        let (Some(number), Some(filter)) = (list.orders.take(), list.order_filter.take()) else {
+        let Some(number) = list.orders.take() else {
             return Ok(None);
         };
         // Any other number can be that of a file that this process has opened itself.
@@ -41,14 +39,9 @@ impl Orders {
                 "the socket for orders, number {number}, is not open"
             ))
         })?;
-        if alone::steps_of(&filter).is_none() {
-            return Err(Refusal::new(
-                "the filter for orders is not whole, or has more instructions than the kernel takes",
-            ));
-        }
         let socket = kernel::take_open_file(files.remove(at))
             .map_err(|error| Refusal::because("the socket for orders cannot be used", error))?;
-        Ok(Some(Self { socket, filter }))
+        Ok(Some(Self { socket }))
     }
 
     /// Hands the socket over to the tent, and returns the text of its number there.
@@ -59,23 +52,15 @@ impl Orders {
             .map_err(|error| Refusal::because("the socket for orders cannot be used", error))?;
         plan.pass(copy)
     }
-
-    /// Returns what the first program does in the tent. The socket is closed in this process,
-    /// so that whoever gives the orders sees the end of the first program.
-    pub fn into_role(self) -> Role {
-        Role::Serves {
-            filter: self.filter,
-        }
-    }
 }
 
-/// Plans that nothing can be written in the folders that the tent has of its own, when the list asks for that.
-/// It must come after everything that lies in them.
-pub fn seal_own_folders(list: &List, plan: &mut Plan) {
-    if !list.read_only {
+/// Plans that nothing can be written in the folders that a room for questions has of its own.
+/// It must come after everything that lies in them. `home` is the looked-up path of the home folder.
+pub fn seal_own_folders(list: &List, home: &[u8], plan: &mut Plan) {
+    if list.kind != Made::RoomForQuestions {
         return;
     }
-    for folder in [b"/tmp".as_slice(), b"/dev", list.home.as_bytes()] {
+    for folder in [b"/tmp".as_slice(), b"/dev", home] {
         // The place that decides then lies over the tent's own folder, and says itself what can be written.
         if folder == b"/" || places::decide(list, folder).is_some() {
             continue;

@@ -8,7 +8,6 @@ mod lines;
 mod links;
 mod listed;
 mod logins;
-mod look_up;
 mod made;
 mod making;
 mod network;
@@ -29,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::finished::List;
 use crate::list::{Bytes, Object, Text, nullable};
+use crate::look_up;
 use absent::Absence;
 pub use listed::{WORD as LIST_WORD, answer as answer_list};
 

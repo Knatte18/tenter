@@ -1,5 +1,6 @@
 //! A tent, seen from outside: `bwrap` makes it, and this process waits for it and ends it.
 
+mod ground;
 pub(crate) mod open;
 mod plan;
 
@@ -17,6 +18,7 @@ use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::Deserialize;
 
 use crate::ending::{Outcome, write_first_process};
+use crate::filter::Made;
 use crate::first::{self, Message, Role, Start};
 use crate::list::List;
 use crate::places::{self, Checks};
@@ -25,6 +27,7 @@ use crate::rooms::Orders;
 use crate::stay::Signals;
 use crate::terminal::{self, Carriers, Outside};
 use crate::{escape, kernel, rooms, stay};
+use ground::Ground;
 use plan::Finished;
 pub use plan::Plan;
 
@@ -45,7 +48,8 @@ pub fn run(
     open_files: Option<u64>,
     mut signals: Signals,
 ) -> Result<Outcome, Refusal> {
-    let (tent, checks) = Tent::make(&list, orders.as_ref(), &mut signals)?;
+    let ground = Ground::of(&list)?;
+    let (tent, checks) = Tent::make(&list, &ground, orders.as_ref(), &mut signals)?;
     let first_process = read_first_process(&tent.info)?;
     // The first process waits for the start message, so it lives and the number is still its own.
     let watched = pidfd_open(first_process, PidfdFlags::empty()).map_err(|error| {
@@ -62,14 +66,16 @@ pub fn run(
         let _ = wait_for_process(&watched);
         return checked.map(|()| Outcome::Made);
     }
+    // Whoever gives the orders sees the end of the first program only when this process holds their socket no longer.
+    drop(orders);
     let start = Start {
-        role: orders.map_or_else(|| stay::role(&list), Orders::into_role),
+        role: role(list.kind),
         socket_folders: stay::socket_folders(&list),
         relays: list.relays,
         program: list.program,
-        environment: list.environment,
-        search_path: list.search_path,
-        start_folder: list.start_folder,
+        environment: list.finished.environment,
+        search_path: list.finished.search_path,
+        start_folder: list.finished.start_folder,
         open_files,
     };
     let refusal = match tent.start(&start, &mut signals) {
@@ -87,6 +93,15 @@ pub fn run(
     // The refusal is what the user must see, so an error of this wait is left out.
     let _ = wait_for_process(&watched);
     Err(refusal)
+}
+
+/// Returns what the first program does in a tent of the kind.
+fn role(kind: Made) -> Role {
+    match kind {
+        Made::Tent => Role::Stays,
+        Made::RoomForTheCommand => Role::Becomes,
+        Made::RoomForQuestions => Role::Serves,
+    }
 }
 
 /// The exit code of a program that `SIGKILL` ended.
@@ -130,11 +145,12 @@ impl Tent {
     /// Makes the tent, and returns it with the checks of its mounts once its first program waits for the start message.
     fn make(
         list: &List,
+        ground: &Ground,
         orders: Option<&Orders>,
         signals: &mut Signals,
     ) -> Result<(Self, Checks), Refusal> {
         loop {
-            let (tent, checks) = Self::begin(list, orders)?;
+            let (tent, checks) = Self::begin(list, ground, orders)?;
             signals.wait_before_start(&tent.socket)?;
             match Message::read(&tent.socket) {
                 Ok(Message::Ready) => return Ok((tent, checks)),
@@ -155,9 +171,13 @@ impl Tent {
     }
 
     /// Starts `bwrap`, and gives it what it needs to make the tent.
-    fn begin(list: &List, orders: Option<&Orders>) -> Result<(Self, Checks), Refusal> {
+    fn begin(
+        list: &List,
+        ground: &Ground,
+        orders: Option<&Orders>,
+    ) -> Result<(Self, Checks), Refusal> {
         let failed = |error| Refusal::because("the tent cannot be begun", error);
-        let mut plan = Plan::of(list)?;
+        let mut plan = Plan::of(list, ground)?;
         let (socket, their_socket) = UnixStream::pair().map_err(failed)?;
         let their_socket = plan.pass(their_socket.into())?;
         let their_orders = orders.map(|orders| orders.pass(&mut plan)).transpose()?;
@@ -276,7 +296,7 @@ impl Tent {
                     rooms::signal_program(first_process, watched, signal);
                 })
                 .map(|()| None),
-            Role::Stays | Role::Serves { .. } => signals.follow(&self.socket, &mut terminal),
+            Role::Stays | Role::Serves => signals.follow(&self.socket, &mut terminal),
         };
         let ended = told.and_then(|told| {
             let status = self.bwrap.0.wait()?;

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
-	"github.com/Knatte18/tenter/internal/filter"
 	"github.com/Knatte18/tenter/internal/gitsettings"
 	"github.com/Knatte18/tenter/internal/handover"
 	"github.com/Knatte18/tenter/internal/place"
@@ -81,33 +80,32 @@ func (p program) findMaker() (string, error) {
 	return maker, nil
 }
 
-// tentInput returns what a tent with the places of list is made from, but for its program and its way out.
-// started must hold the paths that the list was checked with.
-func (p program) tentInput(list place.List, started startedPrograms, found camp.Camp) (handover.Input, error) {
+// tentFrom returns the list that a tent with the finished list given is made from, but for its program and its way out.
+// started must hold the paths that the finished list was checked with.
+func (p program) tentFrom(finished place.List, started startedPrograms, found camp.Camp) (handover.List, error) {
 	home, err := homeFolder()
 	if err != nil {
-		return handover.Input{}, err
+		return handover.List{}, err
 	}
 	name, err := userName(p.settings.UserNumber)
 	if err != nil {
-		return handover.Input{}, err
+		return handover.List{}, err
 	}
-	input := handover.Input{
+	list := handover.List{
+		Kind:        handover.Tent,
+		Finished:    finished,
 		Bwrap:       started.bwrap,
-		Filter:      filter.Bytes(),
-		List:        list,
-		SystemLinks: place.SystemLinks,
 		User:        handover.User{Name: name, Number: p.settings.UserNumber, Group: os.Getgid(), Home: home},
 		Explanation: fmt.Sprintf(explanation, filepath.Join(found.TenterFolder, policyName)),
 	}
-	if listed := pathOf(gitName, list); listed != "" {
+	if listed := pathOf(gitName, finished); listed != "" {
 		file, err := safepath.LookUp(listed)
 		if err != nil {
-			return handover.Input{}, err
+			return handover.List{}, err
 		}
-		input.Git, input.GitConfig = file.Path, p.gitConfig(started.git, home, list.StartFolder)
+		list.Git, list.GitSettings = file.Path, p.gitConfig(started.git, home, finished.StartFolder)
 	}
-	return input, nil
+	return list, nil
 }
 
 // gitConfig returns the user's own name and address for commits in folder, in the form of a git config file.
@@ -136,7 +134,7 @@ func (p program) tryTent(read readList, started startedPrograms, found camp.Camp
 	if err := place.CheckOwnPlaces(read.list); err != nil {
 		p.warn("%v", err)
 	}
-	empty, err := p.tentInput(place.List{StartFolder: found.Path}, started, found)
+	empty, err := p.tentFrom(place.List{StartFolder: found.Path}, started, found)
 	if err != nil {
 		return err
 	}
