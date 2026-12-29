@@ -6,8 +6,13 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 
+use super::Failure;
 use crate::list::{Bytes, Object};
+
+/// The only form of a camp's record that is read without a failure.
+const CAMP_VERSION: i64 = 1;
 
 /// The only form of a tent's record that is read in full.
 const TENT_VERSION: i64 = 4;
@@ -15,10 +20,16 @@ const TENT_VERSION: i64 = 4;
 /// The name of a camp's record in the camp's folder.
 pub(super) const CAMP_FILE: &str = "camp.json";
 
-/// What a camp's record tells about the camp's name.
-#[derive(Deserialize)]
-struct CampForm {
-    tenter_folder: Option<Bytes>,
+/// What the record of a camp says. A path is empty when the record does not tell it.
+#[derive(Default)]
+pub(super) struct CampRecord {
+    pub tenter_folder: Vec<u8>,
+    pub path: Vec<u8>,
+    /// Whether the record tells whether the camp was started or is stopping.
+    pub has_state: bool,
+    pub is_stopping: bool,
+    /// In seconds since 1970, and 0 when it is unknown.
+    pub started: i64,
 }
 
 /// What every form of a tent's record has.
@@ -47,7 +58,7 @@ struct ShownForm {
 /// What the record of a tent says.
 pub(super) struct Tent {
     /// The process that made the tent, and ends with it.
-    process_id: i64,
+    pub process_id: i64,
     /// In the kernel's clock ticks since the machine started, and 0 until the tent is made.
     pub first_process_start: u64,
     /// Whether another version of tenter wrote the record in a form of its own.
@@ -84,33 +95,87 @@ impl Tent {
         self.shown.as_ref().map_or(0, |shown| shown.started)
     }
 
+    /// Returns the name of the tent's program as the user gave it, which is empty when it is unknown.
+    pub fn program(&self) -> &[u8] {
+        let shown = self.shown.as_ref();
+        shown.map_or(b"", |shown| shown.program.as_bytes())
+    }
+
+    /// Returns the path of the folder that the program started in, which is empty when it is unknown.
+    pub fn start_folder(&self) -> &[u8] {
+        let shown = self.shown.as_ref();
+        shown.map_or(b"", |shown| shown.start_folder.as_bytes())
+    }
+
     /// Returns the words that tell the user which tent is meant.
     pub fn describe(&self) -> Vec<u8> {
         let ending = format!(", which process {} runs", self.process_id);
-        let known = self.shown.as_ref();
-        let is_told = |text: &Bytes| !text.as_bytes().is_empty();
-        match known.filter(|shown| is_told(&shown.program) && is_told(&shown.start_folder)) {
-            Some(shown) => {
-                let words: [&[u8]; 5] = [
-                    b"the tent of ",
-                    shown.program.as_bytes(),
-                    b" in ",
-                    shown.start_folder.as_bytes(),
-                    ending.as_bytes(),
-                ];
-                words.concat()
-            }
-            None => format!("a tent{ending}").into_bytes(),
+        if self.program().is_empty() || self.start_folder().is_empty() {
+            return format!("a tent{ending}").into_bytes();
         }
+        let words: [&[u8]; 5] = [
+            b"the tent of ",
+            self.program(),
+            b" in ",
+            self.start_folder(),
+            ending.as_bytes(),
+        ];
+        words.concat()
     }
 }
 
-/// Returns the path of the `_tenter` of the camp with the folder given, and nothing when its record does not tell.
-pub(super) fn tenter_folder_of(camp_folder: &Path) -> Option<Bytes> {
-    let content = fs::read(camp_folder.join(CAMP_FILE)).ok()?;
-    let form: CampForm = read_object(&content)?;
-    form.tenter_folder
-        .filter(|folder| !folder.as_bytes().is_empty())
+/// Returns what the record of the camp with the folder given says, and why not all of it could be read.
+pub(super) fn read_camp(camp_folder: &Path) -> (CampRecord, Option<Failure>) {
+    let file = camp_folder.join(CAMP_FILE);
+    let content = match fs::read(&file) {
+        Err(error) => return (CampRecord::default(), Some(Failure::at(&file)(error))),
+        Ok(content) => content,
+    };
+    let unread = |error| Failure::about(&file, format!(" cannot be read: {error}"));
+    let mut fields: Map<String, Value> = match serde_json::from_slice(&content) {
+        Err(error) => return (CampRecord::default(), Some(unread(error))),
+        Ok(fields) => fields,
+    };
+    let mut wrong = None;
+    let state: String = take_field(&mut fields, "state", &mut wrong).unwrap_or_default();
+    let mut take_path = |name| {
+        let path: Option<Bytes> = take_field(&mut fields, name, &mut wrong);
+        path.map_or_else(Vec::new, |path| path.as_bytes().to_vec())
+    };
+    let record = CampRecord {
+        tenter_folder: take_path("tenter_folder"),
+        path: take_path("path"),
+        has_state: state == "started" || state == "stopping",
+        is_stopping: state == "stopping",
+        started: take_field(&mut fields, "started", &mut wrong).unwrap_or_default(),
+    };
+    let version: i64 = take_field(&mut fields, "version", &mut wrong).unwrap_or_default();
+    let failure = match wrong {
+        Some(error) => Some(unread(error)),
+        None if version != CAMP_VERSION => Some(Failure::about(
+            &file,
+            " was written by another version of tenter: stop that camp with that version",
+        )),
+        None => None,
+    };
+    (record, failure)
+}
+
+/// Takes the value with the name out of the fields. There is none when it is missing, `null` or of another type.
+/// The first value of another type is told in `wrong`.
+fn take_field<T: DeserializeOwned>(
+    fields: &mut Map<String, Value>,
+    name: &str,
+    wrong: &mut Option<serde_json::Error>,
+) -> Option<T> {
+    let value = fields.remove(name)?;
+    match serde_json::from_value(value) {
+        Ok(read) => read,
+        Err(error) => {
+            wrong.get_or_insert(error);
+            None
+        }
+    }
 }
 
 /// Returns the one object that the content holds, and nothing when it has another form.

@@ -1,4 +1,5 @@
-// Package cli holds tenter's commands, all text to the user, and the exit codes.
+// Package cli does the commands up, run, show and down, and hands every other command line on to the program in Rust.
+// It holds the text of these commands to the user, and their exit codes.
 // Each message is a line of one of three kinds.
 // One that begins with "tenter: " says that all is as it should be.
 // One that begins with "tenter: warning: " says that it works, and that the user should look at something.
@@ -47,6 +48,9 @@ type Settings struct {
 	KilledWait time.Duration
 	// TentMaker is the program that makes the tents.
 	TentMaker TentMaker
+	// CommandLine begins the command that does a command line which is not done here.
+	// It holds the full path of the program, and the arguments that go before all others.
+	CommandLine []string
 }
 
 // program is one run of tenter.
@@ -60,8 +64,8 @@ type program struct {
 
 // Run runs the command that arguments name, and returns the exit code.
 // It writes what the command is asked to print to output, and what tenter says to errors.
-// It does not return when the command becomes the program that makes a tent.
-// That program has the standard input, output and errors of this process.
+// It does not return when this process becomes the program that makes a tent, or the one that does the command.
+// Such a program has the standard input, output and errors of this process.
 // arguments does not hold the name of the program itself.
 func Run(settings Settings, arguments []string, input io.Reader, output, errors io.Writer) int {
 	p := program{
@@ -82,16 +86,24 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 }
 
 // run runs the command that arguments name.
-// Where tenter may not run, only a help or a completion script is printed, and all else is refused for that reason.
+// Where tenter may not run, only a help is printed here, and all else is refused for that reason.
 func (p program) run(arguments []string) error {
+	unmarked := keepFilesFromPrograms()
 	refusal := p.checkMachine()
 	if refusal == nil {
-		refusal = keepFilesFromPrograms()
+		refusal = unmarked
 	}
 	printed := &outsideWriter{to: p.output}
 	root := newRoot(p, refusal, printed)
-	root.SetArgs(arguments)
-	err := execute(root, arguments)
+	own, isDoneHere := argumentsHere(root, arguments)
+	if !isDoneHere {
+		if unmarked != nil {
+			return unmarked
+		}
+		return p.handOn(arguments)
+	}
+	root.SetArgs(own)
+	err := execute(root, own)
 	// The command gives a failed write back as its own error, or as none.
 	if printed.err != nil {
 		return printed.err

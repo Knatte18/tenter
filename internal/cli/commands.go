@@ -1,4 +1,5 @@
-// commands.go gathers tenter's commands in one tree, and says what is wrong with a command that is not written right.
+// commands.go gathers the commands that are done here in one tree.
+// It says what is wrong with such a command that is not written right.
 
 package cli
 
@@ -6,107 +7,76 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
-// suggestionDistance is the most letters that a misspelt command may differ in from one that is suggested for it.
-const suggestionDistance = 2
-
-// newRoot returns the command tenter, with every other command below it.
-// Each that is not a help or a completion gives refusal before it does anything, unless refusal is nil.
-// The help and the completion scripts are written to printed.
+// newRoot returns the command tenter, with every command that is done here below it.
+// Each gives refusal before it does anything but print its help, unless refusal is nil.
+// The help is written to printed.
 func newRoot(p program, refusal error, printed io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use:   "tenter",
-		Short: "run a program in a tent, where it sees only what a policy opens",
-		Long:  "tenter runs a program on Linux in a tent, where it sees only what a policy opens.",
-		Args:  cobra.ArbitraryArgs,
-		RunE:  refuseName,
+		Use:  "tenter",
+		Args: cobra.ArbitraryArgs,
+		RunE: refuseName,
 
-		SilenceErrors:              true,
-		SilenceUsage:               true,
-		DisableFlagsInUseLine:      true,
-		SuggestionsMinimumDistance: suggestionDistance,
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+		DisableFlagsInUseLine: true,
+		CompletionOptions:     cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 	root.SetOut(printed)
-	// Cobra writes only notes on completion there, which are not in tenter's form.
 	root.SetErr(io.Discard)
 	root.SetFlagErrorFunc(explainOption)
-	own := []*cobra.Command{p.newInit(), p.newUp(), p.newRun(), p.newShow(), p.newList(), p.newCamps(), p.newLog(), p.newDown()}
+	own := []*cobra.Command{p.newUp(), p.newRun(), p.newShow(), p.newDown()}
 	for _, one := range own {
 		one.PreRunE = func(*cobra.Command, []string) error { return refusal }
 	}
 	root.AddCommand(own...)
-	root.SetHelpCommand(newHelp())
-	root.InitDefaultHelpCmd()
 	root.InitDefaultHelpFlag()
-	addCompletion(root)
 	return root
 }
 
-// newHelp returns the command that prints the help of another command.
-func newHelp() *cobra.Command {
-	return &cobra.Command{
-		Use:   "help [command]",
-		Short: "print the help of tenter or of one command",
-		Long:  "Prints the help of the command, or that of tenter as a whole without one.",
-		Example: `  tenter help
-  tenter help run`,
-		ValidArgsFunction: completeCommandName,
-		RunE: func(command *cobra.Command, arguments []string) error {
-			asked, rest, err := command.Root().Find(arguments)
-			if err != nil {
-				return err
-			}
-			if asked.HasSubCommands() && len(rest) > 0 {
-				return refuseName(asked, rest)
-			}
-			asked.InitDefaultHelpFlag()
-			return asked.Help()
-		},
+// argumentsHere returns the arguments that have root do what a user asks for with the arguments given.
+// It reports false when they name no command below root.
+func argumentsHere(root *cobra.Command, arguments []string) ([]string, bool) {
+	isDoneHere := func(name string) bool {
+		return slices.ContainsFunc(root.Commands(), func(one *cobra.Command) bool { return one.Name() == name })
 	}
+	if len(arguments) > 1 && arguments[0] == "help" {
+		return argumentsForHelp(arguments, isDoneHere)
+	}
+	at := slices.IndexFunc(arguments, func(word string) bool { return !isOption(word) })
+	return arguments, at >= 0 && isDoneHere(arguments[at])
 }
 
-// completeCommandName returns the commands below the one that arguments name whose names begin with typed.
-// Each comes with its Short, and the shell is told to offer no files.
-func completeCommandName(command *cobra.Command, arguments []string, typed string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	asked, rest, err := command.Root().Find(arguments)
-	if err != nil || len(rest) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
+// argumentsForHelp returns the arguments that print the help that arguments, which begin with help, ask for.
+// It returns arguments as they are and reports false when the first word after help is not one isDoneHere accepts.
+// It does the same when an option stands before any --, since that is an option of help itself.
+func argumentsForHelp(arguments []string, isDoneHere func(string) bool) ([]string, bool) {
+	words := slices.Clone(arguments[1:])
+	end := slices.Index(words, "--")
+	if end < 0 {
+		end = len(words)
 	}
-	var names []cobra.Completion
-	for _, below := range asked.Commands() {
-		if below.IsAvailableCommand() && strings.HasPrefix(below.Name(), typed) {
-			names = append(names, cobra.CompletionWithDesc(below.Name(), below.Short))
-		}
+	if slices.ContainsFunc(words[:end], isOption) {
+		return arguments, false
 	}
-	return names, cobra.ShellCompDirectiveNoFileComp
+	if end < len(words) {
+		words = slices.Delete(words, end, end+1)
+	}
+	if len(words) == 0 || !isDoneHere(words[0]) {
+		return arguments, false
+	}
+	return []string{words[0], "--help"}, true
 }
 
-// addCompletion adds the command that prints completion scripts, for the shells that Linux users have.
-func addCompletion(root *cobra.Command) {
-	root.InitDefaultCompletionCmd()
-	completion, _, err := root.Find([]string{"completion"})
-	if err != nil {
-		panic(err)
-	}
-	completion.Short = "print a script that completes tenter's commands in a shell"
-	completion.Args = cobra.ArbitraryArgs
-	completion.RunE = refuseName
-	completion.DisableFlagsInUseLine = true
-	completion.SuggestionsMinimumDistance = suggestionDistance
-	// The options before a shell's name are read before Cobra adds the help option itself.
-	completion.InitDefaultHelpFlag()
-	for _, shell := range completion.Commands() {
-		if shell.Name() == "powershell" {
-			completion.RemoveCommand(shell)
-		}
-		shell.Short = "print the completion script for " + shell.Name()
-		shell.Args = takeNothing
-	}
+// isOption reports whether word begins with a dash and is more than that dash.
+func isOption(word string) bool {
+	return word != "-" && strings.HasPrefix(word, "-")
 }
 
 // execute runs the command of root that arguments name.
@@ -135,9 +105,6 @@ func refuseName(command *cobra.Command, arguments []string) error {
 	advice := command.CommandPath() + " --help lists the commands"
 	if len(arguments) == 0 || arguments[0] == "" {
 		return errors.New("name a command: " + advice)
-	}
-	if near := command.SuggestionsFor(arguments[0]); len(near) > 0 {
-		return fmt.Errorf("unknown command %s: did you mean %s? %s", arguments[0], strings.Join(near, " or "), advice)
 	}
 	return fmt.Errorf("unknown command %s: %s", arguments[0], advice)
 }

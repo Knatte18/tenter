@@ -192,8 +192,8 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if live[0] != tent {
 		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
 	}
-	if all, err := camps.LiveTents(tenterFolder); err != nil || !slices.Equal(all, live) {
-		t.Errorf("LiveTents = %+v, %v; want %+v", all, err, live)
+	if all, err := camps.AllLiveTents(); err != nil || len(all) != 1 || all[0].Tent != tent {
+		t.Errorf("AllLiveTents = %+v, %v; want only %+v", all, err, tent)
 	}
 	// The processes of the tent and the daemon are those of this test, which a camp that is not stopping must leave alone.
 	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0)); err != nil {
@@ -297,7 +297,7 @@ func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
 			t.Errorf("TakeOver took the %s", name)
 		}
 	}
-	if live, err := camps.LiveTents(tenterFolder); err != nil || len(live) != 2 {
+	if live, err := camps.AllLiveTents(); err != nil || len(live) != 2 {
 		t.Errorf("after the refused tries, the live tents are %+v, %v; want both", live, err)
 	}
 

@@ -311,16 +311,17 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 		t.Fatalf("tenter --help names the commands %q; want run among them", names)
 	}
 	for _, name := range names {
-		printed := sameHelp([]string{name, "--help"}, []string{name, "-h"}, []string{"help", name})
+		printed := sameHelp([]string{name, "--help"}, []string{name, "-h"}, []string{name, "-h=true"}, []string{"help", name})
 		if !strings.Contains(printed, "\nUsage:\n  tenter "+name) {
 			t.Errorf("tenter %s --help printed\n%s; want how the command is written", name, printed)
 		}
 	}
 	sameHelp([]string{"run", "--help"}, []string{"run", "--write", "docs", "-h", "claude"})
-	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"}, []string{"--help", "up"})
+	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"}, []string{"--help", "up"},
+		[]string{"help", "--", "up"})
 	for _, shell := range []string{"bash", "zsh", "fish"} {
-		if script := sameHelp([]string{"completion", shell}); !strings.Contains(script, "__complete") {
-			t.Errorf("tenter completion %s printed\n%s; want a script that asks tenter for the words", shell, script)
+		if script := sameHelp([]string{"completion", shell}); !strings.Contains(script, "complet") {
+			t.Errorf("tenter completion %s printed\n%s; want a script for the shell", shell, script)
 		}
 	}
 }
@@ -366,7 +367,38 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			arguments: []string{"completion", "bassh"},
 			reason:    "unknown command bassh: did you mean bash? tenter completion --help lists the commands",
 		},
+		{
+			name: "no program that does the command",
+			prepare: func(t *testing.T, project *tenttest.Project) {
+				project.HandCommandsTo(t, "/none/tenter-tent")
+			},
+			arguments: []string{"init"},
+			reason:    "tenter needs /none/tenter-tent for this, and there is no such file",
+		},
+		{name: "command after the end of the options", arguments: []string{"--", "init"}, reason: "unknown command init: tenter --help lists the commands"},
+		{
+			name:      "combining mark in an argument",
+			arguments: []string{"camps", "e\u0301"},
+			reason:    "tenter camps takes no arguments, and got e\u0301",
+		},
+		{name: "option of help", arguments: []string{"help", "up", "--yes"}, reason: "tenter help has no option --yes"},
+		{
+			name:   "init of a folder named by .. after a link",
+			policy: "path: ..",
+			prepare: func(t *testing.T, project *tenttest.Project) {
+				target := filepath.Join(project.Machine, "elsewhere", "folder")
+				if err := os.MkdirAll(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(project.Folder, "link")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			arguments: []string{"init", "link/.."},
+			reason:    "PROJECT/_tenter is already there",
+		},
 		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime"},
+		{name: "unknown option of a command in Rust", arguments: []string{"camps", "--jsn"}, reason: "tenter camps has no option --jsn"},
 		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "tenter has no option --yes"},
 		{name: "option taken as another's value", arguments: []string{"--yes", "--yes", "down"}, reason: "tenter has no option --yes"},
 		{

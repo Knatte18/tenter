@@ -288,13 +288,24 @@ func (c *claudeCamp) calls(t *testing.T) []call {
 // outcomes returns what happened to each request for address, by the camp's log of the network.
 func (c *claudeCamp) outcomes(t *testing.T, address string) []netlog.Outcome {
 	t.Helper()
+	files, err := filepath.Glob(filepath.Join(c.Folder, ".tenter", "network-*.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var found []netlog.Outcome
-	for line, err := range netlog.Lines(filepath.Join(c.Folder, ".tenter")) {
+	for _, file := range files {
+		content, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if line.Address == address {
-			found = append(found, line.Outcome)
+		for text := range strings.Lines(string(content)) {
+			var line netlog.Line
+			if err := json.Unmarshal([]byte(text), &line); err != nil {
+				t.Fatalf("%s holds the line %q: %v", file, text, err)
+			}
+			if line.Address == address {
+				found = append(found, line.Outcome)
+			}
 		}
 	}
 	return found

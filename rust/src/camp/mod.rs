@@ -3,6 +3,7 @@
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number.
 
+mod listed;
 mod lock;
 pub mod process;
 mod records;
@@ -15,12 +16,16 @@ use std::path::{Path, PathBuf};
 
 use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
+pub use listed::{Camp, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;
-use records::{CAMP_FILE, Tent, read_object, tenter_folder_of};
+use records::{CAMP_FILE, Tent, read_camp, read_object};
 
 /// The name of a file that is only there to be locked.
 const LOCK_FILE: &str = "lock";
+
+/// The name of the folder in a camp's folder that holds a folder for each tent.
+const TENTS_FOLDER: &str = "tents";
 
 /// The runtime folder, where the camps of one user are marked.
 pub struct Camps {
@@ -45,20 +50,31 @@ pub struct LiveTent {
 #[derive(Debug)]
 pub struct Failure {
     path: PathBuf,
-    error: io::Error,
+    /// What stands after the path.
+    words: String,
 }
 
 impl Failure {
     /// Returns what makes a failure of an error about the path.
     fn at(path: &Path) -> impl FnOnce(io::Error) -> Self {
         let path = path.to_path_buf();
-        |error| Self { path, error }
+        move |error| Self {
+            path,
+            words: format!(": {error}"),
+        }
+    }
+
+    /// Returns the failure that puts the words after the path.
+    fn about(path: &Path, words: impl Into<String>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            words: words.into(),
+        }
     }
 
     /// Returns the path and the reason in words. A path need not be valid text.
     pub fn text(&self) -> Vec<u8> {
-        let reason = format!(": {}", self.error);
-        [self.path.as_os_str().as_bytes(), reason.as_bytes()].concat()
+        [self.path.as_os_str().as_bytes(), self.words.as_bytes()].concat()
     }
 }
 
@@ -73,25 +89,41 @@ impl Camps {
 
     /// Returns the live tents of every camp.
     pub fn live_tents(&self) -> Result<Vec<LiveTent>, Failure> {
-        let path = self.folder.join(LOCK_FILE);
-        let _lock = match Lock::wait_for(&path) {
-            // Without the folder there is no camp.
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            locked => locked.map_err(Failure::at(&path))?,
+        let Some(_lock) = self.lock()? else {
+            return Ok(Vec::new());
         };
         let mut live = Vec::new();
-        for camp_folder in folders_in(&self.folder)? {
+        for camp_folder in self.camp_folders()? {
+            add_live_tents(&camp_folder, &mut live)?;
+        }
+        Ok(live)
+    }
+
+    /// Waits for the one lock on what is written about all camps, and takes it.
+    /// There is none when the runtime folder is missing, and then there is no camp.
+    fn lock(&self) -> Result<Option<Lock>, Failure> {
+        let path = self.folder.join(LOCK_FILE);
+        match Lock::wait_for(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            locked => locked.map(Some).map_err(Failure::at(&path)),
+        }
+    }
+
+    /// Returns the folder of every camp, sorted. The caller must hold the lock on all camps.
+    fn camp_folders(&self) -> Result<Vec<PathBuf>, Failure> {
+        let mut folders = Vec::new();
+        for folder in folders_in(&self.folder)? {
             // A command that was killed can leave a folder without a record, and such a folder is no camp.
-            let record = camp_folder.join(CAMP_FILE);
+            let record = folder.join(CAMP_FILE);
             match fs::symlink_metadata(&record) {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 found => {
                     found.map_err(Failure::at(&record))?;
-                    add_live_tents(&camp_folder, &mut live)?;
+                    folders.push(folder);
                 }
             }
         }
-        Ok(live)
+        Ok(folders)
     }
 }
 
@@ -107,15 +139,15 @@ pub fn settled_logins(camp_folder: &Path) -> Result<Vec<WrittenLogin>, Failure> 
 
 /// Adds the live tents of the camp with the folder given. The caller must hold the lock on all camps.
 fn add_live_tents(camp_folder: &Path, live: &mut Vec<LiveTent>) -> Result<(), Failure> {
-    let camp = tenter_folder_of(camp_folder);
-    let camp = camp
-        .as_ref()
-        .map_or(camp_folder.as_os_str().as_bytes(), |folder| {
-            folder.as_bytes()
-        });
-    for folder in folders_in(&camp_folder.join("tents"))? {
-        let lock = folder.join(LOCK_FILE);
-        if !is_locked(&lock).map_err(Failure::at(&lock))? {
+    // A camp whose record does not tell its name is named by its folder.
+    let (record, _) = read_camp(camp_folder);
+    let camp = if record.tenter_folder.is_empty() {
+        camp_folder.as_os_str().as_bytes()
+    } else {
+        &record.tenter_folder
+    };
+    for folder in folders_in(&camp_folder.join(TENTS_FOLDER))? {
+        if !is_live(&folder)? {
             continue;
         }
         let tent = Tent::read(&folder);
@@ -137,6 +169,12 @@ fn add_live_tents(camp_folder: &Path, live: &mut Vec<LiveTent>) -> Result<(), Fa
         });
     }
     Ok(())
+}
+
+/// Reports whether the maker of the tent with the folder given lives.
+fn is_live(folder: &Path) -> Result<bool, Failure> {
+    let lock = folder.join(LOCK_FILE);
+    is_locked(&lock).map_err(Failure::at(&lock))
 }
 
 /// Returns the paths of the folders that lie in the folder, sorted, and none when that is missing.

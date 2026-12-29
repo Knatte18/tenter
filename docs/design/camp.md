@@ -28,9 +28,13 @@ Both work everywhere, also as root and in a tent, since they change nothing and 
 So does `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
-The commands are built with [Cobra](https://github.com/spf13/cobra), which reads the options and prints the help.
+All commands stand in one table, in [`tenter-tent`](rust.md#the-commands-that-go-hands-on), the program in Rust.
+That program does `init`, `list`, `camps`, `log` and `completion`, and prints the list of commands:
+`tenter`, the program in Go, hands it the whole command line.
+`tenter` itself does `up`, `run`, `show` and `down`,
+with [Cobra](https://github.com/spf13/cobra), which reads their options and prints their help.
 What tenter is started for in a camp, such as the camp daemon, runs before Cobra and never through it.
-What runs in a tent, such as the git shim, is [another program](rust.md).
+What runs in a tent, such as the git shim, is `tenter-tent` too.
 
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 

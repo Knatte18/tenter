@@ -1,4 +1,4 @@
-//! Holds the reason why a tent is not made, or why a command of git is not done in one.
+//! Holds the reason why a tent is not made, or why a command of git or of `tenter` is not done.
 
 use std::ffi::c_int;
 use std::fmt;
@@ -8,7 +8,7 @@ use signal_hook::low_level::signal_name;
 
 use crate::escape;
 
-/// Why a tent is not made, its program not started, or a command of git not done.
+/// Why a tent is not made, its program not started, or a command of git or of `tenter` not done.
 /// It is shown in words that are safe to print. The bytes in it are as the list or the tent has them.
 #[derive(Debug)]
 pub enum Refusal {

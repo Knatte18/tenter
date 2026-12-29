@@ -19,7 +19,7 @@ use rustix::termios::Termios;
 use keys::Gate;
 use outer::Outer;
 use screen::Screen;
-pub use streams::{Carriers, Outside, open};
+pub use streams::{Carriers, Outside, open, write_all};
 
 /// The terminal outside, which the program has from `take` until `give_back`.
 /// It is given back when this is dropped. Without such a terminal, nothing here does anything.

@@ -180,9 +180,10 @@ func (tent servedTent) logged(t *testing.T) (string, []netlog.Line) {
 		text += string(content)
 	}
 	var lines []netlog.Line
-	for line, err := range netlog.Lines(tent.records) {
-		if err != nil {
-			t.Fatal(err)
+	for written := range strings.Lines(text) {
+		var line netlog.Line
+		if err := json.Unmarshal([]byte(written), &line); err != nil {
+			t.Fatalf("the log holds the line %q: %v", written, err)
 		}
 		lines = append(lines, line)
 	}

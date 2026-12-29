@@ -21,7 +21,7 @@ The agent works in your real project, on your own machine, and the rest of the m
 
 ## Install it
 
-tenter is two files: `tenter`, which you run, and `tenter-tent`, which works out what a tent holds and makes it.
+tenter is two files: `tenter`, which you run, and `tenter-tent`, which makes the tents and does some of the commands.
 Build both from the same clone, and put them in the same folder:
 
 ```sh

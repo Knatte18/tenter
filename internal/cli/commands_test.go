@@ -3,40 +3,60 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
-func TestEveryCommandHasAShortLineAndALongerText(t *testing.T) {
+// describedOption is an option as the example for both languages describes it.
+type describedOption struct {
+	Name        string `json:"name"`
+	Line        string `json:"line"`
+	TakesFolder bool   `json:"takes_folder"`
+}
+
+// describedCommand is a command as the example for both languages describes it.
+type describedCommand struct {
+	Name    string            `json:"name"`
+	Line    string            `json:"line"`
+	Options []describedOption `json:"options"`
+}
+
+func TestCommandsAreThoseOfTheExampleAndHaveALongerText(t *testing.T) {
 	t.Parallel()
-	walked := map[string]bool{}
-	var walk func(command *cobra.Command)
-	walk = func(command *cobra.Command) {
-		path, short := command.CommandPath(), command.Short
-		walked[path] = true
-		first, _ := utf8.DecodeRuneInString(short)
-		if !unicode.IsLower(first) || strings.Contains(short, "\n") || strings.HasSuffix(short, ".") {
-			t.Errorf("%s has the Short %q; want one line with a lower-case first letter and no final period", path, short)
-		}
-		// The root and the help command say all there is to say in one line.
-		oneLineIsEnough := !command.HasParent() || command.Name() == "help"
-		long := strings.TrimSpace(command.Long)
-		if long == "" || long == short || !oneLineIsEnough && !strings.Contains(long, "\n") {
-			t.Errorf("%s has the Long %q; want a line beyond the summary", path, command.Long)
-		}
-		for _, below := range command.Commands() {
-			walk(below)
+	content, err := os.ReadFile(filepath.Join("..", "..", "examples", "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []describedCommand
+	if err := json.Unmarshal(content, &want); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]describedCommand{}
+	for _, command := range newRoot(program{}, nil, io.Discard).Commands() {
+		described := describedCommand{Name: command.Name(), Line: command.Short}
+		command.Flags().VisitAll(func(flag *pflag.Flag) {
+			_, usage := pflag.UnquoteUsage(flag)
+			described.Options = append(described.Options,
+				describedOption{Name: flag.Name, Line: usage, TakesFolder: flag.Value.Type() != "bool"})
+		})
+		got[described.Name] = described
+		if !strings.Contains(strings.TrimSpace(command.Long), "\n") {
+			t.Errorf("tenter %s has the Long %q; want a line beyond the summary", described.Name, command.Long)
 		}
 	}
-	walk(newRoot(program{}, nil, io.Discard))
-	for _, path := range []string{"tenter run", "tenter help", "tenter completion bash"} {
-		if !walked[path] {
-			t.Errorf("the walk did not reach %s", path)
+	if len(got) != len(want) {
+		t.Errorf("the tree holds %d commands; want %d", len(got), len(want))
+	}
+	for _, one := range want {
+		if !reflect.DeepEqual(got[one.Name], one) {
+			t.Errorf("the tree has the command %+v; want %+v", got[one.Name], one)
 		}
 	}
 }

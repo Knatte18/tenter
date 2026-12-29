@@ -4,7 +4,7 @@
 
 ## Commands
 
-- `PATTERN-cobra` — every command: it is in the one Cobra tree in `internal/cli`, the only package that imports Cobra, and has a one-line help text, as `internal/cli/commands_test.go` tests. What tenter is started for in a camp, or when a tent is gone, runs before Cobra. Errors are plain text. (test)
+- `PATTERN-cobra` — every command: it is in the one table in `rust/src/cli/commands.rs`, and has a one-line help text, as `rust/tests/commands.rs` tests. The help and the completion scripts are made from that table. A command that Go still does is also in the one Cobra tree in `internal/cli`, the only package that imports Cobra, with the same line and options, as `examples/commands.json` holds both sides to. What tenter is started for in a camp, or when a tent is gone, runs before Cobra. Errors are plain text. (test)
 
 ## What a tent opens
 

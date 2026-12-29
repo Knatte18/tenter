@@ -5,14 +5,12 @@ package camp
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 )
 
@@ -122,20 +120,6 @@ func (camps Camps) AddTent(tenterFolder string, tent Tent, list []byte, checkSet
 		return err
 	})
 	return added, err
-}
-
-// LiveTents returns the live tents of the camp of tenterFolder, those that were started first before the others.
-func (camps Camps) LiveTents(tenterFolder string) ([]Tent, error) {
-	lock, err := camps.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer lock.Release()
-	live, err := liveTents(camps.folderOf(tenterFolder))
-	slices.SortFunc(live, func(a, b Tent) int {
-		return cmp.Or(cmp.Compare(a.Started, b.Started), cmp.Compare(a.ProcessID, b.ProcessID))
-	})
-	return live, err
 }
 
 // tryToAddTent is AddTent, but gives errReplacing when the camp is being replaced.

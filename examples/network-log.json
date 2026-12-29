@@ -1,0 +1,23 @@
+{
+  "names_of_days": [
+    "network-1996-02-29.log",
+    "network-1999-11-30.log"
+  ],
+  "other_names": [
+    "faults",
+    "network-1999-02-30.log",
+    "network-1999-11-3.log",
+    "network-1999-11-30",
+    "network-1999-11-30.log.old",
+    "network-old.log",
+    "old-network-1999-11-30.log"
+  ],
+  "lines": [
+    "{\"time\":\"2000-01-01T00:00:00Z\",\"folder\":\"app\",\"address\":\"nrk.no\",\"outcome\":\"let through\"}",
+    "{\"time\":\"2000-01-01T00:00:01.5Z\",\"folder\":\"app\",\"address\":\"api.example.com:8443\",\"method\":\"GET\",\"path\":\"/a\",\"outcome\":\"refused, not listed under allow\"}",
+    "{\"time\":\"2000-01-01T00:00:01.5Z\",\"folder\":\"/home/me/docs\",\"outcome\":\"refused, in a form that no line opens\"}",
+    "{\"time\":\"2000-01-01T00:01:00Z\",\"folder\":\"app\",\"address\":\"nrk.no\",\"outcome\":\"let through\",\"count\":2}",
+    "{\"time\":\"2000-01-01T00:01:00Z\",\"full\":true}",
+    "{\"time\":\"2000-01-01T00:01:01.5Z\",\"counts\":{\"let through\":1,\"refused, not listed\":1}}"
+  ]
+}

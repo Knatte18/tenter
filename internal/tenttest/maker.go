@@ -1,5 +1,6 @@
 // maker.go builds the Rust programs, and says which of them a project has.
-// The released one makes the tents and git rooms, and one with times that a test can shorten renews logins.
+// The released one makes the tents and git rooms.
+// One that takes its times and its machine from a test renews logins, and does the commands that are done in Rust.
 
 package tenttest
 
@@ -22,9 +23,13 @@ import (
 const (
 	// makerFile is for the program that makes the tents.
 	makerFile = "tent-maker"
-	// renewerFile is for the program that renews logins.
+	// renewerFile is for the program that renews logins, and that does the commands which are done in Rust.
 	renewerFile = "renewer"
 )
+
+// machineWord is the argument that has the program in rust/tester work for the machine of a test.
+// The number of the user and the folder of the machine follow it.
+const machineWord = "on-machine"
 
 // rustPrograms holds the full paths of the programs in Rust, as they are in this repository.
 type rustPrograms struct {
@@ -52,6 +57,13 @@ func tentMaker(t *testing.T) string {
 func (project *Project) MakeTentsWith(t *testing.T, path string) {
 	t.Helper()
 	project.writeProgramPath(t, makerFile, path)
+}
+
+// HandCommandsTo has the program at path, which must be a full path, do the project's commands that are done in Rust.
+// It also renews the logins of the camps that are started from now on.
+func (project *Project) HandCommandsTo(t *testing.T, path string) {
+	t.Helper()
+	project.writeProgramPath(t, renewerFile, path)
 }
 
 // writeProgramPath puts the path of a program in the file name of the folder Machine.

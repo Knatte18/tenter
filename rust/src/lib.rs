@@ -1,5 +1,5 @@
 //! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
-//! It also renews logins.
+//! It also renews logins, and does some of tenter's commands.
 //!
 //! The list says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -12,6 +12,7 @@
 mod asked;
 pub mod camp;
 mod camp_path;
+pub mod cli;
 mod decide;
 mod ending;
 mod escape;
@@ -21,6 +22,7 @@ mod first;
 mod kernel;
 mod limit;
 mod list;
+pub mod log;
 pub mod login;
 mod look_up;
 mod make;
@@ -44,7 +46,8 @@ use std::process::ExitCode;
 
 use refusal::Refusal;
 
-/// The exit code when the tent could not be made or its program not started, or when a question got no answer.
+/// The exit code when the tent could not be made or its program not started, when a question got no answer,
+/// and when a command of tenter was not done.
 const NOT_STARTED: u8 = 125;
 
 /// A path that exists in every tent, and not outside.
@@ -54,6 +57,8 @@ const TENT_MARK: &str = "/etc/tenter";
 pub struct Settings {
     /// How long the command that renews a login may take.
     pub renewal: login::Limits,
+    /// Where the commands of tenter find the camps, and who runs them.
+    pub machine: cli::Machine,
 }
 
 /// Does what the arguments ask for, and gives the exit code of the process.
@@ -64,6 +69,8 @@ pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
     }
     let done = match arguments.get(1..).unwrap_or_default() {
         [word, sockets @ ..] if word == first::WORD => Ok(first::run(sockets)),
+        // A help is printed in a tent too, and the other commands refuse a tent in words of their own.
+        [word, line @ ..] if word == cli::WORD => cli::run(line, &settings.machine),
         asked => run_outside(asked, settings),
     };
     done.unwrap_or_else(|refusal| {
@@ -105,12 +112,14 @@ fn run_outside(asked: &[OsString], settings: &Settings) -> Result<ExitCode, Refu
         _ => Err(Refusal::new(format!(
             "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, \
              tenter-tent {} [<number of the lock>], tenter-tent {}, \
-             or tenter-tent {} <folder of the camp> <login file> <name in the file>...",
+             tenter-tent {} <folder of the camp> <login file> <name in the file>..., \
+             or tenter-tent {} <command of tenter>",
             camp_path::WORD,
             packs::WORD,
             decide::LIST_WORD,
             decide::WORD,
-            login::WORD
+            login::WORD,
+            cli::WORD
         ))),
     }
 }

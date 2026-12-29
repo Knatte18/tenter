@@ -44,9 +44,13 @@ The group **Rules** has tests in both languages.
 The program in Rust, which reads the policy and makes every tent and git room,
 has [tests of its own](rust.md#tests), written in Rust.
 They ask it questions, hand it lists, and look at what it answers or refuses and at the real tents that it makes.
+They also check that each command has its line of help and stands in every completion script,
+and try the script for bash in a real bash. Those for zsh and fish are run in no shell.
+The commands that Rust does are otherwise tested in Go, through `tenter`.
 The tests in Go that make a project build it with `cargo build --release --locked --workspace`,
 so they fail on a machine without Cargo.
-That also builds [the program that renews logins in those tests](rust.md#tests), with times that a test can shorten.
+That also builds [the program that renews logins and does those commands in the tests](rust.md#tests),
+with times that a test can shorten.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -142,7 +146,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent or answer a question there, such as the one for the finished list | Run it outside, and print its `--help` in both places |
+| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent, do a command or answer a question there, such as the one for the finished list | Run it outside, and print its `--help` in both places |
 
 ### Network and logins, step 3
 

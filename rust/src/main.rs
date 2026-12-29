@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tenter_tent::Settings;
+use tenter_tent::cli::Machine;
 use tenter_tent::login::Limits;
 
 /// Does what the arguments of this process ask for, and gives the exit code.
@@ -16,6 +17,7 @@ fn main() -> ExitCode {
             asked_after: Duration::from_mins(5),
             killed_after: Duration::from_secs(10),
         },
+        machine: Machine::real(),
     };
     tenter_tent::run(&arguments, &settings)
 }

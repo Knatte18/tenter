@@ -15,7 +15,8 @@ import (
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
-// makerName is the name of the program that makes the tents and renews logins, which lies beside this one.
+// makerName is the name of the program that makes the tents, renews logins and does the commands that are not done here.
+// It lies beside this one.
 const makerName = "tenter-tent"
 
 // main runs the command line with the folders of the real machine, or what it was started for in a camp.
@@ -37,5 +38,6 @@ func main() {
 		AskedWait:     10 * time.Second,
 		KilledWait:    10 * time.Second,
 		TentMaker:     cli.TentMaker{Path: maker, Tenter: []string{own}},
+		CommandLine:   []string{maker},
 	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

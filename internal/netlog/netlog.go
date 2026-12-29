@@ -1,6 +1,6 @@
 // Package netlog keeps the log of what the tents of a camp ask the network for, in one file for each day.
 // It writes a line for the first request of a kind and counts the rest, so that no tent can fill the disk.
-// It also reads the lines back, oldest first.
+// Another program reads the log, and docs/design/rust.md describes the form that the two share.
 package netlog
 
 import (

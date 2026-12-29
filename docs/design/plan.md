@@ -91,6 +91,7 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
 makes the finished list, brings the shipped packs up to date and renews logins.
+It also does `init`, `list`, `camps`, `log` and `completion`, and Go does `up`, `run`, `show` and `down`.
 For a tent or a git room, Go hands it the finished list and the facts of the start,
 and Rust adds all that follows from them.
 In `v1.0.0` those parts are in Go too.

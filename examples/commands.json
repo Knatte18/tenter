@@ -1,0 +1,40 @@
+[
+  {
+    "name": "up",
+    "line": "start the camp of the project in the folder",
+    "options": [
+      {
+        "name": "yes",
+        "line": "agree to the logins it shows, without asking",
+        "takes_folder": false
+      }
+    ]
+  },
+  {
+    "name": "run",
+    "line": "run the program in a new tent",
+    "options": [
+      {
+        "name": "write",
+        "line": "let the program change only this folder of the project; can be given several times",
+        "takes_folder": true
+      }
+    ]
+  },
+  {
+    "name": "show",
+    "line": "show all that a tent started here would open, or whether one path is open and why",
+    "options": null
+  },
+  {
+    "name": "down",
+    "line": "stop the camp and its tents",
+    "options": [
+      {
+        "name": "yes",
+        "line": "stop running tents without asking",
+        "takes_folder": false
+      }
+    ]
+  }
+]

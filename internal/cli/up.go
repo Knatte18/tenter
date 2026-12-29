@@ -19,6 +19,12 @@ import (
 	campprogram "github.com/Knatte18/tenter/internal/program"
 )
 
+// The names of the folder that holds a project's policy, and of the policy in it.
+const (
+	tenterName = "_tenter"
+	policyName = "policy.yaml"
+)
+
 // configVariable names the _tenter folder, or the folder around it, that a camp is started from without an argument.
 const configVariable = "TENTER_CONFIG_DIR"
 

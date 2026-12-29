@@ -3,10 +3,13 @@
 package netlog_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,16 +22,28 @@ import (
 // begun is when the clock of each test starts.
 var begun = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// allLines returns the lines of the log in folder, and the text of each error between them.
-func allLines(folder string) (lines []netlog.Line, faults []string) {
-	for line, err := range netlog.Lines(folder) {
-		if err != nil {
-			faults = append(faults, err.Error())
-			continue
-		}
-		lines = append(lines, line)
+// allLines returns the lines of the log in folder, those of the oldest day first.
+func allLines(t *testing.T, folder string) []netlog.Line {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(folder, "network-*.log"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return lines, faults
+	var lines []netlog.Line
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for text := range bytes.Lines(content) {
+			var line netlog.Line
+			if err := json.Unmarshal(text, &line); err != nil {
+				t.Fatalf("%s holds the line %q: %v", file, text, err)
+			}
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // countRequests returns how many requests the lines tell about, by outcome.
@@ -65,15 +80,15 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 			{Time: begun, Folder: "app", Request: ruled},
 			{Time: begun, Folder: "app", Request: netlog.Request{Address: "??" + strings.Repeat("x", 198), Outcome: netlog.RefusedForm}},
 		}
-		if got, faults := allLines(folder); !reflect.DeepEqual(got, want) || faults != nil {
-			t.Errorf("at once the log is\n%+v, %q; want\n%+v", got, faults, want)
+		if got := allLines(t, folder); !reflect.DeepEqual(got, want) {
+			t.Errorf("at once the log is\n%+v; want\n%+v", got, want)
 		}
 
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		want = append(want, netlog.Line{Time: begun.Add(time.Minute), Folder: "app", Request: open, Count: 2})
-		if got, faults := allLines(folder); !reflect.DeepEqual(got, want) || faults != nil {
-			t.Errorf("after the minute the log is\n%+v, %q; want\n%+v", got, faults, want)
+		if got := allLines(t, folder); !reflect.DeepEqual(got, want) {
+			t.Errorf("after the minute the log is\n%+v; want\n%+v", got, want)
 		}
 
 		const refused, others = 150, 1100
@@ -85,7 +100,7 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 		}
 		second.Add(open)
 		log.Stop()
-		got, _ := allLines(folder)
+		got := allLines(t, folder)
 		// A tent gets 100 lines for refusals and 1000 for the rest, and the other tent has its own.
 		const linesOfMinute = 100 + 1000 + 1
 		if len(got) != len(want)+linesOfMinute+1 {
@@ -99,6 +114,65 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 	})
 	if info, err := os.Stat(filepath.Join(folder, "network-2000-01-01.log")); err != nil || info.Mode() != 0o600 {
 		t.Errorf("the file of the day is %v, %v; want one that only the user can read", info, err)
+	}
+}
+
+func TestLogIsWrittenInTheAgreedForm(t *testing.T) {
+	t.Parallel()
+	content, err := os.ReadFile(filepath.Join("..", "..", "examples", "network-log.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example struct {
+		// NamesOfDays are all of days so long ago that the log keeps none of their files.
+		NamesOfDays []string `json:"names_of_days"`
+		OtherNames  []string `json:"other_names"`
+		Lines       []string `json:"lines"`
+	}
+	if err := json.Unmarshal(content, &example); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	for _, name := range slices.Concat(example.NamesOfDays, example.OtherNames) {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const linesUntilFull = 4
+	synctest.Test(t, func(t *testing.T) {
+		longestFile := len(strings.Join(example.Lines[:linesUntilFull], "\n") + "\n")
+		log := netlog.NewWriter(program.RecordsFolder{Path: folder}, func(text string) { t.Error(text) }, int64(longestFile))
+		app, other := log.Tent("app"), log.Tent("/home/me/docs")
+		open := netlog.Request{Address: "nrk.no", Outcome: netlog.LetThrough}
+		for range 3 {
+			app.Add(open)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		app.Add(netlog.Request{Address: "api.example.com:8443", Method: "GET", Path: "/a", Outcome: netlog.RefusedNotAllowed})
+		other.Add(netlog.Request{Outcome: netlog.RefusedForm})
+		time.Sleep(time.Minute)
+		app.Add(open)
+		app.Add(netlog.Request{Address: "other.no", Outcome: netlog.RefusedNotListed})
+		log.Stop()
+	})
+
+	const today = "network-2000-01-01.log"
+	written, err := os.ReadFile(filepath.Join(folder, today))
+	if want := strings.Join(example.Lines, "\n") + "\n"; err != nil || string(written) != want {
+		t.Errorf("the log is\n%s, %v; want\n%s", written, err, want)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	want := append(slices.Clone(example.OtherNames), today)
+	slices.Sort(want)
+	if !slices.Equal(left, want) {
+		t.Errorf("the log keeps the files %q; want %q", left, want)
 	}
 }
 
@@ -134,7 +208,7 @@ func TestLogLosesNoCountAndKeepsNoOldFile(t *testing.T) {
 		if isThere("network-1999-12-02.log") || !isThere("network-1999-12-03.log") || !isThere("network-old.log") || !isThere("faults") {
 			t.Error("on the new day the log does not remove just its own file that is too old")
 		}
-		got, _ := allLines(folder)
+		got := allLines(t, folder)
 		full := 0
 		for _, line := range got {
 			if line.IsFull {
@@ -154,14 +228,11 @@ func TestLogLosesNoCountAndKeepsNoOldFile(t *testing.T) {
 			tent.Add(netlog.Request{Address: "nrk.no", Outcome: netlog.LetThrough})
 			tent.Add(netlog.Request{Address: "other.no", Outcome: netlog.RefusedNotListed})
 		}
-		if _, faults := allLines(folder); len(faults) != 1 || !strings.Contains(faults[0], today+" must be an ordinary file: remove it") {
-			t.Errorf("the reader says %q; want what to remove", faults)
-		}
 		if err := os.Remove(inFolder(today)); err != nil {
 			t.Fatal(err)
 		}
 		log.Stop()
-		got, _ = allLines(folder)
+		got = allLines(t, folder)
 		want := map[netlog.Outcome]int{netlog.LetThrough: requests + 3, netlog.RefusedNotListed: 3}
 		if counts := countRequests(got); !reflect.DeepEqual(counts, want) {
 			t.Errorf("the log tells about %v; want %v", counts, want)
