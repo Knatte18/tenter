@@ -186,6 +186,15 @@ pub fn shut_links(error: &io::Error) -> Option<&[Link]> {
     Some(denied.links.as_slice()).filter(|links| !links.is_empty())
 }
 
+/// Returns the path that could not be looked at, with the links that led to it, when the error is about rights.
+pub fn reached_before(error: &io::Error) -> Option<Found> {
+    denied(error).map(|denied| Found {
+        path: denied.at.clone(),
+        exists: true,
+        links: denied.links.clone(),
+    })
+}
+
 /// Reports whether the error means that a path leads nowhere.
 pub fn is_dead_end(error: &io::Error) -> bool {
     matches!(

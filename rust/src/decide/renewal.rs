@@ -1,14 +1,19 @@
 //! Keeps what an agent could have written away from the command that renews a login.
+//! It checks the program of the command, and takes folders out of its `PATH`.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::lines::{Gathered, text};
-use super::look_up::{Found, as_path, clean, find_program, full_folders, look_up, parent};
+use super::look_up::{
+    Found, as_path, clean, find_program, full_folders, is_dead_end, join, list_folder, look_up,
+    parent, reached_before,
+};
 use super::making::{Refused, position_text};
-use crate::finished::{List, Place};
+use crate::finished::{Kind, List, Place};
 use crate::list::Text;
 use crate::policy::Position;
 
@@ -17,6 +22,36 @@ const MOST_FIRST_LINES: usize = 5;
 
 /// The most bytes of a file that the kernel looks at for a first line.
 const LONGEST_FIRST_LINE: u64 = 256;
+
+/// A tent whose agent can write in the places that its list opens for it.
+pub struct Writer<'a> {
+    pub list: &'a List,
+    /// The words that say which live tent it is. A tent that is about to be made has none.
+    pub tent: Option<&'a [u8]>,
+}
+
+/// A place that a tent opens for writing.
+struct Opening<'a> {
+    tent: Option<&'a [u8]>,
+    place: &'a Place,
+}
+
+impl Opening<'_> {
+    /// Returns the words that say which place it is and who opens it.
+    fn text(&self) -> Vec<u8> {
+        let path = self.place.path.as_bytes();
+        let Some(tent) = self.tent else {
+            return [path, b", which the line opens for writing"].concat();
+        };
+        let mut text = [path, b", which ", tent, b", opens for writing"].concat();
+        if let Some(decider) = &self.place.decider {
+            text.extend(b" (");
+            text.extend(decider.file.as_bytes());
+            text.extend(format!(":{})", decider.line).as_bytes());
+        }
+        text
+    }
+}
 
 /// Why the command that renews a login cannot be used.
 pub enum Unfit {
@@ -29,10 +64,24 @@ pub enum Unfit {
     Unstartable(Vec<u8>),
 }
 
-/// Reports why an agent in a tent of the list could replace what the command starts, or why it cannot be started.
+impl Unfit {
+    /// Returns the reason in words. A path in it need not be valid text.
+    pub fn into_reason(self) -> Vec<u8> {
+        match self {
+            Self::Replaceable { reason, .. } | Self::Unstartable(reason) => reason,
+        }
+    }
+}
+
+/// Returns the full path that the program of the command is started by.
+/// The error says why an agent of one of the writers could replace what the command starts, or why it cannot be started.
 /// The command has at least one word, and its program is looked up in `outside_path`, a value of `PATH`,
 /// when the word is a name.
-pub fn check_program(renew: &[Text], outside_path: &[u8], list: &List) -> Result<(), Unfit> {
+pub fn check_program(
+    renew: &[Text],
+    outside_path: &[u8],
+    writers: &[Writer],
+) -> Result<PathBuf, Unfit> {
     let command = renew[0].as_bytes();
     let path = as_path(command);
     let (folders, name) = match (path.is_absolute(), path.file_name()) {
@@ -49,11 +98,11 @@ pub fn check_program(renew: &[Text], outside_path: &[u8], list: &List) -> Result
     let mut way = program.as_os_str().as_bytes().to_vec();
     let mut found = look_up(&program).map_err(|error| failed(&way, error))?;
     for _ in 0..MOST_FIRST_LINES {
-        if let Some(place) = opening_of(&way, &found, list) {
-            return Err(replaceable(&way, place));
+        if let Some(opening) = opening_of(&way, &found, writers) {
+            return Err(replaceable(&way, &opening));
         }
         let Some(interpreter) = interpreter_of(&found.path)? else {
-            return Ok(());
+            return Ok(program);
         };
         found = look_up(as_path(&interpreter)).map_err(|error| failed(&interpreter, error))?;
         if !found.exists {
@@ -73,16 +122,15 @@ pub fn check_program(renew: &[Text], outside_path: &[u8], list: &List) -> Result
     ))
 }
 
-/// Returns why an agent could replace what lies at the way, since the place opens it for writing.
-fn replaceable(way: &[u8], place: &Place) -> Unfit {
-    let reason: [&[u8]; 5] = [
+/// Returns why an agent could replace what lies at the way, since a tent opens it for writing.
+fn replaceable(way: &[u8], opening: &Opening) -> Unfit {
+    let reason: [&[u8]; 4] = [
         b"tenter starts ",
         way,
         b" outside the tents to renew a login, and an agent could replace it, since it lies in ",
-        place.path.as_bytes(),
-        b", which the line opens for writing",
+        &opening.text(),
     ];
-    let decider = place.decider.as_ref().map(|position| Position {
+    let decider = opening.place.decider.as_ref().map(|position| Position {
         file: Arc::from(position.file.as_bytes()),
         line: position.line as usize,
     });
@@ -118,16 +166,98 @@ fn interpreter_of(file: &[u8]) -> Result<Option<Vec<u8>>, Unfit> {
     }
 }
 
-/// Returns a place that the list opens for writing, and that the way along `path` to what was found
-/// leads into or through.
-fn opening_of<'a>(path: &[u8], found: &Found, list: &'a List) -> Option<&'a Place> {
+/// Returns the value of `PATH` without the folders in which an agent could have put a program.
+/// Each of those is returned beside it once, with the reason.
+pub fn clean_path(value: &[u8], writers: &[Writer]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut kept: Vec<&[u8]> = Vec::new();
+    let mut taken_out = Vec::new();
+    // Splitting an empty value would give one folder.
+    if value.is_empty() {
+        return (Vec::new(), taken_out);
+    }
+    for folder in value.split(|&byte| byte == b':') {
+        match why_unsafe(folder, writers) {
+            None => kept.push(folder),
+            Some(reason) => {
+                let text = [b"\"", folder, b"\", since ", &reason].concat();
+                if !taken_out.contains(&text) {
+                    taken_out.push(text);
+                }
+            }
+        }
+    }
+    (kept.join(&b':'), taken_out)
+}
+
+/// Says why a program that is found in the folder could be one that an agent wrote, and nothing when it cannot be.
+fn why_unsafe(folder: &[u8], writers: &[Writer]) -> Option<Vec<u8>> {
+    if !folder.starts_with(b"/") {
+        return Some(b"it is no full path".to_vec());
+    }
+    let found = match look_up(as_path(folder)) {
+        Ok(found) => found,
+        Err(error) => return Some(format!("it cannot be looked up: {error}").into_bytes()),
+    };
+    if let Some(opening) = opening_of(folder, &found, writers) {
+        return Some([b"it leads to or through ".as_slice(), &opening.text()].concat());
+    }
+    if !found.exists {
+        return None;
+    }
+    for writer in writers {
+        let opened = writer.list.widest.iter().find(|place| {
+            let path = place.path.as_bytes();
+            place.kind == Kind::Write
+                && parent(path) == found.path
+                && !fs::symlink_metadata(as_path(path)).is_ok_and(|about| about.is_dir())
+        });
+        if let Some(place) = opened {
+            let tent = writer.tent;
+            return Some([b"it holds ".as_slice(), &Opening { tent, place }.text()].concat());
+        }
+    }
+    let mut entries = match list_folder(&found.path) {
+        Ok(entries) => entries,
+        Err(error) => return Some(format!("it cannot be listed: {error}").into_bytes()),
+    };
+    entries.retain(|(_, kind)| kind.is_symlink());
+    entries.sort_by(|(one, _), (other, _)| one.cmp(other));
+    entries
+        .iter()
+        .find_map(|(name, _)| why_link_unsafe(&join(&found.path, name), writers))
+}
+
+/// Says why the link at the path could lead to what an agent wrote, now or later, and nothing when it cannot.
+fn why_link_unsafe(path: &[u8], writers: &[Writer]) -> Option<Vec<u8>> {
+    let because = |reason: &[u8]| Some([b"the link ", path, b" in it ", reason].concat());
+    let found = match look_up(as_path(path)) {
+        Ok(found) => found,
+        Err(error) if is_dead_end(&error) => {
+            return because(b"leads to nothing that can be looked up");
+        }
+        // What lies behind a name that is closed to this user is out of reach for an agent too, but for the name itself.
+        Err(error) => match reached_before(&error) {
+            Some(found) => found,
+            None => return because(format!("cannot be looked up: {error}").as_bytes()),
+        },
+    };
+    let opening = opening_of(path, &found, writers)?;
+    because(&[b"leads to or through ".as_slice(), &opening.text()].concat())
+}
+
+/// Returns a place that one of the writers can write in,
+/// and that the way along `path` to what was found leads into or through.
+fn opening_of<'a>(path: &[u8], found: &Found, writers: &[Writer<'a>]) -> Option<Opening<'a>> {
     let mut ways = vec![found.path.clone()];
     ways.extend(folders_left_in(b"/", path));
     for link in &found.links {
         ways.push(link.path.clone());
         ways.extend(folders_left_in(parent(&link.path), &link.target));
     }
-    ways.iter().find_map(|way| list.open_for_writing(way))
+    writers.iter().find_map(|&Writer { list, tent }| {
+        let place = ways.iter().find_map(|way| list.open_for_writing(way))?;
+        Some(Opening { tent, place })
+    })
 }
 
 /// Returns the looked-up path of each folder that `path`, seen from `folder`, goes into and leaves by a `..`.
@@ -159,8 +289,9 @@ impl Gathered<'_> {
                 continue;
             };
             let renew: Vec<Text> = renew.iter().map(|word| text(word.as_bytes())).collect();
-            match check_program(&renew, list.outside_path.as_bytes(), list) {
-                Ok(()) => {}
+            let writer = Writer { list, tent: None };
+            match check_program(&renew, list.outside_path.as_bytes(), &[writer]) {
+                Ok(_) => {}
                 Err(Unfit::Replaceable { decider, reason }) => {
                     return Err(match decider {
                         Some(decider) => decider.refuse(reason).into(),

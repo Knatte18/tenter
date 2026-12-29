@@ -104,9 +104,17 @@ func (p program) noteOldTents(tenterFolder string, logins place.WrittenLogins) e
 				"and that login is not renewed until a tent with the new one runs", writer.Tent.Tent.Describe(), old[0].Address)
 		}
 	}
+	for _, tent := range tents {
+		if tent.HasOldForm {
+			p.warn("%s, was made by an older version of tenter, so no login is renewed while it lives: start it again",
+				tent.Describe())
+		}
+	}
 	for _, tent := range unknown {
-		p.warn("%s, does not say where its agent can write, so no login is renewed while it lives: start it again",
-			tent.Describe())
+		if !tent.HasOldForm {
+			p.warn("%s, does not say where its agent can write, so no login is renewed while it lives: start it again",
+				tent.Describe())
+		}
 	}
 	return nil
 }
@@ -128,7 +136,7 @@ func (p program) checkRenewals(list place.List) error {
 		}
 		var open *login.OpenProgramError
 		// The list already warns about a program that cannot be started for another reason.
-		if _, err := login.CheckProgram(entry.Login.Renew, list.OutsidePath, writers); errors.As(err, &open) {
+		if err := login.CheckProgram(entry.Login.Renew, list.OutsidePath, writers); errors.As(err, &open) {
 			return refuseAt(entry.Decider, open.Error())
 		}
 	}

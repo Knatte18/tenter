@@ -94,6 +94,9 @@ Each camp has one program in the background, the camp daemon, which is the file 
   `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
+- **It says when a login is renewed, and [`tenter-tent` renews it](rust.md#the-renewal-of-a-login)**,
+  in a process that lives on when the daemon ends.
+  The daemon opens that file when it starts, and does not start without it.
 - **It gives no core dumps**, since its memory can hold logins.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.

@@ -3,7 +3,6 @@
 package camp
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,17 +52,6 @@ func WaitForFolder(folder string, wait time.Duration) (isFree bool, err error) {
 			return false, nil
 		}
 	}
-}
-
-// LockLogin waits until no one else holds the lock for the login file at the path given, and takes it.
-// All camps of the user share it. A program that this process starts does not get it.
-func (camps Camps) LockLogin(path string) (*Lock, error) {
-	name := fmt.Sprintf("login-%x", sha256.Sum256([]byte(path)))
-	file, err := os.OpenFile(filepath.Join(camps.Folder, name), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	return lockAlone(file)
 }
 
 // Records is the .tenter folder beside a _tenter folder, locked for one writer or for readers.

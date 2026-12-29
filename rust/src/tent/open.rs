@@ -27,12 +27,21 @@ pub fn place(path: &[u8]) -> Result<OwnedFd, Refusal> {
 /// Opens the file or folder at a path that may start in `folder`, for use as a path.
 /// A path with a link in it is the error `LOOP`.
 pub fn without_links(folder: BorrowedFd, path: &[u8]) -> rustix::io::Result<OwnedFd> {
-    let as_path = OFlags::PATH | OFlags::CLOEXEC;
+    without_links_as(folder, path, OFlags::PATH | OFlags::CLOEXEC)
+}
+
+/// Opens what lies at a path that may start in `folder`, in the way that the flags say, and makes nothing.
+/// A path with a link in it is the error `LOOP`.
+pub fn without_links_as(
+    folder: BorrowedFd,
+    path: &[u8],
+    flags: OFlags,
+) -> rustix::io::Result<OwnedFd> {
     loop {
         match openat2(
             folder,
             path,
-            as_path,
+            flags,
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,
         ) {

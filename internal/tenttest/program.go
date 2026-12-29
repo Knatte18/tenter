@@ -7,16 +7,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Knatte18/tenter/internal/door"
-	"github.com/Knatte18/tenter/internal/login"
 )
 
 // The files in the folder Machine that hold how long something may take.
 const (
+	// renewWaitFile holds a whole number of milliseconds, which the program in rust/tester reads.
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
 )
@@ -24,14 +25,10 @@ const (
 // EndRenewsAfter gives each renew command that the project's camps start from now on only the time wait.
 func (project *Project) EndRenewsAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(project.Machine, renewWaitFile), []byte(wait.String()), 0o600); err != nil {
+	milliseconds := strconv.FormatInt(wait.Milliseconds(), 10)
+	if err := os.WriteFile(filepath.Join(project.Machine, renewWaitFile), []byte(milliseconds), 0o600); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// renewLimits returns how long a renew command may take, when arguments are those of the process that runs it.
-func renewLimits(arguments []string) login.Limits {
-	return login.Limits{AskedAfter: waitIn(arguments, renewWaitFile, time.Minute), KilledAfter: time.Second}
 }
 
 // StopGitAfter gives each command of git, in the daemons that the project's camps start from now on, only the time wait.
@@ -47,9 +44,19 @@ func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 func guardSettings(arguments []string) door.Settings {
 	settings := door.Settings{Limits: door.Limits{Command: waitIn(arguments, gitWaitFile, 10*time.Minute), Settings: time.Minute}}
 	if machine, isKnown := machineOf(arguments); isKnown {
-		settings.RoomMaker = makerPathIn(machine)
+		settings.RoomMaker = programPathIn(machine, makerFile)
 	}
 	return settings
+}
+
+// renewerOf returns the path of the program that renews logins for the camp daemon with the arguments given.
+// It returns nothing for a process that is no such daemon.
+func renewerOf(arguments []string) string {
+	machine, isKnown := machineOf(arguments)
+	if !isKnown {
+		return ""
+	}
+	return programPathIn(machine, renewerFile)
 }
 
 // waitIn returns the time in the file name of the folder Machine, and usual when the test has written none.

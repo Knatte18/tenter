@@ -10,13 +10,12 @@ import (
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/door"
-	"github.com/Knatte18/tenter/internal/login"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
 )
 
-// makerName is the name of the program that makes the tents, which lies beside this one.
+// makerName is the name of the program that makes the tents and renews logins, which lies beside this one.
 const makerName = "tenter-tent"
 
 // main runs the command line with the folders of the real machine, or what it was started for in a camp.
@@ -27,7 +26,7 @@ func main() {
 		os.Exit(125)
 	}
 	maker := filepath.Join(filepath.Dir(own), makerName)
-	program.RunWhenAsked(os.Args, login.Limits{AskedAfter: 5 * time.Minute, KilledAfter: 10 * time.Second}, proxy.New(proxy.Real()),
+	program.RunWhenAsked(os.Args, maker, proxy.New(proxy.Real()),
 		door.New(door.Settings{Limits: door.Limits{Command: time.Minute, Settings: 5 * time.Second}, RoomMaker: maker}))
 	userNumber := os.Geteuid()
 	os.Exit(cli.Run(cli.Settings{

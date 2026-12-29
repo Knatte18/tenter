@@ -4,11 +4,13 @@ package camp_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -22,6 +24,49 @@ import (
 func newCamps(t *testing.T) camp.Camps {
 	t.Helper()
 	return camp.Camps{Folder: filepath.Join(t.TempDir(), "tenter")}
+}
+
+// readObject returns the JSON object that the file holds.
+func readObject(t *testing.T, file string) map[string]any {
+	t.Helper()
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(content, &object); err != nil {
+		t.Fatal(err)
+	}
+	return object
+}
+
+// mustWriteRecordsAsTheExamples records the tent of the examples in their camp, and checks both records against them.
+func mustWriteRecordsAsTheExamples(t *testing.T, camps camp.Camps, tenterFolder, campFolder string) {
+	t.Helper()
+	own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: 4711, Program: "claude",
+		StartFolder: "/home/me/Code/webshop", Started: 1798189860, Bwrap: "/usr/bin/bwrap", Git: "/usr/bin/git",
+		Maker: "/usr/local/bin/tenter-tent", FirstProcess: 4712, FirstProcessStart: 123456},
+		nil, func([]byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples := filepath.Join("..", "..", "examples")
+	written := readObject(t, filepath.Join(own.Folder(), "tent.json"))
+	if want := readObject(t, filepath.Join(examples, "record-of-a-tent.json")); !reflect.DeepEqual(written, want) {
+		t.Errorf("tent.json holds %v; want %v", written, want)
+	}
+	written = readObject(t, filepath.Join(campFolder, "camp.json"))
+	want := readObject(t, filepath.Join(examples, "record-of-a-camp.json"))
+	// The camp got its time from the clock.
+	if started, isNumber := written["started"].(float64); isNumber && started > 0 {
+		written["started"] = want["started"]
+	}
+	if !reflect.DeepEqual(written, want) {
+		t.Errorf("camp.json holds %v; want %v", written, want)
+	}
+	if err := own.Remove(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCampIsFoundUntilItIsStopped(t *testing.T) {
@@ -196,7 +241,7 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
 	t.Parallel()
 	camps := newCamps(t)
-	const tenterFolder, path = "/code/_tenter", "/code"
+	const tenterFolder, path = "/home/me/Code/webshop/_tenter", "/home/me/Code/webshop"
 	replacement, err := camps.Replace(tenterFolder, path)
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +252,7 @@ func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
 	}
 	t.Cleanup(program.Release)
 	replacement.Release()
+	mustWriteRecordsAsTheExamples(t, camps, tenterFolder, replacement.Folder)
 	addTent := func() *camp.OwnTent {
 		t.Helper()
 		own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: os.Getpid()}, nil, func([]byte) error { return nil })

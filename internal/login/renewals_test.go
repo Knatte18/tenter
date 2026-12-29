@@ -47,6 +47,11 @@ func (file *renewedFile) setEnd(t *testing.T, left time.Duration) {
 func TestLoginIsRenewedInTimeAndRequestsWaitForIt(t *testing.T) {
 	t.Parallel()
 	const hour = time.Hour
+	var example struct {
+		Due int `json:"due_seconds_before_the_end"`
+	}
+	readExample(t, "renewal-of-a-login", &example)
+	due := time.Duration(example.Due) * time.Second
 	helps := func(t *testing.T, file *renewedFile) func() string {
 		return func() string { file.setEnd(t, hour); return "" }
 	}
@@ -77,7 +82,7 @@ func TestLoginIsRenewedInTimeAndRequestsWaitForIt(t *testing.T) {
 		check func(*testing.T, *renewedFile)
 	}{
 		{"three minutes before the end", 10 * time.Minute, helps, func(t *testing.T, file *renewedFile) {
-			time.Sleep(7*time.Minute - time.Second)
+			time.Sleep(10*time.Minute - due - time.Second)
 			mustTry(t, file, 0)
 			time.Sleep(11 * time.Second)
 			mustTry(t, file, 1)
@@ -191,26 +196,25 @@ func TestRenewProgramThatAnAgentCouldReplaceIsRefused(t *testing.T) {
 	}
 	const byAgent = "in the camp of /other/_tenter, opens for writing (policy:3)"
 	for _, tt := range []struct {
-		// command and program have BASE for the test's folder.
+		// command has BASE for the test's folder.
 		command string
-		program string
 		// reason is part of the error, and empty when the program can be started.
 		reason string
 	}{
-		{"plain ok", "BASE/safe/plain", ""},
-		{"BASE/safe/run", "BASE/safe/run", ""},
-		{"by-agent", "", byAgent},
-		{"by-script", "", byAgent},
-		{"through", "", byAgent},
-		{"BASE/agent/to-safe", "", byAgent},
-		{"relative", "", "by its full path"},
-		{"by-none", "", "not on this machine"},
-		{"gone", "", "gone is not a program"},
+		{"plain ok", ""},
+		{"BASE/safe/run", ""},
+		{"by-agent", byAgent},
+		{"by-script", byAgent},
+		{"through", byAgent},
+		{"BASE/agent/to-safe", byAgent},
+		{"relative", "by its full path"},
+		{"by-none", "not on this machine"},
+		{"gone", "gone is not a program"},
 	} {
-		inBase := func(text string) string { return strings.ReplaceAll(text, "BASE", base) }
-		program, err := login.CheckProgram(strings.Fields(inBase(tt.command)), "relative:"+base+"/safe", []login.Writer{writer})
-		if tt.reason == "" && (err != nil || program != inBase(tt.program)) {
-			t.Errorf("CheckProgram(%s) = %q, %v; want %q", tt.command, program, err, inBase(tt.program))
+		command := strings.ReplaceAll(tt.command, "BASE", base)
+		err := login.CheckProgram(strings.Fields(command), "relative:"+base+"/safe", []login.Writer{writer})
+		if tt.reason == "" && err != nil {
+			t.Errorf("CheckProgram(%s): error = %v; want none", tt.command, err)
 		}
 		if tt.reason != "" && (err == nil || !strings.Contains(err.Error(), tt.reason)) {
 			t.Errorf("CheckProgram(%s): error = %v; want it to name %q", tt.command, err, tt.reason)

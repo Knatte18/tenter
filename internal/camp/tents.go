@@ -29,11 +29,8 @@ const (
 	oldTentVersion = 3
 )
 
-// Where the parent and the start time of a process stand in /proc/<pid>/stat, counted from 1.
-const (
-	parentField    = 4
-	startTimeField = 22
-)
+// startTimeField is where the start time of a process stands in /proc/<pid>/stat, counted from 1.
+const startTimeField = 22
 
 // Tent describes a tent that is live, or about to be made.
 type Tent struct {
@@ -58,6 +55,9 @@ type Tent struct {
 	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
 	// The tent can then be stopped but not served, and Program, StartFolder, Started, Bwrap, Git and Maker may be empty.
 	HasOtherForm bool
+	// HasOldForm is true when the record has the older form whose tent can still be served.
+	// No login is renewed while such a tent lives.
+	HasOldForm bool
 }
 
 // LiveTentsError means that the camp has live tents.
@@ -167,7 +167,7 @@ func (camps Camps) tryToAddTent(tenterFolder string, tent Tent, list []byte,
 	case Crashed:
 		return nil, &CrashedError{Camp: camp}
 	}
-	settled, err := SettledIn(campFolder)
+	settled, err := settledIn(campFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +354,7 @@ func readTent(folder string) (Tent, error) {
 		FirstProcess:      kept.FirstProcess,
 		FirstProcessStart: kept.FirstProcessStart,
 		HasOtherForm:      hasOtherForm,
+		HasOldForm:        kept.Version == oldTentVersion,
 	}, nil
 }
 
@@ -375,28 +376,18 @@ func readFirstProcess(folder string, first *firstProcessRecord) error {
 // StartTime returns when the process with the number given started, in the kernel's clock ticks since the machine did.
 // The number and the time together stand for one process, also when another gets the number later.
 func StartTime(process int) (uint64, error) {
-	_, started, err := readStat(process)
-	return started, err
-}
-
-// readStat returns the parent of a process, and when it started in clock ticks since the machine did.
-func readStat(process int) (parent int, started uint64, err error) {
 	file := filepath.Join("/proc", strconv.Itoa(process), "stat")
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	// The second field is the program's name in parentheses, and can itself hold spaces and parentheses.
 	fields := bytes.Fields(content[bytes.LastIndexByte(content, ')')+1:])
 	const fieldsBefore = 2
 	if len(fields) < startTimeField-fieldsBefore {
-		return 0, 0, fmt.Errorf("%s has only %d fields", file, len(fields)+fieldsBefore)
+		return 0, fmt.Errorf("%s has only %d fields", file, len(fields)+fieldsBefore)
 	}
-	if parent, err = strconv.Atoi(string(fields[parentField-fieldsBefore-1])); err != nil {
-		return 0, 0, err
-	}
-	started, err = strconv.ParseUint(string(fields[startTimeField-fieldsBefore-1]), 10, 64)
-	return parent, started, err
+	return strconv.ParseUint(string(fields[startTimeField-fieldsBefore-1]), 10, 64)
 }
 
 // Describe returns the words that tell the user which live tent is meant.

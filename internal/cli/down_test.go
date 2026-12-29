@@ -1,4 +1,4 @@
-// down_test.go tests that tenter down stops live tents, also those that do not end by themselves.
+// down_test.go tests that tenter down stops live tents, also those that do not end by themselves, and nothing else.
 // It also tests that a test run which is killed leaves none.
 
 package cli_test
@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -82,6 +83,54 @@ func TestDownStopsLiveTents(t *testing.T) {
 	left, err := os.ReadDir(filepath.Join(project.Machine, "run", "tenter"))
 	if err != nil || len(left) != 1 || left[0].Name() != "lock" {
 		t.Errorf("tenter down left %v, %v; want only the lock", left, err)
+	}
+}
+
+func TestDownKillsNoProcessThatGotTheNumberOfAGoneOne(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// later is how much later the process started than the one that the record names, in clock ticks.
+		later uint64
+		// ending is the signal that ends the process. The test sends TERM once tenter down is done.
+		ending syscall.Signal
+	}{
+		{"the number of a gone process", 1, syscall.SIGTERM},
+		{"the process itself", 0, syscall.SIGKILL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := tenttest.NewCamp(t, "write: [.]")
+			attack := tenttest.Attack(t, "leave-behind", "held")
+			tent := project.Command(append([]string{"run", "sh", "-c", ignoreAsking, "sh"}, attack...)...)
+			tenttest.StartReady(t, tent)
+
+			outside := exec.Command("sleep", "1000")
+			if err := outside.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = outside.Process.Kill() })
+			started, err := camp.StartTime(outside.Process.Pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, _ := recordOf(t, project, tent)
+			first := fmt.Sprintf(`{"first_process": %d, "first_process_start": %d}`, outside.Process.Pid, started-tt.later)
+			if err := os.WriteFile(camp.HandedFilesIn(filepath.Dir(file)).FirstProcess, []byte(first), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			project.MustRun(t, "down", "--yes")
+			_ = tent.Wait()
+			// A process that was killed already keeps the signal that ended it.
+			if err := outside.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			_ = outside.Wait()
+			if status := outside.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != tt.ending {
+				t.Errorf("the process outside was ended by %v; want %v", status.Signal(), tt.ending)
+			}
+		})
 	}
 }
 

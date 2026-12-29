@@ -1,4 +1,5 @@
-// maker.go builds the Rust program that makes the tents and git rooms, and says which such program a project has.
+// maker.go builds the Rust programs, and says which of them a project has.
+// The released one makes the tents and git rooms, and one with times that a test can shorten renews logins.
 
 package tenttest
 
@@ -17,23 +18,46 @@ import (
 	"github.com/Knatte18/tenter/internal/cli"
 )
 
-// makerFile is the file in the folder Machine that holds the path of the program that makes the tents.
-const makerFile = "tent-maker"
+// The files in the folder Machine that each hold the path of a program.
+const (
+	// makerFile is for the program that makes the tents.
+	makerFile = "tent-maker"
+	// renewerFile is for the program that renews logins.
+	renewerFile = "renewer"
+)
+
+// rustPrograms holds the full paths of the programs in Rust, as they are in this repository.
+type rustPrograms struct {
+	// maker is the released program, and renewer the one that is only for tests.
+	maker, renewer string
+}
+
+// rustProgramsOf returns the programs in Rust, which are built when they are not yet.
+func rustProgramsOf(t *testing.T) rustPrograms {
+	t.Helper()
+	built, err := builtRustPrograms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return built
+}
 
 // tentMaker returns the full path of the program that makes the tents, as it is in this repository.
 func tentMaker(t *testing.T) string {
 	t.Helper()
-	path, err := builtRustProgram()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return rustProgramsOf(t).maker
 }
 
 // MakeTentsWith has the program at path, which must be a full path, make the tents of the project from now on.
 func (project *Project) MakeTentsWith(t *testing.T, path string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(project.Machine, makerFile), []byte(path), 0o600); err != nil {
+	project.writeProgramPath(t, makerFile, path)
+}
+
+// writeProgramPath puts the path of a program in the file name of the folder Machine.
+func (project *Project) writeProgramPath(t *testing.T, name, path string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project.Machine, name), []byte(path), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,48 +94,59 @@ func makerIn(userNumber, machine string) cli.TentMaker {
 	if err != nil {
 		panic(err)
 	}
-	return cli.TentMaker{Path: makerPathIn(machine), Tenter: []string{own, tenterWord, userNumber, machine}}
+	return cli.TentMaker{Path: programPathIn(machine, makerFile), Tenter: []string{own, tenterWord, userNumber, machine}}
 }
 
-// makerPathIn returns the path of the program that makes the tents of the project that has the folder machine.
+// programPathIn returns the path of a program that the file name holds in machine, the folder of a project.
 // It returns nothing when machine is the folder of no project.
-func makerPathIn(machine string) string {
-	path, err := os.ReadFile(filepath.Join(machine, makerFile))
+func programPathIn(machine, name string) string {
+	path, err := os.ReadFile(filepath.Join(machine, name))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		panic(err)
 	}
 	return string(path)
 }
 
-// builtRustProgram builds the Rust program as a release does, once in each process, and returns its full path.
-var builtRustProgram = sync.OnceValues(func() (string, error) {
+// builtRustPrograms builds the programs in Rust as a release does, once in each process.
+var builtRustPrograms = sync.OnceValues(func() (rustPrograms, error) {
 	root, err := repositoryFolder()
 	if err != nil {
-		return "", err
+		return rustPrograms{}, err
 	}
 	if err := lookAtRustFiles(root); err != nil {
-		return "", err
+		return rustPrograms{}, err
 	}
-	build := exec.Command("cargo", "build", "--release", "--locked", "--message-format=json")
+	build := exec.Command("cargo", "build", "--release", "--locked", "--workspace", "--message-format=json")
 	build.Dir = root
 	var said bytes.Buffer
 	build.Stderr = &said
 	told, err := build.Output()
 	if err != nil {
-		return "", fmt.Errorf("build the program in Rust: %w\n%s", err, said.String())
+		return rustPrograms{}, fmt.Errorf("build the programs in Rust: %w\n%s", err, said.String())
 	}
+	paths := map[string]string{}
 	for line := range bytes.Lines(told) {
 		var message struct {
 			Executable string `json:"executable"`
+			Target     struct {
+				Name string `json:"name"`
+			} `json:"target"`
 		}
 		if err := json.Unmarshal(line, &message); err != nil {
-			return "", fmt.Errorf("cargo wrote %q: %w", line, err)
+			return rustPrograms{}, fmt.Errorf("cargo wrote %q: %w", line, err)
 		}
-		if message.Executable != "" {
-			return filepath.EvalSymlinks(message.Executable)
+		if message.Executable == "" {
+			continue
+		}
+		if paths[message.Target.Name], err = filepath.EvalSymlinks(message.Executable); err != nil {
+			return rustPrograms{}, err
 		}
 	}
-	return "", errors.New("cargo named no program that it built")
+	built := rustPrograms{maker: paths["tenter-tent"], renewer: paths["tenter-tent-tester"]}
+	if built.maker == "" || built.renewer == "" {
+		return rustPrograms{}, fmt.Errorf("cargo named only the programs %v", paths)
+	}
+	return built, nil
 })
 
 // repositoryFolder returns the folder of the repository that the test runs in.
@@ -132,7 +167,7 @@ func repositoryFolder() (string, error) {
 	}
 }
 
-// lookAtRustFiles looks at each file that the Rust program is built from.
+// lookAtRustFiles looks at each file that the Rust programs are built from.
 // Go keeps the result of a test run until a file changes that the run has looked at, and does not see what Cargo reads.
 func lookAtRustFiles(root string) error {
 	for _, name := range []string{"rust", ".cargo", "Cargo.toml", "Cargo.lock"} {

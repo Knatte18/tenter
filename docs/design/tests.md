@@ -44,8 +44,9 @@ The group **Rules** has tests in both languages.
 The program in Rust, which reads the policy and makes every tent and git room,
 has [tests of its own](rust.md#tests), written in Rust.
 They ask it questions, hand it lists, and look at what it answers or refuses and at the real tents that it makes.
-The tests in Go that make a project build it with `cargo build --release --locked`,
+The tests in Go that make a project build it with `cargo build --release --locked --workspace`,
 so they fail on a machine without Cargo.
+That also builds [the program that renews logins in those tests](rust.md#tests), with times that a test can shorten.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -61,7 +62,7 @@ The tests start tents, so they run outside the tents.
   A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
   which it knows by the path of the list.
   In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
-- Nothing waits for time to pass, with nine exceptions:
+- Nothing waits for time to pass, with ten exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -70,14 +71,16 @@ The tests start tents, so they run outside the tents.
   the camp daemon, which looks once a second whether its camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   the five seconds that the program that makes a git room has to end after it was killed,
+  the second that a login file which is being written gets to become whole, in the tests in Rust,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All nine are real, since they wait for real processes, folders and connections.
+  All ten are real, since they wait for real processes, files, folders and connections.
   The tests shorten the first five,
-  and leave the sixth, the seventh and the eighth as they are, since those times are constants.
+  and leave the sixth, the seventh, the eighth and the ninth as they are, since those times are constants.
   The limits, such as three minutes before `renew`, are read from a clock the test sets.
+  The program in Rust reads the real clock, so its test of those three minutes gives the key an end a minute to each side.
   The git guard's limit on a command is long in every test but those that wait for it.
 - Nothing needs the internet, but for the tests with the real Claude.
 
@@ -165,6 +168,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 Two camps with one login file run it once between them.
 One that is under way lives on over `tenter up`, and one that hangs is ended.
 It runs for the newest tent with the settled entry, and not at all beside a tent of another version.
+When it hangs, a process that has got the number of one that it started is never killed, which is told by the start time.
 The pack `claude` is tested with a stand-in for Claude, and with the ordinary programs that the machine has.
 The real key must not be in the log.
 Every request that the proxy judges must be there, by a line or in a count.
@@ -211,6 +215,7 @@ From step 2:
   also with a tent that ignores `TERM`, one that is stopped, and one whose output nobody reads.
   A `tenter run` started meanwhile is stopped or refused.
 - `tenter down` stops no tent without a yes.
+- `tenter down` never kills a process that has got the number of a tent's first process, which it knows by its start time.
 - A `tenter down` that was killed is finished by the next one, and until then the camp takes no tent.
 - The folder of a `tenter run` that was killed is removed.
 - When `tenter-tent` is killed after `bwrap` has made the tent and before the start message,
@@ -239,7 +244,8 @@ From step 3:
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about no login that was settled.
-  A live tent with [a record of that version](rust.md#examples-that-both-sides-read) then reaches what its own list opens.
+  A live tent with [a record of that version](rust.md#examples-that-both-sides-read) then reaches what its own list opens,
+  and `tenter up` names it, since no login is renewed while it lives.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
 - A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.

@@ -292,8 +292,7 @@ func TestExamplesAreReadOnBothSides(t *testing.T) {
 		if !strings.Contains(inGo.String(), name) {
 			t.Errorf("no test in Go reads the example %s", entry.Name())
 		}
-		// Only Go reads the settled logins so far.
-		if name != "settled-logins" && !strings.Contains(inRust.String(), name) {
+		if !strings.Contains(inRust.String(), name) {
 			t.Errorf("no test in rust/tests reads the example %s", entry.Name())
 		}
 	}
@@ -314,6 +313,7 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 		}},
 		{"rust/Cargo.toml", rustLibraries, []string{
 			"base64",
+			"jiff",
 			"landlock",
 			"rustix",
 			"saphyr-parser",
@@ -322,7 +322,9 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 			"serde_json",
 			"signal-hook",
 		}},
-		{"Cargo.toml", rustWorkspace, []string{`members = ["rust"]`}},
+		{"rust/tester/Cargo.toml", rustLibraries, []string{"tenter-tent"}},
+		// A build of a release must leave the program for the tests out.
+		{"Cargo.toml", rustWorkspace, []string{`default-members = ["rust"]`, `members = ["rust", "rust/tester"]`}},
 	}
 	for _, tt := range tests {
 		direct := tt.read(readFile(t, tt.file))
@@ -375,7 +377,7 @@ func rustLibraries(manifest string) []string {
 func rustWorkspace(manifest string) []string {
 	found := rustLibraries(manifest)
 	for line := range strings.Lines(manifest) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "members") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(strings.TrimPrefix(line, "default-"), "members") {
 			found = append(found, line)
 		}
 	}

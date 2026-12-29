@@ -14,7 +14,7 @@ mod network;
 mod programs;
 mod put_in;
 mod refused;
-mod renewal;
+pub mod renewal;
 mod repositories;
 mod search;
 mod second_names;

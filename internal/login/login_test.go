@@ -1,11 +1,15 @@
 // login_test.go tests which login files can be read, and which texts and ends of keys in them can be used.
+// It also tests how the Rust program is asked to renew one.
 
 package login_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,65 +19,104 @@ import (
 	"github.com/Knatte18/tenter/internal/login"
 )
 
+// readExample reads the example called name, which the tests of the Rust program read too, into into.
+func readExample(t *testing.T, name string, into any) {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "..", "examples", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(content, into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// realFolder returns a new folder with no link in its path.
+func realFolder(t *testing.T) string {
+	t.Helper()
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// fileState is what lies at the path of a login file.
+type fileState struct {
+	// Kind is file, link, pipe or gone.
+	Kind    string `json:"kind"`
+	Content string `json:"content"`
+	// Size is what the content is filled up to with spaces.
+	Size int `json:"size"`
+}
+
+// put makes the file at path as the state says.
+func (state fileState) put(path string) error {
+	content := []byte(state.Content + strings.Repeat(" ", max(0, state.Size-len(state.Content))))
+	switch state.Kind {
+	case "file":
+		return os.WriteFile(path, content, 0o600)
+	case "link":
+		return errors.Join(os.WriteFile(path+".real", content, 0o600), os.Symlink(path+".real", path))
+	case "pipe":
+		return syscall.Mkfifo(path, 0o600)
+	case "gone":
+		return os.RemoveAll(path)
+	}
+	return fmt.Errorf("there is no kind %q", state.Kind)
+}
+
 func TestOnlyWholeOrdinaryFilesAreRead(t *testing.T) {
 	t.Parallel()
-	const whole = `{"token": "real"}`
-	write := func(content string) func(string) error {
-		return func(file string) error { return os.WriteFile(file, []byte(content), 0o600) }
+	var example struct {
+		Cases []struct {
+			Name  string    `json:"name"`
+			First fileState `json:"first"`
+			// Later is what the file becomes while it is being read, and nil when it stays.
+			Later *fileState `json:"later"`
+			Found string     `json:"found"`
+		} `json:"cases"`
 	}
-	tests := []struct {
-		name string
-		// make makes the file, and later changes it half a second after the reading has begun. Both may be nil.
-		make, later func(file string) error
-		// reason is part of the error, and empty when the file is read.
-		reason string
-		// takes is how long the reading waits, but for the last pause between two tries.
-		takes time.Duration
-	}{
-		{"whole", write(whole), nil, "", 0},
-		{"missing", nil, nil, "missing", 0},
-		{"being written", write(whole[:9]), write(whole), "", 500 * time.Millisecond},
-		{"removed while it is being written", write(""), os.Remove, "missing", 500 * time.Millisecond},
-		{"never whole", write(whole + "}"), nil, "whole JSON", time.Second},
-		{"just small enough", write(whole + strings.Repeat(" ", 1<<20-len(whole))), nil, "", 0},
-		{"too large", write(whole + strings.Repeat(" ", 1<<20)), nil, "1 MiB", 0},
-		{"pipe", func(file string) error { return syscall.Mkfifo(file, 0o600) }, nil, "ordinary", 0},
-		{"link", func(file string) error {
-			return errors.Join(write(whole)(file+".real"), os.Symlink(file+".real", file))
-		}, nil, "symbolic links", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	readExample(t, "login-files", &example)
+	// Each is a part of the error.
+	reasons := map[string]string{"whole": "", "missing": "missing", "not whole": "whole JSON", "too large": "1 MiB",
+		"not ordinary": "ordinary", "link": "symbolic links"}
+	for _, tt := range example.Cases {
+		t.Run(tt.Name, func(t *testing.T) {
 			t.Parallel()
-			folder, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
+			reason, isKnown := reasons[tt.Found]
+			if !isKnown {
+				t.Fatalf("there is no outcome %q", tt.Found)
+			}
+			file := filepath.Join(realFolder(t), "login.json")
+			if err := tt.First.put(file); err != nil {
 				t.Fatal(err)
 			}
-			file := filepath.Join(folder, "login.json")
-			if tt.make != nil {
-				if err := tt.make(file); err != nil {
-					t.Fatal(err)
-				}
-			}
 			synctest.Test(t, func(t *testing.T) {
-				if tt.later != nil {
+				const change = 500 * time.Millisecond
+				// The reading waits this long, but for the last pause between two tries.
+				var wait time.Duration
+				if tt.Later != nil {
+					wait = change
 					go func() {
-						time.Sleep(500 * time.Millisecond)
-						if err := tt.later(file); err != nil {
+						time.Sleep(change)
+						if err := tt.Later.put(file); err != nil {
 							t.Error(err)
 						}
 					}()
+				} else if tt.Found == "not whole" {
+					wait = time.Second
 				}
 				begun := time.Now()
 				read, err := login.Read(t.Context(), file)
-				if took := time.Since(begun); took < tt.takes || took > tt.takes+100*time.Millisecond {
-					t.Errorf("Read waited %v; want about %v", took, tt.takes)
+				if took := time.Since(begun); took < wait || took > wait+100*time.Millisecond {
+					t.Errorf("Read waited %v; want about %v", took, wait)
 				}
-				if tt.reason != "" {
-					if err == nil || !strings.Contains(err.Error(), tt.reason) {
-						t.Errorf("error = %v; want it to name %q", err, tt.reason)
+				if reason != "" {
+					if err == nil || !strings.Contains(err.Error(), reason) {
+						t.Errorf("error = %v; want it to name %q", err, reason)
 					}
-					if errors.Is(err, login.ErrMissing) != (tt.reason == "missing") {
+					if errors.Is(err, login.ErrMissing) != (tt.Found == "missing") {
 						t.Errorf("error = %v; want ErrMissing only for a missing file", err)
 					}
 					return
@@ -92,11 +135,7 @@ func TestOnlyWholeOrdinaryFilesAreRead(t *testing.T) {
 // readContent returns what a login file with the content given holds.
 func readContent(t *testing.T, content string) login.File {
 	t.Helper()
-	folder, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(folder, "login.json")
+	file := filepath.Join(realFolder(t), "login.json")
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -128,23 +167,72 @@ func TestOnlyUsableTextsAndEndsAreTakenFromAFile(t *testing.T) {
 		}
 	}
 
-	// The payload of the first JWT is {"exp":1798189860}, and that of the second {"sub":"me"}.
-	read = readContent(t, `{"seconds": 1798189860, "milliseconds": 1798189860123, "date": "2026-12-25T09:11:00Z",
-		"zone": "2026-12-25T11:11:00.1234567891234+02:00", "jwt": "e30.eyJleHAiOjE3OTgxODk4NjB9.c2ln",
-		"endless": "e30.eyJzdWIiOiJtZSJ9.c2ln", "parts": "a.b", "broken": "a.%.c", "local": "2026-12-25T09:11:00",
-		"word": "soon", "digits": "1798189860", "none": null, "zero": 0, "negative": -1, "huge": 1e300, "yes": true}`)
-	whole := time.Date(2026, 12, 25, 9, 11, 0, 0, time.UTC)
-	for field, want := range map[string]time.Time{
-		"seconds": whole, "milliseconds": whole.Add(123 * time.Millisecond), "date": whole,
-		"zone": whole.Add(123456789), "jwt": whole,
-	} {
-		if end, isKnown := read.End([]string{field}); !isKnown || !end.Equal(want) {
-			t.Errorf("End(%s) = %v, %v; want %v", field, end, isKnown, want)
+	var example struct {
+		File json.RawMessage `json:"file"`
+		// Ends holds the seconds since 1970 of each field with an end. A point leads one level down.
+		Ends       map[string]string `json:"ends"`
+		WithoutEnd []string          `json:"without_end"`
+	}
+	readExample(t, "ends-of-keys", &example)
+	read = readContent(t, string(example.File))
+	if len(example.Ends) == 0 || len(example.WithoutEnd) == 0 {
+		t.Fatal("the example holds no ends, or no fields without one")
+	}
+	for field, want := range example.Ends {
+		end, isKnown := read.End(strings.Split(field, "."))
+		if got := fmt.Sprintf("%d.%09d", end.Unix(), end.Nanosecond()); !isKnown || got != want {
+			t.Errorf("End(%s) = %s, %v; want %s", field, got, isKnown, want)
 		}
 	}
-	for _, field := range []string{"endless", "parts", "broken", "local", "word", "digits", "none", "zero", "negative", "huge", "yes", "gone"} {
-		if end, isKnown := read.End([]string{field}); isKnown {
+	for _, field := range example.WithoutEnd {
+		if end, isKnown := read.End(strings.Split(field, ".")); isKnown {
 			t.Errorf("End(%s) = %v; want none", field, end)
+		}
+	}
+}
+
+func TestARenewalIsAskedForAndAnsweredInTheAgreedForm(t *testing.T) {
+	t.Parallel()
+	var example struct {
+		Arguments []string                   `json:"arguments"`
+		Answers   map[string]json.RawMessage `json:"answers"`
+	}
+	readExample(t, "renewal-of-a-login", &example)
+	file := example.Arguments[2]
+	notRenewed := "the login file " + file + " is not renewed: "
+	folder := realFolder(t)
+	for name, tt := range map[string]struct{ script, want string }{
+		"renewed":       {"echo '" + string(example.Answers["renewed"]) + "'", ""},
+		"missing":       {"echo '" + string(example.Answers["missing"]) + "'", notRenewed + "the login file is missing"},
+		"unknown field": {`echo '{"fault":null,"new":1}'`, notRenewed + "the process that renews it gave an answer that cannot be read: "},
+		"refused":       {"echo 'tenter: error: no such word' >&2; exit 125", notRenewed + "no such word"},
+		"killed":        {"echo secret >&2; kill -9 $$", notRenewed + "the process that renews it ended without a reason: signal: killed"},
+	} {
+		// The stand-in is a script, which its shell reads through the number that it was handed over with.
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + folder + "/arguments'\n" + tt.script + "\n"
+		path := filepath.Join(folder, "program")
+		if err := errors.Join(os.WriteFile(path+".new", []byte(script), 0o700), os.Rename(path+".new", path)); err != nil {
+			t.Fatal(err)
+		}
+		program, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The open file is what counts, also when the path leads nowhere.
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		said := login.Job{Program: program, CampFolder: example.Arguments[1], File: file, Expires: example.Arguments[3:]}.Run()
+		program.Close()
+		if said != tt.want && (name != "unknown field" || !strings.HasPrefix(said, tt.want)) {
+			t.Errorf("%s: Run said %q; want %q", name, said, tt.want)
+		}
+		got, err := os.ReadFile(folder + "/arguments")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if arguments := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(arguments, example.Arguments) {
+			t.Errorf("%s: the program got the arguments %q; want %q", name, arguments, example.Arguments)
 		}
 	}
 }

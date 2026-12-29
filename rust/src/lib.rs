@@ -1,4 +1,5 @@
 //! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
+//! It also renews logins.
 //!
 //! The list says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -9,6 +10,7 @@
 //! and which the code that makes a tent does not call.
 
 mod asked;
+pub mod camp;
 mod camp_path;
 mod decide;
 mod ending;
@@ -19,6 +21,7 @@ mod first;
 mod kernel;
 mod limit;
 mod list;
+pub mod login;
 mod look_up;
 mod make;
 pub mod packs;
@@ -47,15 +50,21 @@ const NOT_STARTED: u8 = 125;
 /// A path that exists in every tent, and not outside.
 const TENT_MARK: &str = "/etc/tenter";
 
+/// What differs between the program in a release and the one that tests start.
+pub struct Settings {
+    /// How long the command that renews a login may take.
+    pub renewal: login::Limits,
+}
+
 /// Does what the arguments ask for, and gives the exit code of the process.
 /// The arguments are all those of this process, with the name it was started by first.
-pub fn run(arguments: &[OsString]) -> ExitCode {
+pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
     if let Some(code) = shim::run_when_asked(arguments) {
         return code;
     }
     let done = match arguments.get(1..).unwrap_or_default() {
         [word, sockets @ ..] if word == first::WORD => Ok(first::run(sockets)),
-        asked => run_outside(asked),
+        asked => run_outside(asked, settings),
     };
     done.unwrap_or_else(|refusal| {
         refusal.print();
@@ -64,7 +73,7 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
 }
 
 /// Does what is only done outside the tents, and gives the exit code of the process.
-fn run_outside(asked: &[OsString]) -> Result<ExitCode, Refusal> {
+fn run_outside(asked: &[OsString], settings: &Settings) -> Result<ExitCode, Refusal> {
     match fs::symlink_metadata(TENT_MARK) {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => {
@@ -90,13 +99,18 @@ fn run_outside(asked: &[OsString]) -> Result<ExitCode, Refusal> {
             asked::answer_under_lock(lock, decide::answer_list)
         }
         [word] if word == decide::LIST_WORD => asked::answer(decide::answer_list),
+        [word, camp_folder, file, expires @ ..] if word == login::WORD && !expires.is_empty() => {
+            login::renew(camp_folder, file, expires, &settings.renewal)
+        }
         _ => Err(Refusal::new(format!(
             "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, \
-             tenter-tent {} [<number of the lock>], or tenter-tent {}",
+             tenter-tent {} [<number of the lock>], tenter-tent {}, \
+             or tenter-tent {} <folder of the camp> <login file> <name in the file>...",
             camp_path::WORD,
             packs::WORD,
             decide::LIST_WORD,
-            decide::WORD
+            decide::WORD,
+            login::WORD
         ))),
     }
 }

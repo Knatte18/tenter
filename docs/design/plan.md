@@ -90,7 +90,7 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 ## Built in this order
 
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
-makes the finished list and brings the shipped packs up to date.
+makes the finished list, brings the shipped packs up to date and renews logins.
 For a tent or a git room, Go hands it the finished list and the facts of the start,
 and Rust adds all that follows from them.
 In `v1.0.0` those parts are in Go too.

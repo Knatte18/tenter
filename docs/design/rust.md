@@ -6,6 +6,7 @@ Part of [the design](README.md).
 It makes a tent from the finished list and a few facts, sets its locks, and runs what lives in the tent.
 It also does what [Go asks it for](#what-go-asks-for): it reads the policy to check the camp's path,
 brings the packs up to date, makes the finished list, and finds the protected names that were made in a tent.
+And it [renews a login](#the-renewal-of-a-login) when the camp daemon says so.
 Only Rust reads a policy and a pack.
 Go keeps the commands, the camp daemon, the proxy and the git guard.
 
@@ -21,6 +22,7 @@ than that `tenter run` while a tent lives.
 | `cargo build --release --locked` | `tenter-tent` |
 
 Neither build starts the other, but [the tests in Go](#tests) start the second.
+The second leaves out [a program that only the tests use](#tests).
 A release holds both files, from the same commit and side by side in one folder.
 `tenter` finds the other beside its own file, and `tenter up`, `tenter run` and `tenter show` say so when it is missing.
 
@@ -53,7 +55,7 @@ A planted `bwrap` or `git` is never started.
 **Go checks, before it writes the list for a tent:**
 
 - that no line opens what each tent has of its own;
-- that no live tent can replace the program of a `renew`;
+- that no live tent can replace the program of a `renew`, which Rust checks again before each renewal;
 - that the tent opens the folder it starts in.
 
 **The module `tent` checks, for every list:**
@@ -357,6 +359,30 @@ Exactly one of the three fields of the answer is there, and the others are `null
   A folder of yours that can be listed and not searched stops the list too, at the first folder in it,
   since you can give back the right, and so can an agent where the folder around it is open for writing.
 
+### The renewal of a login
+
+`tenter-tent renew-a-login <camp's folder> <login file> <name>...` is no question like those above, since it can take minutes.
+The names lead to the end of the key in the file, one for each level.
+[network.md](network.md#renewing-a-login) says what the command gets, and which programs may do it.
+
+- **The camp daemon says when a file is renewed**, and Rust looks again once it has the lock on the file.
+  Rust chooses the tent whose login counts, checks the program, runs the command and waits for all that it started.
+- **The daemon starts it from the file that it opened when it started itself**,
+  so an update of tenter puts no other version in its place.
+- **It lives on when the daemon ends.** It has a session of its own, starts in `/`, and gets an empty environment.
+  It holds the lock on the login file and none of the daemon's.
+  When nobody is left to read its answer, it ends all the same.
+- **The answer is one JSON object on output**, under the rules for the answers above.
+  Its one field, `fault`, is the text that says what went wrong, or `null` when nothing did.
+  The login can be renewed all the same, as when the folder of the command could not be removed.
+  The text holds no part of a login.
+- **It ends with 0 when it has answered.** Otherwise the daemon writes down how it ended.
+- **It reads the records of all camps and their live tents.**
+  Of the forms of a tent's record it takes only form 4, and it reads no file that Go's `encoding/gob` wrote.
+  A tent with another form is one that does not say where its agent can write.
+- **It signals a process only when its start time is the one it was found with**,
+  since another process can have got the number.
+
 ### What YAML may hold
 
 Only Rust reads a policy and a pack, in `rust/src/policy`.
@@ -386,7 +412,8 @@ The camp daemon, the renewing of logins and the end of the tent read it.
 For a git room and for the tent that `tenter up` tries,
 Go writes a finished list that holds only what the tent is made from, and nothing in the other fields.
 `rust/src/finished` reads the finished list too, as a part of [the list that a tent is made from](#the-list)
-and of [the question about a gone tent](#what-go-asks-for).
+and of [the question about a gone tent](#what-go-asks-for),
+and as the file itself for [the renewal of a login](#the-renewal-of-a-login).
 It refuses any other version, and a field that is unknown, missing or there twice,
 and also a text with a zero byte.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
@@ -426,10 +453,34 @@ The kinds are [the same words](#places).
 
 **The settled logins** of a camp are JSON under the same rules, in the file `logins` in the camp's folder.
 They have `version`, which is the number 2, and `logins`, as in the finished list.
+Go writes and reads them, and `rust/src/finished` reads them for the renewal of a login.
+A camp with nothing settled has no such file, or an empty one.
 
-`v1.1.0` and older versions wrote both with Go's `encoding/gob`, and Go still reads those files.
+`v1.1.0` and older versions wrote both with Go's `encoding/gob`, and only Go still reads those files.
 It tells them from JSON by the first byte.
 A tent's record has form 4 when its list is JSON, and form 3 when it is not, and tenter serves both.
+
+**The record of a tent** is the file `tent.json` in the tent's folder.
+Go writes it, and Rust reads it for [the renewal of a login](#the-renewal-of-a-login).
+It is one object in JSON, with bytes in base64, and a reader passes over a field that it does not know.
+
+| Field | What it is |
+| --- | --- |
+| `version` | The number 4 |
+| `process_id` | The process that makes the tent, and ends with it |
+| `first_process`, `first_process_start` | The number and start time of the tent's first process, both 0 until the tent is made. [The first process file](#what-else-passes-between-the-two) counts before them |
+| `program`, `start_folder` | The program, and the folder that it starts in, as bytes |
+| `started` | When the tent was asked for, in seconds since 1970, and 0 when that is unknown |
+| `bwrap`, `git`, `maker` | The paths of `bwrap`, of the real git and of the program that makes the tent, as bytes |
+
+**The record of a camp** is the file `camp.json` in the camp's folder, under the same rules:
+
+| Field | What it is |
+| --- | --- |
+| `version` | The number 1 |
+| `tenter_folder`, `path` | The looked-up paths of `_tenter` and of what the camp covers, as bytes |
+| `state` | `started` or `stopping` |
+| `started` | When the camp was made, in seconds since 1970, and 0 when that is unknown |
 
 ## How `tenter` uses it
 
@@ -516,10 +567,15 @@ The owner of the repository has said yes to these, and [`PATTERN.md`](../../PATT
 | `saphyr-parser` | Read YAML with the line of each part, and with the anchors and tags that a policy may not have |
 | `serde`, `serde_json` | Read the list, and refuse what is unknown or comes twice |
 | `base64` | Bytes in the list |
+| `jiff` | Read the date that a key ends at |
 | `rustix` | Kernel calls without `unsafe` |
 | `landlock` | The rules for sockets, and those that close the program of an order off from other processes |
 | `signal-hook` | Catch signals without `unsafe` |
 | `seccompiler` | The form of a step in a filter, and to set the filter for each order in a tent that already runs |
+
+`jiff` brings `jiff-core` along.
+`log`, `jiff-static`, `portable-atomic` and `portable-atomic-util` stand in `Cargo.lock` because of it too,
+but no build for Linux on `amd64` compiles them.
 
 The compiler refuses `unsafe` in the whole program, but for one file, `rust/src/kernel.rs`.
 It is allowed there to run calls between fork and exec, to take over an open file by its number,
@@ -529,13 +585,14 @@ Each block has its reason beside it.
 ## The pieces
 
 The crate is a library and a main file.
-`rust/src/main.rs` only hands the library's function `run` what differs between a release and a test.
-That is nothing yet but the arguments of the process.
+`rust/src/main.rs` only hands the library's function `run` what differs between a release and a test,
+beside the arguments of the process: how long the command that renews a login may take.
 The library also shows some modules to the tests:
 `policy`, since no answer says line by line what a policy or a pack holds, `packs`, for packs with earlier versions,
 `repositories`, since it answers no question of its own, `sha256`,
 `filter`, since a filter is judged call by call,
-and `finished`, for the look-ups that nothing in Rust uses yet.
+`finished`, for the look-ups that nothing in Rust uses yet and for the form of the settled logins,
+`login`, for how a login file is read, and `camp`, for the signals to a process with a used number.
 
 These pieces answer questions:
 
@@ -547,8 +604,15 @@ These pieces answer questions:
 | `packs` | Copies and replaces the shipped packs |
 | `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
-| `finished` | Holds the finished list and the look-ups in it |
-| `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found |
+| `finished` | Holds the finished list and the look-ups in it, and reads the settled logins |
+| `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found. It also checks the program and the `PATH` of a `renew` |
+
+These renew a login:
+
+| Piece | What it does |
+| --- | --- |
+| `login` | Reads the login file, chooses the tent whose login counts, runs its command and says how it went |
+| `camp` | Reads the records of the camps and their live tents, takes their locks and that of a login file, and knows a process by its number and start time |
 
 Two pieces serve more than one other: `list` holds the list that a tent is made from and the small files that follow from it,
 and `look_up.rs` follows a path link by link, for the finished list and for the home folder.
@@ -608,6 +672,9 @@ Within a part more can stand in both.
 | How `.tenter` is made when it is missing: with the rights 0700, and a `.gitignore` that holds `*` and gets its name only when it is whole. Of the daemon and the proxy, only the one that made the folder writes it, under a name that `tenter up` does not use for its own | The same |
 | The most connections that one tent has at once, 256 | The proxy refuses more, and `tenter up` counts with it when it warns about the limit on open files |
 
+One difference in how a login file is read is left:
+Rust refuses a file whose values are nested 128 levels deep or more, which Go reads.
+
 **For a while:**
 
 | What | In both from | Until |
@@ -631,6 +698,7 @@ Within a part more can stand in both.
 | How the camp daemon is started: its arguments, its variables and its answer | Part 3 | Part 4 |
 | The request of `tenter run` to the camp daemon, and its answer | Part 3 | Part 4 |
 | The settled logins | Part 3 | Part 4 |
+| How long before the end of its key a login file is renewed, three minutes: the daemon asks, and Rust looks again under the lock | Part 3 | Part 3 is whole |
 
 Outside `.tenter`, both also open paths without following links, by the same kernel call, which leaves nothing to agree on.
 The camp daemon and the proxy each turn off their own core dumps and raise their own limit on open files,
@@ -642,8 +710,9 @@ The folder `examples` holds one example of each form in the first table,
 and of each one in the second that is a file or a message of its own.
 Tests on both sides read them, so that neither side changes a form alone.
 It has these so far.
-Both sides read them, but for `settled-logins.json`, which only Go reads yet,
-and `v1.1.0`, of which Rust reads only the outcome file:
+Both sides read them, but for `v1.1.0`:
+of that, Rust still writes the outcome file in the same form,
+reads the tent's record and the settled logins only to refuse them, and leaves the finished list to Go:
 
 | Example | What it is |
 | --- | --- |
@@ -653,6 +722,10 @@ and `v1.1.0`, of which Rust reads only the outcome file:
 | `list-of-the-camp.json` | A policy, the question for its finished list, and an answer of each sort |
 | `names-made-in-a-tent.json`, `absent-program.json` | The two forms of the question about a gone tent, and an answer of each sort. An empty object stands for the finished list |
 | `finished-list.json`, `settled-logins.json` | The two forms as they are written now, with names that are not UTF-8. The space between the parts is for the reader |
+| `login-files.json` | What can lie at the path of a login file, also while it is being read, and what the reading finds |
+| `ends-of-keys.json` | A login file with ends of keys in every form, and with values that look like one. Each end is in seconds since 1970 |
+| `renewal-of-a-login.json` | The arguments that ask for [a renewal](#the-renewal-of-a-login), how long before its end a key is due, and an answer of each sort |
+| `record-of-a-tent.json`, `record-of-a-camp.json` | The records of a tent and of a camp, as Go writes them |
 | `v1.1.0` | A tent's record, its outcome file, its finished list and the settled logins, as `v1.1.0` wrote them. The last two are in base64, and say the same as those in JSON |
 
 What passes between Go and `tenter-tent` today has its examples in `internal/handover/testdata`.
@@ -675,3 +748,6 @@ These tests run the program that Cargo builds for them, and make real tents with
 `internal/tenttest` builds the release program with Cargo for them, and they fail without it.
 
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.
+Where a test in Go needs a shorter time, it uses a second small program, `rust/tester`, which is in no release.
+That one hands the same library other times, which it reads in the folder of the test's project.
+Only the renewal of a login is started from it, and all else from the released program.

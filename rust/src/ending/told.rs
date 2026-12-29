@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -12,15 +12,13 @@ use rustix::process::Pid;
 use serde::Serialize;
 
 use super::Outcome;
+use crate::camp::process::start_time;
 use crate::escape;
 use crate::list::{Bytes, FullPath};
 use crate::refusal::Refusal;
 
 /// The version of the form that an outcome is written in.
 const VERSION: u64 = 1;
-
-/// The place of the start time among the fields of `/proc/<pid>/stat` that follow the program's name.
-const START_TIME: usize = 19;
 
 /// How a tent went, as it is written. What a kind does not have is absent.
 #[derive(Default, Serialize)]
@@ -57,11 +55,10 @@ pub fn write_first_process(file: Option<&FullPath>, process: Pid) -> Result<(), 
     let Some(file) = file else {
         return Ok(());
     };
-    let first_process = process.as_raw_nonzero().get();
-    start_time(first_process)
+    start_time(process)
         .and_then(|first_process_start| {
             let form = FirstProcessForm {
-                first_process,
+                first_process: process.as_raw_nonzero().get(),
                 first_process_start,
             };
             replace(file, &form)
@@ -140,18 +137,6 @@ fn number_of(error: &io::Error) -> i32 {
     error
         .raw_os_error()
         .unwrap_or_else(|| Errno::IO.raw_os_error())
-}
-
-/// Returns when the process started, in the kernel's clock ticks since the machine did.
-fn start_time(process: i32) -> io::Result<u64> {
-    let content = fs::read(format!("/proc/{process}/stat"))?;
-    // The program's name stands in parentheses, and can itself hold spaces and parentheses.
-    let after_name = content.rsplit(|&byte| byte == b')').next();
-    after_name
-        .and_then(|fields| std::str::from_utf8(fields).ok())
-        .and_then(|fields| fields.split_ascii_whitespace().nth(START_TIME))
-        .and_then(|started| started.parse().ok())
-        .ok_or_else(|| ErrorKind::InvalidData.into())
 }
 
 /// Puts the content in the file, so that a reader finds all of it or no file.

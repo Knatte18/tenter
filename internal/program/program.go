@@ -2,7 +2,8 @@
 // It is tenter's own file, started in a hidden mode, and depends on nothing of the terminal or folder it is started from.
 // It is made of parts, which each serve the live tents through sockets in each tent's folder.
 // The package starts the daemon, runs as it, and asks it to serve a new tent.
-// It also has the login files of live tents renewed, each in a process of its own that can outlive the daemon.
+// It also has the login files of live tents renewed by the Rust program.
+// Each is renewed in a process of its own that can outlive the daemon.
 package program
 
 import (
@@ -107,20 +108,19 @@ func Start(place Place, environment []string) error {
 	return command.Process.Release()
 }
 
-// RunWhenAsked runs as a camp daemon, or renews a login file for one, when arguments ask for that.
-// It never returns then.
+// RunWhenAsked runs as a camp daemon when arguments ask for that. It never returns then.
 // arguments are all those of this process, with its own file first. The daemon is made of parts.
-// limits says how long renewing may take.
-func RunWhenAsked(arguments []string, limits login.Limits, parts ...Part) {
-	login.RunWhenAsked(arguments, limits)
+// renewer is the full path of the Rust program, which renews the login files.
+func RunWhenAsked(arguments []string, renewer string, parts ...Part) {
 	const all = 4
 	if len(arguments) == all && arguments[1] == argument {
-		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, parts))
+		os.Exit(run(Place{CampFolder: arguments[2], Records: arguments[3]}, renewer, parts))
 	}
 }
 
 // run runs as the camp daemon at place until it is asked to end or the camp is gone, and returns its exit code.
-func run(place Place, parts []Part) (code int) {
+// renewer is the path of the program that renews the login files.
+func run(place Place, renewer string, parts []Part) (code int) {
 	syscall.CloseOnExec(answerNumber)
 	syscall.CloseOnExec(environmentNumber)
 	answers := os.NewFile(answerNumber, "answers")
@@ -148,7 +148,7 @@ func run(place Place, parts []Part) (code int) {
 		return refuse(err)
 	}
 	defer held.release()
-	tents, err := beginServing(place, parts, environment, faults)
+	tents, err := beginServing(place, renewer, parts, environment, faults)
 	if err != nil {
 		return refuse(err)
 	}

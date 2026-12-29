@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 # Without the default features, the library holds no code with unsafe for the processor's own instructions.
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 landlock = "0.4.8"
 rustix = { version = "1.1.7", features = ["event", "fs", "net", "process", "pty", "termios"] }
 saphyr-parser = "0.5.0"

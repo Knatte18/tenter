@@ -124,8 +124,9 @@ network:
 	daemon.Close()
 
 	// Without --yes and a terminal, a question about a login would be refused.
-	if said := project.MustRun(t, "up"); strings.Contains(said, "made by another version") {
-		t.Errorf("tenter up said %q; want the tent of v1.1.0 served", said)
+	const keepsLogins = "was made by an older version of tenter, so no login is renewed while it lives"
+	if said := project.MustRun(t, "up"); strings.Contains(said, "made by another version") || !strings.Contains(said, keepsLogins) {
+		t.Errorf("tenter up said %q; want the tent of v1.1.0 served, and %q in it", said, keepsLogins)
 	}
 	if after, err := os.ReadFile(settledFile); err != nil || !bytes.Equal(after, settled) {
 		t.Errorf("after tenter up the settled logins are %q, %v; want %q", after, err, settled)

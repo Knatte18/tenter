@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Bytes(Vec<u8>);
 
 /// A name, a value or an argument, which holds no zero byte.
+#[derive(PartialEq, Eq)]
 pub struct Text(Vec<u8>);
 
 /// A path from the top folder, with no `.`, no `..`, no empty part and no zero byte.

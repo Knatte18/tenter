@@ -5,7 +5,7 @@
 // It can change files between the moment a tent's files are opened and the moment they are mounted.
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
-// The Rust program that makes the tents and git rooms is built for the tests.
+// The Rust program that makes the tents and git rooms is built for the tests, and so is the one that renews logins there.
 package tenttest
 
 import (
@@ -43,7 +43,7 @@ func Main(m *testing.M) {
 		endLeftovers(os.Stdin)
 		os.Exit(0)
 	}
-	program.RunWhenAsked(os.Args, renewLimits(os.Args), proxy.New(outside(os.Args)), door.New(guardSettings(os.Args)))
+	program.RunWhenAsked(os.Args, renewerOf(os.Args), proxy.New(outside(os.Args)), door.New(guardSettings(os.Args)))
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
@@ -119,6 +119,7 @@ func NewProject(t *testing.T) *Project {
 	// A daemon that finds its camp gone writes in the project, which could then not be removed.
 	t.Cleanup(func() { project.endPrograms(t) })
 	project.MakeTentsWith(t, tentMaker(t))
+	project.writeProgramPath(t, renewerFile, rustProgramsOf(t).renewer)
 	return project
 }
 

@@ -1,3 +1,5 @@
 [workspace]
-members = ["rust"]
+members = ["rust", "rust/tester"]
+# A build of a release leaves the program for the tests out.
+default-members = ["rust"]
 resolver = "3"

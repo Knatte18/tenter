@@ -256,6 +256,7 @@ The five minutes count only time in which the machine was awake.
 The proxy keeps no idle connection to a server, so none is left over from before a sleep.
 
 **A small process of tenter's own runs the command**, in a session of its own.
+It is [`tenter-tent`](rust.md#the-renewal-of-a-login), which the camp daemon starts.
 
 - It lives on when the camp daemon ends or is replaced, and when the camp is stopped.
   A command that is killed between fetching a new login and writing it loses the login.
@@ -287,7 +288,12 @@ also when `--write` leaves it out.
 - Before each run, folders are taken out of the `PATH` that the command gets:
   one that lies in such a place or is reached through one, one that is no full path,
   and one that holds a file open for writing, or a link that leads into such a place.
+  So is one that holds a link that cannot be followed:
+  one in a ring, one that leads to a name inside a file, one with too long a path,
+  or one with a `..` after a missing name.
+  A link to a name that is only missing does not take its folder out.
 - A live tent of another version of tenter, or one whose record is damaged, may not tell where its agent can write.
+  A tent that `v1.1.0` or an older version made counts as one that does not.
   While one lives, no login is renewed. `tenter up` names it, and says to start it again.
   When it is a tent of the camp of that `up` and its `tent.json` is damaged, `up` fails and names the file instead.
 - A program that is not on the machine stops no tent. Tenter names it, and the login is not renewed.

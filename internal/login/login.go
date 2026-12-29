@@ -1,6 +1,6 @@
 // Package login reads the files that programs keep their real logins in, and has them renewed before their keys expire.
 // It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
-// A process of its own runs the command that renews a file, so that the command lives on when a camp daemon ends.
+// The Rust program renews a file, in a process of its own that lives on when a camp daemon ends.
 package login
 
 import (
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,9 @@ var (
 	errNotJSON     = errors.New("the login file does not hold a whole JSON object")
 )
 
+// dateForm is the form of a date with a time zone as RFC 3339 has it, whatever day and time it names.
+var dateForm = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
 // File is what a login file held when it was read.
 type File struct {
 	fields map[string]any
@@ -46,8 +50,8 @@ func Read(ctx context.Context, path string) (File, error) {
 			return File{}, err
 		}
 		var read File
-		// The error of the parser can hold a part of the file.
-		if json.Unmarshal(content, &read.fields) == nil {
+		// The error of the parser can hold a part of the file. A null is no error, and leaves the fields nil.
+		if json.Unmarshal(content, &read.fields) == nil && read.fields != nil {
 			return read, nil
 		}
 		if !time.Now().Before(deadline) {
@@ -107,8 +111,10 @@ func (file File) End(field []string) (time.Time, bool) {
 	case float64:
 		return endFromNumber(found)
 	case string:
-		if end, err := time.Parse(time.RFC3339, found); err == nil {
-			return end, true
+		// time.Parse would also take an hour of one digit, a comma before the fraction and a zone of a day or more.
+		if dateForm.MatchString(found) {
+			end, err := time.Parse(time.RFC3339, found)
+			return end, err == nil
 		}
 		return endOfJWT(found)
 	}

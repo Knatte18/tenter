@@ -1,19 +1,14 @@
-// writers.go keeps what an agent could have written away from the command that renews a login.
-// It checks the program of the command, and takes folders out of its PATH.
+// writers.go checks that no agent could have written the program that renews a login, before a tent is made.
 
 package login
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/place"
@@ -69,38 +64,37 @@ func (e *OpenProgramError) Error() string {
 		e.Way, e.by.text())
 }
 
-// CheckProgram returns the full path that the program of command is started by.
-// It is looked up in outsidePath, a value of PATH, when command begins with a name.
+// CheckProgram returns nil when the program of command can be started and none of writers could replace what it starts.
+// The program is looked up in outsidePath, a value of PATH, when command begins with a name.
 // The error is an OpenProgramError when one of writers could replace it, a link on the way to it,
-// or a program that its first line names.
-func CheckProgram(command []string, outsidePath string, writers []Writer) (string, error) {
+// or a program that its first line names, and another error when it cannot be started.
+func CheckProgram(command []string, outsidePath string, writers []Writer) error {
 	folders, name := safepath.FullFolders(outsidePath), command[0]
 	if filepath.IsAbs(name) {
 		folders, name = []string{filepath.Dir(name)}, filepath.Base(name)
 	}
-	program, found, exists := safepath.FindProgram(folders, name)
+	way, found, exists := safepath.FindProgram(folders, name)
 	if !exists {
-		return "", fmt.Errorf("%s is not a program on this machine", command[0])
+		return fmt.Errorf("%s is not a program on this machine", command[0])
 	}
 	// The kernel follows no more first lines than this.
 	const mostFirstLines = 5
-	way := program
 	for range mostFirstLines {
 		if open, isOpen := openingOf(way, found, writers); isOpen {
-			return "", &OpenProgramError{Way: way, by: open}
+			return &OpenProgramError{Way: way, by: open}
 		}
 		interpreter, err := interpreterOf(found.Path)
 		if err != nil || interpreter == "" {
-			return program, err
+			return err
 		}
 		if found, err = safepath.LookUp(interpreter); err != nil {
-			return "", err
+			return err
 		} else if !found.Exists {
-			return "", fmt.Errorf("the first line of %s names %s, which is not on this machine", way, interpreter)
+			return fmt.Errorf("the first line of %s names %s, which is not on this machine", way, interpreter)
 		}
 		way = interpreter
 	}
-	return "", fmt.Errorf("%s is run by too many programs, one after the other", command[0])
+	return fmt.Errorf("%s is run by too many programs, one after the other", command[0])
 }
 
 // interpreterOf returns the full path of the program that the first line of file names, and nothing when it names none.
@@ -164,78 +158,4 @@ func foldersLeftIn(folder, path string) []string {
 		}
 	}
 	return left
-}
-
-// cleanPath returns value, a value of PATH, without the folders in which an agent could have put a program.
-// takenOut names each of those, with the reason.
-func cleanPath(value string, writers []Writer) (kept string, takenOut []string) {
-	var left []string
-	for _, folder := range filepath.SplitList(value) {
-		reason := whyUnsafe(folder, writers)
-		if reason == "" {
-			left = append(left, folder)
-		} else if text := fmt.Sprintf(`"%s", since %s`, folder, reason); !slices.Contains(takenOut, text) {
-			takenOut = append(takenOut, text)
-		}
-	}
-	return strings.Join(left, string(filepath.ListSeparator)), takenOut
-}
-
-// whyUnsafe says why a program that is found in folder could be one that an agent wrote, and nothing when it cannot be.
-func whyUnsafe(folder string, writers []Writer) string {
-	if !filepath.IsAbs(folder) {
-		return "it is no full path"
-	}
-	found, err := safepath.LookUp(folder)
-	if err != nil {
-		return "it cannot be looked up: " + err.Error()
-	}
-	if open, isOpen := openingOf(folder, found, writers); isOpen {
-		return "it leads to or through " + open.text()
-	}
-	if !found.Exists {
-		return ""
-	}
-	for _, writer := range writers {
-		for _, opened := range writer.List.Widest {
-			if opened.Kind != place.Write || filepath.Dir(opened.Path) != found.Path {
-				continue
-			}
-			if info, err := os.Lstat(opened.Path); err != nil || !info.IsDir() {
-				return "it holds " + opening{tent: writer.Tent, place: opened}.text()
-			}
-		}
-	}
-	entries, err := os.ReadDir(found.Path)
-	if err != nil {
-		return "it cannot be listed: " + err.Error()
-	}
-	for _, entry := range entries {
-		if entry.Type()&fs.ModeSymlink == 0 {
-			continue
-		}
-		if reason := whyLinkUnsafe(filepath.Join(found.Path, entry.Name()), writers); reason != "" {
-			return reason
-		}
-	}
-	return ""
-}
-
-// whyLinkUnsafe says why the link at path could lead to what an agent wrote, now or later, and nothing when it cannot.
-func whyLinkUnsafe(path string, writers []Writer) string {
-	found, err := safepath.LookUp(path)
-	var failed *fs.PathError
-	switch {
-	case errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOENT):
-		return "the link " + path + " in it leads to nothing that can be looked up"
-	case errors.As(err, &failed):
-		// What lies behind a name that cannot be looked at is out of reach for an agent too, but for the name itself.
-		found.Path = failed.Path
-	case err != nil:
-		return "the link " + path + " in it cannot be looked up: " + err.Error()
-	}
-	if open, isOpen := openingOf(path, found, writers); isOpen {
-		return "the link " + path + " in it leads to or through " + open.text()
-	}
-	return ""
 }

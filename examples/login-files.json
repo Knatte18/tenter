@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {"name": "whole", "first": {"kind": "file", "content": "{\"token\": \"real\"}", "size": 0}, "later": null, "found": "whole"},
+    {"name": "halves of surrogate pairs", "first": {"kind": "file", "content": "{\"token\": \"real\", \"other\": \"\\udc00 \\ud800 \\ud83d\\ude00 \\ud800\"}", "size": 0}, "later": null, "found": "whole"},
+    {"name": "missing", "first": {"kind": "gone", "content": "", "size": 0}, "later": null, "found": "missing"},
+    {"name": "being written", "first": {"kind": "file", "content": "{\"token\":", "size": 0}, "later": {"kind": "file", "content": "{\"token\": \"real\"}", "size": 0}, "found": "whole"},
+    {"name": "removed while it is being written", "first": {"kind": "file", "content": "", "size": 0}, "later": {"kind": "gone", "content": "", "size": 0}, "found": "missing"},
+    {"name": "more than one object", "first": {"kind": "file", "content": "{\"token\": \"real\"}}", "size": 0}, "later": null, "found": "not whole"},
+    {"name": "no object", "first": {"kind": "file", "content": "null", "size": 0}, "later": null, "found": "not whole"},
+    {"name": "just small enough", "first": {"kind": "file", "content": "{\"token\": \"real\"}", "size": 1048576}, "later": null, "found": "whole"},
+    {"name": "too large", "first": {"kind": "file", "content": "{\"token\": \"real\"}", "size": 1048577}, "later": null, "found": "too large"},
+    {"name": "pipe", "first": {"kind": "pipe", "content": "", "size": 0}, "later": null, "found": "not ordinary"},
+    {"name": "link", "first": {"kind": "link", "content": "{\"token\": \"real\"}", "size": 0}, "later": null, "found": "link"}
+  ]
+}

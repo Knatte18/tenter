@@ -2,6 +2,9 @@
 //!
 //! It has the one form that the file `list` in the tent's folder has, which `docs/design/rust.md` describes.
 //! Its look-ups tell what the list says about a path.
+//! The logins that a user has settled are read here too, since the list holds the same entries.
+
+mod settled;
 
 use std::path::Path;
 
@@ -10,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use crate::list::KindWord as Kind;
 use crate::list::{Bytes, FullPath, Text, Variable, kind_word, nullable, nullable_object, objects};
+pub use settled::read_settled;
 
 /// The only version of the form that is taken.
 pub(crate) const VERSION: u64 = 7;
@@ -222,7 +226,7 @@ pub struct AddedHeader {
 }
 
 /// An entry with a login as one file writes it, with the variables of that file.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WrittenLogin {
     pub file: Text,

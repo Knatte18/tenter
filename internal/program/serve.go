@@ -38,8 +38,13 @@ type served struct {
 }
 
 // beginServing starts the parts, serves the live tents of the camp at place, and answers requests to serve more.
-// environment holds the variables that the parts are given.
-func beginServing(at Place, parts []Part, environment []string, faults faultFile) (*served, error) {
+// The program at the path renewer renews the login files, and environment holds the variables that the parts are given.
+func beginServing(at Place, renewer string, parts []Part, environment []string, faults faultFile) (*served, error) {
+	// The file stays open until the process ends, since another version can take its place on the disk.
+	opened, err := os.Open(renewer)
+	if err != nil {
+		return nil, err
+	}
 	all := &served{
 		camps:      camp.Camps{Folder: filepath.Dir(at.CampFolder)},
 		campFolder: at.CampFolder,
@@ -49,7 +54,7 @@ func beginServing(at Place, parts []Part, environment []string, faults faultFile
 	}
 	all.renewals = &login.Renewals{
 		Renew: func(file string, expires []string) string {
-			return login.Job{CampFolder: at.CampFolder, File: file, Expires: expires}.Run()
+			return login.Job{Program: opened, CampFolder: at.CampFolder, File: file, Expires: expires}.Run()
 		},
 		Report: faults.write,
 		Now:    time.Now,
@@ -63,7 +68,6 @@ func beginServing(at Place, parts []Part, environment []string, faults faultFile
 			return nil, err
 		}
 	}
-	var err error
 	if all.requests, err = listenAt(filepath.Join(at.CampFolder, campSocket)); err != nil {
 		stopParts(parts)
 		return nil, err

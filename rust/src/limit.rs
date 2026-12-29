@@ -1,8 +1,10 @@
-//! The limit on how many files a process has open.
+//! The limits on how many files a process has open, and on what the kernel writes when it crashes.
 
 use std::io;
 
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use rustix::process::{
+    DumpableBehavior, Resource, Rlimit, getrlimit, set_dumpable_behavior, setrlimit,
+};
 
 /// Raises the soft limit of this process to the hard one, and returns the soft limit it had. `None` is no limit.
 pub fn raise() -> io::Result<Option<u64>> {
@@ -33,4 +35,15 @@ pub fn raise_to(least: u64) -> io::Result<()> {
 /// Returns the hard limit of this process. `None` is no limit.
 pub fn hard() -> Option<u64> {
     getrlimit(Resource::Nofile).maximum
+}
+
+/// Keeps the kernel from writing the memory of this process anywhere when it crashes.
+pub fn turn_off_core_dumps() -> io::Result<()> {
+    let nothing = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
+    };
+    setrlimit(Resource::Core, nothing)?;
+    // The limit does not hold where the kernel gives core dumps to a program, such as systemd-coredump.
+    Ok(set_dumpable_behavior(DumpableBehavior::NotDumpable)?)
 }

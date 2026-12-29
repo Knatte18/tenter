@@ -3,9 +3,19 @@
 use std::env;
 use std::ffi::OsString;
 use std::process::ExitCode;
+use std::time::Duration;
+
+use tenter_tent::Settings;
+use tenter_tent::login::Limits;
 
 /// Does what the arguments of this process ask for, and gives the exit code.
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().collect();
-    tenter_tent::run(&arguments)
+    let settings = Settings {
+        renewal: Limits {
+            asked_after: Duration::from_mins(5),
+            killed_after: Duration::from_secs(10),
+        },
+    };
+    tenter_tent::run(&arguments, &settings)
 }

@@ -1,0 +1,518 @@
+//! Tests how a login is renewed for the live tents of a camp, and the forms and files that this reads.
+
+mod lists;
+mod tents;
+
+use std::fs::{self, File, Permissions};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use rustix::process::{Pid, Signal};
+use serde_json::{Value, json};
+
+use lists::raw;
+use tenter_tent::camp::process::{signal_started, start_time};
+use tenter_tent::finished::read_settled;
+use tenter_tent::login::{LoginFile, Unusable};
+use tents::{Project, TENTER_TENT};
+
+const LIST: &str = include_str!("../../examples/finished-list.json");
+const SETTLED: &str = include_str!("../../examples/settled-logins.json");
+const LOGIN_FILES: &str = include_str!("../../examples/login-files.json");
+const ENDS: &str = include_str!("../../examples/ends-of-keys.json");
+const RENEWAL: &str = include_str!("../../examples/renewal-of-a-login.json");
+const TENT_RECORD: &str = include_str!("../../examples/record-of-a-tent.json");
+const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
+
+/// The record of a tent that v1.1.0 made.
+const OLD_RECORD: &str = include_str!("../../examples/v1.1.0/tent.json");
+
+/// The folder of the project in the examples.
+const IN_EXAMPLE: &str = "/home/me/Code/webshop";
+
+/// The content of a login file whose key ends in many years.
+const RENEWED: &str = r#"{"key":{"end":4102444800}}"#;
+
+/// A project with a camp in a runtime folder of its own, and with a login file.
+struct Machine {
+    project: Project,
+    camp: PathBuf,
+    /// Each is the lock of a tent that is live as long as this is there.
+    locks: Vec<File>,
+}
+
+impl Machine {
+    /// Makes a camp without tents, whose settled login is renewed by `renewer right`. The key in the file has ended.
+    /// No two tests may give the same name.
+    fn new(name: &str) -> Self {
+        let project = Project::new(name);
+        let camp = project.folder.join("run/tenter/shop");
+        fs::create_dir_all(camp.join("tents")).unwrap();
+        fs::write(camp.join("camp.json"), CAMP_RECORD).unwrap();
+        let machine = Self {
+            project,
+            camp,
+            locks: Vec::new(),
+        };
+        let settled = json!({"version": 2, "logins": [written("right")]});
+        fs::write(machine.camp.join("logins"), settled.to_string()).unwrap();
+        machine.end_key();
+        machine
+    }
+
+    /// Returns the path in the project.
+    fn at(&self, path: &str) -> PathBuf {
+        self.project.folder.join(path)
+    }
+
+    /// Writes the login file with a key that has ended.
+    fn end_key(&self) {
+        fs::write(self.at("login.json"), r#"{"key":{"end":1}}"#).unwrap();
+    }
+
+    /// Makes a program of the lines of a shell script. The variable `HERE` in it holds the folder of the project.
+    fn write_program(&self, path: &str, script: &str) {
+        let file = self.at(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let here = self.project.folder.display();
+        fs::write(&file, format!("#!/bin/sh\nHERE='{here}'\n{script}\n")).unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Returns the list of a tent whose login is renewed by the program `renewer` with one argument.
+    /// Its agent can write in the folder `agent`, which comes first in `PATH`.
+    fn list(&self, argument: &str) -> Value {
+        let mut list: Value = serde_json::from_str(LIST).unwrap();
+        let mut entry = list["entries"][2].clone();
+        entry["host"] = raw("api.example.com");
+        entry["login"]["file"] = raw(self.at("login.json").as_os_str().as_bytes());
+        entry["login"]["expires"] = json!([raw("key"), raw("end")]);
+        entry["login"]["renew"] = json!([raw("renewer"), raw(argument)]);
+        entry["login"]["renew_environment"] = json!([{"name": raw("MODE"), "value": raw(b"\xff")}]);
+        list["entries"] = json!([entry]);
+        list["logins"] = json!([written(argument)]);
+        list["home"] = raw("/home/me");
+        let path = [self.at("agent"), self.at("tools"), "/usr/bin".into()];
+        let path = path.map(|folder| folder.into_os_string().into_string().unwrap());
+        list["outside_path"] = raw(path.join(":"));
+        let mut open = lists::place(self.at("agent").as_os_str().as_bytes(), "write");
+        open["decider"] = json!({"file": raw("policy.yaml"), "line": 3});
+        list["widest"] = json!([open]);
+        list
+    }
+
+    /// Makes a live tent with the record and the list. The folder of each tent has a name of its own.
+    fn add_tent(&mut self, record: &str, list: &str) -> PathBuf {
+        let folder = self.camp.join(format!("tents/{}", self.locks.len()));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("tent.json"), record).unwrap();
+        fs::write(folder.join("list"), list).unwrap();
+        let lock = File::create(folder.join("lock")).unwrap();
+        lock.lock().unwrap();
+        self.locks.push(lock);
+        folder
+    }
+
+    /// Has the login file renewed, and returns the answer.
+    fn renew(&self) -> Value {
+        let example: Value = serde_json::from_str(RENEWAL).unwrap();
+        let arguments = example["arguments"].as_array().unwrap().iter();
+        let here = self.project.folder.to_str().unwrap();
+        let asked = Command::new(TENTER_TENT)
+            .args(arguments.map(|one| one.as_str().unwrap().replace(IN_EXAMPLE, here)))
+            .env("FROM_OUTSIDE", "x")
+            .output()
+            .unwrap();
+        assert!(asked.status.success(), "{asked:?}");
+        serde_json::from_slice(&asked.stdout).unwrap()
+    }
+
+    /// Has the login file renewed, and returns what went wrong, with the folder of the project as `HERE`.
+    fn fault(&self) -> String {
+        let answer = self.renew();
+        let fault = STANDARD.decode(answer["fault"].as_str().expect("something went wrong"));
+        let here = self.project.folder.to_str().unwrap();
+        String::from_utf8(fault.unwrap())
+            .unwrap()
+            .replace(here, "HERE")
+    }
+}
+
+/// Returns the login of a tent as a file writes it, when `renewer` gets the argument.
+fn written(argument: &str) -> Value {
+    json!({"file": raw("policy.yaml"), "address": raw("api.example.com:443"),
+        "rules": [raw(format!("renew: renewer {argument}"))], "environment": []})
+}
+
+/// Returns the record of a tent that was asked for at the time given.
+fn record(process: u32, started: u32) -> String {
+    let mut record: Value = serde_json::from_str(TENT_RECORD).unwrap();
+    record["process_id"] = json!(process);
+    record["started"] = json!(started);
+    record.to_string()
+}
+
+#[test]
+fn renews_by_the_newest_tent_with_the_settled_login() {
+    let mut machine = Machine::new("renewal");
+    machine.write_program("agent/helper", "echo by-agent > \"$HERE/helped\"");
+    machine.write_program("tools/helper", "echo by-user > \"$HERE/helped\"");
+    // The variable _ is set by the shell itself, as are PWD, SHLVL and OLDPWD.
+    let script = format!(
+        "helper\nenv | grep -av '^_=\\|^PWD=\\|^SHLVL=\\|^OLDPWD=' | sort > \"$HERE/environment\"\n\
+         ls /proc/$$/fd > \"$HERE/open\"\nls -A > \"$HERE/around\"\necho \"$1\" >> \"$HERE/runs\"\n\
+         flock -n \"$HERE\"/run/tenter/login-* true || echo locked >> \"$HERE/runs\"\n\
+         echo '{RENEWED}' > \"$HERE/login.json\""
+    );
+    machine.write_program("tools/renewer", &script);
+    let old = machine.list("old").to_string();
+    let mut settled = machine.list("right");
+    settled["entries"][0]["login"]["renew"][1] = raw("less new");
+    machine.add_tent(&record(1, 30), &old);
+    machine.add_tent(&record(2, 10), &settled.to_string());
+    machine.add_tent(&record(3, 20), &machine.list("right").to_string());
+    // The tent in this folder has ended, and what is left of it can no longer be read.
+    let ended = machine.add_tent("", "");
+    machine.locks.pop();
+    assert!(ended.join("tent.json").exists());
+
+    let example: Value = serde_json::from_str(RENEWAL).unwrap();
+    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    let read = |name: &str| fs::read(machine.at(name)).unwrap();
+    assert_eq!(read("runs"), b"right\nlocked\n");
+    assert_eq!(read("helped"), b"by-user\n");
+    assert_eq!(read("around"), b"");
+    let tools = machine.at("tools");
+    let environment = [
+        b"HOME=/home/me\nMODE=\xff\nPATH=".as_slice(),
+        tools.as_os_str().as_bytes(),
+        b":/usr/bin\n",
+    ];
+    assert_eq!(read("environment"), environment.concat());
+    // The shell itself has its script open under the number 10 or higher.
+    let open = String::from_utf8(read("open")).unwrap();
+    let handed: Vec<u32> = open
+        .lines()
+        .filter_map(|line| line.parse().ok())
+        .filter(|&number| number < 10)
+        .collect();
+    assert_eq!(handed, [0, 1, 2]);
+
+    // The key is good now, so nothing is left to do.
+    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    assert_eq!(read("runs"), b"right\nlocked\n");
+
+    // A key is due only so long before its end.
+    let due = example["due_seconds_before_the_end"].as_u64().unwrap();
+    let end_in = |seconds: u64| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let key = json!({"key": {"end": now.as_secs() + seconds}});
+        fs::write(machine.at("login.json"), key.to_string()).unwrap();
+    };
+    end_in(due + 60);
+    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    assert_eq!(read("runs"), b"right\nlocked\n");
+    end_in(due - 60);
+    assert_eq!(machine.renew(), example["answers"]["renewed"]);
+    assert_eq!(read("runs"), b"right\nlocked\nright\nlocked\n");
+    let left: Vec<_> = fs::read_dir(machine.at("run/tenter"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("renew-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    fs::remove_file(machine.at("login.json")).unwrap();
+    let missing = example["answers"]["missing"]["fault"].as_str().unwrap();
+    let missing = String::from_utf8(STANDARD.decode(missing).unwrap()).unwrap();
+    assert_eq!(machine.fault(), missing.replace(IN_EXAMPLE, "HERE"));
+}
+
+#[test]
+fn says_why_a_login_is_not_renewed() {
+    const UNKNOWN: &str = "does not say where its agent can write";
+    const HELPLESS: &str = "command that does not help";
+    let mut machine = Machine::new("not-renewed");
+    // It has a name of its own, since its folder comes first in PATH.
+    machine.write_program("agent/planted", "echo ran > \"$HERE/ran\"");
+    machine.write_program("tools/renewer", "echo ran > \"$HERE/ran\"");
+    let right = machine.list("right").to_string();
+    let mut nowhere = machine.list("right");
+    nowhere["widest"] = json!([]);
+    let mut by_agent = machine.list("right");
+    by_agent["entries"][0]["login"]["renew"][0] =
+        raw(machine.at("agent/planted").as_os_str().as_bytes());
+    // Each comes with the record, the list and parts of what is said.
+    let cases = [
+        (
+            "old form",
+            OLD_RECORD.to_owned(),
+            right.clone(),
+            vec![
+                "the tent of claude\u{fffd} in /home/me/webshop, which process 4711 runs, \
+                 in the camp of /home/me/Code/webshop/_tenter",
+                UNKNOWN,
+            ],
+        ),
+        (
+            "no record",
+            "{".to_owned(),
+            right.clone(),
+            vec![
+                "a tent, whose record in HERE/run/tenter/shop/tents/0 cannot be read",
+                UNKNOWN,
+            ],
+        ),
+        (
+            "no list",
+            record(7, 1),
+            "{".to_owned(),
+            vec!["which process 7 runs", UNKNOWN],
+        ),
+        (
+            "nothing in the list",
+            record(7, 1),
+            nowhere.to_string(),
+            vec![UNKNOWN],
+        ),
+        (
+            "old login",
+            record(7, 1),
+            machine.list("old").to_string(),
+            vec![
+                "is not renewed: no live tent has the settled login; these tents have an old login for it, \
+                 which is not renewed: the tent of claude in /home/me/Code/webshop, which process 7 runs, \
+                 in the camp of /home/me/Code/webshop/_tenter",
+            ],
+        ),
+        (
+            "program of an agent",
+            record(7, 1),
+            by_agent.to_string(),
+            vec![
+                "is not renewed: tenter starts HERE/agent/planted outside the tents",
+                "it lies in HERE/agent, which the tent of claude in /home/me/Code/webshop, which process 7 runs, \
+                 in the camp of /home/me/Code/webshop/_tenter, opens for writing (policy.yaml:3)",
+            ],
+        ),
+        (
+            HELPLESS,
+            record(7, 1),
+            right,
+            vec![
+                "the login file HERE/login.json did not get a later end from its renew command; \
+                 these folders were taken out of its PATH: \"HERE/agent\", since it leads to or through HERE/agent",
+            ],
+        ),
+    ];
+    for (name, record, list, parts) in cases {
+        let tent = machine.add_tent(&record, &list);
+        // The tent of this case has the file about its first process too.
+        if name == "no list" {
+            let record: Value = serde_json::from_str(TENT_RECORD).unwrap();
+            let first = json!({"first_process": record["first_process"],
+                "first_process_start": record["first_process_start"]});
+            fs::write(tent.join("first-process"), first.to_string()).unwrap();
+        }
+        let answer = machine.renew();
+        machine.locks.pop();
+        fs::remove_dir_all(tent).unwrap();
+        let fault = STANDARD
+            .decode(answer["fault"].as_str().expect(name))
+            .unwrap();
+        let here = machine.project.folder.to_str().unwrap();
+        let fault = String::from_utf8_lossy(&fault).replace(here, "HERE");
+        for part in parts {
+            assert!(fault.contains(part), "{name}: {fault}");
+        }
+        let has_run = machine.at("ran").exists();
+        assert_eq!(has_run, name == HELPLESS, "{name}");
+    }
+}
+
+#[test]
+fn takes_folders_that_lead_to_an_agent_out_of_the_search_path() {
+    let mut machine = Machine::new("search-path");
+    machine.write_program("agent/helper", "true");
+    machine.write_program("tools/renewer", "echo \"$PATH\" > \"$HERE/path\"");
+    fs::create_dir_all(machine.at("agent/shared")).unwrap();
+    for (folder, link, target) in [
+        ("links", "helper", "../agent/helper"),
+        ("dead", "helper", "nowhere/../helper"),
+        ("through", "sh", "../agent/../tools/renewer"),
+        ("fine", "renewer", "../tools/renewer"),
+        // No agent can make what is missing here.
+        ("fine", "helper", "nowhere"),
+    ] {
+        fs::create_dir_all(machine.at(folder)).unwrap();
+        symlink(target, machine.at(folder).join(link)).unwrap();
+    }
+    symlink("agent", machine.at("alias")).unwrap();
+    let mut list = machine.list("right");
+    let here = machine.project.folder.to_str().unwrap().to_owned();
+    let folders = [
+        "agent/shared",
+        "alias",
+        "links",
+        "dead",
+        "through",
+        "fine",
+        "gone",
+        "tools",
+    ];
+    let folders = folders.map(|folder| format!("{here}/{folder}"));
+    list["outside_path"] = raw(format!("relative::{}", folders.join(":")));
+    machine.add_tent(&record(7, 1), &list.to_string());
+    let fault = machine.fault();
+    let kept = fs::read_to_string(machine.at("path")).unwrap();
+    assert_eq!(kept, format!("{here}/fine:{here}/gone:{here}/tools\n"));
+    for part in [
+        "\"relative\", since it is no full path; \"\", since it is no full path",
+        "\"HERE/agent/shared\", since it leads to or through HERE/agent",
+        "\"HERE/alias\", since it leads to or through HERE/agent",
+        "\"HERE/links\", since the link HERE/links/helper in it leads to or through HERE/agent",
+        "\"HERE/dead\", since the link HERE/dead/helper in it leads to nothing that can be looked up",
+        "\"HERE/through\", since the link HERE/through/sh in it leads to or through HERE/agent",
+    ] {
+        assert!(fault.contains(part), "{fault}: {part}");
+    }
+}
+
+/// Makes the file at the path as the state in the example says.
+fn put(state: &Value, path: &Path) {
+    let mut content = state["content"].as_str().unwrap().as_bytes().to_vec();
+    let size = state["size"].as_u64().unwrap() as usize;
+    content.resize(size.max(content.len()), b' ');
+    match state["kind"].as_str().unwrap() {
+        "file" => fs::write(path, content).unwrap(),
+        "link" => {
+            let real = path.with_extension("real");
+            fs::write(&real, content).unwrap();
+            symlink(real, path).unwrap();
+        }
+        "pipe" => assert!(Command::new("mkfifo").arg(path).status().unwrap().success()),
+        "gone" if path.exists() => fs::remove_file(path).unwrap(),
+        "gone" => {}
+        kind => panic!("there is no kind {kind}"),
+    }
+}
+
+#[test]
+fn reads_only_whole_ordinary_login_files() {
+    const CHANGE: Duration = Duration::from_millis(100);
+    let project = Project::new("login-files");
+    let example: Value = serde_json::from_str(LOGIN_FILES).unwrap();
+    let cases = example["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for (number, case) in cases.iter().enumerate() {
+        let name = &case["name"];
+        let path = project.folder.join(format!("{number}.json"));
+        put(&case["first"], &path);
+        let begun = Instant::now();
+        let read = thread::scope(|scope| {
+            if !case["later"].is_null() {
+                scope.spawn(|| {
+                    thread::sleep(CHANGE);
+                    let changed = path.with_extension("new");
+                    put(&case["later"], &changed);
+                    // The file must not be seen empty on its way to its new content.
+                    if changed.exists() {
+                        fs::rename(changed, &path).unwrap();
+                    } else {
+                        fs::remove_file(&path).unwrap();
+                    }
+                });
+            }
+            LoginFile::read(&path)
+        });
+        let took = begun.elapsed();
+        let found = match read {
+            Ok(_) => "whole",
+            Err(Unusable::Missing) => "missing",
+            Err(Unusable::NotWhole) => "not whole",
+            Err(Unusable::TooLarge) => "too large",
+            Err(Unusable::NotOrdinary) => "not ordinary",
+            Err(Unusable::Refused(rustix::io::Errno::LOOP)) => "link",
+            Err(Unusable::Refused(error)) => panic!("{name}: {error}"),
+        };
+        assert_eq!(case["found"], found, "{name}");
+        let least = match found {
+            _ if !case["later"].is_null() => CHANGE,
+            "not whole" => Duration::from_secs(1),
+            _ => Duration::ZERO,
+        };
+        assert!(took >= least, "{name} took {took:?}");
+    }
+}
+
+#[test]
+fn tells_when_a_key_ends() {
+    let project = Project::new("ends-of-keys");
+    let example: Value = serde_json::from_str(ENDS).unwrap();
+    let path = project.folder.join("login.json");
+    fs::write(&path, example["file"].to_string()).unwrap();
+    let file = LoginFile::read(&path).unwrap();
+    let end = |field: &str| {
+        let field: Vec<_> = field.split('.').map(Into::into).collect();
+        file.end(&field)
+    };
+    let ends = example["ends"].as_object().unwrap();
+    let without = example["without_end"].as_array().unwrap();
+    assert!(!ends.is_empty() && !without.is_empty());
+    for (field, want) in ends {
+        let got = end(field).unwrap_or_else(|| panic!("{field} has no end"));
+        let got = format!("{}.{:09}", got / 1_000_000_000, got % 1_000_000_000);
+        assert_eq!(want, &got, "{field}");
+    }
+    for field in without {
+        assert_eq!(end(field.as_str().unwrap()), None, "{field}");
+    }
+}
+
+#[test]
+fn takes_the_settled_logins_in_their_one_form() {
+    let right: Value = serde_json::from_str(SETTLED).unwrap();
+    let logins = read_settled(SETTLED.as_bytes()).unwrap();
+    assert_eq!(serde_json::to_value(&logins).unwrap(), right["logins"]);
+    // Nothing is settled in a new camp.
+    assert!(read_settled(b"").unwrap().is_empty());
+    let with = |field: &str, value: Value| {
+        let mut wrong = right.clone();
+        wrong[field] = value;
+        wrong.to_string()
+    };
+    for wrong in [
+        with("version", json!(1)),
+        with("new", json!(1)),
+        with("logins", Value::Null),
+        "{\"version\": 2}".to_owned(),
+    ] {
+        assert!(read_settled(wrong.as_bytes()).is_err(), "{wrong}");
+    }
+    let old = include_str!("../../examples/v1.1.0/settled-logins.base64");
+    let old = STANDARD.decode(old.trim()).unwrap();
+    assert!(read_settled(&old).is_err(), "the form of v1.1.0");
+}
+
+#[test]
+fn signals_no_process_that_got_the_number_of_another() {
+    let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+    let process = Pid::from_child(&child);
+    let started = start_time(process).unwrap();
+    // The number is right each time, and only the last start time is that of the child.
+    for another in [0, started - 1, started + 1] {
+        signal_started(process, another, &[Signal::KILL]).unwrap();
+    }
+    signal_started(process, started, &[Signal::TERM]).unwrap();
+    let ended = child.wait().unwrap();
+    assert_eq!(ended.signal(), Some(Signal::TERM.as_raw()));
+    // A process that is gone is no fault.
+    signal_started(process, started, &[Signal::KILL]).unwrap();
+}
