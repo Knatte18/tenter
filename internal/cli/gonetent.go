@@ -83,7 +83,7 @@ func (p program) explainAbsence(err error, list place.List, name string, signals
 	case unknownProgram:
 		return fmt.Errorf("%w: it is neither listed under commands nor found in PATH on this machine", err)
 	}
-	return fmt.Errorf("%w: the program that was asked why did not say", err)
+	return fmt.Errorf("%w: %w", err, doesNotFit(p.settings.TentMaker.Path, errors.New("did not say why")))
 }
 
 // askAboutGoneTent asks which protected names were made in the tent of list, or why it did not find the program name.

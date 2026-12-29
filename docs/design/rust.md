@@ -267,7 +267,12 @@ Go asks Rust for what has moved there, with one word for each thing:
   and stops when it was changed in between.
 - **The question is one JSON object on input, and the answer one on output**, under [the rules of the list](#the-list)
   for bytes and for what is unknown or missing.
-  They have no version, so a `tenter-tent` that does not fit is told by a wrong form.
+  They have no version, so a `tenter-tent` that does not fit is told by a wrong form,
+  or by an error that starts with `usage: `, which it gives for a word that it does not know.
+  Go then says to install all of tenter's files from the same version.
+  It says the same when `tenter-tent` exits with any other error, and keeps the reason,
+  since it cannot tell whether the version is the cause.
+  It does not say so when the program could not be started or was ended by a signal.
 - **`<lock>` is the number of an open file**: the lock on `.tenter`, which Go holds and hands over.
   Rust holds the same lock by it and takes none of its own,
   so no other `tenter` changes the policy or the packs between the question and the start.
@@ -869,6 +874,7 @@ Of the messages of the helpers, only Go reads those that the proxy alone has, un
 | --- | --- |
 | `path-of-the-camp.json` | [The question](#what-go-asks-for) about the camp's path, and an answer of each sort |
 | `packs-of-the-camp.json` | The question that brings the packs up to date, and an answer of each sort |
+| `unknown-word.json` | A word that Rust does not know, and the start of the error it gives |
 | `rules-of-a-request.json` | The default port, host names that are accepted and refused, and paths that are clear and ambiguous |
 | `list-of-the-camp.json` | A policy, the question for its finished list, and an answer of each sort |
 | `names-made-in-a-tent.json`, `absent-program.json` | The two forms of the question about a gone tent, and an answer of each sort. An empty object stands for the finished list |

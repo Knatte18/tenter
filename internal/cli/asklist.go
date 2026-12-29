@@ -126,8 +126,7 @@ func (p program) askForList(lock *camp.Lock, question listQuestion) (listAnswer,
 	}
 	answer, err := decodeListAnswer(written)
 	if err != nil {
-		return listAnswer{}, fmt.Errorf("%s, which must be from the same version as tenter, gave an answer that cannot be read: %w",
-			p.settings.TentMaker.Path, err)
+		return listAnswer{}, doesNotFit(p.settings.TentMaker.Path, fmt.Errorf("gave an answer that cannot be read: %w", err))
 	}
 	if answer.Refusal != nil {
 		return listAnswer{}, answer.Refusal.asError()

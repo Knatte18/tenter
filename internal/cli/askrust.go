@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,9 @@ import (
 
 // campPathWord is the argument that asks for the folder that a policy settles for its camp.
 const campPathWord = "path-of-the-camp"
+
+// usageStart begins what the program in Rust says when it does not know the word it is asked with.
+const usageStart = "usage: "
 
 // endingSignals holds the signals that a terminal or a user ends a command with.
 var endingSignals = []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
@@ -120,16 +124,32 @@ func (p program) askRustUntil(ctx context.Context, word string, lock *camp.Lock,
 		if signal, isCutOff := endingSignalOf(err); isCutOff {
 			return &cutOffError{signal}
 		}
-		return fmt.Errorf("%s, which must be from the same version as tenter, failed: %w", path, whyNothingTold(said.String(), err))
+		reason := whyNothingTold(said.String(), err)
+		if strings.HasPrefix(reason.Error(), usageStart) {
+			return doesNotFit(path, errors.New("does not know what tenter asks it for"))
+		}
+		// Installing again mends nothing when the machine kept the program from starting or ended it.
+		var ended *exec.ExitError
+		if errors.As(err, &ended) && ended.Exited() {
+			return doesNotFit(path, fmt.Errorf("failed: %w", reason))
+		}
+		return fmt.Errorf("%s, which must be from the same version as tenter, failed: %w", path, reason)
 	}
 	err = json.Unmarshal(written.Bytes(), answer)
 	if err == nil {
 		err = form.Check(written.Bytes(), answer)
 	}
 	if err != nil {
-		return fmt.Errorf("%s, which must be from the same version as tenter, gave an answer that cannot be read: %w", path, err)
+		return doesNotFit(path, fmt.Errorf("gave an answer that cannot be read: %w", err))
 	}
 	return nil
+}
+
+// doesNotFit returns an error that says what the program at path did wrong, and what the user can do.
+// The text of did follows the name of the program in a sentence.
+func doesNotFit(path string, did error) error {
+	return fmt.Errorf("%s, which must be from the same version as tenter, %w: install all of tenter's files from the same version",
+		path, did)
 }
 
 // runBound runs command to its end. The kernel kills it when this process ends.

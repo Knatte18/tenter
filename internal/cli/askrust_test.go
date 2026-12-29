@@ -81,7 +81,8 @@ type standInCase struct {
 	// command is the command of tenter that asks.
 	command string
 	example askedExample
-	answer  string
+	// answer is a failure of the stand-in when it starts as an error of tenter does.
+	answer string
 	// said is part of what tenter says, where PROJECT stands for the folder of the project.
 	said string
 	code int
@@ -101,7 +102,9 @@ func (tt standInCase) check(t *testing.T) {
 	maker, standIn := tenttest.CopyTentMaker(t, at("maker")), at("stand-in")
 	writeProgram(t, standIn, `test "$1" = `+tt.word+` || exec `+maker+` "$@"
 		cd `+project.Machine+`
-		echo "$*" > arguments; test -z "$2" || readlink "/proc/$$/fd/$2" > lock; cat > question; cat answer`)
+		echo "$*" > arguments; test -z "$2" || readlink "/proc/$$/fd/$2" > lock; cat > question
+		if grep -q "^tenter: error: " answer; then cat answer >&2; exit 125; fi
+		cat answer`)
 	answer := strings.ReplaceAll(tt.answer, `"`+inBase64(inExample)+`"`, `"`+inBase64(project.Folder)+`"`)
 	answer = strings.ReplaceAll(answer, `"`+inBase64(policyInExample)+`"`, `"`+inBase64(policy)+`"`)
 	// An answer about a list holds the policy as it is, and one with no list has a line added to it.
@@ -235,6 +238,16 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 	const packsChanged = "tenter: error: the packs were changed while tenter copied them, so run the command again\n"
 	refusedLine, refusedList := string(list.Answers["refused at a line"]), string(list.Answers["no list"])
 	cutOff := string(list.Answers["cut off"])
+	var unknownWord struct {
+		Error string `json:"error"`
+	}
+	content := readFile(t, filepath.Join("..", "..", "examples", "unknown-word.json"))
+	if err := json.Unmarshal([]byte(content), &unknownWord); err != nil {
+		t.Fatal(err)
+	}
+	usageOfOlder := unknownWord.Error + "\n"
+	const installAll = "/stand-in, which must be from the same version as tenter, does not know what tenter asks it for: " +
+		"install all of tenter's files from the same version\n"
 	for _, tt := range []standInCase{
 		{"refused line in run", listWord, run, list, refusedLine, unknownKey, 125},
 		{"refused line in show", listWord, show, list, refusedLine, unknownKey, 125},
@@ -247,6 +260,8 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 		{"cut off in show", listWord, show, list, cutOff,
 			"tenter: error: the copying of a pack was cut off: run tenter up to finish it\n", 125},
 		{"not copied", listWord, run, list, string(list.Answers["not copied"]), packsChanged, 125},
+		{"older program in show", listWord, show, list, usageOfOlder, installAll, 125},
+		{"older program in up", pathWord, up, path, usageOfOlder, installAll, 125},
 		{"path", pathWord, up, path, string(path.Answers["settled"]), "is started, and covers PROJECT\n", 0},
 		{"another policy", pathWord, up, path,
 			strings.ReplaceAll(string(path.Answers["settled"]), `"`+inBase64(policyInExample)+`"`, `"`+inBase64("path: /usr")+`"`),

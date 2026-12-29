@@ -1,4 +1,4 @@
-//! Asks the program for the folder that a policy settles for its camp.
+//! Asks the program for the folder that a policy settles for its camp, and with a word that it does not know.
 
 mod lists;
 mod questions;
@@ -21,6 +21,9 @@ const EXAMPLE: &str = include_str!("../../examples/path-of-the-camp.json");
 
 /// The argument that asks the question.
 const WORD: &str = "path-of-the-camp";
+
+/// A word that the program does not know, and the start of the error it gives, as both sides know them.
+const UNKNOWN_WORD: &str = include_str!("../../examples/unknown-word.json");
 
 #[test]
 fn settles_the_path_or_says_why_not_in_the_agreed_form() {
@@ -72,4 +75,11 @@ fn settles_the_path_or_says_why_not_in_the_agreed_form() {
         let reason = reason_of(&ask(&project, &[WORD, "9"], &wrong));
         assert!(reason.contains("wrong form"), "{wrong}: {reason}");
     }
+
+    let unknown: Value = serde_json::from_str(UNKNOWN_WORD).unwrap();
+    let word = unknown["word"].as_str().unwrap();
+    let error = unknown["error"].as_str().unwrap();
+    let start = error.strip_prefix("tenter: error: ").unwrap();
+    let reason = reason_of(&ask(&project, &[word], &json!({})));
+    assert!(reason.starts_with(start), "{reason}");
 }

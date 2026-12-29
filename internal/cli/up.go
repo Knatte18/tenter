@@ -121,7 +121,7 @@ func (p program) prepareCamp(tenterFolder string) (ready preparedCamp, err error
 	case answer.Refusal != nil:
 		return preparedCamp{}, answer.Refusal.asError()
 	case answer.Settled == nil:
-		return preparedCamp{}, errors.New("the program that reads the policy settled no path, and did not say why")
+		return preparedCamp{}, doesNotFit(p.settings.TentMaker.Path, errors.New("settled no path, and did not say why"))
 	}
 	path, pathLine := string(answer.Settled.Path), answer.Settled.Position.read()
 	if err := p.updatePacks(answer.Settled.Packs, tenterFolder, records); err != nil {
@@ -166,8 +166,8 @@ func (p program) askForCampList(lock *camp.Lock, found camp.Camp) (read readList
 	}
 	// Every copying that was cut off is finished by now, and no pack is left to copy.
 	if answer.Unready != nil {
-		return readList{}, started, startedErr, fmt.Errorf("%s, which must be from the same version as tenter, "+
-			"asks for packs to be copied after they were brought up to date", p.settings.TentMaker.Path)
+		return readList{}, started, startedErr, doesNotFit(p.settings.TentMaker.Path,
+			errors.New("asks for packs to be copied after they were brought up to date"))
 	}
 	return *answer.Read, started, startedErr, nil
 }
