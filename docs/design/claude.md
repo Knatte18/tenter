@@ -100,6 +100,11 @@ The pack opens only this in it:
 - **Read and change: the transcripts of the folder you start the tent in.**
   Transcripts are the files where Claude keeps its conversations. Those of other folders are not in the tent.
   They lie where Claude always puts them, so you find them all in one place outside the tents.
+  - Not so for a start folder with a path of more than 200 characters: Claude cuts the name there and adds a checksum,
+    as a test in another project says, which was not tried here, and tenter never cuts it.
+    Up to 255 characters the pack opens another folder than Claude's own,
+    so without `CLAUDE_CONFIG_DIR` the conversation is lost when the tent ends, going by the code and not tried;
+    above 255, Linux takes no such name, and a tent with this pack does not start.
   - A script may go to another folder before it starts Claude.
     `CLAUDE_CODE_PROJECT_DIR_NAME` then keeps the transcripts with those of the folder you started in.
     It works only when `CLAUDE_CONFIG_DIR` is set. Without that, such a conversation is gone with the tent.

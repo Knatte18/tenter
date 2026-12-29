@@ -68,6 +68,10 @@ These hold with the limits listed under [Not promised](#not-promised).
   `git config --global safe.bareRepository explicit` makes git leave such folders alone.
 - **A Claude outside the tent obeys what the agent wrote** in a transcript, a `CLAUDE.md` or a `CLAUDE.local.md`.
   Read them first, or run Claude in a tent.
+- **A link the agent leaves in place of a file, in a folder it can write in, can lead a program outside astray.**
+  Writing by the old name then changes the file the link leads to, also one that the agent cannot reach.
+  A Claude outside writes in the agent's transcript when it resumes the conversation;
+  whether it follows a link there has not been tried.
 - **Tenter does not look for a second name on git's object files**, the ones that hold the history,
   since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
 - **What [renews a login](network.md#renewing-a-login) can start what an agent wrote** in these cases:
