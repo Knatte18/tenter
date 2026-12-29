@@ -201,7 +201,7 @@ impl List {
         if version != VERSION {
             return Err(Refusal::new(format!(
                 "the list has version {version} and not {VERSION}, so tenter and tenter-tent are not from one release: \
-                 install both from the same one, run tenter up, and start the tent again"
+                 install both from the same one, and run tenter up"
             )));
         }
         let list = serde_json::from_slice(content).map_err(malformed)?;

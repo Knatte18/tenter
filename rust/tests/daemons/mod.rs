@@ -231,7 +231,7 @@ impl Drop for Daemon<'_> {
 }
 
 /// Writes the script as a program at the path.
-fn install_script(path: &Path, script: &str) {
+pub fn install_script(path: &Path, script: &str) {
     // The kernel refuses to run a file that a process has open for writing.
     // So this process never has it open, since another test could start a program with it.
     let mut install = Command::new("install")

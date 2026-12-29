@@ -149,7 +149,21 @@ impl Maker {
             .stderr(errors);
         kernel::start_with_files(command, &files)
             .and_then(Running::new)
-            .map_err(|error| could_not_run(&failure("start", &self.path, error)))
+            .map_err(|error| could_not_run(&self.not_started(error)))
+    }
+
+    /// Returns the words for a program that could not be started, with what the user can do when it is missing.
+    fn not_started(&self, error: io::Error) -> Vec<u8> {
+        if error.kind() != ErrorKind::NotFound {
+            return failure("start", &self.path, error);
+        }
+        let parts: [&[u8]; 3] = [
+            b"tenter makes the git rooms with ",
+            self.path.as_os_str().as_bytes(),
+            b", and there is no such file: \
+              someone outside the tent must install it from the same version as tenter",
+        ];
+        parts.concat()
     }
 }
 
@@ -221,18 +235,17 @@ pub(super) fn how_it_went(
     }
     let text = said.trim_ascii();
     let text = text.strip_prefix(b"tenter: error: ").unwrap_or(text);
-    let mut reason = if !text.is_empty() {
+    let reason = if was_replaced() {
+        // The new program can ask for more than is needed, such as installing both files again.
+        b"tenter was replaced since the camp was started: someone outside the tent must run tenter up"
+            .to_vec()
+    } else if !text.is_empty() {
         text.to_vec()
     } else if let Some(how) = ended.and_then(how_it_ended) {
         how.into_bytes()
     } else {
         failure("open", &outcome_file, error)
     };
-    if was_replaced() {
-        reason.extend_from_slice(
-            b"; tenter was replaced since the camp was started: someone outside the tent must run tenter up",
-        );
-    }
     Err(could_not_run(&reason))
 }
 

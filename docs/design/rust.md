@@ -613,6 +613,10 @@ So the two fit together, and a tent goes on when the file that made it is gone.
 - **The first process file tells whether git can have started.**
   Without it, git never did, and the guard tells the agent why.
   With it but no outcome file, the child was killed, and git counts as killed with it.
+  When neither file is there and the daemon's own file was replaced meanwhile,
+  the guard says only that someone must run `tenter up`:
+  the new program can ask for more than that, such as installing both files again,
+  which is not needed when both are from one release.
 
 ## The camp daemon
 

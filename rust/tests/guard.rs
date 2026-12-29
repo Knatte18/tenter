@@ -38,7 +38,7 @@ use tenter_tent::guard::waiting::{Ends, MOST_PASSED_ON};
 use tenter_tent::guard::your_settings::Reader;
 use tenter_tent::repositories::repository;
 
-use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect};
+use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect, install_script};
 use lists::{place, raw, right_list};
 use questions::ask;
 use tents::{Project, TENTER_TENT};
@@ -641,6 +641,30 @@ fn tells_why_a_room_was_not_made() {
     assert_eq!(
         got,
         "the git guard could not run git: bwrap could not make the tent: no room here"
+    );
+    drop(room);
+
+    let mut daemon = Daemon::start(&project, &variables(&project));
+    let tent = add_tent(&project, "one", Path::new("/usr/bin/git"), &[]);
+    daemon.serve("one");
+    let refuses_with = |want: &str| {
+        let answer: Value = serde_json::from_reader(ask_for_commit(&project, &tent)).unwrap();
+        let want = format!("tenter: error: the git guard could not run git: {want}\n");
+        assert_eq!(answer["errors"], raw(&want), "want {want}");
+    };
+    let program = project.around.join("programs/tenter-tent");
+    fs::remove_file(&program).unwrap();
+    refuses_with(&format!(
+        "tenter makes the git rooms with {}, and there is no such file: \
+         someone outside the tent must install it from the same version as tenter",
+        program.display()
+    ));
+    // This is how a program of another version refuses the list.
+    let other_version =
+        "#!/bin/sh\necho 'tenter: error: the list has version 2 and not 3' >&2\nexit 125\n";
+    install_script(&program, other_version);
+    refuses_with(
+        "tenter was replaced since the camp was started: someone outside the tent must run tenter up",
     );
 }
 
