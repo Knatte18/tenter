@@ -291,6 +291,7 @@ The reason says why the line is needed. It is one argument, so put it in quotes.
         about: "Runs from inside a tent a command that the policy lists under outside.
 An agent runs it in its tent, and the command runs outside, with all the rights of the user.
 In the tent, /etc/tenter names the commands it has.
+The name alone does the same there, as start-db for tenter outside start-db. Only git keeps its own meaning.
 Everything after the name goes to the command, which must be listed as a doorman to take it.
 Input, output and errors pass as they come, and the exit code is the command's own.
 It is 125 when tenter did not run the command or cut it off.

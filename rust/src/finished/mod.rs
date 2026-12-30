@@ -7,7 +7,9 @@
 mod network;
 mod settled;
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,7 +19,7 @@ pub use crate::list::KindWord as Kind;
 use crate::list::{
     Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
 };
-use crate::look_up::Found;
+use crate::look_up::{Found, find_program, look_up};
 pub(crate) use network::Network;
 pub(crate) use settled::settled_form;
 pub use settled::{Agreement, read_settled};
@@ -415,6 +417,18 @@ impl List {
     pub(crate) fn has_links(&self, found: &Found) -> bool {
         let mut links = found.links.iter().map(|link| link.path.as_slice());
         links.all(|link| self.has_link(link) || SYSTEM_LINKS.contains(&link))
+    }
+
+    /// Returns where the folders of `PATH` have a program with the name that the tent can start,
+    /// before any link is followed. The first folder that has one counts.
+    pub fn program_in_search_path(&self, name: &[u8]) -> Option<PathBuf> {
+        self.search_path.iter().find_map(|folder| {
+            let folder = [folder.as_path().to_path_buf()];
+            let path = find_program(&folder, OsStr::from_bytes(name))?;
+            let found = look_up(&path).ok()?;
+            let place = self.decide(&found.path)?;
+            (place.kind.is_readable() && self.has_links(&found)).then_some(path)
+        })
     }
 
     /// Reports whether the list opens the port of the host without rules. The host must be in small letters.

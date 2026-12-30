@@ -101,6 +101,8 @@ pub struct Finished {
     /// Whether a program of the user's own takes the commands of git that go out.
     has_own_git_doorman: bool,
     has_outside_commands: bool,
+    /// The commands that run outside and that the tent has as programs, which leaves out a doorman for git.
+    pub outside_names: Vec<Text>,
     pub start_folder: FullPath,
 }
 
@@ -280,6 +282,8 @@ impl TryFrom<finished::List> for Finished {
     fn try_from(list: finished::List) -> Result<Self, Self::Error> {
         let has_own_git_doorman = list.has_own_git_doorman();
         let has_outside_commands = !list.outside.is_empty();
+        let by_name = list.outside.into_iter();
+        let by_name = by_name.filter(|command| !command.is_git_doorman());
         let places = list.places.into_iter().map(Place::try_from);
         let places = places.collect::<Result<Vec<Place>, _>>()?;
         let mut finished = Self {
@@ -289,6 +293,7 @@ impl TryFrom<finished::List> for Finished {
             git_commands: list.git_commands,
             has_own_git_doorman,
             has_outside_commands,
+            outside_names: by_name.map(|command| command.name).collect(),
             start_folder: list.start_folder,
         };
         finished.add(places.into_iter());

@@ -243,7 +243,9 @@ The doorman must take the next commit after each.
 | Run a 33rd command at once | Call from another tent meanwhile |
 | Run a new or changed command, or one whose program is another file, before a yes | Run it after `tenter up --yes`, also when its program has a new version |
 | List a program that a tent can write | |
+| Change, remove, move or replace the file with the name of a command, or put another beside it | Call the command by its name alone from a shell, a script and another program, also when the tent has a program of that name |
 
+- A name goes on working in a live tent when the file of `tenter` is replaced outside.
 - [The doorman in the guide](doors.md) is taken from the text itself, and run by hand and through the door.
 - A command is stopped when its caller is killed, when its tent ends, also when it ignores `TERM`,
   and by `tenter up` and `tenter down`. When the door process is killed, the next `tenter up` stops it.

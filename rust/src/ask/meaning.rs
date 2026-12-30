@@ -96,6 +96,16 @@ impl Bounds {
                     );
                     return words.into_bytes();
                 }
+                let mut outside = self.open.outside.iter();
+                if outside.any(|command| {
+                    !command.is_git_doorman() && command.name.as_bytes() == value.as_bytes()
+                }) {
+                    let words = format!(
+                        "A yes lets the agents of this camp run {value} by its full path, \
+                         once they are started again. The name alone goes on running the command under outside."
+                    );
+                    return words.into_bytes();
+                }
                 lets_agents(format!("run {value}").as_bytes())
             }
             Opens::Reading => self.meaning_of_path(value, false),
@@ -177,19 +187,8 @@ impl Bounds {
     /// Reports whether the tent has a program with the name that it can start.
     fn has_program(&self, name: &str) -> bool {
         let mut listed = self.open.programs.iter();
-        if listed.any(|program| program.name.as_bytes() == name.as_bytes()) {
-            return true;
-        }
-        self.open.search_path.iter().any(|folder| {
-            let folder = [folder.as_path().to_path_buf()];
-            find_program(&folder, OsStr::new(name))
-                .and_then(|path| look_up(&path).ok())
-                .filter(|found| self.open.has_links(found))
-                .is_some_and(|found| {
-                    let place = self.open.decide(&found.path);
-                    place.is_some_and(|place| place.kind.is_readable())
-                })
-        })
+        listed.any(|program| program.name.as_bytes() == name.as_bytes())
+            || self.open.program_in_search_path(name.as_bytes()).is_some()
     }
 
     /// Returns in what way the path is open already, for reading or for writing too, and nothing when it is not.

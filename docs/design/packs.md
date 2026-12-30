@@ -14,7 +14,7 @@ and has three more: `path`, `packs` and `git`.
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
 | `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
-| `outside` | Nothing in the tent. [Lists commands that the agent can have run outside it](#commands-that-run-outside) | Yes | Yes |
+| `outside` | Nothing in the tent but the names. [Lists commands that the agent can have run outside it](#commands-that-run-outside) | Yes | Yes |
 | `commands` | [Programs](#programs) | Yes | Yes |
 | `scripts` | [Folders with scripts of your own](#scripts) | Yes | Yes |
 | `network` | [Addresses](network.md), and [logins](network.md#logins-the-agent-never-sees) for them | Yes | Yes, but not `all` |
@@ -172,6 +172,8 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
 - `PATH` in the tent has the folders where a listed program was found first, in the order they were looked in.
   The other folders of your `PATH` that the tent has come next, then those under `scripts`,
   and last a folder of tenter's own that holds only `tenter`, for [`tenter ask`](#when-an-agent-needs-more).
+  Before them all comes the folder with the names of [the commands that run outside](#commands-that-run-outside),
+  when there are any.
 - A name with a `/` in `tenter run` is a path, and the tent must open it.
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
@@ -283,14 +285,14 @@ outside:
   jobs: {doorman: my-jobs}         # the doorman gets the agent's words, and says yes or no
 ```
 
-In the tent, the agent runs `tenter outside start-db`.
+In the tent, the agent runs `start-db`, or `jobs add nightly`. `tenter outside start-db` does the same.
 Output, errors and the exit code pass as if the command ran in the tent, and so does input, with one difference:
 a call takes all the input it can get, also when the command reads none.
 In a loop that reads a list, the agent must therefore put `< /dev/null` after the call,
 or the loop ends after its first round:
 
 ```sh
-while read -r word; do tenter outside start-db < /dev/null; echo "$word"; done < words
+while read -r word; do start-db < /dev/null; echo "$word"; done < words
 ```
 
 [doors.md](doors.md#what-a-command-gets) says what a command gets, and when it ends.
@@ -304,6 +306,11 @@ For such a file, list a command that starts a tent of its own,
 such as a script of yours that goes to the project and runs `tenter run make test`.
 
 - The name is what the agent calls the command by, and only a name that is listed can run.
+  It is found through `PATH`, so it works in a shell, in a script and from any program.
+  Only a name that the shell has itself, such as `test`, needs `tenter outside` there.
+- The name wins over a program of the same name in the tent, also for `tenter run`.
+  `tenter show` names the program that it hides, and the agent can still start that by its full path.
+- The name `tenter` is refused, since the agent would no longer find `tenter` itself.
 - There is no shell. The line is split into words at each space, once, when the policy is read.
   Quotes, `\` and `${` are refused, and a sign such as `|` or `$` is passed on as it stands.
   For more than words, write a script of your own and name that.
@@ -314,7 +321,7 @@ such as a script of yours that goes to the project and runs `tenter run make tes
   so list none that prints a file the agent names.
 - `/tmp` in the tent is not `/tmp` outside. The agent sends contents on standard input.
 - An entry named `git` [takes the place of tenter's own doorman for git](git.md#a-doorman-of-your-own),
-  and must have the form with `doorman`.
+  and must have the form with `doorman`. In the tent, `git` stays git.
 - An agent that shares files with another tent can have the agent there ask for a command that its own tent lacks.
 - `tenter up` finds the program in your `PATH` and keeps its full path.
   It refuses a program that lies where a tent of the policy can write, as for [`renew`](network.md#renewing-a-login).

@@ -23,6 +23,12 @@ const EXAMPLE_COMMAND: &str = "my-command";
 /// The name of the command that takes the place of tenter's own doorman for git.
 const GIT_DOORMAN: &str = "git";
 
+/// The name that an agent finds tenter itself by.
+const TENTER: &str = "tenter";
+
+/// The most bytes that Linux takes in the name of a file, which a command has in the tent.
+const LONGEST_NAME: usize = 255;
+
 /// A command that an agent can have run outside its tent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutsideLine {
@@ -45,13 +51,7 @@ impl Reader {
         };
         let lines = pairs.iter().map(|(key, value)| {
             let name = key.text();
-            if !name.starts_with(|first: char| first.is_ascii_alphanumeric())
-                || !has_only(name, "-_.")
-            {
-                let reason = format!(
-                    "{name} cannot be the name of a command under outside: \
-                     begin with a letter or a digit, and use only letters, digits, '-', '_' and '.'"
-                );
+            if let Some(reason) = why_no_name(name) {
                 return Err(self.refuse(key, reason));
             }
             let (words, takes_arguments) = self.outside_command(name, value)?;
@@ -137,6 +137,29 @@ impl Reader {
         }
         Ok(words)
     }
+}
+
+/// Returns why no command under `outside` can have the name, and nothing when one can.
+fn why_no_name(name: &str) -> Option<String> {
+    if !name.starts_with(|first: char| first.is_ascii_alphanumeric()) || !has_only(name, "-_.") {
+        return Some(format!(
+            "{name} cannot be the name of a command under outside: \
+             begin with a letter or a digit, and use only letters, digits, '-', '_' and '.'"
+        ));
+    }
+    if name == TENTER {
+        return Some(
+            "tenter cannot be the name of a command under outside: in the tent, the command would take the place \
+             of tenter itself, which the agent needs for tenter ask and tenter outside: give it another name"
+                .into(),
+        );
+    }
+    (name.len() > LONGEST_NAME).then(|| {
+        format!(
+            "the name of a command under outside is that of a file in the tent, \
+             so it has at most {LONGEST_NAME} characters"
+        )
+    })
 }
 
 /// Returns the words as one text of a policy, in quotes when a sign in them could mean something there.

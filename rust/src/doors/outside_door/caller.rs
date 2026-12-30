@@ -1,20 +1,50 @@
-//! Has a command that the policy lists under `outside` run outside the tent that this process is in.
+//! Has a command that the policy lists under `outside` run outside the tent that this process is in,
+//! and puts this program in a tent under the name of each such command.
 
 use std::env;
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
 use crate::doors::door::calling::{Call, Failed, Input, socket_in_tent};
 use crate::escape::readable;
-use crate::list::{HAS_OUTSIDE_COMMANDS_FILE, Text};
+use crate::list::{HAS_OUTSIDE_COMMANDS_FILE, List, Text};
 use crate::refusal::Refusal;
+use crate::tent::Plan;
+
+/// The folder in a tent where this program stands under the name of each command. It holds nothing else.
+pub(crate) const NAMES_FOLDER: &str = "/run/tenter/outside";
+
+/// The command of `tenter` that has one of them run.
+const COMMAND_WORD: &str = "outside";
 
 /// The name of the socket for these commands in the socket folder of each tent, which is also where the tent sees it.
 pub(crate) const SOCKET_NAME: &str = "outside";
 
 /// What each refusal of a call begins with.
 const NOT_RUN: &str = "the command was not run outside";
+
+/// Adds the mounts of this program under the names of the list's commands to the plan.
+/// Nobody in the tent can change them.
+pub(crate) fn add_mounts(list: &List, plan: &mut Plan) -> Result<(), Refusal> {
+    for name in &list.finished.outside_names {
+        plan.mount_own_file(&[NAMES_FOLDER.as_bytes(), b"/", name.as_bytes()].concat())?;
+    }
+    Ok(())
+}
+
+/// Returns the command line of `tenter` that has the command run, when this process was started by the name of one.
+/// `arguments` are all those of this process, with the name it was started by first.
+pub(crate) fn line_when_called_by_name(arguments: &[OsString]) -> Option<Vec<OsString>> {
+    // Whoever starts a program chooses the name it is given, so only the file counts.
+    let file = env::current_exe().ok()?;
+    let name = file.strip_prefix(NAMES_FOLDER).ok()?.as_os_str().as_bytes();
+    // Linux adds this once the file is replaced outside, as by an update of tenter. No listed name has a space.
+    let name = name.strip_suffix(b" (deleted)").unwrap_or(name);
+    let words = [COMMAND_WORD.into(), OsStr::from_bytes(name).to_owned()];
+    let given = arguments.iter().skip(1).cloned();
+    Some(words.into_iter().chain(given).collect())
+}
 
 /// Has the command run with the streams of this process, in the folder that this process is in,
 /// and returns its exit code. The first of the words is the name that the policy lists it by.

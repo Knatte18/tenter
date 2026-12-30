@@ -5,6 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use super::ground::Ground;
 use super::open;
 use crate::doors::git_door::shim;
+use crate::doors::outside_door::caller;
 use crate::filter::Made;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
@@ -57,6 +58,7 @@ impl Plan {
         stay::add_mounts(list, &mut plan)?;
         let sealed = places::add_mounts(list, &mut plan)?;
         shim::add_mounts(list, &mut plan)?;
+        caller::add_mounts(list, &mut plan)?;
         // The shim can lie in a folder that these make read-only.
         plan.arguments.extend(sealed);
         rooms::seal_own_folders(list, &ground.home, &mut plan);

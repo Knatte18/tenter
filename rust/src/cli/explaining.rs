@@ -63,11 +63,27 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
         } else {
             ""
         };
-        format!("  tenter outside {name}{takes}\n")
+        // The name git alone starts git.
+        let before = if command.is_git_doorman() {
+            "tenter outside "
+        } else {
+            ""
+        };
+        format!("  {before}{name}{takes}\n")
     });
     let names: String = names.collect();
+    let by_name = commands.iter().find(|command| !command.is_git_doorman());
+    let same = by_name.map_or_else(String::new, |command| {
+        let name = String::from_utf8_lossy(command.name.as_bytes());
+        let but_git = if commands.iter().any(OutsideCommand::is_git_doorman) {
+            " but git"
+        } else {
+            ""
+        };
+        format!("  tenter outside {name} does the same as {name}, and so for each name{but_git}.\n")
+    });
     format!(
-        "- These commands run outside the tent, and start in the folder you stand in:\n{names}\
+        "- These commands run outside the tent, and start in the folder you stand in:\n{names}{same}\
          \x20 Exit code 125 and \"tenter: error:\" mean that tenter refused or stopped it, and why.\n\
          \x20 /tmp there is not /tmp here: send contents on standard input.\n\
          \x20 A call takes all your input, also when the command reads none:\n\

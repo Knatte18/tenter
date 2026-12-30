@@ -17,6 +17,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::Deserialize;
 
+use crate::doors::outside_door::caller::NAMES_FOLDER;
 use crate::ending::{Outcome, write_first_process};
 use crate::filter::Made;
 use crate::first::{self, Message, Role, Start};
@@ -72,6 +73,11 @@ pub fn run(
         // It comes last, so that it hides no program that the policy lists.
         let folder = FullPath::known(plan::SEARCHED_FOLDER);
         list.finished.search_path.push(folder);
+        if !list.finished.outside_names.is_empty() {
+            // It comes first, since a name that the policy lists for outside wins over a program in the tent.
+            let names = FullPath::known(NAMES_FOLDER);
+            list.finished.search_path.insert(0, names);
+        }
     }
     let start = Start {
         role: role(list.kind),

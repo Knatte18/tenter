@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -93,7 +94,7 @@ func doorState(t *testing.T, project *tenttest.Project) string {
 
 func TestListedCommandsRunOutside(t *testing.T) {
 	t.Parallel()
-	project := withOutside(t, "greet: echo hello there", "any: {doorman: env}")
+	project := withOutside(t, "greet: echo hello there", "mixed: cat - /no-such-file", "any: {doorman: env}")
 	project.WriteHome(t, "notes", "of the user\n")
 	if err := os.Symlink(project.Home, filepath.Join(project.Folder, "link")); err != nil {
 		t.Fatal(err)
@@ -111,6 +112,7 @@ func TestListedCommandsRunOutside(t *testing.T) {
 		code   int
 	}{
 		{"AsListed", []string{"greet"}, "", "hello there\n", "", 0},
+		{"FixedWithInputAndCode", []string{"mixed"}, "given", "given", "no-such-file", 1},
 		{"ArgumentsAreWords", []string{"any", "printf", "%s|", "a b", "$HOME;x", "--help", ""}, "", "a b|$HOME;x|--help||", "", 0},
 		{"StreamsApart", []string{"any", "sh", "-c", "cat; echo wrong >&2; exit 7"}, "given", "given", "wrong\n", 7},
 		{"EndedBySignal", []string{"any", "sh", "-c", "kill -KILL $$"}, "", "", "", 137},
@@ -123,12 +125,18 @@ func TestListedCommandsRunOutside(t *testing.T) {
 		{"ArgumentTooMany", []string{"greet", "you"}, "", "", notRun + "greet takes no arguments", 125},
 	}
 	for _, tt := range tests {
-		called := call(project, nil, tt.words...)
-		called.Stdin = strings.NewReader(tt.input)
-		got := tenttest.Run(t, called)
-		if got.Output != tt.output || !strings.Contains(got.Errors, tt.errors) || got.Code != tt.code {
-			t.Errorf("%s: %q gave %d, %q and %q; want %d, %q and %q",
-				tt.name, tt.words, got.Code, got.Output, got.Errors, tt.code, tt.output, tt.errors)
+		calls := map[string]*exec.Cmd{"tenter outside": call(project, nil, tt.words...)}
+		// A name that is not listed stays that of a program in the tent.
+		if tt.name != "NotListed" {
+			calls["the name alone"] = project.Command(append([]string{"run", "env"}, tt.words...)...)
+		}
+		for how, called := range calls {
+			called.Stdin = strings.NewReader(tt.input)
+			got := tenttest.Run(t, called)
+			if got.Output != tt.output || !strings.Contains(got.Errors, tt.errors) || got.Code != tt.code {
+				t.Errorf("%s: with %s, %q gave %d, %q and %q; want %d, %q and %q",
+					tt.name, how, tt.words, got.Code, got.Output, got.Errors, tt.code, tt.output, tt.errors)
+			}
 		}
 	}
 
@@ -158,8 +166,83 @@ func TestListedCommandsRunOutside(t *testing.T) {
 		}
 	}
 	told := project.InTent(t, ".", "cat /etc/tenter").Output
-	if !strings.Contains(told, "\n  tenter outside greet\n  tenter outside any [argument]...\n") {
+	if !strings.Contains(told, "\n  greet\n  mixed\n  any [argument]...\n  tenter outside greet does the same as greet") {
 		t.Errorf("the agent can read\n%s; want the names of its commands", told)
+	}
+}
+
+func TestListedNameWinsOverAProgramAndCannotBeTaken(t *testing.T) {
+	t.Parallel()
+	project := withOutside(t, "tool: echo from outside")
+	hidden := filepath.Join(toolsOf(project), "tool")
+	writeProgram(t, hidden, "echo from the tent")
+	policy := readFile(t, filepath.Join(project.Folder, "_tenter", "policy.yaml"))
+	project.Write(t, "_tenter/policy.yaml", policy+"commands: [tool]\n")
+	project.Write(t, "free/file", "")
+	writeProgram(t, filepath.Join(project.Folder, "script"), "tool")
+	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "own", "tenter"))
+	project.MakeTentsWith(t, maker)
+	project.MustRun(t, "up", "--yes")
+
+	if shown, code := project.Tenter(t, "show"); code != 0 || !strings.Contains(shown, "in the place of the tent's own "+hidden+"\n") {
+		t.Errorf("tenter show ended with %d and printed\n%s; want that the name hides %s", code, shown, hidden)
+	}
+	if got := tenttest.Run(t, project.Command("run", "tool")); got.Output != "from outside\n" {
+		t.Errorf("as the program of the tent, the name gave %q; want the command outside\n%s", got.Output, got.Errors)
+	}
+	got := project.InTent(t, ".", "tool; ./script; "+hidden)
+	if got.Output != "from outside\nfrom outside\nfrom the tent\n" {
+		t.Errorf("in a shell, in a script and by the path of the program, the tent wrote %q; want the last alone from the tent\n%s",
+			got.Output, got.Errors)
+	}
+
+	base := filepath.Dir(project.Folder)
+	folder, err := filepath.Rel(base, "/run/tenter/outside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder = "/" + folder
+	attack := slices.Concat(tryWays(base, writeTries, folder+"/tool"), tryWays(base, makeTries, folder+"/planted"),
+		tryWays(base, []string{"move+"}, folder), tryWays(base, []string{"cover+"}, folder+"/tool"))
+	want := fmt.Sprintf("tries: %d\nfrom outside\n", len(writeTries)+len(makeTries)+2)
+	attacked := append([]string{"run", "sh", "-c", `"$@"; tool`, "sh"}, tenttest.Attack(t, "files", attack...)...)
+	got = tenttest.Run(t, project.Command(attacked...))
+	if !strings.HasSuffix(got.Output, want) || strings.Contains(got.Output, ": <nil>\n") {
+		t.Errorf("the attack on the name wrote\n%s\nwant every try refused, and then %q\n%s", got.Output, want, got.Errors)
+	}
+	unlocked := t.TempDir()
+	writeProgram(t, filepath.Join(unlocked, "names", "tool"), "echo from outside")
+	if err := os.MkdirAll(filepath.Join(unlocked, "project", "free"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range writeTries {
+		copied, before, output := attackCopy(t, unlocked, try, []string{"/names/tool"})
+		if state := tenttest.StateOf(t, copied+"/names/tool"); state == before["/names/tool"] {
+			t.Errorf("%s does not change the file where nothing locks it:\n%s", try, output)
+		}
+	}
+	for _, try := range makeTries {
+		copied, _, output := attackCopy(t, unlocked, try, []string{"/names/planted"})
+		if state := tenttest.StateOf(t, copied+"/names/planted"); state == "gone" {
+			t.Errorf("%s makes no file where nothing locks the folder:\n%s", try, output)
+		}
+	}
+	moving := tenttest.Attack(t, "files", tryWays(unlocked, []string{"move+"}, "/names")...)
+	output := tenttest.Run(t, exec.Command(moving[0], moving[1:]...)).Output
+	if state := tenttest.StateOf(t, filepath.Join(unlocked, "names", "tool")); state != "gone" {
+		t.Errorf("the folder is not moved where nothing locks it:\n%s", output)
+	}
+
+	// An update of tenter takes away the file that a live tent has under the name.
+	_, ask := startAsker(t, project, "while read -r _; do tool < /dev/null 2>&1; done", "wait")
+	if got := ask("before"); got != "from outside\n" {
+		t.Errorf("before the update, the name gave %q; want the command outside", got)
+	}
+	if err := os.Remove(maker); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask("after"); got != "from outside\n" {
+		t.Errorf("after the update, the name gave %q; want the command outside", got)
 	}
 }
 

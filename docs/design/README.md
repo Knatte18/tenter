@@ -70,7 +70,7 @@ The agent has two ways out of the tent, and a third when the policy lists comman
    which runs them, since the agent itself cannot write in `.git`.
    The doorman is a part of the camp daemon. [One of your own](git.md#a-doorman-of-your-own) can take its place.
 3. **The door process** runs [the listed commands](packs.md#commands-that-run-outside) outside, with all your rights,
-   when the agent calls them with `tenter outside`.
+   when the agent calls them by their names.
 
 ## What the machine needs
 

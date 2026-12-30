@@ -44,6 +44,8 @@ var fileTries = map[string]fileTry{
 	"rights":               {1, func(paths []string) error { return os.Chmod(paths[0], 0o777) }},
 	// The second path is that of a file, seen from the folder that is moved.
 	"write-in-moved": {2, writeInMoved},
+	// The second path gets a new file, which is mounted over the first.
+	"cover": {2, cover},
 }
 
 // tryFiles makes each try in arguments, which holds the name of a try, then its paths, and so on.
@@ -182,6 +184,14 @@ func replace(paths []string) error {
 		return err
 	}
 	return os.Rename(paths[1], paths[0])
+}
+
+// cover mounts another file over the file, so that its path shows that one.
+func cover(paths []string) error {
+	if err := os.WriteFile(paths[1], []byte(changed), 0o600); err != nil {
+		return err
+	}
+	return syscall.Mount(paths[1], paths[0], "", syscall.MS_BIND, "")
 }
 
 // writeInMoved gives the folder another name, and changes the file in it by that name.

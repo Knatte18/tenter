@@ -171,6 +171,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
 
         ("commands for outside as a list", Policy, "path: ..\noutside: [docker start testdb]", 2, "a command each"),
         ("command for outside with a wrong name", Policy, "path: ..\noutside:\n  a/b: c", 3, "cannot be the name"),
+        ("command for outside in the place of tenter", Pack, "outside:\n  tenter: b", 2, "the place of tenter itself"),
         ("command for outside that says nothing", Pack, "outside:\n  a: ' '", 2, "needs a command"),
         ("command for outside by a relative path", Pack, "outside:\n  a: ./b", 2, "full path"),
         ("command for outside with a variable", Pack, "outside:\n  a: b ${env:C}", 2, "without a shell"),

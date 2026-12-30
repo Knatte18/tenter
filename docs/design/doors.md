@@ -25,7 +25,7 @@ outside:
   testdb: {doorman: testdb}
 ```
 
-In a tent, the agent now runs `tenter outside testdb start`.
+In a tent, the agent now runs `testdb start`, as you do outside. `tenter outside testdb start` does the same.
 
 Such a program is called a doorman here: it stands outside the tent, and says yes or no to a call.
 It needs no library and nothing from tenter:
@@ -56,7 +56,7 @@ Everything the agent sends is made to trick you, so look out for these:
   Have the doorman start a tent for these: `cd ~/Code/shop && exec tenter run make test`.
 
 `/tmp` in the tent is not `/tmp` outside. Have the agent send contents on standard input:
-`tenter outside note < /tmp/text`.
+`note < /tmp/text`.
 
 ## A doorman for git
 
@@ -124,14 +124,14 @@ that would do harm in the hands of an agent it can share files with.
 
 ## When it ends
 
-- The exit code of the command is that of `tenter outside`.
+- The exit code of the command is that of the call.
   A command that is ended by a signal gives 128 and the number of the signal.
 - **125 with a text that begins with `tenter: error: `** is from tenter.
   `the command was not run outside: ` follows when the call was refused,
   and `the command outside was cut off: ` when the command had begun.
   A command that the agent writes as `git ...` for [a doorman for git](#a-doorman-for-git) ends with 128 in place of 125,
   as git does when it gives up, with the same text.
-- When `tenter outside` or its tent ends first, the command and all in its process group get `TERM`,
+- When the call or its tent ends first, the command and all in its process group get `TERM`,
   and `KILL` after five seconds.
   The same happens when the door process ends, as at `tenter up` and `tenter down`.
 - A process that the command puts in a session of its own, as with `setsid`, is left alone and lives on.

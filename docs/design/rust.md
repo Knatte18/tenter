@@ -15,8 +15,9 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 | `tenter renew-a-login …` | [The renewal of a login](#the-renewal-of-a-login) |
 | `tenter first-program-in-the-tent …` | The first program in each tent, at `/run/tenter/tenter` |
 | `git` | [The git shim](#the-git-shim) in a tent |
+| A name under `outside` | The same as `tenter outside` with that name, in a tent |
 
-- **In a tent, only the last two, `tenter ask` and `tenter outside` do anything.**
+- **In a tent, only the last three, `tenter ask` and `tenter outside` do anything.**
   The help, the version and the completion scripts are printed there, and every other word is refused.
   `tenter` knows a tent by `/etc/tenter`.
 - **The words of its own run before the table of commands is read**, and `tenter --help` does not list them.
@@ -191,6 +192,10 @@ The list names the kind and never a filter, so git in a room cannot get the filt
   from a policy that lists no command.
 - **A link to `tenter`** in `/run/tenter/bin`, a folder that comes last in the `PATH` of the program.
   Only a `tent` has it.
+- **The names of the commands that run outside**, in `/run/tenter/outside`, a folder that comes first in that `PATH`.
+  The file of `tenter` is mounted under each name in `outside` but `git`, and nobody in the tent can change it.
+  `tenter` knows by the path of the file it runs from that it was started by such a name.
+  A link would not do, since the caller chooses the name that a program is given.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
 - **The links** on the way to the home folder, and `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links.
   Rust reads them from the disk when it makes the tent.
@@ -452,7 +457,7 @@ The kinds are [the same words](#places).
 | `repositories` | `folder`, `git_folder`, `common_folder` and `narrowed_by_write` of each git repository. `folder` is `null` when no files are checked out |
 | `warnings`, `notes` | What the user is told at the start |
 | `environment` | `name` and `value` of each variable but `PATH` |
-| `search_path` | The folders of `PATH` in the tent, but for tenter's own, `/run/tenter/bin`, which comes after them |
+| `search_path` | The folders of `PATH` in the tent, but for [tenter's own](#what-rust-adds): `/run/tenter/outside`, which comes before them, and `/run/tenter/bin`, which comes after |
 | `programs` | `name` and `path` of each listed program that the tent holds |
 | `git_commands` | The words for [what the git door takes](git.md#the-commands-of-the-door), and none in a tent without `git` |
 | `outside` | [The commands that run outside](packs.md#commands-that-run-outside) as they are written: `file`, `name`, `words` and `takes_arguments`, and `program`, the full path of the program, or `null` when it was not found |
@@ -730,7 +735,7 @@ and names no single door:
 `calling` and `beside.rs` need nothing of the other three, since the git shim uses them
 and is a part of [what makes a tent](#what-may-reach-what-in-the-doors).
 
-What only this door has lies in `rust/src/doors/outside_door`: `caller.rs` makes the call for `tenter outside`,
+What only this door has lies in `rust/src/doors/outside_door`: `caller.rs` puts the names in the tent and makes the call,
 `process.rs` is the process of a camp, and `doorman.rs` is the doorman that goes by the list.
 
 The git door keeps what is special to git, in `rust/src/doors/git_door`:
@@ -798,6 +803,7 @@ The daemon reads of a login file only when its key ends.
 Its code lies in `rust/src/doors/git_door/shim`.
 It is so when the name it is started by, or the file it runs from, is called `git` or begins with `git-`,
 and the real git lies at `/run/tenter/git`.
+A file in `/run/tenter/outside` is never the shim, also when its name begins with `git-`.
 
 - **The one table of the git door's commands** is `rust/src/doors/git_door/table.rs`,
   with the options of each and the words that let it in.
@@ -943,6 +949,7 @@ The making of a tent, in `rust/src/tent`, calls these at fixed places:
 | `filter.rs` | The system call filter of the tent's kind, and that of each order |
 | `places` | The mounts of its kinds, the folders held in place, the covers over sockets, and the check of the mounts before the program starts. `tenter show` finds the sockets with it too |
 | `doors/git_door/shim` | The mounts of the shim and the real git. It also holds [the shim itself](#the-git-shim) |
+| `doors/outside_door/caller.rs` | The mounts of `tenter` under the names of the commands that run outside |
 | `stay`, `rooms` | What the first program does when it stays beside the program, and when it takes orders |
 | `rooms` | The room's own folders that are closed for writing, and the signals to a program that took the first one's place |
 | `stay` | The mount of the socket folder, and the signals that come outside while the tent is made and while it lives |

@@ -55,6 +55,8 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
   ```
 
   An entry with `run` alone is now a fixed command, such as `start-db: docker start testdb`.
+- In a tent from before the update, a command under `outside` is called only with `tenter outside`, and not by its name alone.
+- An entry under `outside` with the name `tenter` is refused. Give it another name.
 
 The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
 Build both from a clone of the release you want, here `v1.2.0`:
@@ -213,6 +215,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
   [Git](docs/design/git.md) says more.
 - **A few commands can run outside**, when the policy lists them under `outside` and you say yes in `tenter up`.
+  With `start-db: docker start testdb` listed, the agent runs `start-db`. `tenter outside start-db` does the same.
   They run with all your rights.
   [A program that judges what an agent asks for](docs/design/doors.md) shows how to let through only what you mean to.
 

@@ -6,7 +6,7 @@
 //! to be the door process, which runs commands outside for the tents of a camp,
 //! to renew a login, and to do what is left when a tent is gone.
 //! In a tent, the same file is the first program, stands where `git` is, asks for a change of the policy,
-//! and has a command run outside.
+//! and has a command run outside, also when it is started by the name of that command.
 //!
 //! A tent is made from a list, which says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -88,10 +88,14 @@ pub struct Settings {
 /// Does what the arguments ask for, and gives the exit code of the process.
 /// The arguments are all those of this process, with the name it was started by first.
 pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
+    // It comes before git, since a name that a policy lists can begin as those of git's own commands do.
+    if let Some(line) = doors::outside_door::caller::line_when_called_by_name(arguments) {
+        return code_of(cli::run(&line, &settings.machine));
+    }
     if let Some(code) = doors::git_door::shim::run_when_asked(arguments) {
         return code;
     }
-    let done = match arguments.get(1..).unwrap_or_default() {
+    code_of(match arguments.get(1..).unwrap_or_default() {
         [word, sockets @ ..] if word == first::WORD => Ok(first::run(sockets)),
         asked @ [word, ..] if OWN_WORDS.iter().any(|own| word == own) => {
             let started_by = arguments.first().map(OsString::as_os_str);
@@ -99,7 +103,11 @@ pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
         }
         // A help is printed in a tent too, and the other commands refuse a tent in words of their own.
         line => cli::run(line, &settings.machine),
-    };
+    })
+}
+
+/// Returns the exit code of what was done, and prints why when it was refused.
+fn code_of(done: Result<ExitCode, Refusal>) -> ExitCode {
     done.unwrap_or_else(|refusal| {
         refusal.print();
         ExitCode::from(NOT_STARTED)

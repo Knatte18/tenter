@@ -422,7 +422,8 @@ No policy can turn these off:
   A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
   It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door),
   and an empty one that says when [a doorman of your own](git.md#a-doorman-of-your-own) gets them.
-  A tent with [commands that run outside](packs.md#commands-that-run-outside) has an empty file that says so.
+  A tent with [commands that run outside](packs.md#commands-that-run-outside) has an empty file that says so,
+  and `tenter` under the name of each but `git`.
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.

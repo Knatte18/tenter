@@ -10,7 +10,8 @@ use crate::look_up::{as_path, clean, full_folders, look_up, names};
 pub struct Bounds {
     /// The home folder outside, as it is written and looked up.
     pub(super) homes: Vec<Vec<u8>>,
-    /// The part of the finished list that says what is open and closed, and the value of `PATH` outside.
+    /// The part of the finished list that says what is open and closed, the value of `PATH` outside,
+    /// and the commands that run outside.
     /// It names neither the lines that decided nor the addresses with rules.
     pub(super) open: List,
     login_files: Vec<FullPath>,
@@ -33,6 +34,7 @@ impl Bounds {
                 network: list.network.clone(),
                 every_address: list.every_address,
                 outside_path: list.outside_path.clone(),
+                outside: list.outside.clone(),
                 ..List::that_opens_nothing(list.start_folder.clone())
             },
             login_files: logins.map(|login| login.file.clone()).collect(),

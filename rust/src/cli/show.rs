@@ -245,7 +245,9 @@ impl Printed {
         self.section(git_title, of_texts(&list.git_commands));
         self.section(
             "commands that run outside, with all your rights",
-            list.outside.iter().map(outside_line),
+            list.outside
+                .iter()
+                .map(|command| outside_line(command, list)),
         );
         self.section("warnings", of_texts(&list.warnings));
         self.section("notes", of_texts(&list.notes));
@@ -261,8 +263,8 @@ impl Printed {
     }
 }
 
-/// Returns the line about a command that runs outside.
-fn outside_line(command: &OutsideCommand) -> Vec<u8> {
+/// Returns the line about a command of the list that runs outside, with the program in the tent that its name hides.
+fn outside_line(command: &OutsideCommand, list: &List) -> Vec<u8> {
     let program = command.program.as_ref();
     let program = program.map_or(b"not found".as_slice(), FullPath::as_bytes);
     let arguments: &[u8] = if command.takes_arguments {
@@ -281,7 +283,14 @@ fn outside_line(command: &OutsideCommand) -> Vec<u8> {
         command.file.as_bytes(),
         b")",
     ];
-    parts.concat()
+    let mut line = parts.concat();
+    if !command.is_git_doorman()
+        && let Some(hidden) = list.program_in_search_path(command.name.as_bytes())
+    {
+        line.extend(b", in the place of the tent's own ");
+        line.extend(hidden.as_os_str().as_bytes());
+    }
+    line
 }
 
 /// Returns the text with the line that decided it.

@@ -506,6 +506,10 @@ fn path_of(name: &[u8], list: &List) -> Option<Text> {
     if name.contains(&b'/') {
         return Some(text(name.to_vec()));
     }
+    let mut outside = list.outside.iter();
+    if outside.any(|command| !command.is_git_doorman() && command.name.as_bytes() == name) {
+        return None;
+    }
     let mut programs = list.programs.iter();
     let listed = programs.find(|listed| listed.name.as_bytes() == name)?;
     Some(text(listed.path.as_bytes().to_vec()))
