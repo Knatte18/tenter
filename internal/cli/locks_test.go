@@ -391,11 +391,11 @@ func TestLinkPutInWhileTheTentIsMadeStopsTheStart(t *testing.T) {
 		project := tenttest.NewCamp(t, "write: [., ./out/deep]")
 		project.Write(t, "elsewhere/file", "")
 		// The daemon is asked after the paths are looked up, and before the missing folders are made.
-		answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(int) bool {
+		answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(int, string) string {
 			if err := os.Symlink("elsewhere", filepath.Join(project.Folder, "out")); err != nil {
 				t.Error(err)
 			}
-			return true
+			return ""
 		})
 		policy := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 		mustRefuse(t, project, policy+":2: the folder cannot be made: Not a directory", "run", "true")

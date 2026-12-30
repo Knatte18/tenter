@@ -39,9 +39,10 @@ func mustWrite(t *testing.T, path string, content []byte) {
 }
 
 // answerInPlaceOfDaemon takes the place of the camp's daemon at its socket.
-// It says that it serves a tent when serves is true for the version of the request.
+// It refuses the tent for the reason that refuse returns for the version and the tent's name in the request.
+// It says that it serves the tent when that reason is empty.
 // It ends when the listener is closed, which removes the socket.
-func answerInPlaceOfDaemon(t *testing.T, socket string, serves func(version int) bool) net.Listener {
+func answerInPlaceOfDaemon(t *testing.T, socket string, refuse func(version int, tent string) string) net.Listener {
 	t.Helper()
 	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
@@ -58,13 +59,13 @@ func answerInPlaceOfDaemon(t *testing.T, socket string, serves func(version int)
 				return
 			}
 			var asked struct {
-				Version int `json:"version"`
+				Version int    `json:"version"`
+				Tent    string `json:"tent"`
 			}
-			answer := `{"serves":true,"reason":""}`
-			if err := json.NewDecoder(connection).Decode(&asked); err != nil || !serves(asked.Version) {
-				answer = `{"serves":false,"reason":"it is of another version of tenter, so run tenter up"}`
+			if err := json.NewDecoder(connection).Decode(&asked); err == nil {
+				reason := refuse(asked.Version, asked.Tent)
+				_ = json.NewEncoder(connection).Encode(map[string]any{"serves": reason == "", "reason": reason})
 			}
-			_, _ = connection.Write([]byte(answer + "\n"))
 			connection.Close()
 		}
 	}()
@@ -107,11 +108,28 @@ network:
 
 	// The daemons of these versions are that of v1.1.0, one that carries the network traffic itself, and the last in Go.
 	// The newest takes no proposals.
+	socket := filepath.Join(project.CampFolder(t), "socket")
 	for _, version := range []int{1, 3, 4, 5} {
-		daemon := answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(asked int) bool { return asked == version })
+		daemon := answerInPlaceOfDaemon(t, socket, func(asked int, _ string) string {
+			if asked == version {
+				return ""
+			}
+			return "it is of another version of tenter, so run tenter up"
+		})
 		mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
 		daemon.Close()
 	}
+
+	// The daemon of v1.3.0 takes the request, but not the list of the new tent.
+	const unread = "/list cannot be read: the finished list has version 9 and not 8 at line 1 column 12"
+	daemon := answerInPlaceOfDaemon(t, socket, func(_ int, tent string) string {
+		return filepath.Join(filepath.Dir(socket), "tents", tent) + unread
+	})
+	output, code := project.Tenter(t, "run", "true")
+	if want := unread + ": run tenter up to replace the daemon\n"; code != 125 || !strings.HasSuffix(output, want) {
+		t.Errorf("with the daemon of v1.3.0, tenter run ended with %d and said %q; want 125 and %q at the end", code, output, want)
+	}
+	daemon.Close()
 
 	// Logins that were settled in a form that is no longer read count as not settled.
 	settledFile := filepath.Join(project.CampFolder(t), "logins")

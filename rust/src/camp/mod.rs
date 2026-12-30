@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
 pub use added::NotAdded;
-pub(crate) use held::{HeldCamp, HeldTent, read_daemon};
+pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_daemon};
 pub(crate) use kept::KeptLogins;
 pub use last::{Files, read_last, replace_last};
 pub use listed::{Camp, CampTent, ListedCamp, State};

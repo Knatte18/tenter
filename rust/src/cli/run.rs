@@ -24,7 +24,8 @@ use super::starting::{
 use super::trial::{HANDED_LIST_FILE, write_new};
 use super::{Machine, looked_up_folder, no_camp, refuse_stopping, unread};
 use crate::camp::{
-    Camp, Camps, FIRST_PROCESS_FILE, Files, NewTent, NotAdded, OwnTent, State, read_daemon,
+    Camp, Camps, FIRST_PROCESS_FILE, Files, NewTent, NotAdded, OwnTent, State, is_unread_tent,
+    read_daemon,
 };
 use crate::camp_path::POLICY_NAME;
 use crate::daemon::{NotAsked, ask_to_serve};
@@ -272,10 +273,15 @@ impl Start<'_> {
             let error = match ask_to_serve(own.camp_folder(), own.name()) {
                 Ok(()) => return Ok(()),
                 Err(NotAsked::Refused(reason)) => {
+                    let advice = if is_unread_tent(&reason, own.name()) {
+                        ": run tenter up to replace the daemon"
+                    } else {
+                        ""
+                    };
                     let reason = readable(&reason);
                     return Err(Refusal::because(
                         "the camp daemon does not serve the tent",
-                        reason,
+                        format!("{reason}{advice}"),
                     ));
                 }
                 Err(NotAsked::NoAnswer(error)) => error,

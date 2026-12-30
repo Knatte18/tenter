@@ -28,6 +28,17 @@ const DAEMON_FILE: &str = "program.json";
 /// The only form of that file.
 const DAEMON_VERSION: u32 = 1;
 
+// A daemon of an older version is known by these three, so they must stay as they are.
+
+/// What stands between the path of a list that cannot be read and the error.
+const UNREAD_FILE: &str = " cannot be read: ";
+
+/// What stands after the folder of a tent whose record cannot be read at all.
+const UNREAD_RECORD: &str = " holds the record of a tent, which cannot be read";
+
+/// What stands after the folder of a tent whose record has another form.
+const OTHER_FORM: &str = " holds a tent that was made by another version of tenter";
+
 /// The folder in a tent's folder for the sockets that lead out of the tent.
 pub(super) const SOCKETS_FOLDER: &str = "sockets";
 
@@ -173,21 +184,33 @@ impl Camps {
 
 /// Reads the record of the tent with the folder given.
 pub(super) fn read_tent(folder: &Path) -> Result<Tent, Failure> {
-    let unread = " holds the record of a tent, which cannot be read";
-    Tent::read(folder).ok_or_else(|| Failure::about(folder, unread))
+    Tent::read(folder).ok_or_else(|| Failure::about(folder, UNREAD_RECORD))
+}
+
+/// Reports whether a daemon that gives the reason, of this version or an older one,
+/// cannot read what is written about the tent with the name.
+pub(crate) fn is_unread_tent(reason: &[u8], name: &OsStr) -> bool {
+    let reason = String::from_utf8_lossy(reason);
+    let name = name.to_string_lossy();
+    [
+        format!("/{name}/{LIST_FILE}{UNREAD_FILE}"),
+        format!("/{name}{UNREAD_RECORD}"),
+        format!("/{name}{OTHER_FORM}"),
+    ]
+    .iter()
+    .any(|words| reason.contains(words))
 }
 
 /// Holds the live tent that has the folder given. The caller must hold the lock on all camps.
 fn hold_tent(folder: &Path) -> Result<HeldTent, Failure> {
     let record = read_tent(folder)?;
     if record.has_other_form {
-        let words = " holds a tent that was made by another version of tenter";
-        return Err(Failure::about(folder, words));
+        return Err(Failure::about(folder, OTHER_FORM));
     }
     let file = folder.join(LIST_FILE);
     let content = fs::read(&file).map_err(Failure::at(&file))?;
     let Object(list) = serde_json::from_slice(&content)
-        .map_err(|error| Failure::about(&file, format!(" cannot be read: {error}")))?;
+        .map_err(|error| Failure::about(&file, format!("{UNREAD_FILE}{error}")))?;
     let maker = HeldProcess::hold(record.process_id).map_err(Failure::at(folder))?;
     // Another process can have got the number before it was held, but then the lock is free.
     let is_live = is_live(folder)?;

@@ -296,6 +296,7 @@ From step 3:
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
   `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
+  It says so too when a daemon like that of `v1.3.0` cannot read the list of the new tent.
 - A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.
   With the finished list of `v1.1.0` too, it says that it could not look for them. No record is left in either case.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.

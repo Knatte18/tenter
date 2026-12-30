@@ -608,6 +608,9 @@ It then has all live tents served at once, but for those of another version.
 The request is one line with `version`, which is 6, and `tent`, the name of the tent's folder.
 The answer has the fields `serves` and `reason` too.
 A request of another version is refused, and the reason says to run `tenter up`.
+When the reason is that the daemon cannot read the record or the list of the tent, as after an update,
+`tenter run` itself adds that.
+It knows such a reason by its words, also from an older daemon, so they stay the same in every version.
 A daemon that is ending gives no answer, and `tenter run` then asks the next one.
 
 **The git guard is a part of it.**
