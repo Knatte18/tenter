@@ -203,6 +203,8 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Remove, move or restore a file that is closed or locked, also only in another running tent, that needs a filter or that lies in another repository | `git rm`, `git mv`, `git restore`, and the same with `git reset` and `git checkout`, on other files |
 | Change something outside the checkout, a hook or a setting: by a path, through a link, or with a folder swapped for a link while git works | Restore the same files right after |
+| Go to, take over, take back or reset to a commit that changes such a file, or that adds or removes a submodule | `git switch`, `git checkout`, `git reset`, `git cherry-pick`, `git revert`, `git merge --ff-only` and `git clean` over other files, also in a worktree |
+| Move, rename or delete the branch of another worktree, or change a setting with a new branch | `git branch` and `git tag`, also from a branch of a remote |
 | Use a command that the policy does not list, also with a request sent without the shim | Use one that it lists, on a file with the name of an option, such as `--cached` |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp`. Make a clone, a worktree and a merge of one's own beside a locked `.git` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |

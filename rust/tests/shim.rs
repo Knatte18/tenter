@@ -281,11 +281,166 @@ const REFUSED: &[(&str, &str)] = &[
     ("restore -p file", "take whole files"),
     ("checkout -p", "take whole files"),
     ("checkout main", "the -- before the paths is missing"),
-    ("checkout -b new", "git checkout [<commit>] -- <paths>"),
+    ("checkout -b new", "git checkout [-q] [<commit>] -- <paths>"),
     ("checkout HEAD --", "the paths are missing"),
     ("reset --hard", "git reset [-q] [<commit>] [--] <paths>"),
     ("reset HEAD", "the paths are missing"),
     ("reset HEAD main -- file", "only one commit"),
+];
+
+/// A command line about branches or commits that is sent: its words, split at the spaces, and the command,
+/// the options, the commit or branch, the new name, the message and the paths of the request.
+type SentOnHistory = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+    &'static [&'static str],
+);
+
+/// The command lines that the shim takes in a tent with every command of the door, and what is sent of them.
+const SENT_ON_HISTORY: &[SentOnHistory] = &[
+    (
+        "reset --hard HEAD",
+        "reset",
+        &["--hard"],
+        Some("HEAD"),
+        None,
+        None,
+        &[],
+    ),
+    ("reset HEAD", "reset", &[], Some("HEAD"), None, None, &[]),
+    ("reset file", "reset", &[], None, None, None, &["file"]),
+    (
+        "reset -q HEAD file",
+        "reset",
+        &["--quiet"],
+        Some("HEAD"),
+        None,
+        None,
+        &["file"],
+    ),
+    (
+        "checkout topic",
+        "checkout",
+        &[],
+        Some("topic"),
+        None,
+        None,
+        &[],
+    ),
+    (
+        "checkout -fb new HEAD",
+        "checkout",
+        &["--force"],
+        Some("HEAD"),
+        Some("new"),
+        None,
+        &[],
+    ),
+    (
+        "checkout HEAD -- file",
+        "checkout",
+        &[],
+        Some("HEAD"),
+        None,
+        None,
+        &["file"],
+    ),
+    (
+        "switch --no-track -c new",
+        "switch",
+        &["--no-track"],
+        None,
+        Some("new"),
+        None,
+        &[],
+    ),
+    ("switch -", "switch", &[], Some("-"), None, None, &[]),
+    (
+        "branch new HEAD",
+        "branch",
+        &[],
+        Some("HEAD"),
+        Some("new"),
+        None,
+        &[],
+    ),
+    (
+        "tag -am text v1",
+        "tag",
+        &["--annotate"],
+        None,
+        Some("v1"),
+        Some("text"),
+        &[],
+    ),
+    (
+        "revert --no-edit HEAD",
+        "revert",
+        &["--no-edit"],
+        Some("HEAD"),
+        None,
+        None,
+        &[],
+    ),
+    (
+        "cherry-pick -xn HEAD",
+        "cherry-pick",
+        &["-x", "--no-commit"],
+        Some("HEAD"),
+        None,
+        None,
+        &[],
+    ),
+    (
+        "clean -fq -- file",
+        "clean",
+        &["--force", "--quiet"],
+        None,
+        None,
+        None,
+        &["file"],
+    ),
+    (
+        "merge --ff-only topic",
+        "merge",
+        &["--ff-only"],
+        Some("topic"),
+        None,
+        None,
+        &[],
+    ),
+];
+
+/// The command lines that the shim refuses in such a tent, each with a part of the reason.
+const REFUSED_ON_HISTORY: &[(&str, &str)] = &[
+    (
+        "reset --hard -- file",
+        "git reset [-q] [<commit>] [--] <paths>",
+    ),
+    ("reset gone", "neither a commit nor a file"),
+    ("checkout file", "only after a --"),
+    ("checkout -B new", "a new name"),
+    ("switch --ignore-other-worktrees x", "a branch of your own"),
+    ("branch -D topic", "outside the tent"),
+    ("branch -u x", "settings of the repository"),
+    ("tag -s v1", "never signs"),
+    ("cherry-pick --continue", "git commit -m"),
+    ("cherry-pick a b", "only one commit"),
+    ("clean -fd", "name the folder"),
+    ("merge --no-ff topic", "more than --ff-only"),
+];
+
+/// The command lines of the door that only list something, which the real git answers in the tent.
+const LISTING: &[&str] = &[
+    "branch",
+    "branch --merged",
+    "branch -a",
+    "tag -l",
+    "tag -n1",
 ];
 
 /// Answers every request at the socket in the tent, once it has given it to the receiver that is returned.
@@ -334,9 +489,44 @@ fn check_what_the_guard_gets() {
             "options": options,
             "message": message.map(raw),
             "source": source.map(raw),
+            "new_name": null,
             "paths": paths.iter().map(raw).collect::<Vec<Value>>(),
         })
     };
+    let check_refused = |refused: &[(&str, &str)]| {
+        for (line, reason) in refused {
+            let (ended, got) = run(line);
+            assert_eq!(got, [] as [Value; 0], "{line}");
+            assert_eq!(ended.status.code(), Some(128), "{line}: {ended:?}");
+            let said = String::from_utf8(ended.stderr).unwrap();
+            assert!(said.starts_with("tenter: error: "), "{line}: {said}");
+            assert!(said.contains(reason), "{line}: {said}");
+        }
+    };
+    let words = fs::read_to_string("/run/tenter/git-commands").unwrap();
+    if words.lines().any(|word| word == "switch") {
+        for (line, command, options, source, new_name, message, paths) in SENT_ON_HISTORY {
+            let (ended, got) = run(line);
+            let want = json!({
+                "version": 1,
+                "folder": raw(folder.as_os_str().as_bytes()),
+                "command": command,
+                "options": options,
+                "message": message.map(raw),
+                "source": source.map(raw),
+                "new_name": new_name.map(raw),
+                "paths": paths.iter().map(raw).collect::<Vec<Value>>(),
+            });
+            assert_eq!(got, [want], "{line}: {ended:?}");
+        }
+        check_refused(REFUSED_ON_HISTORY);
+        for line in LISTING {
+            let (ended, got) = run(line);
+            assert_eq!(got, [] as [Value; 0], "{line}");
+            assert!(ended.status.success(), "{line}: {ended:?}");
+        }
+        return;
+    }
     for sent in SENT {
         let (ended, got) = run(sent.0);
         assert_eq!(got, [request(&folder, sent)], "{}: {ended:?}", sent.0);
@@ -358,15 +548,7 @@ fn check_what_the_guard_gets() {
     let (ended, got) = run(elsewhere.0);
     let want = request(&folder.join("inner"), &elsewhere);
     assert_eq!(got, [want], "{ended:?}");
-
-    for (line, reason) in REFUSED {
-        let (ended, got) = run(line);
-        assert_eq!(got, [] as [Value; 0], "{line}");
-        assert_eq!(ended.status.code(), Some(128), "{line}: {ended:?}");
-        let said = String::from_utf8(ended.stderr).unwrap();
-        assert!(said.starts_with("tenter: error: "), "{line}: {said}");
-        assert!(said.contains(reason), "{line}: {said}");
-    }
+    check_refused(REFUSED);
 }
 
 #[test]
@@ -383,20 +565,33 @@ fn the_commands_of_the_door_reach_the_guard_as_requests() {
     ] {
         fs::write(project.folder.join(name), content).unwrap();
     }
-    let mut list = list_with_git(&project, "");
-    let words = ["add", "commit", "rm", "mv", "restore"];
-    list["finished"]["git_commands"] = words.map(raw).into_iter().collect();
-    run_test_in_tent(
-        &mut list,
-        "the_commands_of_the_door_reach_the_guard_as_requests",
-        "start git",
-    );
-    // The lock on sockets lets a program in the tent use only a socket that was made there.
-    let places = list["finished"]["places"].as_array_mut().unwrap();
-    places.push(link("/run/tenter/sockets", "/tmp/sockets"));
-    let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
-    assert!(ended.status.success(), "{ended:?}");
-    let said = String::from_utf8_lossy(&ended.stdout);
-    // A name that fits no test would also end well.
-    assert!(said.contains("1 passed"), "{said}");
+    let on_files = ["add", "commit", "rm", "mv", "restore"].as_slice();
+    let on_history = [
+        "reset",
+        "checkout",
+        "switch",
+        "branch",
+        "tag",
+        "revert",
+        "cherry-pick",
+        "clean",
+        "merge",
+    ];
+    for words in [on_files, &on_history] {
+        let mut list = list_with_git(&project, "");
+        list["finished"]["git_commands"] = words.iter().map(raw).collect();
+        run_test_in_tent(
+            &mut list,
+            "the_commands_of_the_door_reach_the_guard_as_requests",
+            "start git",
+        );
+        // The lock on sockets lets a program in the tent use only a socket that was made there.
+        let places = list["finished"]["places"].as_array_mut().unwrap();
+        places.push(link("/run/tenter/sockets", "/tmp/sockets"));
+        let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
+        assert!(ended.status.success(), "{words:?}: {ended:?}");
+        let said = String::from_utf8_lossy(&ended.stdout);
+        // A name that fits no test would also end well.
+        assert!(said.contains("1 passed"), "{said}");
+    }
 }

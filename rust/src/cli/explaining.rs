@@ -12,6 +12,20 @@ const EXPLANATION: &str = include_str!("explanation.txt");
 const GIT_PLACE: &str = "{git}";
 const POLICY_PLACE: &str = "{policy}";
 
+/// The words of the policy for the commands that are refused whole over a file that they cannot change.
+const CHANGING_FILES: [&str; 10] = [
+    "rm",
+    "mv",
+    "restore",
+    "reset",
+    "checkout",
+    "switch",
+    "revert",
+    "cherry-pick",
+    "clean",
+    "merge",
+];
+
 /// Returns what the agent in a tent with the finished list can read. `policy` is the full path of the policy.
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
@@ -49,7 +63,7 @@ fn about_git(words: &[&str]) -> String {
             "  A file that {taking} cannot take is left out and named."
         ));
     }
-    if let Some(changing) = named(&["rm", "mv", "restore"]) {
+    if let Some(changing) = named(&CHANGING_FILES) {
         lines.push(format!(
             "  {changing} change nothing at all when one of the files is closed or locked, and name it."
         ));
@@ -57,10 +71,26 @@ fn about_git(words: &[&str]) -> String {
     if words.contains(&"restore") {
         lines.push("  git reset -- <file> and git checkout -- <file> work too.".into());
     }
-    lines.push(
-        "  What else changes it fails, such as git switch and stash. Ask for it to be run outside."
-            .into(),
-    );
+    let losing = [("reset", "git reset --hard"), ("clean", "git clean -f")];
+    let losing = losing.iter().filter(|(word, _)| words.contains(word));
+    let losing: Vec<&str> = losing.map(|(_, command)| *command).collect();
+    if !losing.is_empty() {
+        lines.push(format!(
+            "  With {}, work that is in no commit is gone for good.",
+            door::joined(&losing, "and")
+        ));
+    }
+    if words.contains(&"merge") {
+        lines.push(
+            "  git merge takes only --ff-only. Ask for any other merge to be done outside.".into(),
+        );
+    }
+    let mut failing = vec!["switch", "stash", "rebase"];
+    failing.retain(|word| !words.contains(word));
+    lines.push(format!(
+        "  What else changes it fails, such as git {}. Ask for it to be run outside.",
+        door::joined(&failing[..2], "and")
+    ));
     let ways = door::ways_round(words);
     let ways = ways
         .iter()

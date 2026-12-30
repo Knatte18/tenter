@@ -1,10 +1,11 @@
 //! Tells what keeps a command from replacing or removing a file or folder of the project:
 //! the list of the asking tent, and what the other running tents of the camp have closed or locked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
+use super::changes::stays;
 use super::judge::decider_text;
 use crate::finished::{Kind, Place};
 use crate::look_up::parent;
@@ -63,10 +64,12 @@ impl<'a> Reach<'a> {
     }
 
     /// Returns the path that is held in place, and why, when the file or folder at the full path
-    /// cannot be replaced or removed with all that lies in it. The words are not safe to print.
-    pub fn held_by(&self, path: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    /// cannot be replaced or removed with all that lies in it, but for the full paths in `kept`, which stay.
+    /// The words are not safe to print.
+    pub fn held_by(&self, path: &[u8], kept: &BTreeSet<Vec<u8>>) -> Option<(Vec<u8>, Vec<u8>)> {
         // A place is a mount of its own, and nothing can take its name away.
-        if let Some(place) = self.own.at_and_below(path).next() {
+        let mut own = self.own.at_and_below(path);
+        if let Some(place) = own.find(|place| !stays(kept, place.path.as_bytes())) {
             return Some((place.path.as_bytes().to_vec(), own_reason(place)));
         }
         match self.own.around(path) {
@@ -77,7 +80,9 @@ impl<'a> Reach<'a> {
         self.others.iter().find_map(|other| {
             let below = other.at_and_below(path);
             // What lies there can be written over in both tents, but the mount would go with the file.
-            let inside = below.into_iter().find(|place| place.kind != Kind::Write);
+            let inside = below
+                .into_iter()
+                .find(|place| place.kind != Kind::Write && !stays(kept, place.path.as_bytes()));
             let around = other.around(path).filter(|place| is_lock(other, place));
             let place = inside.or(around)?;
             let held = if inside.is_some() {

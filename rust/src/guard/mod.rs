@@ -9,6 +9,7 @@ mod changes;
 pub mod commands;
 mod covers;
 pub mod git_names;
+mod history;
 mod hooks;
 mod index;
 pub mod judge;

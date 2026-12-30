@@ -23,7 +23,7 @@ const PATH_VARIABLES: [&str; 4] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// The variables that give a commit its name and time.
+/// The variables that give a commit or a tag its name and time.
 const NAME_VARIABLES: [&str; 6] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -34,8 +34,9 @@ const NAME_VARIABLES: [&str; 6] = [
 ];
 
 /// Has the git guard do the command, writes what git wrote, and returns the exit code.
-pub fn send(command: &'static Command, asked: &Asked) -> ExitCode {
-    match request_of(command, asked).and_then(|request| request::ask(&request)) {
+/// `forms` are those of the command that the tent has.
+pub fn send(forms: &[&'static Command], asked: &Asked) -> ExitCode {
+    match request_of(forms, asked).and_then(|request| request::ask(&request)) {
         Ok(answer) => {
             // This fails only when nobody reads it.
             let _ = write_all(io::stdout(), answer.output.as_ref());
@@ -57,7 +58,7 @@ fn write_all(mut to: impl Write, bytes: Option<&Bytes>) -> io::Result<()> {
 }
 
 /// Returns the command as a request to the guard. It moves this process to the folder that the command works in.
-fn request_of(command: &'static Command, asked: &Asked) -> Result<Request, Refusal> {
+fn request_of(forms: &[&'static Command], asked: &Asked) -> Result<Request, Refusal> {
     let set = set_among(&PATH_VARIABLES);
     if !set.is_empty() {
         return Err(Refusal::new(format!(
@@ -67,7 +68,7 @@ fn request_of(command: &'static Command, asked: &Asked) -> Result<Request, Refus
         )));
     }
     follow_options(asked)?;
-    let read = Words::read(command, asked.words)?;
+    let read = Words::read(forms, asked.words)?;
     let folder = env::current_dir()
         .map_err(|error| Refusal::because("the working folder cannot be found", error))?;
     let message = match read.message_file {
@@ -80,9 +81,13 @@ fn request_of(command: &'static Command, asked: &Asked) -> Result<Request, Refus
         None => read.paths.iter().map(|path| path.to_vec()).collect(),
     };
     let set = set_among(&NAME_VARIABLES);
-    if !set.is_empty() && command.work == Work::Commit {
+    if !set.is_empty() && read.command.has_author() {
+        let made = match read.command.work {
+            Work::Tag => "tag",
+            _ => "commit",
+        };
         say(&format!(
-            "warning: the git door does not use {}: a commit has the name in the git settings outside the tent",
+            "warning: the git door does not use {}: a {made} has the name in the git settings outside the tent",
             set.join(", ")
         ));
     }
@@ -92,6 +97,7 @@ fn request_of(command: &'static Command, asked: &Asked) -> Result<Request, Refus
         options: read.options,
         message: message.map(Bytes::from),
         source: read.source.map(|source| source.to_vec().into()),
+        new_name: read.new_name.map(|name| name.to_vec().into()),
         paths: paths.into_iter().map(Bytes::from).collect(),
     })
 }

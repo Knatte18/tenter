@@ -20,7 +20,7 @@ pub(crate) const LONGEST_REQUEST: usize = 4 << 20;
 
 /// Asks the guard for one command of git.
 /// In what is read, a field that is missing or `null` is empty, and an unknown field is passed over.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Request {
     /// The full path of the working folder.
     #[serde(default, deserialize_with = "or_empty")]
@@ -30,10 +30,12 @@ pub struct Request {
     /// The options without a text of their own, each in its long form when it has one.
     #[serde(default, deserialize_with = "or_empty")]
     pub options: Vec<String>,
-    /// The message of a commit, when one is given.
+    /// The message of a commit or a tag, when one is given.
     pub message: Option<Bytes>,
-    /// The commit that files get their content from, as the agent named it.
+    /// The commit or branch that the command is about, as the agent named it.
     pub source: Option<Bytes>,
+    /// The name of the branch or tag to make.
+    pub new_name: Option<Bytes>,
     /// What the command is about, as git takes it on its command line, seen from the folder.
     #[serde(default, deserialize_with = "or_empty")]
     pub paths: Vec<Bytes>,

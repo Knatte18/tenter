@@ -24,17 +24,18 @@ const NEVER_TAKEN: [&str; 14] = [
     "worktree",
 ];
 
-/// A command that the door takes.
+/// A command that the door takes, or one of the two forms of a command that is about paths or about a commit.
+/// The form with paths stands first.
 pub struct Command {
     /// The name that git knows the command by.
     pub name: &'static str,
     /// Another name that git has for the same command.
     pub other_name: Option<&'static str>,
-    /// The word of the policy that lets the command in.
-    pub word: &'static str,
+    /// The words of the policy that let the command in, each of them alone.
+    pub words: &'static [&'static str],
     pub work: Work,
     pub options: &'static [Choice],
-    pub leading: Leading,
+    pub operands: Operands,
     /// Options that the door does not take, each group with what to do instead.
     instead: &'static [(&'static [&'static str], &'static str)],
 }
@@ -56,20 +57,40 @@ pub enum Work {
     Unstage,
     /// Gives files in the project, and in the index, the content that they have in the index or a commit.
     CheckOut,
+    /// Moves the checked-out branch to a commit, and the index and the files with it when asked to.
+    Reset,
+    /// Checks out a branch, which can be a new one, or a commit.
+    GoTo,
+    /// Makes a branch.
+    Branch,
+    /// Makes a tag.
+    Tag,
+    /// Makes the change of a commit once more.
+    Pick,
+    /// Takes the change of a commit back.
+    Revert,
+    /// Removes the files that git does not know.
+    Clean,
+    /// Moves the checked-out branch forward to another commit.
+    Merge,
 }
 
-/// What can stand before the paths of a command.
+/// What stands after the options of a command.
 #[derive(Clone, Copy)]
-pub enum Leading {
-    /// Nothing but options.
-    Options,
-    /// A commit. The command must have paths.
-    Commit {
+pub enum Operands {
+    /// Any number of paths.
+    Paths,
+    /// Paths, of which there must be one, and a commit before them when one is named.
+    CommitAndPaths {
         /// All that the door takes of the command, as it is written.
         form: &'static str,
         /// Whether `--` must stand before the paths.
         needs_separator: bool,
     },
+    /// At most one commit, or a branch that stands for one.
+    Commit,
+    /// A new name, and the commit that gets it when one is named.
+    NameAndCommit,
 }
 
 /// What an option is for.
@@ -89,6 +110,10 @@ pub enum Purpose {
     EndsPathsWithZero,
     /// Its value is a commit.
     Source,
+    /// Its value is the name of a branch to make.
+    NewName,
+    /// It makes the command list something and change nothing.
+    Listing,
 }
 
 /// An option that the door takes.
@@ -103,7 +128,10 @@ pub struct Choice {
 impl Choice {
     /// Reports whether a value stands after the option.
     pub fn takes_value(&self) -> bool {
-        !matches!(self.purpose, Purpose::PassedOn | Purpose::EndsPathsWithZero)
+        !matches!(
+            self.purpose,
+            Purpose::PassedOn | Purpose::EndsPathsWithZero | Purpose::Listing
+        )
     }
 }
 
@@ -121,15 +149,68 @@ const fn choice(short: Option<char>, long: &'static str, purpose: Purpose) -> Ch
     }
 }
 
+/// Returns an option without a short form that git gets as it is.
+const fn long_flag(long: &'static str) -> Choice {
+    choice(None, long, Purpose::PassedOn)
+}
+
 const PATH_FILE: Choice = choice(None, "--pathspec-from-file", Purpose::PathFile);
 const PATHS_END_WITH_ZERO: Choice = choice(None, "--pathspec-file-nul", Purpose::EndsPathsWithZero);
 
+/// Options that the door does not take, with what to do instead.
+type Instead = (&'static [&'static str], &'static str);
+
+const WHOLE_FILES: Instead = (&["-p", "--patch"], "take whole files");
+const LEAVE_OUT: &str = "leave it out";
+const DONE_OUTSIDE: &str = "have it done outside the tent";
+const NEW_NAME: &str = "make a branch with a new name";
+const IN_THE_SETTINGS: &str =
+    "it changes the settings of the repository, so have it done outside the tent";
+const NEVER_SIGNED: &str = "leave it out, since the door never signs with your key";
+const REAL_MERGE: &str = "have a merge that is more than --ff-only done outside the tent";
+
+/// What going to a branch or commit does not take, whatever the command for it is called.
+const NOT_WHEN_GOING: [Instead; 4] = [
+    (
+        &["--ignore-other-worktrees"],
+        "make a branch of your own, since another worktree has that one",
+    ),
+    (&["-t", "--track"], IN_THE_SETTINGS),
+    (&["--orphan"], "make a branch that starts from a commit"),
+    (&["-m", "--merge", "--conflict"], "commit the changes first"),
+];
+
+/// What taking over or back the change of a commit does not take.
+const NOT_WHEN_PICKING: [Instead; 4] = [
+    (
+        &["--continue"],
+        "make the commit with git commit -m once the files are staged",
+    ),
+    (
+        &["--abort", "--skip"],
+        "forget the commit with --quit, which leaves the files as they are",
+    ),
+    (&["-S", "--gpg-sign"], NEVER_SIGNED),
+    (
+        &[
+            "-e",
+            "--edit",
+            "-m",
+            "--mainline",
+            "-X",
+            "--strategy",
+            "--strategy-option",
+        ],
+        LEAVE_OUT,
+    ),
+];
+
 /// The commands that the door takes.
-pub const COMMANDS: [Command; 7] = [
+pub const COMMANDS: [Command; 16] = [
     Command {
         name: "add",
         other_name: Some("stage"),
-        word: "add",
+        words: &["add"],
         work: Work::Add,
         options: &[
             flag('A', "--all"),
@@ -142,7 +223,7 @@ pub const COMMANDS: [Command; 7] = [
             PATH_FILE,
             PATHS_END_WITH_ZERO,
         ],
-        leading: Leading::Options,
+        operands: Operands::Paths,
         instead: &[
             (&["-p", "--patch", "-e", "--edit"], "add whole files"),
             (&["-i", "--interactive"], "name the files"),
@@ -151,7 +232,7 @@ pub const COMMANDS: [Command; 7] = [
     Command {
         name: "commit",
         other_name: None,
-        word: "commit",
+        words: &["commit"],
         work: Work::Commit,
         options: &[
             choice(Some('m'), "--message", Purpose::Message),
@@ -162,13 +243,13 @@ pub const COMMANDS: [Command; 7] = [
             flag('q', "--quiet"),
             flag('s', "--signoff"),
             flag('n', "--no-verify"),
-            choice(None, "--no-gpg-sign", Purpose::PassedOn),
-            choice(None, "--allow-empty", Purpose::PassedOn),
-            choice(None, "--dry-run", Purpose::PassedOn),
+            long_flag("--no-gpg-sign"),
+            long_flag("--allow-empty"),
+            long_flag("--dry-run"),
             PATH_FILE,
             PATHS_END_WITH_ZERO,
         ],
-        leading: Leading::Options,
+        operands: Operands::Paths,
         instead: &[
             (&["-p", "--patch"], "commit whole files"),
             (
@@ -187,24 +268,24 @@ pub const COMMANDS: [Command; 7] = [
     Command {
         name: "rm",
         other_name: None,
-        word: "rm",
+        words: &["rm"],
         work: Work::Remove,
         options: &[
             flag('r', "-r"),
             flag('f', "--force"),
             flag('q', "--quiet"),
             flag('n', "--dry-run"),
-            choice(None, "--cached", Purpose::PassedOn),
+            long_flag("--cached"),
             PATH_FILE,
             PATHS_END_WITH_ZERO,
         ],
-        leading: Leading::Options,
+        operands: Operands::Paths,
         instead: &[],
     },
     Command {
         name: "mv",
         other_name: None,
-        word: "mv",
+        words: &["mv"],
         work: Work::Move,
         options: &[
             flag('f', "--force"),
@@ -212,13 +293,13 @@ pub const COMMANDS: [Command; 7] = [
             flag('n', "--dry-run"),
             flag('v', "--verbose"),
         ],
-        leading: Leading::Options,
+        operands: Operands::Paths,
         instead: &[],
     },
     Command {
         name: "restore",
         other_name: None,
-        word: "restore",
+        words: &["restore"],
         work: Work::Restore,
         options: &[
             flag('S', "--staged"),
@@ -228,39 +309,241 @@ pub const COMMANDS: [Command; 7] = [
             PATH_FILE,
             PATHS_END_WITH_ZERO,
         ],
-        leading: Leading::Options,
-        instead: &[(&["-p", "--patch"], "take whole files")],
+        operands: Operands::Paths,
+        instead: &[WHOLE_FILES],
     },
     Command {
         name: "reset",
         other_name: None,
-        word: "restore",
+        words: &["restore", "reset"],
         work: Work::Unstage,
         options: &[flag('q', "--quiet")],
-        leading: Leading::Commit {
+        operands: Operands::CommitAndPaths {
             form: "git reset [-q] [<commit>] [--] <paths>",
             needs_separator: false,
         },
-        instead: &[(&["-p", "--patch"], "take whole files")],
+        instead: &[WHOLE_FILES],
+    },
+    Command {
+        name: "reset",
+        other_name: None,
+        words: &["reset"],
+        work: Work::Reset,
+        options: &[
+            long_flag("--soft"),
+            long_flag("--mixed"),
+            long_flag("--hard"),
+            flag('q', "--quiet"),
+        ],
+        operands: Operands::Commit,
+        instead: &[
+            WHOLE_FILES,
+            (
+                &["--merge", "--keep"],
+                "commit the changes first, and use --hard",
+            ),
+        ],
     },
     Command {
         name: "checkout",
         other_name: None,
-        word: "restore",
+        words: &["restore", "checkout"],
         work: Work::CheckOut,
-        options: &[],
-        leading: Leading::Commit {
-            form: "git checkout [<commit>] -- <paths>",
+        options: &[flag('q', "--quiet")],
+        operands: Operands::CommitAndPaths {
+            form: "git checkout [-q] [<commit>] -- <paths>",
             needs_separator: true,
         },
-        instead: &[(&["-p", "--patch"], "take whole files")],
+        instead: &[WHOLE_FILES],
+    },
+    Command {
+        name: "checkout",
+        other_name: None,
+        words: &["checkout"],
+        work: Work::GoTo,
+        options: &[
+            choice(Some('b'), "-b", Purpose::NewName),
+            flag('f', "--force"),
+            long_flag("--detach"),
+            long_flag("--no-track"),
+            flag('q', "--quiet"),
+        ],
+        operands: Operands::Commit,
+        instead: &[
+            WHOLE_FILES,
+            (&["-B"], NEW_NAME),
+            NOT_WHEN_GOING[0],
+            NOT_WHEN_GOING[1],
+            NOT_WHEN_GOING[2],
+            NOT_WHEN_GOING[3],
+        ],
+    },
+    Command {
+        name: "switch",
+        other_name: None,
+        words: &["switch"],
+        work: Work::GoTo,
+        options: &[
+            choice(Some('c'), "--create", Purpose::NewName),
+            flag('f', "--force"),
+            long_flag("--detach"),
+            long_flag("--no-track"),
+            flag('q', "--quiet"),
+        ],
+        operands: Operands::Commit,
+        instead: &[
+            (&["-C", "--force-create"], NEW_NAME),
+            NOT_WHEN_GOING[0],
+            NOT_WHEN_GOING[1],
+            NOT_WHEN_GOING[2],
+            NOT_WHEN_GOING[3],
+        ],
+    },
+    Command {
+        name: "branch",
+        other_name: None,
+        words: &["branch"],
+        work: Work::Branch,
+        options: &[
+            choice(Some('l'), "--list", Purpose::Listing),
+            choice(Some('a'), "--all", Purpose::Listing),
+            choice(Some('r'), "--remotes", Purpose::Listing),
+            choice(Some('v'), "--verbose", Purpose::Listing),
+            choice(None, "--show-current", Purpose::Listing),
+            choice(None, "--contains", Purpose::Listing),
+            long_flag("--no-track"),
+        ],
+        operands: Operands::NameAndCommit,
+        instead: &[
+            (&["-m", "-M", "--move", "-c", "-C", "--copy"], NEW_NAME),
+            (&["-d", "-D", "--delete", "-f", "--force"], DONE_OUTSIDE),
+            (
+                &[
+                    "-u",
+                    "--set-upstream-to",
+                    "--unset-upstream",
+                    "-t",
+                    "--track",
+                    "--edit-description",
+                ],
+                IN_THE_SETTINGS,
+            ),
+            (
+                &["-q", "--quiet", "--create-reflog", "--recurse-submodules"],
+                LEAVE_OUT,
+            ),
+        ],
+    },
+    Command {
+        name: "tag",
+        other_name: None,
+        words: &["tag"],
+        work: Work::Tag,
+        options: &[
+            flag('a', "--annotate"),
+            choice(Some('m'), "--message", Purpose::Message),
+            choice(Some('F'), "--file", Purpose::MessageFile),
+            choice(Some('l'), "--list", Purpose::Listing),
+            choice(Some('n'), "-n", Purpose::Listing),
+        ],
+        operands: Operands::NameAndCommit,
+        instead: &[
+            (&["-s", "--sign", "-u", "--local-user"], NEVER_SIGNED),
+            (&["-f", "--force", "-d", "--delete"], DONE_OUTSIDE),
+            (&["-e", "--edit"], "give the whole message with -m"),
+            (
+                &["--no-sign", "--cleanup", "--trailer", "--create-reflog"],
+                LEAVE_OUT,
+            ),
+        ],
+    },
+    Command {
+        name: "revert",
+        other_name: None,
+        words: &["revert"],
+        work: Work::Revert,
+        options: &[
+            long_flag("--no-edit"),
+            flag('n', "--no-commit"),
+            long_flag("--quit"),
+        ],
+        operands: Operands::Commit,
+        instead: &NOT_WHEN_PICKING,
+    },
+    Command {
+        name: "cherry-pick",
+        other_name: None,
+        words: &["cherry-pick"],
+        work: Work::Pick,
+        options: &[
+            flag('x', "-x"),
+            flag('n', "--no-commit"),
+            long_flag("--quit"),
+        ],
+        operands: Operands::Commit,
+        instead: &NOT_WHEN_PICKING,
+    },
+    Command {
+        name: "clean",
+        other_name: None,
+        words: &["clean"],
+        work: Work::Clean,
+        options: &[
+            flag('f', "--force"),
+            flag('n', "--dry-run"),
+            flag('q', "--quiet"),
+        ],
+        operands: Operands::Paths,
+        instead: &[
+            (&["-d"], "name the folder, as in git clean -f -- <folder>"),
+            (
+                &["-x", "-X"],
+                "remove the ignored files with rm, by their names",
+            ),
+            (&["-i", "--interactive"], "look with -n, and name the files"),
+        ],
+    },
+    Command {
+        name: "merge",
+        other_name: None,
+        words: &["merge"],
+        work: Work::Merge,
+        options: &[long_flag("--ff-only"), flag('q', "--quiet")],
+        operands: Operands::Commit,
+        instead: &[(
+            &[
+                "--ff",
+                "--no-ff",
+                "--squash",
+                "--commit",
+                "--no-commit",
+                "-m",
+                "-F",
+                "--file",
+                "-e",
+                "--edit",
+                "--no-edit",
+                "-s",
+                "--strategy",
+                "-X",
+                "--strategy-option",
+                "-S",
+                "--gpg-sign",
+                "--autostash",
+                "--allow-unrelated-histories",
+                "--abort",
+                "--continue",
+                "--quit",
+            ],
+            REAL_MERGE,
+        )],
     },
 ];
 
 impl Command {
-    /// Returns the command that git knows by the name.
-    pub fn named(name: &[u8]) -> Option<&'static Self> {
-        COMMANDS.iter().find(|one| {
+    /// Returns the command that git knows by the name, once for each form that the door has a row for.
+    pub fn named(name: &[u8]) -> impl Iterator<Item = &'static Self> {
+        COMMANDS.iter().filter(move |one| {
             let names = [Some(one.name), one.other_name];
             names
                 .into_iter()
@@ -269,11 +552,19 @@ impl Command {
         })
     }
 
+    /// Returns the command with git's own name for it, in the form that has paths or in the one that has none.
+    /// A command of one form has that one.
+    pub fn in_form(name: &str, has_paths: bool) -> Option<&'static Self> {
+        let forms = || COMMANDS.iter().filter(move |one| one.name == name);
+        forms()
+            .find(|one| one.takes_paths() == has_paths)
+            .or_else(|| forms().next())
+    }
+
     /// Reports whether one of the policy's words lets the command in.
     pub fn is_let_in_by<Word: AsRef<[u8]>>(&self, words: &[Word]) -> bool {
-        words
-            .iter()
-            .any(|word| word.as_ref() == self.word.as_bytes())
+        let mut own = self.words.iter();
+        own.any(|own| words.iter().any(|word| word.as_ref() == own.as_bytes()))
     }
 
     /// Returns what to do instead of an option that the door does not take, when that is known.
@@ -296,11 +587,33 @@ impl Command {
 
     /// Reports whether the command can be about a commit that the agent names.
     pub fn takes_commit(&self) -> bool {
-        matches!(self.leading, Leading::Commit { .. })
-            || self
-                .options
-                .iter()
-                .any(|one| one.purpose == Purpose::Source)
+        !matches!(self.operands, Operands::Paths) || self.has_option_for(Purpose::Source)
+    }
+
+    /// Reports whether the command can be about paths.
+    pub fn takes_paths(&self) -> bool {
+        matches!(
+            self.operands,
+            Operands::Paths | Operands::CommitAndPaths { .. }
+        )
+    }
+
+    /// Reports whether the command can make a branch or a tag with a name that the agent gives.
+    pub fn takes_new_name(&self) -> bool {
+        matches!(self.operands, Operands::NameAndCommit) || self.has_option_for(Purpose::NewName)
+    }
+
+    /// Reports whether the command makes something that has the name of whoever makes it.
+    pub fn has_author(&self) -> bool {
+        matches!(
+            self.work,
+            Work::Commit | Work::Tag | Work::Pick | Work::Revert
+        )
+    }
+
+    /// Reports whether one of the options has the purpose.
+    fn has_option_for(&self, purpose: Purpose) -> bool {
+        self.options.iter().any(|one| one.purpose == purpose)
     }
 }
 
@@ -323,8 +636,12 @@ pub fn fault_of(word: &str) -> Option<String> {
 
 /// Returns the words that a policy can list.
 fn policy_words() -> Vec<&'static str> {
-    let mut words: Vec<&str> = COMMANDS.iter().map(|one| one.word).collect();
-    words.dedup();
+    let mut words = Vec::new();
+    for word in COMMANDS.iter().flat_map(|one| one.words) {
+        if !words.contains(word) {
+            words.push(*word);
+        }
+    }
     words
 }
 
@@ -350,6 +667,8 @@ pub fn joined(names: &[impl AsRef<str>], last: &str) -> String {
 pub fn ways_round(words: &[&str]) -> Vec<String> {
     let undo = if words.contains(&"restore") {
         "undo a change with git restore <file>"
+    } else if words.contains(&"checkout") {
+        "undo a change with git checkout -- <file>"
     } else {
         "undo a change with git show HEAD:<file> > <file>"
     };

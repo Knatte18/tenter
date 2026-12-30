@@ -207,7 +207,7 @@ When a worktree belongs to a repository outside the open folders,
 it also opens [that repository's git folder](git.md#worktrees) for reading.
 
 With the pack, the agent has `git add` and `git commit`.
-The line `git` in the policy lists the commands instead, as in `git: [add, commit, rm, mv, restore]`.
+The line `git` in the policy lists the commands instead, as in `git: [add, commit, restore, switch]`.
 [git.md](git.md#the-commands-of-the-door) says what each word lets in.
 
 ## Scripts

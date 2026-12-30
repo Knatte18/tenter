@@ -57,12 +57,12 @@ fn add_place(
     let path = place.path.as_bytes();
     match &place.kind {
         Kind::Read | Kind::Locked | Kind::Sockets => {
-            let from = open::place(path)?;
+            let from = open::place(source_of(place))?;
             plan.mount(b"--ro-bind-fd", &from, path)?;
             let facts = facts_of(&from, path)?;
             plan.checks_mut().add_mount(path, facts, true);
         }
-        Kind::Write => mount_writable(path, held, plan)?,
+        Kind::Write => mount_writable(place, held, plan)?,
         Kind::Link(target) => plan.add(&[b"--symlink", target.as_bytes(), path]),
         Kind::ClosedFolder => {
             // A path to something open in the folder works only when the folder can be passed through.
@@ -98,11 +98,17 @@ fn add_empty_folder(path: &[u8], rights: u16, plan: &mut Plan, sealed: &mut Vec<
     plan.checks_mut().add_closed_folder(path, rights);
 }
 
-/// Plans the mount of what lies at `path`, so that it can be read and changed, and holds the folders in `held` in place.
+/// Returns the path outside of what lies in the place.
+fn source_of(place: &Place) -> &[u8] {
+    place.source.as_ref().unwrap_or(&place.path).as_bytes()
+}
+
+/// Plans the mount of the place, so that it can be read and changed, and holds the folders in `held` in place.
 /// Linux moves no folder that something is mounted on, also when another mount hides that one.
 /// So each held folder is mounted on itself, under the mount that is written through.
-fn mount_writable(path: &[u8], held: &BTreeSet<&[u8]>, plan: &mut Plan) -> Result<(), Refusal> {
-    let from = open::place(path)?;
+fn mount_writable(place: &Place, held: &BTreeSet<&[u8]>, plan: &mut Plan) -> Result<(), Refusal> {
+    let path = place.path.as_bytes();
+    let from = open::place(source_of(place))?;
     let facts = facts_of(&from, path)?;
     if !held.is_empty() {
         // Without this mount, those in held would lie on folders in the tent's memory and not on the real ones.
@@ -122,7 +128,8 @@ fn mount_writable(path: &[u8], held: &BTreeSet<&[u8]>, plan: &mut Plan) -> Resul
 
 /// Plans a file with `content` at `path`, as a copy that the tent holds of its own.
 fn put_in(list: &List, path: &[u8], content: &[u8], plan: &mut Plan) -> Result<(), Refusal> {
-    let option: &[u8] = match decide(list, parent(path)).map(|around| &around.kind) {
+    let around = decide(list, parent(path));
+    let option: &[u8] = match around.map(|around| &around.kind) {
         // The folder's name lies on the real disk, so it can become a link after the folder is closed.
         // With --file, bwrap would then write through the link in a real file.
         Some(Kind::ClosedFolder) => {
@@ -131,7 +138,8 @@ fn put_in(list: &List, path: &[u8], content: &[u8], plan: &mut Plan) -> Result<(
         }
         // With --file, bwrap would write in the real file.
         Some(kind) if kind.is_readable() => {
-            let real = facts_of(&open::place(path)?, path)?;
+            let outside = around.map_or_else(|| path.to_vec(), |around| outside(around, path));
+            let real = facts_of(&open::place(&outside)?, path)?;
             plan.checks_mut().add_copy(path, real);
             b"--bind-data"
         }
@@ -142,25 +150,34 @@ fn put_in(list: &List, path: &[u8], content: &[u8], plan: &mut Plan) -> Result<(
     Ok(())
 }
 
+/// Returns the path outside of what lies at `path`, which the place `around` covers.
+fn outside(around: &Place, path: &[u8]) -> Vec<u8> {
+    let below = path.strip_prefix(around.path.as_bytes());
+    let below = below.expect("a place covers what lies in it");
+    [source_of(around), below].concat()
+}
+
 /// Returns, for each of `places` that is open for writing, the folders between it and what is mounted right inside it.
 /// The file that gets the git shim is mounted too. A folder comes before those that lie in it.
+/// A moved place has none: only an agent would rename such a folder, and none runs where it is.
 fn folders_to_hold<'a>(
     places: &[&'a Place],
     git: Option<&'a [u8]>,
 ) -> HashMap<&'a [u8], BTreeSet<&'a [u8]>> {
-    let kinds: HashMap<&[u8], &Kind> = places
+    let by_path: HashMap<&[u8], &Place> = places
         .iter()
-        .map(|place| (place.path.as_bytes(), &place.kind))
+        .map(|place| (place.path.as_bytes(), *place))
         .collect();
     let mut held: HashMap<&[u8], BTreeSet<&[u8]>> = HashMap::new();
-    for &inner in kinds.keys().chain(&git) {
+    for &inner in by_path.keys().chain(&git) {
         let mut between = Vec::new();
         let mut folder = parent(inner);
-        while folder != b"/" && !kinds.contains_key(folder) {
+        while folder != b"/" && !by_path.contains_key(folder) {
             between.push(folder);
             folder = parent(folder);
         }
-        if matches!(kinds.get(folder), Some(Kind::Write)) {
+        let around = by_path.get(folder);
+        if around.is_some_and(|one| matches!(one.kind, Kind::Write) && one.source.is_none()) {
             held.entry(folder).or_default().extend(between);
         }
     }
@@ -169,7 +186,7 @@ fn folders_to_hold<'a>(
 
 /// Reports whether something that is not closed lies below the folder.
 fn has_open_place_below(list: &List, folder: &FullPath) -> bool {
-    list.finished.places.iter().any(|Place { path, kind }| {
+    list.finished.places.iter().any(|Place { path, kind, .. }| {
         path.as_bytes() != folder.as_bytes()
             && !matches!(kind, Kind::ClosedFolder | Kind::ClosedFile)
             && folder.covers(path.as_bytes())

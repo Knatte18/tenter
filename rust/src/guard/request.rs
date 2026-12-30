@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read};
 
 use serde::Deserialize;
 
-use crate::door::{Command, Leading, Work};
+use crate::door::{Command, Work};
 use crate::list::Object;
 use crate::listening::LONGEST_SENDING;
 use crate::shim::request::{FORM_VERSION, LONGEST_REQUEST, Request};
@@ -51,7 +51,15 @@ impl Taken {
 impl Request {
     /// Reports whether the option is among those of the request.
     pub(super) fn has(&self, wanted: &str) -> bool {
-        self.options.iter().any(|option| option == wanted)
+        self.count_of(&[wanted]) > 0
+    }
+
+    /// Returns how many of the options of the request are among those wanted.
+    fn count_of(&self, wanted: &[&str]) -> usize {
+        let options = self.options.iter();
+        options
+            .filter(|option| wanted.contains(&option.as_str()))
+            .count()
     }
 
     /// Reports whether the command takes files that git does not know yet.
@@ -134,8 +142,7 @@ fn read_form(from: impl Read) -> Result<Request, String> {
 /// Returns the command of the request, and refuses a request that the guard does not take.
 fn check(request: &Request) -> Result<&'static Command, String> {
     let name = &request.command;
-    let command = Command::named(name.as_bytes())
-        .filter(|command| command.name == name)
+    let command = Command::in_form(name, !request.paths.is_empty())
         .ok_or_else(|| format!("the git guard takes no command {name}"))?;
     let taken = command.plain_options();
     if let Some(option) = request.options.iter().find(|one| !taken.contains(one)) {
@@ -145,26 +152,68 @@ fn check(request: &Request) -> Result<&'static Command, String> {
         ));
     }
     check_paths(request, command)?;
-    if let Some(source) = &request.source {
-        if !command.takes_commit() {
-            return Err(format!("git {name} takes no commit"));
+    let names = [
+        (&request.source, command.takes_commit(), "commit"),
+        (&request.new_name, command.takes_new_name(), "new name"),
+    ];
+    for (given, is_taken, what) in names {
+        let Some(given) = given else {
+            continue;
+        };
+        if !is_taken {
+            return Err(format!("git {name} takes no {what}"));
         }
-        let source = source.as_bytes();
-        if source.contains(&0) || source.len() > LONGEST_PATH {
-            return Err("the name of the commit holds a zero byte or is too long".into());
+        let given = given.as_bytes();
+        if given.contains(&0) || given.len() > LONGEST_PATH {
+            return Err("the name of the commit or branch holds a zero byte or is too long".into());
         }
     }
-    if command.work == Work::Commit && request.message.is_none() && !request.has("--dry-run") {
-        return Err(
-            "a commit through the git door needs its message on the command line: give it with -m"
-                .into(),
-        );
-    }
-    Ok(command)
+    let fault = fault_of(request, command);
+    fault.map_or(Ok(command), |fault| Err(format!("git {name} {fault}")))
 }
 
-/// Refuses a request whose paths the guard does not take, or that lacks paths which its command must have.
+/// Returns what is missing in the request, or cannot stand together in it, as it goes on after the command.
+/// Its options, paths and names must be those that the command takes.
+fn fault_of(request: &Request, command: &Command) -> Option<&'static str> {
+    let has_name = request.new_name.is_some();
+    let has_source = request.source.is_some();
+    match command.work {
+        Work::Commit if request.message.is_none() && !request.has("--dry-run") => {
+            Some("needs its message on the command line through the git door: give it with -m")
+        }
+        Work::Reset if request.count_of(&["--soft", "--mixed", "--hard"]) > 1 => {
+            Some("takes only one of --soft, --mixed and --hard")
+        }
+        Work::GoTo if has_name && request.has("--detach") => {
+            Some("does not take --detach with a new branch")
+        }
+        Work::GoTo if !has_name && !has_source && !request.has("--detach") => {
+            Some("needs the name of a branch or a commit")
+        }
+        Work::Branch | Work::Tag if !has_name => Some("needs a name through the git door"),
+        Work::Tag if request.has("--annotate") && request.message.is_none() => {
+            Some("-a needs its message on the command line: give it with -m")
+        }
+        Work::Pick | Work::Revert if request.has("--quit") == has_source => {
+            Some("takes either one commit or --quit")
+        }
+        Work::Clean if request.count_of(&["--force", "--dry-run"]) == 0 => {
+            Some("needs -f to remove files, or -n to show which it would remove")
+        }
+        Work::Clean if request.count_of(&["--force"]) > 1 => Some("takes -f only once"),
+        Work::Merge if !request.has("--ff-only") => {
+            Some("needs --ff-only: have any other merge done outside the tent")
+        }
+        Work::Merge if !has_source => Some("needs the branch or commit to merge"),
+        _ => None,
+    }
+}
+
+/// Refuses a request whose paths the guard does not take.
 fn check_paths(request: &Request, command: &Command) -> Result<(), String> {
+    if !request.paths.is_empty() && !command.takes_paths() {
+        return Err(format!("git {} takes no paths", command.name));
+    }
     let mut as_arguments = 0;
     for path in &request.paths {
         let path = path.as_bytes();
@@ -191,14 +240,6 @@ fn check_paths(request: &Request, command: &Command) -> Result<(), String> {
     if as_arguments > LONGEST_ARGUMENTS {
         return Err(format!(
             "the paths that exclude take more than {LONGEST_ARGUMENTS} bytes: name the files to take instead"
-        ));
-    }
-    // Without paths, git would work on the whole index, or on a commit or a branch.
-    if let Leading::Commit { form, .. } = command.leading
-        && request.paths.is_empty()
-    {
-        return Err(format!(
-            "the git guard takes only {form}: the paths are missing"
         ));
     }
     Ok(())

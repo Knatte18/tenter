@@ -19,7 +19,7 @@ use super::settings::{Purpose, Variables};
 use super::waiting::{Ends, GRACE_AFTER_ASKING, MOST_PASSED_ON};
 use super::your_settings::Reader;
 use super::{failure, read_list};
-use crate::door::{Command, Work};
+use crate::door::{Command, Work, joined};
 use crate::finished::List;
 
 /// The file in a git folder that holds the changes that a merge set aside.
@@ -96,9 +96,19 @@ pub fn carry_out(tent: &Tent, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8
     match taken.command().work {
         Work::Add => room.add(taken, ends),
         Work::Commit => room.commit(&yours, taken, ends),
-        Work::Remove | Work::Move | Work::Restore | Work::Unstage | Work::CheckOut => {
-            room.change_files(taken, tent.others, ends)
-        }
+        Work::Remove
+        | Work::Move
+        | Work::Restore
+        | Work::Unstage
+        | Work::CheckOut
+        | Work::Clean => room.change_files(taken, tent.others, ends),
+        Work::Reset
+        | Work::GoTo
+        | Work::Branch
+        | Work::Tag
+        | Work::Pick
+        | Work::Revert
+        | Work::Merge => room.change_history(&yours, taken, tent.others, ends),
     }
 }
 
@@ -111,26 +121,30 @@ fn check_let_in(list: &List, command: &Command) -> Result<(), Vec<u8>> {
     Err(format!(
         "this tent does not have git {}: someone outside must add {} to the line git of the policy \
          and start a new tent",
-        command.name, command.word
+        command.name,
+        joined(command.words, "or")
     )
     .into_bytes())
 }
 
 impl Room {
+    /// Refuses a command that ends a merge when that merge has set changes aside.
+    pub(super) fn refuse_set_aside_changes(&self) -> Result<(), Vec<u8>> {
+        let autostash = self.checkout.git_folder.join(AUTOSTASH);
+        match fs::symlink_metadata(&autostash) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(failure("look at", &autostash, error)),
+            // Git would start another program to bring the changes back, and lose them when it cannot.
+            Ok(_) => Err(b"a merge with changes set aside is under way: \
+                someone must conclude it outside the tent"
+                .to_vec()),
+        }
+    }
+
     /// Makes the commit that the request asks for.
     fn commit(&mut self, yours: &Reader, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8>> {
         let request = taken.request();
-        let autostash = self.checkout.git_folder.join(AUTOSTASH);
-        match fs::symlink_metadata(&autostash) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(failure("look at", &autostash, error)),
-            // Git would start another program to bring the changes back, and lose them when it cannot.
-            Ok(_) => {
-                return Err(b"a merge with changes set aside is under way: \
-                    someone must conclude it outside the tent"
-                    .to_vec());
-            }
-        }
+        self.refuse_set_aside_changes()?;
         let identity: Variables = self.identity(yours)?;
         let mut options = request.options.clone();
         let mut chosen = Selection::default();

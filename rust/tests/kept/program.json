@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "kind": "tent",
   "finished": {
     "version": 9,
@@ -42,6 +42,7 @@
     "outside_path": "",
     "widest": []
   },
+  "moved": [],
   "bwrap": "L3Vzci9iaW4vYndyYXA=",
   "user": {"name": "bWU=", "number": 1000, "group": 1001, "home": "L2hvbWUvbWU="},
   "explanation": "WW91IGFyZSBpbiBhIHRlbnQuCg==",

@@ -3,7 +3,7 @@
 //! It becomes the real git for a command that only asks.
 //! A command that the git door takes from this tent, such as an add or a commit, it sends to the git guard
 //! when the git folder is locked, and otherwise becomes the real git too.
-//! Any other command it starts and waits for.
+//! Any other command it starts and waits for, and so one of the door that only lists branches or tags.
 //! When such a one fails and the git folder is locked, it says so and what to do instead.
 //! It protects nothing: the lock and the guard do.
 
@@ -77,12 +77,12 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
     let asked = Asked::read(arguments);
     let taken = command::taken_words();
     let for_guard = asked.for_guard(&taken);
-    let is_plain = || for_guard.is_some() && (asked.asks_for_help() || !asked.is_locked());
+    let is_plain = || !for_guard.is_empty() && (asked.asks_for_help() || !asked.is_locked());
     if asked.names_folders || asked.only_asks() || is_plain() {
         return Err(real_git(arguments).exec());
     }
-    if let Some(command) = for_guard {
-        return Ok(guard::send(command, &asked));
+    if !for_guard.is_empty() && !asked.only_lists(&for_guard) {
+        return Ok(guard::send(&for_guard, &asked));
     }
     let status = wait::run_git(arguments)?;
     if let Some(signal) = status.signal() {

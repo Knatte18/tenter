@@ -23,11 +23,11 @@ use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
 pub use files::{CERTIFICATES_FILE, GIT_COMMANDS_FILE};
-pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent};
+pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent, RoomPlaces};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 /// The paths that are links in every tent when they are links outside, whatever the policy opens.
 pub const SYSTEM_LINKS: [&[u8]; 4] = [b"/bin", b"/sbin", b"/lib", b"/lib64"];
@@ -45,6 +45,9 @@ pub struct List {
     pub kind: Made,
     #[serde(deserialize_with = "object")]
     pub finished: Finished,
+    /// Empty once the list is read, when these are among the places.
+    #[serde(deserialize_with = "objects")]
+    moved: Vec<Moved>,
     pub bwrap: FullPath,
     #[serde(deserialize_with = "object")]
     pub user: User,
@@ -113,6 +116,20 @@ pub struct User {
 pub struct Place {
     pub path: FullPath,
     pub kind: Kind,
+    /// What lies at the path, when that is something else than what lies there outside.
+    /// Only a place that can be read or changed has one.
+    pub source: Option<FullPath>,
+}
+
+/// A file or folder that a room has at another path than its own.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moved {
+    /// The path outside.
+    pub source: FullPath,
+    /// The path in the room.
+    pub path: FullPath,
+    pub can_be_changed: bool,
 }
 
 /// What the tent does with a place.
@@ -206,9 +223,21 @@ impl List {
                  run tenter up, and then the command again"
             )));
         }
-        let list = serde_json::from_slice(content).map_err(malformed)?;
+        let mut list: Self = serde_json::from_slice(content).map_err(malformed)?;
+        let moved = std::mem::take(&mut list.moved);
+        list.finished.add(moved.into_iter().map(Place::from));
         check::check(&list)?;
         Ok(list)
+    }
+}
+
+impl Finished {
+    /// Adds the places to those that are there.
+    fn add(&mut self, places: impl Iterator<Item = Place>) {
+        self.places.extend(places);
+        // A folder then comes right before all that lies in it.
+        self.places
+            .sort_by(|one, other| one.path.parts().cmp(other.path.parts()));
     }
 }
 
@@ -245,16 +274,30 @@ impl TryFrom<finished::List> for Finished {
 
     fn try_from(list: finished::List) -> Result<Self, Self::Error> {
         let places = list.places.into_iter().map(Place::try_from);
-        let mut places = places.collect::<Result<Vec<Place>, _>>()?;
-        // A folder then comes right before all that lies in it.
-        places.sort_by(|one, other| one.path.parts().cmp(other.path.parts()));
-        Ok(Self {
-            places,
+        let places = places.collect::<Result<Vec<Place>, _>>()?;
+        let mut finished = Self {
+            places: Vec::new(),
             environment: list.environment,
             search_path: list.search_path,
             git_commands: list.git_commands,
             start_folder: list.start_folder,
-        })
+        };
+        finished.add(places.into_iter());
+        Ok(finished)
+    }
+}
+
+impl From<Moved> for Place {
+    fn from(moved: Moved) -> Self {
+        Self {
+            path: moved.path,
+            kind: if moved.can_be_changed {
+                Kind::Write
+            } else {
+                Kind::Read
+            },
+            source: Some(moved.source),
+        }
     }
 }
 
@@ -282,6 +325,7 @@ impl TryFrom<finished::Place> for Place {
         Ok(Self {
             path: form.path,
             kind,
+            source: None,
         })
     }
 }

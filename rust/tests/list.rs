@@ -63,10 +63,10 @@ fn refuses_a_list_in_another_form() {
         (
             "another version with a field of its own",
             |l| {
-                l["version"] = json!(3);
+                l["version"] = json!(4);
                 l["new"] = json!(1);
             },
-            "version 3",
+            "version 4",
         ),
         (
             "another version of the finished list",
@@ -305,6 +305,14 @@ fn refuses_a_list_that_breaks_a_rule_about_what_runs() {
             "only a room for questions takes orders",
         ),
         (
+            "a tent with a moved place",
+            |l| {
+                l["moved"] =
+                    json!([{"source": raw("/a"), "path": raw("/b"), "can_be_changed": true}]);
+            },
+            "only a room for the command has something at another path",
+        ),
+        (
             "a room for the command with orders",
             |l| {
                 l["kind"] = json!("room-for-the-command");
@@ -370,6 +378,17 @@ fn takes_every_right_list() {
                 l["program"]["path"] = raw("/usr/bin/true");
             },
             "the place /p cannot be opened",
+        ),
+        (
+            "a room for the command with a moved place",
+            |l| {
+                l["kind"] = json!("room-for-the-command");
+                l["program"]["path"] = raw("/usr/bin/true");
+                set_places(l, json!([]));
+                l["moved"] =
+                    json!([{"source": raw("/p/a"), "path": raw("/b"), "can_be_changed": true}]);
+            },
+            "the place /p/a cannot be opened",
         ),
         (
             "a room for questions",

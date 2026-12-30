@@ -25,6 +25,8 @@ const GIT_FOLDER_LOCKS: &[&str] = &[
     "AUTO_MERGE.lock",
     "CHERRY_PICK_HEAD.lock",
     "REVERT_HEAD.lock",
+    "ORIG_HEAD.lock",
+    "MERGE_MSG.lock",
 ];
 const COMMON_FOLDER_LOCKS: &[&str] = &["packed-refs.lock"];
 const REFTABLE_LOCKS: &[&str] = &["tables.list.lock", "*.ref.lock"];
@@ -32,8 +34,8 @@ const REFTABLE_LOCKS: &[&str] = &["tables.list.lock", "*.ref.lock"];
 /// The folder that holds the branches and tags in one of the two forms that git has for them.
 const REFTABLE_FOLDER: &str = "reftable";
 
-/// What the full name of every branch begins with.
-const BRANCH_PREFIX: &[u8] = b"refs/heads/";
+/// What the full names of branches and tags begin with.
+const NAME_PREFIXES: [&[u8]; 2] = [b"refs/heads/", b"refs/tags/"];
 
 /// The most bytes that a `HEAD` can hold and still be read.
 const MOST_HEAD: u64 = 1 << 20;
@@ -55,14 +57,24 @@ pub(super) fn remove(note: &Note, errors: &mut Vec<Vec<u8>>) {
         let folder = folder.join(REFTABLE_FOLDER);
         remove_from(note, &folder, &among(REFTABLE_LOCKS), errors);
     }
-    let Some(branch) = checked_out_branch(git_folder) else {
-        return;
-    };
-    let lock = common_folder.join(OsStr::from_bytes(&[&branch, b".lock".as_slice()].concat()));
-    if let (Some(folder), Some(name)) = (lock.parent(), lock.file_name()) {
-        let is_it = |found: &[u8]| found == name.as_bytes();
-        remove_from(note, folder, &is_it, errors);
+    let checked_out = checked_out_branch(git_folder);
+    for name in note.new_names.iter().chain(&checked_out) {
+        if !is_branch_or_tag(name) {
+            continue;
+        }
+        let lock = common_folder.join(OsStr::from_bytes(&[name, b".lock".as_slice()].concat()));
+        if let (Some(folder), Some(name)) = (lock.parent(), lock.file_name()) {
+            let is_it = |found: &[u8]| found == name.as_bytes();
+            remove_from(note, folder, &is_it, errors);
+        }
     }
+}
+
+/// Reports whether the text is the full name of a branch or a tag, and cannot lead out of their folders.
+fn is_branch_or_tag(name: &[u8]) -> bool {
+    let leads_out = name.windows(2).any(|pair| pair == b"..");
+    let mut prefixes = NAME_PREFIXES.iter();
+    prefixes.any(|prefix| name.starts_with(prefix)) && !leads_out && !name.contains(&0)
 }
 
 /// Returns what picks the names that one of the patterns matches.
@@ -81,8 +93,8 @@ fn among(patterns: &'static [&'static str]) -> impl Fn(&[u8]) -> bool {
     }
 }
 
-/// Returns the full name of the branch that `HEAD` in the git folder names.
-/// There is none for a `HEAD` that names none, and for a name that could lead out of the folder of branches.
+/// Returns what `HEAD` in the git folder names, which is the full name of a branch in a sound repository.
+/// There is none for a `HEAD` that holds a commit.
 fn checked_out_branch(git_folder: &Path) -> Option<Vec<u8>> {
     let head = git_folder.join("HEAD");
     let file = File::from(without_links_as(CWD, head.as_os_str().as_bytes(), TO_READ).ok()?);
@@ -95,9 +107,7 @@ fn checked_out_branch(git_folder: &Path) -> Option<Vec<u8>> {
         return None;
     }
     let end = content.iter().rposition(|&byte| byte != b'\n')? + 1;
-    let name = content[..end].strip_prefix(b"ref: ")?;
-    let leads_out = name.windows(2).any(|pair| pair == b"..");
-    (name.starts_with(BRANCH_PREFIX) && !leads_out && !name.contains(&0)).then(|| name.to_vec())
+    content[..end].strip_prefix(b"ref: ").map(<[u8]>::to_vec)
 }
 
 /// Removes the files in the folder that `is_lock` picks by name and that the command can have made.

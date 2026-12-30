@@ -110,7 +110,8 @@ Two more keys you will soon want:
 
 - `read`, for folders the agent can read but not change, as in `read: [~/Code/shared-lib]`.
 - `git`, beside the pack `git`, for the git commands that the agent has.
-  Without the key, they are `add` and `commit`. `git: [add, commit, rm, mv, restore]` gives it all that there are.
+  Without the key, they are `add` and `commit`. `git: [add, commit, restore, switch]` also lets it restore files
+  and change branches. [Git](docs/design/git.md#the-commands-of-the-door) lists them all.
 
 [Policy and packs](docs/design/packs.md) explains every key.
 
@@ -196,10 +197,10 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 - **Commits go through the git door.** Its part outside the tent, the git guard, checks each command and carries it out.
   `git add` and `git commit -m` work as usual, but skip git hooks.
   `git add` leaves out closed files, other repositories, and files that need a filter, as with Git LFS.
-  `git rm`, `git mv` and `git restore` work when the policy lists them under `git`,
+  Others, such as `git restore`, `git switch` and `git cherry-pick`, work when the policy lists them under `git`,
   and change nothing at all when one of the files is closed or locked.
   Commands that only look, such as `git status` and `git log`, work too.
-  The agent cannot push or switch branches in your repository. You do that outside the tent.
+  The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
   [Git](docs/design/git.md) says more.
 
 ## Commands

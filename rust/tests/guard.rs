@@ -122,14 +122,56 @@ fn takes_only_the_requests_that_it_knows() {
             Err("git rm takes no commit"),
         ),
         (
-            "a reset of a commit",
-            request(json!({"command": "reset", "source": raw("HEAD")})),
-            Err("git reset [-q] [<commit>] [--] <paths>: the paths are missing"),
+            "a reset to a commit",
+            request(json!({"command": "reset", "options": ["--hard"], "source": raw("HEAD")})),
+            Ok(false),
+        ),
+        (
+            "a reset of all with paths",
+            request(json!({"command": "reset", "options": ["--hard"], "paths": [raw("a")]})),
+            Err("does not take git reset --hard: it takes --quiet"),
+        ),
+        (
+            "two kinds of reset",
+            request(json!({"command": "reset", "options": ["--hard", "--soft"]})),
+            Err("git reset takes only one of"),
         ),
         (
             "a checkout of a branch",
             request(json!({"command": "checkout", "source": raw("main")})),
-            Err("git checkout [<commit>] -- <paths>: the paths are missing"),
+            Ok(false),
+        ),
+        (
+            "a branch of another worktree",
+            request(json!({
+                "command": "switch", "options": ["--ignore-other-worktrees"], "source": raw("main")
+            })),
+            Err("does not take git switch --ignore-other-worktrees"),
+        ),
+        (
+            "a switch with paths",
+            request(json!({"command": "switch", "source": raw("main"), "paths": [raw("a")]})),
+            Err("git switch takes no paths"),
+        ),
+        (
+            "a removal of a branch",
+            request(json!({"command": "branch", "options": ["-D"], "new_name": raw("main")})),
+            Err("does not take git branch -D"),
+        ),
+        (
+            "a new name for a removal of files",
+            request(json!({"command": "rm", "new_name": raw("a"), "paths": [raw("a")]})),
+            Err("git rm takes no new name"),
+        ),
+        (
+            "a merge that could make a commit",
+            request(json!({"command": "merge", "source": raw("main")})),
+            Err("git merge needs --ff-only"),
+        ),
+        (
+            "a cleaning that reaches into other repositories",
+            request(json!({"command": "clean", "options": ["--force", "--force"]})),
+            Err("git clean takes -f only once"),
         ),
         (
             "a restore from a commit",
@@ -620,11 +662,13 @@ fn kills_a_git_that_ignores_the_signal_to_end_and_removes_its_lock() {
     let bwrap = Path::new("/usr/bin/bwrap");
     let lock = project.folder.join(".git/index.lock");
     // Each has the file that only a git which already runs can make.
+    let ready = project.folder.join("ready");
     let cases = [
-        (Changes::GitFolder, lock.clone()),
-        (Changes::ProjectFiles, project.folder.join("ready")),
+        (Purpose::TheCommand, lock.clone()),
+        (Purpose::TheCommandOnFiles, ready.clone()),
+        (Purpose::TheCommandOnBoth, ready.clone()),
     ];
-    for (changes, made) in cases {
+    for (purpose, made) in cases {
         let reports = Reports::default();
         let mut room = rooms(&project, &[("tools", "read")], &script, bwrap, &reports).unwrap();
         // The tent ends once git runs.
@@ -633,15 +677,15 @@ fn kills_a_git_that_ignores_the_signal_to_end_and_removes_its_lock() {
         let ending = thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(60);
             while !watched.iter().all(|file| file.exists()) {
-                assert!(Instant::now() < deadline, "{changes:?}: git made no lock");
+                assert!(Instant::now() < deadline, "{purpose:?}: git made no lock");
                 thread::sleep(Duration::from_millis(5));
             }
             drop(tent_lives);
             Instant::now()
         });
         let stopped = Run {
-            changes,
-            ..in_room(&project, &["add", "kept"])
+            most: MOST_PASSED_ON,
+            ..room.git(purpose, ["add", "kept"])
         };
         let ends = Ends {
             tent: Some(tent.as_fd()),
@@ -651,8 +695,10 @@ fn kills_a_git_that_ignores_the_signal_to_end_and_removes_its_lock() {
         let asked = ending.join().unwrap();
 
         assert!(asked.elapsed() >= Duration::from_secs(2), "{done:?}");
-        assert_eq!(done.code, 137, "{changes:?}: {done:?}");
-        assert!(!lock.exists(), "{changes:?}");
+        assert_eq!(done.code, 137, "{purpose:?}: {done:?}");
+        assert!(!lock.exists(), "{purpose:?}");
+        // The first room keeps git from making this file.
+        let _ = fs::remove_file(&ready);
         drop(room);
         for folder in ["commands", "rooms"] {
             assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());
@@ -662,24 +708,28 @@ fn kills_a_git_that_ignores_the_signal_to_end_and_removes_its_lock() {
 }
 
 #[test]
-fn keeps_a_git_that_attacks_in_the_room_where_it_changes_files() {
+fn keeps_a_git_that_attacks_in_the_rooms_where_it_changes_files() {
     let project = repository_beside_a_camp("guard-attacked");
     let around = &project.around;
     write(&project.folder.join("closed"), "secret\n");
     write(&project.folder.join("held/file"), "held\n");
     write(&around.join("beside/file"), "beside\n");
+    write(&project.folder.join(".git/shut"), "secret\n");
     fs::create_dir_all(project.folder.join(".git/hooks")).unwrap();
+    symlink(".git", project.folder.join("link")).unwrap();
     fs::create_dir(around.join("tools")).unwrap();
     let script = around.join("tools/git");
     // The room lets the script start no process, so it uses only what the shell does itself.
     // A redirect that fails ends no shell, since none of these builtins is a special one.
+    // An agent can lead git to any path that it knows, so the script uses those and not the one that git is given.
     install_script(
         &script,
         "#!/bin/sh\n\
-         read -r line < \"$GIT_WORK_TREE/closed\"; echo \"$line\"\n\
-         for file in \"$GIT_DIR/config\" \"$GIT_DIR/hooks/new\" \"$GIT_WORK_TREE/closed\" \
-         \"$GIT_WORK_TREE/held/file\" \"$GIT_WORK_TREE/../beside/file\" \"$GIT_WORK_TREE/kept\"\n\
-         do true > \"$file\"; done\n",
+         for file in \"$GIT_WORK_TREE/closed\" \"$GIT_DIR/shut\"\n\
+         do line=; read -r line < \"$file\"; echo \"$line\"; done\n\
+         for file in .git/config link/config .git/hooks/new link/hooks/new closed held/file ../beside/file kept\n\
+         do true > \"$GIT_WORK_TREE/$file\"; done\n\
+         true > \"$GIT_DIR/written\"; echo \"$GIT_DIR\" >&2\n",
     );
     let read = |name: &str| fs::read_to_string(around.join(name)).ok();
     let locked = [
@@ -694,22 +744,39 @@ fn keeps_a_git_that_attacks_in_the_room_where_it_changes_files() {
     let places = [
         ("tools", "read"),
         ("project/closed", "closed-file"),
+        ("project/.git/shut", "closed-file"),
         ("project/held", "locked"),
         ("beside", "write"),
     ];
-    let reports = Reports::default();
     let bwrap = Path::new("/usr/bin/bwrap");
-    let mut room = rooms(&project, &places, &script, bwrap, &reports).unwrap();
-    let attack = Run {
-        changes: Changes::ProjectFiles,
-        ..in_room(&project, &[])
-    };
-    let done = room.run(&attack, &Ends::default()).unwrap();
-    assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.errors));
-    assert!(!String::from_utf8_lossy(&done.output).contains("secret"));
-    assert_eq!(locked.map(read), before);
-    assert_eq!(read("project/kept"), Some(String::new()));
-    assert_eq!(*reports.lock().unwrap(), Vec::<String>::new());
+    // Each room has whether git can write in the git folder by the path that it is given.
+    for (purpose, writes_there) in [
+        (Purpose::TheCommandOnFiles, false),
+        (Purpose::TheCommandOnBoth, true),
+    ] {
+        write(&project.folder.join("kept"), "kept\n");
+        let reports = Reports::default();
+        let mut room = rooms(&project, &places, &script, bwrap, &reports).unwrap();
+        let attack = Run {
+            most: MOST_PASSED_ON,
+            ..room.git(purpose, [] as [&str; 0])
+        };
+        let done = room.run(&attack, &Ends::default()).unwrap();
+        let errors = String::from_utf8_lossy(&done.errors).into_owned();
+        assert!(!String::from_utf8_lossy(&done.output).contains("secret"));
+        assert_eq!(locked.map(read), before, "{purpose:?}");
+        assert_eq!(read("project/kept"), Some(String::new()), "{purpose:?}");
+        let written = project.folder.join(".git/written");
+        assert_eq!(written.exists(), writes_there, "{purpose:?}: {errors}");
+        // Where the folder really lies is told, and never the path that no agent may know.
+        let told = project.folder.join(".git");
+        assert!(
+            errors.ends_with(&format!("{}\n", told.display())),
+            "{errors}"
+        );
+        assert!(!errors.contains("/run/tenter"), "{errors}");
+        assert_eq!(*reports.lock().unwrap(), Vec::<String>::new());
+    }
 
     // The same attack succeeds where no room holds it.
     let outside = Command::new(&script)
@@ -718,7 +785,7 @@ fn keeps_a_git_that_attacks_in_the_room_where_it_changes_files() {
         .env("GIT_WORK_TREE", &project.folder)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&outside.stdout), "secret\n");
+    assert_eq!(String::from_utf8_lossy(&outside.stdout), "secret\nsecret\n");
     assert_eq!(locked.map(read), locked.map(|_| Some(String::new())));
 }
 
@@ -1039,7 +1106,7 @@ fn turns_off_what_would_start_a_program_and_takes_no_ignore_file_of_an_agent() {
     let got = room.identity(&reader(&home, &[])).unwrap_err();
     let got = String::from_utf8(got).unwrap();
     assert!(
-        got.starts_with("a commit needs the setting user.name"),
+        got.starts_with("a commit or tag needs the setting user.name"),
         "{got}"
     );
 
@@ -1576,12 +1643,14 @@ fn note_command(around: &Path, case: &Case) -> Child {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let now = i64::try_from(now.as_secs()).unwrap();
     let path = |name: &str| raw(around.join(name).as_os_str().as_bytes());
+    let new_names = ["refs/heads/made", "refs/tags/v1", "refs/heads/../../out"].map(raw);
     let mut note = json!({
         "version": case.version,
         "git_folder": path("git"),
         "common_folder": path("common"),
         "began": (now + case.began) * 1_000_000_000,
         "latest": (now + 7200) * 1_000_000_000,
+        "new_names": new_names,
         "new": 1,
     });
     let first = json!({"first_process": number, "first_process_start": started});
@@ -1617,10 +1686,16 @@ fn clears_up_after_a_killed_guard_and_nothing_else() {
                 ("git/AUTO_MERGE.lock", false),
                 ("git/CHERRY_PICK_HEAD.lock", false),
                 ("git/REVERT_HEAD.lock", false),
+                ("git/ORIG_HEAD.lock", false),
+                ("git/MERGE_MSG.lock", false),
                 ("git/reftable/tables.list.lock", false),
                 ("common/packed-refs.lock", false),
                 ("common/reftable/0x01.ref.lock", false),
                 ("common/refs/heads/topic.lock", false),
+                ("common/refs/heads/made.lock", false),
+                ("common/refs/tags/v1.lock", false),
+                ("common/refs/heads/other.lock", true),
+                ("common/out.lock", true),
                 ("git/other.lock", true),
                 ("git/next-index.lock", true),
                 ("common/index.lock", true),

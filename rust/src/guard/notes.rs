@@ -47,6 +47,7 @@ struct WrittenForm {
     began: i64,
     latest: i64,
     room_folder: Bytes,
+    new_names: Vec<Bytes>,
 }
 
 /// Why a command in a room has no end to tell of, in words that are not safe to print.
@@ -95,6 +96,8 @@ struct NoteForm {
     first_process_start: u64,
     #[serde(default)]
     room_folder: Option<Bytes>,
+    #[serde(default)]
+    new_names: Vec<Bytes>,
 }
 
 /// What is known about one git command that may write.
@@ -104,6 +107,8 @@ pub(super) struct Note {
     /// Bounds with `latest` when the command can have made a file, in nanoseconds since 1970.
     pub began: i64,
     pub latest: i64,
+    /// The full names of the branches and tags that the command makes.
+    pub new_names: Vec<Vec<u8>>,
     room: Room,
 }
 
@@ -154,15 +159,22 @@ pub(super) fn read(path: &Path) -> Result<Note, Vec<u8>> {
         common_folder: as_path(&form.common_folder),
         began: form.began,
         latest: form.latest,
+        new_names: form
+            .new_names
+            .iter()
+            .map(|name| name.as_bytes().to_vec())
+            .collect(),
         room,
     })
 }
 
 impl Noted {
-    /// Notes in the camp's folder a command that is about to start in the checkout, with the folder of its room.
+    /// Notes in the camp's folder a command that is about to start in the checkout, with the folder of its room
+    /// and the full names of the branches and tags that it makes.
     pub fn begin(
         camp_folder: &Path,
         checkout: &Checkout,
+        new_names: Vec<Vec<u8>>,
         folder: Folder,
         noting: &Noting,
     ) -> Result<Self, Vec<u8>> {
@@ -188,6 +200,7 @@ impl Noted {
                 common_folder: checkout.common_folder.clone(),
                 began,
                 latest: began.saturating_add(longest),
+                new_names,
                 room: Room::Folder(folder.path().to_path_buf()),
             },
             folder: Some(folder),
@@ -282,6 +295,7 @@ fn write(note: &Note, path: &Path) -> io::Result<()> {
         began: note.began,
         latest: note.latest,
         room_folder: as_bytes(folder),
+        new_names: note.new_names.iter().cloned().map(Bytes::from).collect(),
     };
     let unfinished = [path.as_os_str().as_bytes(), UNFINISHED].concat();
     let unfinished = Path::new(OsStr::from_bytes(&unfinished));

@@ -1,6 +1,7 @@
 //! Decides what the git rooms hold, the small tents that git runs in for one command:
 //! the asking tent's list without its programs, and the git folder.
-//! The git that does the command can write in the git folder, or in the project's files, and never in both.
+//! The git that does the command can write in the git folder, in the project's files, or in both.
+//! When it can write in the files, no path that an agent can know leads to a git folder that it can write in.
 //! It also runs git in the room for the command, and notes it meanwhile.
 
 use std::collections::HashSet;
@@ -19,7 +20,7 @@ use rustix::process::{Signal, getgid, getuid, pidfd_send_signal};
 use super::attributes::take_attributes;
 use super::index::OwnIndex;
 use super::judge::NEW_TENT_ADVICE;
-use super::maker::{Folder, Maker, could_not_run, how_it_went};
+use super::maker::{Folder, Maker, could_not_run, how_it_went, random_name};
 use super::notes::{Broken, Noted};
 use super::questions::Questions;
 use super::settings::Own;
@@ -27,13 +28,15 @@ use super::waiting::{Ends, GRACE_AFTER_ASKING, Input, MOST_ANSWERED, Output, Run
 use super::{failure, read_list};
 use crate::filter::Made;
 use crate::finished::{Kind, List, Place};
-use crate::list::{ForRoom, FullPath, Program, Text, User, Variable, is_covered};
-use crate::look_up::{as_path, join, look_up, parent};
+use crate::list::{
+    ForRoom, FullPath, Moved, Program, RoomPlaces, Text, User, Variable, is_covered,
+};
+use crate::look_up::{as_path, join, look_up, name_of, parent};
 use crate::repositories::{Checkout, checkouts};
 use crate::rooms::Order;
 use crate::tent::open::without_links;
 
-/// Where the message of a commit lies in the room for the command.
+/// Where the message of a commit or tag lies in the room for the command.
 pub(super) const MESSAGE_FILE: &[u8] = b"/run/tenter/message";
 
 /// Where the user's own ignore file lies in a room.
@@ -76,6 +79,9 @@ pub enum Changes {
     /// The files of the checkout that the asking tent can write in, and an index of its own,
     /// which becomes that of the checkout afterwards.
     ProjectFiles,
+    /// Those files, and the git folder at a path that no agent can guess.
+    /// At its own path, that folder is only for reading.
+    FilesAndGitFolder,
 }
 
 /// One git to run.
@@ -91,6 +97,8 @@ pub struct Run {
     /// Every variable of git, each with its name and value.
     pub environment: Vec<(Vec<u8>, Vec<u8>)>,
     pub changes: Changes,
+    /// The full names of the branches and tags that git makes, beside what it does with the checked-out branch.
+    pub new_names: Vec<Vec<u8>>,
     /// The most bytes that are kept of each output.
     pub most: usize,
 }
@@ -160,6 +168,8 @@ pub struct Room {
     pub(super) ignored: Option<Vec<u8>>,
     /// What the repository itself sets.
     pub(super) own: Own,
+    /// The path in a room that the git folder lies below when git can write in the project's files too.
+    unguessable: Vec<u8>,
     /// The room that every git which changes nothing runs in.
     questions: Option<Questions>,
 }
@@ -184,6 +194,7 @@ impl Room {
         let kept = without_programs(&list, &git.path, top.as_os_str().as_bytes());
         let places = only_for_reading(kept)?;
         let attributes = take_attributes(&checkout.common_folder)?;
+        let name = random_name().map_err(|error| could_not_run(error.to_string().as_bytes()))?;
         Ok(Self {
             maker,
             noting,
@@ -198,6 +209,7 @@ impl Room {
             attributes,
             ignored: None,
             own: Own::default(),
+            unguessable: format!("/run/tenter/{name}").into_bytes(),
             questions: None,
             checkout,
         })
@@ -211,7 +223,11 @@ impl Room {
             put(&mut places, put_in(IGNORE_FILE.to_vec(), content));
         }
         // Each order names a folder of its own.
-        let list = self.list_with(Made::RoomForQuestions, places, full(b"/"));
+        let holds = RoomPlaces {
+            places,
+            ..RoomPlaces::default()
+        };
+        let list = self.list_with(Made::RoomForQuestions, holds, full(b"/"));
         let report = Arc::clone(&self.noting.report);
         self.questions = Some(Questions::open(&self.maker, list, report)?);
         Ok(())
@@ -278,6 +294,7 @@ impl Room {
         let noted = Noted::begin(
             self.maker.camp_folder(),
             &self.checkout,
+            run.new_names.clone(),
             folder,
             &self.noting,
         )?;
@@ -307,18 +324,18 @@ impl Room {
         let mut input = Input::new(to_git, run.input.clone()).map_err(failed)?;
         let mut output = Output::new(from_git, run.most).map_err(failed)?;
         let mut errors = Output::new(errors_from_git, run.most).map_err(failed)?;
-        let mut places = self.places_for(run);
+        let mut holds = self.places_for(run);
         let mut environment = variables(&run.environment);
         if let Some(index) = index {
             let bytes = index.folder().as_os_str().as_bytes();
-            put(&mut places, plain(bytes, Kind::Write));
+            put(&mut holds.places, plain(bytes, Kind::Write));
             environment.push(Variable {
                 name: text(b"GIT_INDEX_FILE"),
                 value: text(index.path().as_os_str().as_bytes()),
             });
         }
         let start_folder = self.start_folder(run);
-        let mut list = self.list_with(Made::RoomForTheCommand, places, start_folder);
+        let mut list = self.list_with(Made::RoomForTheCommand, holds, start_folder);
         list.environment = environment;
         list.program = Some(Program {
             name: text(GIT_NAME),
@@ -334,17 +351,17 @@ impl Room {
         let went = how_it_went(folder, &errors.kept, Some(status))?;
         Ok(Done {
             is_cut: output.is_cut || errors.is_cut || went.is_output_lost,
-            output: output.kept,
-            errors: errors.kept,
+            output: self.with_real_paths(output.kept),
+            errors: self.with_real_paths(errors.kept),
             code: went.code,
         })
     }
 
-    /// Returns the places of the room for the git that does the command.
-    fn places_for(&self, run: &Run) -> Vec<Place> {
+    /// Returns what the room for the git that does the command holds.
+    fn places_for(&self, run: &Run) -> RoomPlaces {
         let mut places = self.places.to_vec();
         let mut git_folders = Kind::Write;
-        if run.changes == Changes::ProjectFiles {
+        if run.changes != Changes::GitFolder {
             // A link that an agent has made in the project can lead to the git folder,
             // where git would then write a hook or a setting.
             git_folders = Kind::Read;
@@ -365,7 +382,92 @@ impl Room {
         if let Some(content) = &run.message {
             put(&mut places, put_in(MESSAGE_FILE.to_vec(), content));
         }
-        places
+        let mut holds = RoomPlaces {
+            places,
+            ..RoomPlaces::default()
+        };
+        if run.changes == Changes::FilesAndGitFolder {
+            self.add_moved_git_folders(&mut holds);
+        }
+        holds
+    }
+
+    /// Adds the git folders of the checkout once more, open for writing at their unguessable paths.
+    /// What decides otherwise about something in them decides the same there.
+    fn add_moved_git_folders(&self, holds: &mut RoomPlaces) {
+        let mut added = Vec::new();
+        for place in &holds.places {
+            let path = place.path.as_bytes();
+            let Some(moved) = self.moved(path) else {
+                continue;
+            };
+            match place.kind {
+                Kind::Read | Kind::Write | Kind::Locked | Kind::Sockets => {
+                    holds.moved.push(Moved {
+                        source: place.path.clone(),
+                        path: full(&moved),
+                        can_be_changed: self.is_git_folder(path),
+                    });
+                }
+                Kind::ClosedFolder
+                | Kind::ClosedFile
+                | Kind::Link
+                | Kind::PutIn
+                | Kind::EmptyFolder => added.push(Place {
+                    path: full(&moved),
+                    ..place.clone()
+                }),
+            }
+        }
+        holds.places.extend(added);
+    }
+
+    /// Reports whether the path is that of a git folder of the checkout.
+    fn is_git_folder(&self, path: &[u8]) -> bool {
+        let checkout = &self.checkout;
+        [&checkout.git_folder, &checkout.common_folder]
+            .into_iter()
+            .any(|folder| folder.as_os_str().as_bytes() == path)
+    }
+
+    /// Returns the git folders of the checkout, each with the folder that it lies in at its unguessable path.
+    /// One that lies in another is left out.
+    fn moved_folders(&self) -> Vec<(&[u8], Vec<u8>)> {
+        let common = self.checkout.common_folder.as_os_str().as_bytes();
+        let own = self.checkout.git_folder.as_os_str().as_bytes();
+        let mut folders = vec![(common, self.unguessable.clone())];
+        if !is_covered(own, common) {
+            folders.push((own, [&self.unguessable, b"-own".as_slice()].concat()));
+        }
+        folders
+    }
+
+    /// Returns the unguessable path of what lies at the path, when that is in a git folder of the checkout.
+    pub(super) fn moved(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let folders = self.moved_folders();
+        let (folder, around) = folders
+            .into_iter()
+            .find(|(folder, _)| is_covered(path, folder))?;
+        Some(
+            [
+                around.as_slice(),
+                b"/",
+                name_of(folder),
+                &path[folder.len()..],
+            ]
+            .concat(),
+        )
+    }
+
+    /// Returns what git wrote, with the paths outside in the place of the unguessable ones.
+    fn with_real_paths(&self, mut written: Vec<u8>) -> Vec<u8> {
+        // The path of the one begins with that of the other, so the longer goes first.
+        for (folder, around) in self.moved_folders().into_iter().rev() {
+            let outside = parent(folder);
+            let outside = outside.strip_suffix(b"/").unwrap_or(outside);
+            written = replaced(&written, &around, outside);
+        }
+        written
     }
 
     /// Opens for writing what the asking tent can write in of the checkout, and nothing outside it.
@@ -410,11 +512,11 @@ impl Room {
         places
     }
 
-    /// Returns the list that a room of the kind with the places is made from, but for what runs in it.
-    fn list_with(&self, kind: Made, places: Vec<Place>, start_folder: FullPath) -> ForRoom {
+    /// Returns the list that a room of the kind is made from, but for what runs in it.
+    fn list_with(&self, kind: Made, holds: RoomPlaces, start_folder: FullPath) -> ForRoom {
         ForRoom {
             kind,
-            places,
+            holds,
             environment: Vec::new(),
             start_folder,
             bwrap: self.bwrap.clone(),
@@ -585,6 +687,19 @@ fn is_still_there(place: &Place) -> Result<bool, Vec<u8>> {
 pub(super) fn nearest<'a>(places: &'a [Place], path: &[u8]) -> Option<&'a Place> {
     let around = places.iter().filter(|place| place.path.covers(path));
     around.max_by_key(|place| place.path.as_bytes().len())
+}
+
+/// Returns the text with `new` wherever `old`, which is not empty, stands in it.
+fn replaced(text: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    let mut made = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.windows(old.len()).position(|part| part == old) {
+        made.extend_from_slice(&rest[..at]);
+        made.extend_from_slice(new);
+        rest = &rest[at + old.len()..];
+    }
+    made.extend_from_slice(rest);
+    made
 }
 
 /// Puts `added` in the places, in the place of one with the same path.

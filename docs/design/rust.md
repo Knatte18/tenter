@@ -136,9 +136,10 @@ The list is one object in JSON, in one exact version:
 
 | Field | What it is | May be `null` |
 | --- | --- | --- |
-| `version` | The number 2 | |
+| `version` | The number 3 | |
 | `kind` | [What is made](#kinds) | |
 | `finished` | The finished list, as the object itself. A tent is made from its `places`, `environment`, `search_path` and `start_folder` | |
+| `moved` | What lies at another path than its own: `source` outside, `path` inside, and `can_be_changed` | |
 | `bwrap` | The path of `bwrap` | |
 | `user` | `name`, `number`, `group` and `home` of the user who owns the tent. `home` is a full path that may lead through links | |
 | `explanation` | The text of `/etc/tenter` | |
@@ -161,6 +162,7 @@ These rules hold too, and Rust checks them all:
 - A program's path is not empty.
 - Relays need a socket folder, a port is above 0, no two have the same port, and `socket` is one name and not a path.
 - The program and the orders are those that the kind has.
+- Only a room for the command has something in `moved`, and each `path` there counts as that of a place.
 
 The number in `orders` must be that of an open file that Rust was started with.
 
@@ -573,6 +575,8 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   - The room for a command that writes is a `room-for-the-command`, with git as its program.
   - The other is a `room-for-questions`, and each question is an order.
   - In both, the user is called `tenter`.
+  - A room where git writes in the project's files and in the git folder has that folder a second time,
+    [at a path made at random](git.md#commands-on-branches-and-commits) below `/run/tenter`, through `moved` in the list.
 - **Each room has a folder of its own**, in `rooms` in the camp's folder.
   It holds the list, the outcome file, the first process file and a lock, which the child holds for as long as it lives.
   The guard removes the folder when the room is over.
@@ -707,7 +711,8 @@ It is so when the name it is started by, or the file it runs from, is called `gi
 and the real git lies at `/run/tenter/git`.
 
 - **The one table of the git door's commands** is `rust/src/door.rs`,
-  with the options of each and the word that lets it in.
+  with the options of each and the words that let it in.
+  `reset` and `checkout` have two rows, one for the form with paths and one for the form with a commit.
   The policy, the shim, the guard and the text for the agent all go by it.
 - It reads the words that its tent has in `/run/tenter/git-commands`.
 - It sends the git guard a request of options that it has read itself.

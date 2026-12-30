@@ -52,7 +52,7 @@ pub fn hides_own_place(path: &FullPath) -> bool {
 /// Refuses a readable place that would hide what each tent has of its own, or that opens something in `/proc`.
 fn check_own_places(list: &List) -> Result<(), Refusal> {
     let files = list.files();
-    for Place { path, kind } in &list.finished.places {
+    for Place { path, kind, .. } in &list.finished.places {
         let hides_file = files.iter().any(|file| path.covers(file.path.as_bytes()));
         if kind.is_readable() && (hides_file || hides_own_place(path)) {
             let path = escape::text(path.as_bytes());
@@ -98,8 +98,15 @@ fn check_relays(relays: &[Relay], has_socket_folder: bool) -> Result<(), Refusal
     Ok(())
 }
 
-/// Refuses a list whose program has an empty path, or whose program and orders are not those that its kind has.
+/// Refuses a list whose program has an empty path, or that has a program, orders or a moved place
+/// which its kind does not have.
 fn check_what_runs(list: &List) -> Result<(), Refusal> {
+    let mut places = list.finished.places.iter();
+    if list.kind != Made::RoomForTheCommand && places.any(|place| place.source.is_some()) {
+        return Err(Refusal::new(
+            "only a room for the command has something at another path than its own",
+        ));
+    }
     let path = list
         .program
         .as_ref()

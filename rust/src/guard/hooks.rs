@@ -23,6 +23,7 @@ const PREPARE_MESSAGE: &str = "prepare-commit-msg";
 const COMMIT_MESSAGE: &str = "commit-msg";
 const POST_COMMIT: &str = "post-commit";
 const POST_CHECKOUT: &str = "post-checkout";
+const POST_MERGE: &str = "post-merge";
 const POST_INDEX_CHANGE: &str = "post-index-change";
 const REFERENCE_TRANSACTION: &str = "reference-transaction";
 
@@ -61,6 +62,18 @@ impl NamedHook {
 fn events_of(command: &Command, request: &Request) -> Vec<&'static str> {
     match command.work {
         Work::Restore | Work::CheckOut => return vec![POST_INDEX_CHANGE, POST_CHECKOUT],
+        Work::GoTo => return vec![POST_INDEX_CHANGE, POST_CHECKOUT, REFERENCE_TRANSACTION],
+        Work::Reset => return vec![POST_INDEX_CHANGE, REFERENCE_TRANSACTION],
+        Work::Merge => return vec![POST_INDEX_CHANGE, POST_MERGE, REFERENCE_TRANSACTION],
+        Work::Branch | Work::Tag => return vec![REFERENCE_TRANSACTION],
+        Work::Pick | Work::Revert if !request.has("--no-commit") && !request.has("--quit") => {
+            return vec![
+                PREPARE_MESSAGE,
+                POST_COMMIT,
+                POST_INDEX_CHANGE,
+                REFERENCE_TRANSACTION,
+            ];
+        }
         Work::Commit if !request.has("--dry-run") => {}
         _ => return vec![POST_INDEX_CHANGE],
     }
@@ -216,6 +229,8 @@ pub(super) fn skipped_hooks(
     hooked.retain(|&event| match event {
         POST_INDEX_CHANGE => has_new_index || has_looked && writes_passing_index(request),
         PRE_COMMIT => has_looked,
+        // Git writes no index when a merge has nothing to do.
+        POST_MERGE => code == 0 && has_new_index,
         _ => code == 0,
     });
     if hooked.is_empty() {

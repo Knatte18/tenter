@@ -2,15 +2,22 @@
 
 use serde::Serialize;
 
-use super::{Bytes, Command, FullPath, Program, Relay, User, VERSION, Variable};
+use super::{Bytes, Command, FullPath, Moved, Program, Relay, User, VERSION, Variable};
 use crate::filter::Made;
 use crate::finished;
+
+/// What a git room holds. No two of all these have the same path in the room.
+#[derive(Default)]
+pub(crate) struct RoomPlaces {
+    pub places: Vec<finished::Place>,
+    /// Only the room for the command has any.
+    pub moved: Vec<Moved>,
+}
 
 /// What differs between the lists of the git rooms.
 pub(crate) struct ForRoom {
     pub kind: Made,
-    /// No two have the same path.
-    pub places: Vec<finished::Place>,
+    pub holds: RoomPlaces,
     /// Every variable but `PATH`.
     pub environment: Vec<Variable>,
     pub start_folder: FullPath,
@@ -62,6 +69,7 @@ struct Form<'a> {
     version: u64,
     kind: Made,
     finished: finished::List,
+    moved: Vec<Moved>,
     bwrap: &'a FullPath,
     user: &'a User,
     explanation: Bytes,
@@ -81,7 +89,7 @@ impl ForRoom {
     /// Returns the list, with the files where it is written how the room went and which its first process is.
     pub fn written(self, outcome_file: &FullPath, first_process_file: &FullPath) -> Vec<u8> {
         let finished = finished::List {
-            places: self.places,
+            places: self.holds.places,
             environment: self.environment,
             ..finished::List::that_opens_nothing(self.start_folder)
         };
@@ -89,6 +97,7 @@ impl ForRoom {
             version: VERSION,
             kind: self.kind,
             finished,
+            moved: self.holds.moved,
             bwrap: &self.bwrap,
             user: &self.user,
             explanation: Bytes::default(),
@@ -133,6 +142,7 @@ impl ForTent {
             version: VERSION,
             kind: Made::Tent,
             finished: self.finished,
+            moved: Vec::new(),
             bwrap: &self.bwrap,
             user: &self.user,
             explanation: self.explanation.into(),

@@ -109,10 +109,16 @@ These hold with the limits listed under [Not promised](#not-promised).
   or when the camp daemon was killed.
   It is a lock that another git made while the command ran and still holds:
   one of your own git in the same worktree, or one in the folder that the worktrees share.
-- **`git rm`, `git mv` or `git restore` can remove a lock in a tent that starts while the command runs**,
+- **An agent can move a branch that is not its own** when its tent has `reset`, and `switch` or `checkout` too.
+  It checks the branch out and resets it, also one that you have made, when no worktree has it checked out.
+  The old commit is still in the repository, and `git reflog` finds it.
+- **An agent can delete work that is in no commit** with `git reset --hard`, `git clean -f`, `git restore`
+  and the `-f` of `git switch` and `git checkout`, when its tent has them. Nothing brings that work back.
+- **A command that changes files, such as `git restore` or `git switch`,
+  can remove a lock in a tent that starts while the command runs**,
   when that tent locks or closes a file that the older one can write in, as after a change of the policy.
   The same holds for a live tent whose record or list the camp daemon cannot read, such as one of another version.
-- **`git rm`, `git mv` or `git restore` can stop halfway** when the agent changes files while git works,
+- **Such a command can stop halfway** when the agent changes files while git works,
   when the command is stopped, and when git itself fails, as on a full disk.
 - **You must remove a lock yourself** when the machine stops during a commit,
   or when `/run/user` is emptied, as after a logout without `enable-linger`.

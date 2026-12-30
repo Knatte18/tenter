@@ -29,13 +29,45 @@ type Given = (Vec<u8>, Vec<Vec<u8>>);
 
 /// What a command would change, by paths as seen from the top folder.
 #[derive(Default)]
-struct Planned {
+pub(super) struct Planned {
     /// The files and folders that are replaced or removed.
     changed: BTreeSet<Vec<u8>>,
     /// Those of them that git would write the content of.
     written: BTreeSet<Vec<u8>>,
-    /// The submodules whose commit in the index would become another.
+    /// The submodules that the command may not touch, such as one that would come or go.
     submodules: BTreeSet<Vec<u8>>,
+    /// The full paths that stay where they are when a folder around them is removed.
+    kept: BTreeSet<Vec<u8>>,
+}
+
+impl Planned {
+    /// Adds the files that differ from where they get their content, by what git told in its raw form.
+    fn add_differences(&mut self, output: &[u8], restoring: Restoring) {
+        for one in differences(output) {
+            // Git writes nothing in the folder of a submodule, so another commit that is checked out there
+            // does not count. A commit in the index that would change is asked about apart.
+            if restoring.writes_files && one.stays_submodule {
+                continue;
+            }
+            let is_missing_there = restoring.tree.is_some() && one.status == b'A';
+            if one.is_submodule {
+                self.submodules.insert(one.file.to_vec());
+            } else if restoring.writes_files && (!is_missing_there || restoring.removes) {
+                self.changed.insert(one.file.to_vec());
+                if !is_missing_there {
+                    self.written.insert(one.file.to_vec());
+                }
+            }
+        }
+    }
+
+    /// Adds what the other command would change.
+    pub fn add(&mut self, other: Self) {
+        self.changed.extend(other.changed);
+        self.written.extend(other.written);
+        self.submodules.extend(other.submodules);
+        self.kept.extend(other.kept);
+    }
 }
 
 /// One line of what git tells about files that differ.
@@ -59,6 +91,17 @@ struct Restoring<'a> {
     removes: bool,
 }
 
+impl<'a> Restoring<'a> {
+    /// Returns what gives the project all the files of the commit or tree, and no others.
+    fn all_from(tree: &'a str) -> Self {
+        Self {
+            tree: Some(tree),
+            writes_files: true,
+            removes: true,
+        }
+    }
+}
+
 impl Room {
     /// Does what the request asks for with the project's files.
     /// It refuses a command that would change a file which this tent or one of the others holds in place,
@@ -70,8 +113,13 @@ impl Room {
         ends: &Ends,
     ) -> Result<Done, Vec<u8>> {
         let (request, work) = (taken.request(), taken.command().work);
-        let fewest = if work == Work::Move { 2 } else { 1 };
-        if request.paths.len() < fewest {
+        let fewest = match work {
+            Work::Move => 2,
+            Work::Clean => 0,
+            _ => 1,
+        };
+        let only_shows = work == Work::Clean && request.has("--dry-run");
+        if request.paths.len() < fewest || only_shows {
             // Git says itself what is missing.
             let given = (Vec::new(), as_arguments(request));
             return self.run_on_files(taken, Purpose::Question, None, given, ends);
@@ -81,18 +129,16 @@ impl Room {
             None => None,
         };
         let planned = match work {
-            Work::Move => self.plan_move(request)?,
-            Work::Remove => match self.plan_removal(request, ends) {
-                Ok(planned) => planned,
-                Err(unanswered) => return own_answer(unanswered),
-            },
-            _ => match self.plan_restoring(taken, source.as_deref(), ends) {
-                Ok(planned) => planned,
-                Err(unanswered) => return own_answer(unanswered),
-            },
+            Work::Move => self.plan_move(request).map_err(Unanswered::from),
+            Work::Remove => self.plan_removal(request, ends),
+            Work::Clean => self.plan_cleaning(request, ends),
+            _ => self.plan_restoring(taken, source.as_deref(), ends),
         };
-        self.judge(taken, &planned, others)?;
-        self.refuse_filtered(taken, &planned.written, source.as_deref(), ends)?;
+        let planned = match planned {
+            Ok(planned) => planned,
+            Err(unanswered) => return own_answer(unanswered),
+        };
+        self.refuse_unchangeable(taken, &planned, source.as_deref(), others, ends)?;
         let given = self.paths_for_git(request, work)?;
         self.run_on_files(taken, Purpose::TheCommandOnFiles, source, given, ends)
     }
@@ -101,7 +147,7 @@ impl Room {
     fn paths_for_git(&self, request: &Request, work: Work) -> Result<Given, Vec<u8>> {
         // Below the top folder, git rm takes the folder itself for a path, and then no others from its input.
         let is_removal_below = work == Work::Remove && self.folder.as_bytes() != self.top();
-        if work != Work::Move && !is_removal_below {
+        if !matches!(work, Work::Move | Work::Clean) && !is_removal_below {
             let paths = request.paths.iter().map(|one| one.as_bytes().to_vec());
             return Ok(on_input(&paths.collect::<Vec<_>>()));
         }
@@ -110,7 +156,7 @@ impl Room {
             .iter()
             .map(|one| argument_size(one.as_bytes()));
         if sizes.sum::<usize>() > LONGEST_ARGUMENTS {
-            // A move gets its paths as arguments wherever git is started.
+            // The other commands get their paths as arguments wherever git is started.
             let advice = if is_removal_below {
                 ", or start git in the top folder of the repository"
             } else {
@@ -149,7 +195,17 @@ impl Room {
     }
 
     /// Returns the full name of the commit, or other object with files, that the agent wrote the name of.
-    fn commit_id(&mut self, written: &[u8], ends: &Ends) -> Result<String, Vec<u8>> {
+    pub(super) fn commit_id(&mut self, written: &[u8], ends: &Ends) -> Result<String, Vec<u8>> {
+        let found = self.find_id(written, ends)?;
+        found.ok_or_else(|| names_no_commit(written))
+    }
+
+    /// Returns the full name of the object that is written so, and nothing when git says that there is none.
+    pub(super) fn find_id(
+        &mut self,
+        written: &[u8],
+        ends: &Ends,
+    ) -> Result<Option<String>, Vec<u8>> {
         const NONE_FOUND: u8 = 1;
         const NO_NAME: u8 = 128;
         let words = ["rev-parse", "--verify", "--quiet", "--end-of-options"];
@@ -158,10 +214,7 @@ impl Room {
         let done = self.ask(question, &[NONE_FOUND, NO_NAME], ends)?;
         let id = String::from_utf8_lossy(done.output.trim_ascii()).into_owned();
         let is_id = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if done.code != 0 || !is_id {
-            return Err([written, b" names no commit in this repository"].concat());
-        }
-        Ok(id)
+        Ok((done.code == 0 && is_id).then_some(id))
     }
 
     /// Returns what a removal of the paths changes.
@@ -181,6 +234,106 @@ impl Room {
                 planned.changed.insert(file);
             }
         }
+        Ok(planned)
+    }
+
+    /// Returns which files that git does not know a cleaning removes.
+    fn plan_cleaning(&mut self, request: &Request, ends: &Ends) -> Result<Planned, Unanswered> {
+        let mut question = vec!["ls-files", "-z", "--full-name", "--others"];
+        question.push("--exclude-standard");
+        let (mut planned, answers) = if request.paths.is_empty() {
+            // Git then leaves a folder alone that holds only such files.
+            question.extend(["--directory", "--"]);
+            let answer = self.ask_about(&question, &[b"."], &[], ends)?.output;
+            (Planned::default(), vec![answer])
+        } else {
+            question.push("--");
+            let answers = self.ask_for_paths(&question, request, ends)?;
+            (self.plan_whole_folders(request, ends)?, answers)
+        };
+        let files = answers.iter().flat_map(|output| split_zero(output));
+        planned.changed.extend(
+            // A slash ends the name of a folder and of another repository, which both stay.
+            files
+                .filter(|file| !file.ends_with(b"/"))
+                .map(<[u8]>::to_vec),
+        );
+        Ok(planned)
+    }
+
+    /// Returns the folders without any file that git knows, which a cleaning of the paths removes whole,
+    /// and what git ignores, which stays in them.
+    fn plan_whole_folders(
+        &mut self,
+        request: &Request,
+        ends: &Ends,
+    ) -> Result<Planned, Unanswered> {
+        let mut question = vec!["ls-files", "-z", "--full-name", "--others"];
+        question.extend(["--exclude-standard", "--directory", "--"]);
+        let mut planned = Planned::default();
+        for output in self.ask_for_paths(&question, request, ends)? {
+            let folders = split_zero(&output)
+                .into_iter()
+                .filter_map(|name| name.strip_suffix(b"/"));
+            planned.changed.extend(folders.map(<[u8]>::to_vec));
+        }
+        question.insert(question.len() - 1, "--ignored");
+        let ignored = self.ask_about(&question, &[b":/"], &[], ends)?.output;
+        for name in split_zero(&ignored) {
+            let name = name.strip_suffix(b"/").unwrap_or(name);
+            planned.kept.insert(self.in_checkout(name));
+        }
+        Ok(planned)
+    }
+
+    /// Returns what changes when the files go from those of the tree or commit `now` to those of `target`.
+    /// A submodule that has another commit in both stays as it is, and one that comes or goes counts.
+    pub(super) fn plan_between(
+        &mut self,
+        target: &str,
+        now: &str,
+        ends: &Ends,
+    ) -> Result<Planned, Unanswered> {
+        let mut question = vec!["diff-tree", "-r", "--ignore-submodules=dirty"];
+        question.extend(["--raw", "-z", "--no-relative", "--no-renames", target, now]);
+        let question = self.git(Purpose::Question, question);
+        let done = self.question(question, &[], ends)?;
+        let mut planned = Planned::default();
+        planned.add_differences(&done.output, Restoring::all_from(target));
+        Ok(planned)
+    }
+
+    /// Returns what changes when every file that git knows gets the content of the commit, whatever it holds now.
+    pub(super) fn plan_overwriting(
+        &mut self,
+        target: &str,
+        ends: &Ends,
+    ) -> Result<Planned, Unanswered> {
+        let everything = Request::default();
+        let mut planned = self.ask_differences(Restoring::all_from(target), &everything, ends)?;
+        let unseen = self.ask_unseen(&everything, ends)?;
+        planned.changed.extend(unseen.iter().cloned());
+        planned.written.extend(unseen);
+        Ok(planned)
+    }
+
+    /// Returns what changes when only the index gets the content of the commit: the submodules that come or go.
+    pub(super) fn plan_unstaging(
+        &mut self,
+        target: &str,
+        ends: &Ends,
+    ) -> Result<Planned, Unanswered> {
+        let mut question = vec!["diff-index", "--cached", "--ignore-submodules=dirty"];
+        question.extend(["--raw", "-z", "--no-relative", "--no-renames", target]);
+        let question = self.git(Purpose::Question, question);
+        let done = self.question(question, &[], ends)?;
+        let differing = differences(&done.output).into_iter();
+        let mut planned = Planned::default();
+        planned.submodules.extend(
+            differing
+                .filter(|one| one.is_submodule && !one.stays_submodule)
+                .map(|one| one.file.to_vec()),
+        );
         Ok(planned)
     }
 
@@ -315,22 +468,7 @@ impl Room {
         question.push("--");
         let mut planned = Planned::default();
         for output in self.ask_for_paths(&question, request, ends)? {
-            for one in differences(&output) {
-                // Git writes nothing in the folder of a submodule, so another commit that is checked out there
-                // does not count. A commit in the index that would change is asked about apart.
-                if restoring.writes_files && one.stays_submodule {
-                    continue;
-                }
-                let is_missing_there = restoring.tree.is_some() && one.status == b'A';
-                if one.is_submodule {
-                    planned.submodules.insert(one.file.to_vec());
-                } else if restoring.writes_files && (!is_missing_there || restoring.removes) {
-                    planned.changed.insert(one.file.to_vec());
-                    if !is_missing_there {
-                        planned.written.insert(one.file.to_vec());
-                    }
-                }
-            }
+            planned.add_differences(&output, restoring);
         }
         Ok(planned)
     }
@@ -378,6 +516,20 @@ impl Room {
         Ok(answers)
     }
 
+    /// Refuses the command when it would change a file that is held in place, or write one that needs a filter.
+    /// `source` is the commit or tree that the content comes from, when it is not the index.
+    pub(super) fn refuse_unchangeable(
+        &mut self,
+        taken: &Taken,
+        planned: &Planned,
+        source: Option<&str>,
+        others: &[TentPlaces],
+        ends: &Ends,
+    ) -> Result<(), Vec<u8>> {
+        self.judge(taken, planned, others)?;
+        self.refuse_filtered(taken, &planned.written, source, ends)
+    }
+
     /// Refuses the command when something that it would change is held in place.
     fn judge(
         &self,
@@ -401,7 +553,9 @@ impl Room {
                 // Git makes a folder in the place of what stands in the way.
                 path = blocking;
             }
-            let held = self.repository_at(&path).or_else(|| reach.held_by(&path));
+            let held = self
+                .repository_at(&path, &planned.kept)
+                .or_else(|| reach.held_by(&path, &planned.kept));
             if let Some((held, reason)) = held {
                 return Err(refusal(taken, file, self.seen_from_top(&held), &reason));
             }
@@ -410,11 +564,13 @@ impl Room {
     }
 
     /// Returns the path of the other repository that lies around the full path, at it or below it,
-    /// with the words for that.
-    fn repository_at(&self, path: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    /// with the words for that. One below the path does not count when it is among `kept`.
+    fn repository_at(&self, path: &[u8], kept: &BTreeSet<Vec<u8>>) -> Option<(Vec<u8>, Vec<u8>)> {
         let covers = self.covers.iter().map(|cover| cover.path.as_bytes());
         let mut others = covers.chain(self.submodules.iter().map(Vec::as_slice));
-        let found = others.find(|other| is_covered(path, other) || is_covered(other, path))?;
+        let found = others.find(|other| {
+            is_covered(path, other) || is_covered(other, path) && !stays(kept, other)
+        })?;
         Some((found.to_vec(), IN_REPOSITORY.to_vec()))
     }
 
@@ -482,6 +638,16 @@ impl Room {
         }
         Ok(())
     }
+}
+
+/// Returns the words for a name that the agent wrote and that names no commit.
+pub(super) fn names_no_commit(written: &[u8]) -> Vec<u8> {
+    [written, b" names no commit in this repository"].concat()
+}
+
+/// Reports whether the full path is one of `kept`, or lies in one of them.
+pub(super) fn stays(kept: &BTreeSet<Vec<u8>>, path: &[u8]) -> bool {
+    kept.iter().any(|one| is_covered(path, one))
 }
 
 /// Returns the arguments that give git the paths, so that none of them counts as an option.

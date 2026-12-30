@@ -85,6 +85,17 @@ done`
 			t.Errorf("with rm, mv and restore, the tent was told\n%s\n%s; want nothing of %q", told.Output, told.Errors, way)
 		}
 	}
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\ngit: [switch, reset, merge, checkout]\n")
+	told = project.InTent(t, ".", "cat /etc/tenter; git stash")
+	for _, want := range []string{
+		"but git reset, git checkout, git switch and git merge work there", "With git reset --hard, work that is in no commit",
+		"takes only --ff-only", "such as git stash and rebase", "of what changes it only git reset, checkout, switch and merge works there",
+		"git checkout -- <file>",
+	} {
+		if !strings.Contains(told.Output+told.Errors, want) {
+			t.Errorf("with commands on branches, the tent was told\n%s\n%s; want %q", told.Output, told.Errors, want)
+		}
+	}
 }
 
 func TestCommitsInATentHaveYourName(t *testing.T) {

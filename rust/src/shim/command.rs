@@ -10,7 +10,8 @@ use std::process::{Command, ExitStatus};
 use rustix::fs::{Access, access};
 
 use super::REAL_GIT;
-use crate::door;
+use super::words::{Unread, Words};
+use crate::door::{self, Operands};
 use crate::list::GIT_COMMANDS_FILE;
 
 /// What a name of git begins with when the rest of it is the command.
@@ -115,9 +116,24 @@ impl<'a> Asked<'a> {
         is_among(self.word, &ASKING_WORDS)
     }
 
-    /// Returns the command as the guard knows it, when one of the words `taken` lets it in.
-    pub fn for_guard(&self, taken: &[&str]) -> Option<&'static door::Command> {
-        door::Command::named(self.word).filter(|command| command.is_let_in_by(taken))
+    /// Returns the forms of the command as the guard knows it that the words `taken` let in.
+    pub fn for_guard(&self, taken: &[&str]) -> Vec<&'static door::Command> {
+        let forms = door::Command::named(self.word);
+        forms
+            .filter(|command| command.is_let_in_by(taken))
+            .collect()
+    }
+
+    /// Reports whether the command, which has these forms, can only list branches or tags.
+    /// One with an option that the door does not know counts as such, since the lock stops it when it does more.
+    pub fn only_lists(&self, forms: &[&'static door::Command]) -> bool {
+        let can_list = |form: &&door::Command| matches!(form.operands, Operands::NameAndCommit);
+        forms.iter().any(can_list)
+            && match Words::read(forms, self.words) {
+                Ok(read) => read.only_lists(),
+                Err(Unread::UnknownOption(_)) => true,
+                Err(Unread::Refused(_)) => false,
+            }
     }
 
     /// Reports whether the command is there to show how it is used.
