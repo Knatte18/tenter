@@ -301,6 +301,8 @@ Such a pack comes from the program or from you, and lies in `packs/`.
 An agent in a tent can read the policy, so it can tell which line is missing.
 Only someone outside the tents can add it: you, or [an agent you run there](camp.md#who-may-change-the-policy).
 
+![An agent asks for nuget.org, which its tent is refused. You run tenter approve outside. On y the line stands in the policy, and only a new tent with the agent started again reaches the address. Every other answer opens nothing](figures/ask.svg)
+
 1. The agent runs `tenter ask` in the tent, with the key, the value and why the line is needed:
 
    ```sh
@@ -357,8 +359,6 @@ When the policy with the line would let no tent start, such as by a path through
 it puts the old text back and says why.
 A value that the list holds already is not added again.
 When `policy.yaml` is a link, the file that it leads to is changed.
-
-The change holds from the next tent, so the agent must be started again.
 
 A proposal adds one address, one program, or one full path under `read` or `write`.
 The camp refuses your home folder and those above it, a protected name wherever it lies, what lies in a closed folder,

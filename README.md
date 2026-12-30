@@ -215,6 +215,10 @@ Without a folder, `init` and `up` use the one you stand in.
 `tenter --help` lists the commands, and `tenter <command> --help` says more about one, with its options.
 For completion with Tab, put `source <(tenter completion bash)` in `~/.bashrc`, or see `tenter completion zsh --help` or `tenter completion fish --help`.
 
+This is how an agent gets more with `tenter ask`:
+
+![An agent asks for nuget.org, which its tent is refused. You run tenter approve outside. On y the line stands in the policy, and only a new tent with the agent started again reaches the address. Every other answer opens nothing](docs/design/figures/ask.svg)
+
 ## What it does not protect against
 
 - **What the agent can read, it can send** to any open address.

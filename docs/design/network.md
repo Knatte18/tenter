@@ -122,6 +122,9 @@ An agent could otherwise fill the disk, so not every request has a line of its o
 ## Logins the agent never sees
 
 A program that needs a login to work gets a false one, and the proxy puts in the real one on the way out.
+
+![The agent sends a request with a false key. The proxy outside the tent reads the real login file, puts the real key in and sends the request to the server. A request that is not listed is refused, and the login file is closed to the tent](figures/login.svg)
+
 A pack says how, as in [the pack `claude`](claude.md):
 
 ```yaml

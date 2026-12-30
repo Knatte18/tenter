@@ -45,6 +45,8 @@ You make the branch before the agent starts.
 
 ## The git door
 
+![The agent runs git commit in the tent, and the git shim sends it out to the git guard. The guard runs git in the room for questions and then in the room for the command, which writes the commit in the real .git. The agent itself can only read .git](figures/commit.svg)
+
 The git door is the whole way out of the tent for `git add` and `git commit`, and has three parts:
 
 - **The git shim** stands where `git` is in the tent, and sends the two commands out.
