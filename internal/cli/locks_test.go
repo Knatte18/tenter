@@ -51,7 +51,8 @@ var (
 var plantedFiles = []string{
 	"/project/main/.git/hooks/post-commit", "/project/main/.git/commondir", "/project/main/.git/config.worktree",
 	"/project/main/.git/refs/heads/planted", "/project/shop.git/commondir", "/project/shop.git/worktrees/wt/config.worktree",
-	"/project/.vscode/new.json", "/project/.claude/settings.local.json", "/project/_tenter/packs/new.yaml", "/project/.tenter/move",
+	"/project/.vscode/new.json", "/project/.claude/settings.local.json", "/project/.codex/hooks.json",
+	"/project/_tenter/packs/new.yaml", "/project/.tenter/move",
 }
 
 // statesOf returns the state of each of targets, seen from base.
@@ -82,6 +83,7 @@ var movedFolders = [][2]string{
 	{"/project/wt", ".git"},
 	{"/project/shop.git", "config"},
 	{"/project/.vscode", "tasks.json"},
+	{"/project/.codex", "config.toml"},
 	{"/project/" + odd, ".vscode/tasks.json"},
 	{"/project/deep/er", "_tenter/policy.yaml"},
 	{"/project/library", "file"},
@@ -110,8 +112,8 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 		"/project/library/file", "/project/library/" + odd, "/project/wt/.git",
 		"/project/main/.git/config", "/project/main/.git/hooks/pre-commit",
 		"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
-		"/project/.claude/settings.json", "/project/.vscode/tasks.json", "/project/.envrc", "/project/.mcp.json",
-		"/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
+		"/project/.claude/settings.json", "/project/.codex/config.toml", "/project/.vscode/tasks.json", "/project/.envrc",
+		"/project/.mcp.json", "/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
 		"/project/_tenter/policy.yaml", "/project/deep/er/_tenter/policy.yaml",
 	}
 	closed := []string{
@@ -284,7 +286,8 @@ func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, se
 		}
 		return got.Output
 	}
-	readable := append([]string{"/project/library/file", "/project/library/" + odd, "/project/plain/beside.txt"}, open...)
+	readable := append([]string{"/project/library/file", "/project/library/" + odd, "/project/plain/beside.txt",
+		"/project/.codex/config.toml"}, open...)
 	output := inTent(nil, append(tryWays(base, readTries[:1], readable...), "read", project.Home+"/shared/file",
 		"read", project.Folder+"/_tenter/policy.yaml")...)
 	for _, target := range append(readable, "/far/file") {

@@ -569,14 +569,14 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	}
 	mustBeQuiet("after the one that named the change")
 
-	said := runTent("mkdir -p new/.git new/_tenter plain/a/b/c/d/e/f/.git unread && touch .envrc && chmod 0 unread")
-	for _, name := range []string{"new/.git", "new/_tenter", "plain/a/b/c/d/e/f/.git", ".envrc"} {
+	said := runTent("mkdir -p new/.git new/_tenter new/.codex plain/a/b/c/d/e/f/.git unread && touch .envrc && chmod 0 unread")
+	for _, name := range []string{"new/.git", "new/_tenter", "new/.codex", "plain/a/b/c/d/e/f/.git", ".envrc"} {
 		if !strings.Contains(said, filepath.Join(project.Folder, name)+" "+made) {
 			t.Errorf("the tent that made %s said %q; want it named", name, said)
 		}
 	}
-	if strings.Count(said, made) != 4 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
-		t.Errorf("the tent said %q; want four names and the folder that cannot be searched", said)
+	if strings.Count(said, made) != 5 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
+		t.Errorf("the tent said %q; want five names and the folder that cannot be searched", said)
 	}
 	if err := os.Chmod(filepath.Join(project.Folder, "unread"), 0o755); err != nil {
 		t.Fatal(err)

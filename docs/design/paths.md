@@ -138,7 +138,7 @@ Git runs what lies in `.git/hooks`, and an editor may run a task from `.vscode`.
 Tenter therefore locks these names in every folder the policy opens,
 so that the agent can read them but not change them:
 
-`.git`, `.claude`, `.vscode`, `.idea`, `.envrc`, `.mcp.json`, `.husky`, `.githooks`
+`.git`, `.claude`, `.codex`, `.vscode`, `.idea`, `.envrc`, `.mcp.json`, `.husky`, `.githooks`
 
 - The list lies in tenter itself, so an edit of a pack cannot lose a name.
 - The policy opens a name by listing it bare, as in `write: [., .vscode]`. A pack cannot open one.

@@ -13,8 +13,9 @@ pub(super) const VARIABLE_START: &str = "${env:";
 
 /// The names that only a bare name in the policy opens for writing.
 /// `.git` is left out, since nothing opens it.
-const PROTECTED_NAMES: [&str; 7] = [
+const PROTECTED_NAMES: [&str; 8] = [
     ".claude",
+    ".codex",
     ".vscode",
     ".idea",
     ".envrc",
