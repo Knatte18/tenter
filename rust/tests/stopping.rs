@@ -17,7 +17,7 @@ use std::time::Duration;
 use rustix::process::{Pid, WaitId, WaitIdOptions, getpid, waitid};
 use serde_json::{Value, json};
 use tenter::camp::process::start_time;
-use tenter::camp::{Camp, Camps, Lock, StopWaits};
+use tenter::camp::{Camp, CampProcess, Camps, Lock, StopWaits};
 
 use daemons::LiveTent;
 use tents::Project;
@@ -125,6 +125,7 @@ fn a_camp_is_stopped_only_once_its_tents_may_be() {
     let daemon = be_daemon(&folder, start_time(getpid()).unwrap());
     let cleared = RefCell::new(Vec::new());
     let clear = |folder: &Path| cleared.borrow_mut().push(folder.to_path_buf());
+    let stop_daemon = |waits| camps.stop_process(&camp, CampProcess::Daemon, waits);
     let record = || -> Value {
         serde_json::from_slice(&fs::read(folder.join("camp.json")).unwrap()).unwrap()
     };
@@ -137,7 +138,7 @@ fn a_camp_is_stopped_only_once_its_tents_may_be() {
     assert_eq!(record(), example);
     // The daemon that is written down is this process.
     camps.stop_tents(&camp, PATIENT).unwrap();
-    camps.stop_daemon(&camp, PATIENT).unwrap();
+    stop_daemon(PATIENT).unwrap();
     camps.remove_stopped(&camp, clear).unwrap();
     assert!(runs(maker));
 
@@ -153,7 +154,7 @@ fn a_camp_is_stopped_only_once_its_tents_may_be() {
 
     camps.stop_tents(&camp, PATIENT).unwrap();
     assert!(!runs(maker));
-    camps.stop_daemon(&camp, PATIENT).unwrap();
+    stop_daemon(PATIENT).unwrap();
     // The test holds the lock of the tent.
     drop(tent);
     camps.remove_stopped(&camp, clear).unwrap();
@@ -175,7 +176,8 @@ fn a_stopped_daemon_is_gone_only_with_its_lock() {
         asked: Duration::from_millis(100),
         killed: Duration::from_millis(100),
     };
-    let error = camps.stop_daemon(&camp, short).unwrap_err().text();
+    let stop_daemon = |waits| camps.stop_process(&camp, CampProcess::Daemon, waits);
+    let error = stop_daemon(short).unwrap_err().text();
     let text = String::from_utf8_lossy(&error);
     let is_named = error.starts_with(Path::new(COVERED).join("_tenter").as_os_str().as_bytes());
     assert!(is_named && text.contains("program.lock"), "{text}");
@@ -183,6 +185,6 @@ fn a_stopped_daemon_is_gone_only_with_its_lock() {
         thread::sleep(Duration::from_millis(100));
         drop(lock);
     });
-    camps.stop_daemon(&camp, PATIENT).unwrap();
+    stop_daemon(PATIENT).unwrap();
     holder.join().unwrap();
 }

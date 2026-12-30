@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -17,6 +18,7 @@ use super::changes::note_changes;
 use super::init::current_folder;
 use super::missing_folders::make_folder;
 use super::output::{readable, tell, warn};
+use super::outside_programs::{check_outside_programs, take_settled_programs};
 use super::sources::open_sources;
 use super::starting::{
     Makers, Outside, check_own_places, decider_text, full_path, list_question, refuse_at, tent_from,
@@ -24,19 +26,20 @@ use super::starting::{
 use super::trial::{HANDED_LIST_FILE, write_new};
 use super::{Machine, looked_up_folder, no_camp, refuse_stopping, unread};
 use crate::camp::{
-    Camp, Camps, FIRST_PROCESS_FILE, Files, NewTent, NotAdded, OwnTent, State, is_unread_tent,
-    read_daemon,
+    Camp, CampProcess, Camps, FIRST_PROCESS_FILE, Files, NewTent, NotAdded, OwnTent, State,
+    is_unread_tent, read_agreement, read_process,
 };
 use crate::camp_path::POLICY_NAME;
-use crate::daemon::{NotAsked, ask_to_serve};
+use crate::daemon::{self, NotAsked, ask_to_serve};
 use crate::decide::renewal::{Unfit, Writer, check_program};
 use crate::decide::{PROXY_PORT, is_unmatched_exclude};
 use crate::ending;
-use crate::finished::List;
+use crate::finished::{List, OutsideCommand};
 use crate::kernel::{self, Action};
 use crate::list::{self, ForProgram, Program, Relay, Text};
 use crate::look_up::as_path;
 use crate::make;
+use crate::outside;
 use crate::random;
 use crate::refusal::Refusal;
 use crate::stay::Signals;
@@ -57,11 +60,14 @@ pub struct Asked<'a> {
     pub only_write: Vec<&'a OsStr>,
     /// The packs given with `--without`, each once.
     pub without: Vec<Text>,
+    /// The text given with `--label`.
+    pub label: Option<&'a OsStr>,
 }
 
 /// Runs the program in a tent of its own, by turning this process into the one that makes the tent.
 /// It returns only when that fails, and the program was then never started.
 pub fn run(camps: &Camps, machine: &Machine, asked: &Asked) -> Result<Infallible, Refusal> {
+    check_label(asked.label)?;
     prepare_process()?;
     let (folder, camp) = settled_camp(camps)?;
     let start = Start {
@@ -79,6 +85,17 @@ pub fn run(camps: &Camps, machine: &Machine, asked: &Asked) -> Result<Infallible
         warn(&[reason.as_slice(), &failure.text()].concat());
     }
     Err(refusal)
+}
+
+/// Refuses a label that is empty, or that does not stay on one line where it is shown.
+fn check_label(label: Option<&OsStr>) -> Result<(), Refusal> {
+    let is_fine = label.is_none_or(|label| {
+        let text = label.to_str();
+        text.is_some_and(|text| !text.is_empty() && !text.contains(char::is_control))
+    });
+    is_fine.then_some(()).ok_or_else(|| {
+        Refusal::new("--label takes a text in UTF-8 on one line, as in --label review")
+    })
 }
 
 /// Keeps the open files of this process from the programs it starts, and has a signal that would end the program
@@ -135,6 +152,8 @@ struct Ready {
     makers: Makers,
     /// The content of the policy, the packs and the ready-made files.
     files: Files,
+    /// The looked-up paths of the folders given with `--write`.
+    only_write: Vec<Text>,
 }
 
 impl Start<'_> {
@@ -160,10 +179,15 @@ impl Start<'_> {
         let (_lock, read) = open_sources(&self.camp, &question)?;
         // A program that is missing is told after what the policy and the packs refuse.
         let makers = outside.check(self.machine)?;
-        let list = read
+        let mut list = read
             .list
             .map_err(|refused| Refusal::new(readable(&refused.words())))?;
-        check_renewals(self.camps, &list)?;
+        // What cannot be read is refused with its reason when the tent is recorded.
+        let camp_folder = self.camps.folder_of(as_path(&self.camp.tenter_folder));
+        if let Ok(settled) = read_agreement(&camp_folder) {
+            take_settled_programs(&mut list, &settled);
+        }
+        check_started_programs(self.camps, &list)?;
         let around = list.decide(start_folder);
         if !around.is_some_and(|place| place.kind.is_readable()) {
             let folder = readable(start_folder);
@@ -173,7 +197,9 @@ impl Start<'_> {
             )));
         }
         note_list(&list);
+        let only_write = question.only_write.as_deref().unwrap_or_default();
         Ok(Ready {
+            only_write: looked_up(only_write, &list.outside)?,
             list,
             makers,
             files: read.files,
@@ -208,6 +234,8 @@ impl Start<'_> {
             git: git.as_os_str().as_bytes(),
             maker: self.machine.programs.maker.as_os_str().as_bytes(),
             without: &self.asked.without,
+            only_write: &ready.only_write,
+            label: self.asked.label.unwrap_or_default().as_bytes(),
         };
         let added = self.camps.add_tent(&self.camp, &tent, &ready.list);
         added.map_err(|reason| self.explain(reason))
@@ -228,10 +256,17 @@ impl Start<'_> {
                      is not as it was settled: {ADVICE}"
                 ))
             }
+            NotAdded::UnsettledCommand(command) => {
+                let file = readable(command.file.as_bytes());
+                let name = readable(command.name.as_bytes());
+                Refusal::new(format!(
+                    "{file}: the command {name} under outside is not as it was settled: {ADVICE}"
+                ))
+            }
             NotAdded::SettledUnread(failure) => {
                 let reason = readable(&failure.text());
                 Refusal::new(format!(
-                    "the settled logins cannot be read: {reason}: {ADVICE}"
+                    "what is settled cannot be read: {reason}: {ADVICE}"
                 ))
             }
             NotAdded::Failed(failure) => unread(&failure),
@@ -242,6 +277,9 @@ impl Start<'_> {
     /// and turns this process into the program that makes the tent.
     fn make_tent(&self, ready: Ready, own: &OwnTent) -> Result<Infallible, Refusal> {
         self.have_served(own)?;
+        if !ready.list.outside.is_empty() {
+            self.have_calls_taken(own)?;
+        }
         let tenter_folder = as_path(&self.camp.tenter_folder);
         note_changes(tenter_folder, ready.files, &self.asked.without)?;
         let list = ready.list;
@@ -270,7 +308,7 @@ impl Start<'_> {
         // The daemon that the camp had before the last request, and none before the first.
         let mut asked = None;
         loop {
-            let error = match ask_to_serve(own.camp_folder(), own.name()) {
+            let error = match ask_to_serve(own.camp_folder(), daemon::SOCKET, own.name()) {
                 Ok(()) => return Ok(()),
                 Err(NotAsked::Refused(reason)) => {
                     let advice = if is_unread_tent(&reason, own.name()) {
@@ -290,7 +328,8 @@ impl Start<'_> {
             if camp.state == State::Stopping {
                 return Err(refuse_stopping(&camp.tenter_folder));
             }
-            let now = read_daemon(own.camp_folder()).map_err(|failure| unread(&failure))?;
+            let now = read_process(own.camp_folder(), CampProcess::Daemon)
+                .map_err(|failure| unread(&failure))?;
             // A daemon that is replaced closes the connection, so one that let the time run out is not asked again.
             let is_late = matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut);
             if is_late || now == asked {
@@ -301,6 +340,29 @@ impl Start<'_> {
             }
             asked = now;
         }
+    }
+
+    /// Has the door process take the calls of the tent, or tells the user that no command can run outside for it.
+    fn have_calls_taken(&self, own: &OwnTent) -> Result<(), Refusal> {
+        let ask = || ask_to_serve(own.camp_folder(), outside::CAMP_SOCKET, own.name());
+        let mut asked = ask();
+        if matches!(asked, Err(NotAsked::NoAnswer(_))) {
+            // Another process may be taking the place of the one that did not answer, and this waits for it.
+            settled_camp(self.camps)?;
+            asked = ask();
+        }
+        let reason = match asked {
+            Ok(()) => return Ok(()),
+            Err(NotAsked::Refused(reason)) => reason,
+            Err(NotAsked::NoAnswer(error)) => error.to_string().into_bytes(),
+        };
+        let words: [&[u8]; 3] = [
+            b"the door process does not answer (",
+            &reason,
+            b"), so this tent can run no command outside until you run tenter up",
+        ];
+        warn(&words.concat());
+        Ok(())
     }
 
     /// Returns what the tent of the list has for its program, and what this process becomes at the end.
@@ -348,18 +410,19 @@ impl Start<'_> {
     }
 }
 
-/// Refuses a list with a renew command when the agent of a live tent could replace the program of it.
-fn check_renewals(camps: &Camps, list: &List) -> Result<(), Refusal> {
+/// Refuses a list with a command that tenter starts outside when an agent could replace the program of it:
+/// that of a live tent, and for a command that is not for a login also that of the tent with the list.
+fn check_started_programs(camps: &Camps, list: &List) -> Result<(), Refusal> {
     let renewed: Vec<_> = list
         .entries
         .iter()
         .filter_map(|entry| Some((entry, entry.login.as_ref()?.renew.as_ref()?)))
         .collect();
-    if renewed.is_empty() {
+    if renewed.is_empty() && list.outside.is_empty() {
         return Ok(());
     }
     let tents = camps.live_tents().map_err(|failure| unread(&failure))?;
-    let writers: Vec<Writer> = tents
+    let mut writers: Vec<Writer> = tents
         .iter()
         .filter_map(|tent| {
             Some(Writer {
@@ -370,13 +433,15 @@ fn check_renewals(camps: &Camps, list: &List) -> Result<(), Refusal> {
         .collect();
     for (entry, renew) in renewed {
         // The list already warns about a program that cannot be started.
+        let outside_path = list.outside_path.as_bytes();
         if let Err(Unfit::Replaceable { reason, .. }) =
-            check_program(renew, list.outside_path.as_bytes(), &writers)
+            check_program(&renew[0], outside_path, &writers, "renew a login")
         {
             return Err(refuse_at(entry.decider.as_ref(), &reason));
         }
     }
-    Ok(())
+    writers.push(Writer { list, tent: None });
+    check_outside_programs(list, &writers)
 }
 
 /// Tells the user what the list says about itself, and which lines of the policy open and close nothing.
@@ -409,6 +474,25 @@ fn note_list(list: &List) {
             b"every address on the internet is open to this tent, since the policy says network: all",
         );
     }
+}
+
+/// Returns the looked-up path of each of the folders. When there are commands that run outside,
+/// a path with a line break is refused, since those get the paths with one on each line.
+fn looked_up(folders: &[Text], commands: &[OutsideCommand]) -> Result<Vec<Text>, Refusal> {
+    let paths = folders.iter().map(|folder| {
+        let refused = |reason: String| {
+            let what = format!("--write {}", readable(folder.as_bytes()));
+            Refusal::because(&what, reason)
+        };
+        let path = fs::canonicalize(as_path(folder.as_bytes()))
+            .map_err(|error| refused(error.to_string()))?;
+        let path = path.into_os_string().into_vec();
+        if !commands.is_empty() && path.contains(&b'\n') {
+            return Err(refused("the path holds a line break".into()));
+        }
+        Ok(text(path))
+    });
+    paths.collect()
 }
 
 /// Returns where the program lies in the tent, and nothing when it must be looked up there.

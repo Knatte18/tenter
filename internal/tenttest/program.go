@@ -1,4 +1,4 @@
-// program.go finds the camp daemons of a project and their proxies, and ends the daemons.
+// program.go finds the camp daemons of a project, their proxies and the door processes, and ends them.
 // It also says how long a daemon waits for its proxy, and how long a login may take to be renewed and git to run.
 // A script can be set to run in place of the process that renews a login.
 
@@ -136,7 +136,13 @@ func (project *Project) CampFolder(t *testing.T) string {
 // ProgramID returns the process id that is written for the daemon of the project's one camp.
 func (project *Project) ProgramID(t *testing.T) int {
 	t.Helper()
-	return readProgramID(t, project.CampFolder(t))
+	return readProcessID(t, filepath.Join(project.CampFolder(t), "program.json"))
+}
+
+// DoorID returns the process id that is written for the door process of the project's one camp.
+func (project *Project) DoorID(t *testing.T) int {
+	t.Helper()
+	return readProcessID(t, filepath.Join(project.CampFolder(t), "door.json"))
 }
 
 // programRecords returns the file about the daemon of each camp.
@@ -149,10 +155,10 @@ func (project *Project) programRecords(t *testing.T) []string {
 	return records
 }
 
-// readProgramID returns the process id that is written in campFolder.
-func readProgramID(t *testing.T, campFolder string) int {
+// readProcessID returns the process id that is written in the file record of a camp.
+func readProcessID(t *testing.T, record string) int {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join(campFolder, "program.json"))
+	content, err := os.ReadFile(record)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,31 +166,22 @@ func readProgramID(t *testing.T, campFolder string) int {
 		ProcessID int `json:"process_id"`
 	}
 	if err := json.Unmarshal(content, &read); err != nil || read.ProcessID == 0 {
-		t.Fatalf("%s holds %s, %v; want a process id", campFolder, content, err)
+		t.Fatalf("%s holds %s, %v; want a process id", record, content, err)
 	}
 	return read.ProcessID
 }
 
-// endPrograms kills every daemon that a camp of the project still has.
-// It returns when they are gone, and when no login is being renewed.
+// endPrograms ends every daemon and every door process that a camp of the project still has.
+// It returns when they are gone, with the commands that ran outside, and when no login is being renewed.
 func (project *Project) endPrograms(t *testing.T) {
 	t.Helper()
 	for _, record := range project.programRecords(t) {
 		folder := filepath.Dir(record)
-		lock, err := os.Open(filepath.Join(folder, "program.lock"))
-		if err != nil {
-			t.Error(err)
-			continue
+		if _, err := os.Stat(filepath.Join(folder, "door.json")); err == nil {
+			// It stops its commands only when it is asked to end.
+			endProcess(t, filepath.Join(folder, "door"), syscall.SIGTERM)
 		}
-		// A process id that was left behind can be that of another process by now.
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-			if err := syscall.Kill(readProgramID(t, folder), syscall.SIGKILL); err != nil {
-				t.Error(err)
-			} else if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-				t.Error(err)
-			}
-		}
-		lock.Close()
+		endProcess(t, filepath.Join(folder, "program"), syscall.SIGKILL)
 	}
 	for _, file := range project.LoginLocks(t) {
 		lock, err := os.Open(file)
@@ -196,6 +193,27 @@ func (project *Project) endPrograms(t *testing.T) {
 			t.Error(err)
 		}
 		lock.Close()
+	}
+}
+
+// endProcess sends the signal to the process of a camp when it still runs, and returns when it is gone.
+// files is the path that the names of its lock and its record begin with.
+func endProcess(t *testing.T, files string, signal syscall.Signal) {
+	t.Helper()
+	lock, err := os.Open(files + ".lock")
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer lock.Close()
+	// A process id that was left behind can be that of another process by now.
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		return
+	}
+	if err := syscall.Kill(readProcessID(t, files+".json"), signal); err != nil {
+		t.Error(err)
+	} else if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Error(err)
 	}
 }
 

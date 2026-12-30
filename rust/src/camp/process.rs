@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -13,12 +13,24 @@ use rustix::process::{Pid, PidfdFlags, Signal, getpid, pidfd_open, pidfd_send_si
 /// The place of the parent among the fields of `/proc/<pid>/stat` that follow the program's name.
 const PARENT: usize = 1;
 
+/// The place of the process group among the same fields.
+const GROUP: usize = 2;
+
+/// The place of the session among the same fields.
+const SESSION: usize = 3;
+
 /// The place of the start time among the same fields.
 const START_TIME: usize = 19;
 
+/// The words for the state of a process that has ended, and that only its parent still sees.
+const ENDED_STATES: [&str; 2] = ["Z", "X"];
+
 /// What the kernel tells about a process.
 struct Stat {
+    has_ended: bool,
     parent: i32,
+    group: i32,
+    session: i32,
     /// In the kernel's clock ticks since the machine started.
     started: u64,
 }
@@ -57,6 +69,11 @@ impl HeldProcess {
             return Ok(None);
         };
         Ok(hold_started(process, started)?.map(Self))
+    }
+
+    /// Returns the open process, which can be read once it has ended.
+    pub fn as_open_file(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
     }
 
     /// Asks the process to end, also when it is stopped.
@@ -160,20 +177,10 @@ fn has_ended_within(held: &OwnedFd, longest: Option<Duration>) -> io::Result<boo
 /// An error about one of them does not keep the signals from the others.
 pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
     let mut children: HashMap<i32, Vec<(Pid, u64)>> = HashMap::new();
-    for entry in fs::read_dir("/proc")? {
-        let name = entry?.file_name();
-        let number = name.to_str().and_then(|name| name.parse().ok());
-        let Some(process) = number.and_then(Pid::from_raw) else {
-            continue;
-        };
-        match stat(process) {
-            Ok(Stat { parent, started }) => {
-                children.entry(parent).or_default().push((process, started));
-            }
-            Err(error) if is_gone(&error) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    look_at_all(|process, stat| {
+        let of_parent = children.entry(stat.parent).or_default();
+        of_parent.push((process, stat.started));
+    })?;
     let mut take_children = |process: Pid| {
         let own = children.remove(&process.as_raw_nonzero().get());
         own.unwrap_or_default()
@@ -187,6 +194,46 @@ pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
     done
 }
 
+/// Reports whether a process of the group has not ended yet.
+pub(crate) fn has_live_member(group: Pid) -> io::Result<bool> {
+    let group = group.as_raw_nonzero().get();
+    let mut is_live = false;
+    look_at_all(|_, stat| is_live |= stat.group == group && !stat.has_ended)?;
+    Ok(is_live)
+}
+
+/// Reports whether a process has not ended yet that is in the group and the session given.
+/// The group is the one of the process with its number that started at the time given, which may have ended:
+/// when another process has that number now, nothing of the group is left.
+pub(crate) fn has_live_member_of(group: Pid, started: u64, session: Pid) -> io::Result<bool> {
+    let number = group.as_raw_nonzero().get();
+    let session = session.as_raw_nonzero().get();
+    let mut is_live = false;
+    let mut is_reused = false;
+    look_at_all(|process, stat| {
+        is_reused |= process == group && stat.started != started;
+        is_live |= stat.group == number && stat.session == session && !stat.has_ended;
+    })?;
+    Ok(is_live && !is_reused)
+}
+
+/// Calls `look` with each process of the machine.
+fn look_at_all(mut look: impl FnMut(Pid, &Stat)) -> io::Result<()> {
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        let number = name.to_str().and_then(|name| name.parse().ok());
+        let Some(process) = number.and_then(Pid::from_raw) else {
+            continue;
+        };
+        match stat(process) {
+            Ok(stat) => look(process, &stat),
+            Err(error) if is_gone(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// Returns what the kernel tells about the process.
 fn stat(process: Pid) -> io::Result<Stat> {
     let content = fs::read(format!("/proc/{}/stat", process.as_raw_nonzero()))?;
@@ -197,9 +244,19 @@ fn stat(process: Pid) -> io::Result<Stat> {
         .map(|fields| fields.split_ascii_whitespace().collect())
         .unwrap_or_default();
     let parent = fields.get(PARENT).and_then(|parent| parent.parse().ok());
+    let group = fields.get(GROUP).and_then(|group| group.parse().ok());
+    let session = fields.get(SESSION).and_then(|session| session.parse().ok());
     let started = fields.get(START_TIME).and_then(|time| time.parse().ok());
-    match (parent, started) {
-        (Some(parent), Some(started)) => Ok(Stat { parent, started }),
+    match (parent, group, session, started) {
+        (Some(parent), Some(group), Some(session), Some(started)) => Ok(Stat {
+            has_ended: fields
+                .first()
+                .is_some_and(|state| ENDED_STATES.contains(state)),
+            parent,
+            group,
+            session,
+            started,
+        }),
         _ => Err(ErrorKind::InvalidData.into()),
     }
 }

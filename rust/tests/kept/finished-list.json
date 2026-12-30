@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "places": [
     {"path":"L2H/CiAq","kind":"write","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
     {"path":"L2I=","kind":"link","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":"Yf8=","content":null},
@@ -33,6 +33,7 @@
     {"name":"Yf8=","path":"L2Jpbv8vYf8="}
   ],
   "git_commands": ["YWRk","cm0="],
+  "outside": [],
   "start_folder": "L3P/",
   "project_folder": "L/8=",
   "protected_names": ["L2H/Ly5naXQ="],

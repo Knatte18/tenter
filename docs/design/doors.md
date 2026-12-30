@@ -1,157 +1,128 @@
-# A door of your own
+# A program that judges what an agent asks for
 
 Part of [the design](README.md).
 
-A program outside the tents can offer the agents a few of its commands, through a [socket](glossary.md) that a pack opens.
-Such a way out is called a door here, as [the git door](git.md#the-git-door) is, but tenter has no part in what it lets through.
-The folder [`examples/door`](../../examples/door) holds one that runs, to copy and fill in.
-Its service is made up: it tells an agent its name, and counts the lines of a file.
+This is a whole program that lets agents start and stop one database, and nothing else:
 
-> **Never open the socket of a program that does whatever it is asked**, such as that of Docker or `tmux`.
-> An agent that reaches it can start any program outside the tent, and the tent then protects nothing.
-> Put a server like this one in front, which offers only the few things the agents need.
+```sh
+#!/bin/sh
+if [ $# -ne 1 ]; then
+  echo "say start or stop, and nothing more" >&2
+  exit 2
+fi
+case $1 in
+  start) exec docker start testdb ;;
+  stop) exec docker stop testdb ;;
+  *) echo "only start and stop are allowed" >&2; exit 2 ;;
+esac
+```
 
-## Who does what
-
-| Part | Where it runs | What it does | In the example |
-| --- | --- | --- | --- |
-| tenter | Outside | Opens the client and one folder with a socket. It does not see what is said | The pack `example-door.yaml` |
-| The client | In the tent | Sends the agent's words, and prints the answer. It protects nothing, since an agent can use the socket without it | `example-door` |
-| The server | Outside | Knows who asks, judges it, and does it | `example-door-server` |
-
-The two programs share the small file `door.go`, with the form of a message and of an answer.
-
-## The pack
+Save it as `testdb` in a folder of your `PATH` where no agent can write, such as `~/.local/bin`, and make it executable.
+Then list it in [the policy](packs.md#commands-that-run-outside), and run `tenter up`, which asks you to agree:
 
 ```yaml
-# example-door.yaml
-commands: [example-door]
-sockets:  ["${env:EXAMPLE_DOOR_DIR:-/nonexistent}"]
-env:      [EXAMPLE_DOOR_DIR]
+outside:
+  testdb: {run: testdb, arguments: any}
 ```
 
-- `commands` puts the client in the tent. It must lie in your `PATH`, where no agent can write.
-- `sockets` opens the folder that the variable names where `tenter run` is started.
-  Without the variable the line names a folder that does not exist, [which is skipped](paths.md#folders-that-are-missing),
-  so the tent starts and has no door.
-- `env` tells the client where the folder is.
+In a tent, the agent now runs `tenter outside testdb start`.
 
-## Try it
+Such a program is called a filter here. It needs no library and nothing from tenter:
 
-Build both programs from a clone of tenter, and start the server outside the tents:
+- What the agent asks for comes as ordinary arguments, and its input as ordinary input.
+- What the filter prints goes to the agent as it comes, and so does its exit code. Any refusal is a text and a code.
+- It can be in any language, and you can try it by hand outside a tent: `testdb start`, `testdb rm`.
 
-```sh
-CGO_ENABLED=0 go build -o ~/.local/bin/ ./examples/door/example-door ./examples/door/example-door-server
-example-door-server /run/user/$(id -u)/example-door alice="$HOME/Code/webshop/alice" bob="$HOME/Code/webshop/bob"
-```
+A command that takes nothing from the agent needs no filter.
+List it as it is, such as `start-db: docker start testdb`.
 
-It makes a folder with a socket for each agent, says `ready`, and goes on until it is stopped.
-Copy the pack to `_tenter/packs/`, and add `example-door` under `packs` in the policy.
-Then, in another terminal, start a tent for `alice`:
+## Mistakes to avoid
 
-```sh
-cd ~/Code/webshop/alice
-tenter up
-EXAMPLE_DOOR_DIR=/run/user/$(id -u)/example-door/alice tenter run bash
-```
+Say what is allowed, and refuse the rest. A list of what is forbidden misses what nobody thought of.
+Everything the agent sends is made to trick you, so look out for these:
 
-In the tent:
+- **A word that looks like an option.** An agent that may name a file can name `--output=/home/me/.bashrc`.
+  Refuse a word that begins with `-`, or put `--` before it where the program knows that sign.
+- **Text put into a shell line.** In `sh -c "wc -l $1"`, the name `x; rm -r ~` is a command.
+  Hand it on as an argument of its own, in quotes: `wc -l -- "$1"`. Never use `eval`.
+- **A link that leads elsewhere.** The file `notes.txt` can be a link to your keys,
+  and the agent can swap it after you have looked at it.
+  Take contents on input instead of a file name, or let the filter know the files itself.
+- **A file the policy closes.** The filter runs as you, and can read `.env` where the agent cannot.
+  So do not print or send a file that the agent names.
+- **A program that runs a file the agent can change.** `make`, `npm test`, `git` in the agent's repository
+  and a test script all run what the agent wrote, now with all your rights.
+  Have the filter start a tent for these: `cd ~/Code/shop && exec tenter run make test`.
 
-```sh
-example-door whoami            # alice
-example-door lines notes.txt   # the number of lines
-example-door rm notes.txt      # refused, with the exit code 125
-```
+`/tmp` in the tent is not `/tmp` outside. Have the agent send contents on standard input:
+`tenter outside note < /tmp/text`.
 
-**The server is stopped** with `Ctrl-C`, or with `kill` and its process id, and never by tenter.
-It answers what it has begun, and removes its sockets.
-Start it again with the same folder, and the tents that run reach it again.
-Nothing starts it after a reboot, unless you have your system do so.
+## What a command gets
 
-## The rules, and why
+- **Its arguments**: the words of the line in the policy, and then those of the agent when the line has `arguments: any`.
+  There is no shell on the way, so a space or a `$` in a word stays as it is.
+- **The folder that the agent stands in.** The call is refused when the tent does not open that folder.
+  Do not trust what lies there.
+- **The environment that `tenter up` was started with**, and nothing from the tent.
+- **Which tent asks**, in three variables that the agent cannot change:
 
-### 1. Everything is refused until it stands on a list
-
-The server has one list, `commands` in `commands.go`, with each command and how many arguments it takes.
-A list of what is forbidden would miss what nobody thought of.
-Offer the narrow thing the agent needs, such as "count the lines", and not a program with all its options.
-
-### 2. The caller is known from the outside
-
-What an agent says of itself proves nothing, so a message has no field for it.
-Each agent has a socket in a folder of its own, and the server knows the agent by the socket that the connection came through.
-The tent holds only the folder that was named when it was started, and whoever starts `tenter run` outside chooses it.
-
-The other way is to ask the kernel which process connected, with `SO_PEERCRED`, and to look up which tent it is in.
-It needs no folder for each agent, but more code, and it has a hole that the folders lack:
-the process can have ended before it is looked up, and another can have got its number.
-The example therefore uses the folders.
-
-| What is not covered | With a folder for each agent | With the process from the kernel |
-| --- | --- | --- |
-| A tent that lends its door to another, by passing on what that one says, which [a trial](../research/many-tents-trial.md#4-does-each-tents-own-socket-tell-the-proxy-which-tent-asks) found | Taken for the tent that lends | The same |
-| A process number that is used again | Does not matter | Another tent can be taken for the caller, unless the start time of the process is compared too |
-| Two tents started with the same variable | Taken for one agent | Told apart |
-| Programs of yours outside the tents | Can use every socket | Can be told from those in a tent |
-
-So give an agent no right through the door that would do harm in the hands of an agent it can share files with.
-And set the variable on the line that starts the tent, as above: exported in a shell, it follows to every tent started there.
-
-### 3. What the agent sends is data
-
-- **It never goes into a shell line.** There, `x; rm -r ~` is a command. Start a program by its full path, with a list of arguments.
-- **It can look like an option.** A file can be named `--output=...`.
-  The example hands the program a file that is open already. Otherwise put `--` before it, where the program knows that sign.
-- **A path is checked by opening it**, and not by reading its text.
-  A link, or a folder that the agent swaps for one after the check, leads elsewhere than the text says.
-  The example opens files with Go's `os.Root`, which follows no link out of the agent's folder.
-  It then checks that it got an ordinary file, since a pipe could hold the server.
-- **The server can read what the policy closes**, since it runs outside.
-  Give it a folder where no `exclude` line closes anything for that agent,
-  or have it refuse those files itself. `os.Root` does not know them.
-- **Quote what the agent sent before you print or log it**, as with `%q` in Go.
-  It can hold signs that change what your terminal shows. The example logs none of it.
-
-### 4. What the agent sends has a limit
-
-| Limit in the example | Without it |
+| Variable | What it holds |
 | --- | --- |
-| 64 KiB for a message | One message could fill the memory |
-| 10 seconds for a message to come, for a command to run and for the answer to be read, each (`-patience`) | A connection held open without a word would never end |
-| 4 connections at once for each agent. More of them wait | One agent could use them all, or start any number of programs |
+| `TENTER_FOLDER` | The folder that the tent was started in |
+| `TENTER_WRITE` | The folders given with `tenter run --write`, one on each line. Empty when nothing was narrowed |
+| `TENTER_LABEL` | The text given with `tenter run --label`. Empty without one |
 
-The last limit counts for each agent and not for all together, so an agent that uses up its own holds up only itself.
-When a command of yours can print much, limit that too.
-A command of yours that starts a program keeps the lines of the example with `SysProcAttr`, `Cancel`, `WaitDelay`
-and `syscall.Kill`, since what that program starts must end too.
+- **No terminal.** Input, output and errors are pipes.
+- **No time limit.** The command runs until it is done, or until the one who called it is gone.
 
-### 5. The client is small, and the server runs already
+With a label, whoever starts the tents can tell a filter what each is for:
 
-A client that starts a large program for each question can cost more than the question itself.
-The server is a program that does nothing but serve the door.
-A daemon that is there for another job does not serve it too: what an agent does to the door would then reach that job,
-and all that the daemon may do would lie one fault away from the agent.
-While nobody asks, the server only waits, and uses next to nothing.
+```sh
+tenter run --label shop:review claude
+```
 
-### 6. The server is started from outside only
+```sh
+case $TENTER_LABEL in
+  *:review) echo "a reviewer cannot start the database" >&2; exit 2 ;;
+esac
+```
 
-- An agent cannot start it, and no agent can write in the folder of the sockets, the server's settings or its program.
-  Keep them out of every folder that a `write` line opens. The example has its settings on the command line.
-  An agent that could write there could put its own socket in place, or give itself more.
-- The server makes the folders of the sockets open to your user only, and they stay when the server starts again.
-  A folder that is there already keeps its rights, so it must not be one that other users can enter.
-  A tent holds the folder that was there at its start, so one that is removed and made anew is not in it.
-- Linux allows only about 100 characters in the path of a socket.
-  `/run/user/<your number>` is short and yours, but Linux empties it [when you log out everywhere](camp.md#where-things-lie).
+A label says which tent asks, and not which agent.
+Agents that share files can have each other ask, so give no tent a right
+that would do harm in the hands of an agent it can share files with.
 
-## Fill it in
+## When it ends
 
-1. Copy the folder `examples/door` without its test, and give the programs, the pack and the variable names of your own.
-   The copy needs a Go module: run `go mod init <your module>` in the copied folder, unless it lies in a module already.
-   Change the import `github.com/Knatte18/tenter/examples/door` to the path of the copy,
-   in `example-door/main.go`, `example-door-server/main.go` and `example-door-server/commands.go`,
-   since the programs otherwise do not build, or use the names in tenter's own `door.go` and not yours.
-   The variable's new name goes in `DirVariable` in `door.go`, and the pack must have the same name.
-2. Replace the two commands in `commands.go`, and keep `answer` and `carryOut` as they are.
-3. Go through the rules above for each command, with an agent in mind that tries to break it.
-4. Try the attacks in `door_test.go` on your own commands.
+- The exit code of the command is that of `tenter outside`.
+  A command that is ended by a signal gives 128 and the number of the signal.
+- **125 with a text that begins with `tenter: error: `** is from tenter.
+  `the command was not run outside: ` follows when the call was refused,
+  and `the command outside was cut off: ` when the command had begun.
+- When `tenter outside` or its tent ends first, the command and all in its process group get `TERM`,
+  and `KILL` after five seconds.
+  The same happens when the door process ends, as at `tenter up` and `tenter down`.
+- A process that the command puts in a session of its own, as with `setsid`, is left alone and lives on.
+  That is how a command starts a server that is to stay.
+- One tent can have 32 commands running at once. One more is refused, and the others are not held up.
+
+## The door process
+
+The commands are started by a process of their own, `tenter door-process`, one for each camp.
+`tenter up` starts it after [the camp daemon](camp.md#the-camp-daemon), and only when the policy or a pack has a line under `outside`.
+What an agent does to it can therefore not reach the network, the logins or the commits of the camp.
+
+- It listens in the socket folder of each tent, and knows the tent by the socket that a call came through.
+  A tent has no such socket when it has no commands.
+- It starts only what the user [has settled](network.md#settling-a-login), with the program that `tenter up` found.
+- When it has ended, calls are refused until `tenter up` starts it again, and nothing else in the camp is touched.
+  The tents that run reach the new one without being started anew.
+  `tenter camps --json` [says whether it lives](camp.md#every-camp-at-once).
+- When it was killed, the next `tenter up` or `tenter down` stops the commands that it left.
+- It has the usual limit on open files, since the commands inherit it.
+  Many full tents at once can use that up, and a call is then refused.
+- While nobody calls, it only waits.
+
+[rust.md](rust.md#the-door-process) has the form of a call.
+
+A program that is no command but runs all the time, and has a socket of its own,
+is opened with [`sockets`](packs.md#a-program-outside-the-tent) instead.

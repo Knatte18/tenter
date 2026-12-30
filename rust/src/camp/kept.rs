@@ -1,6 +1,6 @@
-//! Keeps on disk which logins the user has settled for a camp, so that a yes lasts over a reboot.
+//! Keeps on disk what the user has settled for a camp, so that a yes lasts over a reboot.
 //!
-//! The logins lie in the `.tenter` folder of the project, and their checksum in one in the home folder.
+//! It lies in the `.tenter` folder of the project, and its checksum in one in the home folder.
 //! An agent can come to write in the first, as in a new project that it makes, and what it writes there does not count.
 
 use std::ffi::OsStr;
@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{AtFlags, OFlags, unlinkat};
 
 use super::{Failure, records_folder};
-use crate::finished::{WrittenLogin, read_settled, settled_form};
+use crate::finished::{Agreement, read_settled, settled_form};
 use crate::records_folder::{
     RecordsFolder, make_folder_in, open_folder, open_ordinary_file, write_new_file,
 };
 use crate::sha256;
 
-/// The file in the project's `.tenter` with the logins.
+/// The file in the project's `.tenter` with what is settled.
 const LOGINS_FILE: &str = "agreed-logins";
 
 /// The folder in the `.tenter` of the home folder with a checksum for each camp.
@@ -30,16 +30,16 @@ const UNFINISHED: &str = ".new";
 /// The most bytes that are read of a file, which is more than any policy needs.
 const LONGEST_FILE: u64 = 16 << 20;
 
-/// The settled logins of one camp, as they are kept while there is no camp.
-pub(crate) struct KeptLogins {
+/// What is settled for one camp, as it is kept while there is no camp.
+pub(crate) struct KeptAgreement {
     project: RecordsFolder,
     home: RecordsFolder,
     /// The name of the camp's file with the checksum.
     checksum_name: String,
 }
 
-impl KeptLogins {
-    /// Returns those of the camp of the `_tenter` folder, which must be looked up. Nothing need be kept.
+impl KeptAgreement {
+    /// Returns that of the camp of the `_tenter` folder, which must be looked up. Nothing need be kept.
     pub fn of(tenter_folder: &Path, home: &Path) -> Self {
         Self {
             project: RecordsFolder {
@@ -52,15 +52,15 @@ impl KeptLogins {
         }
     }
 
-    /// Returns the logins that were kept last, and none when nothing is kept.
-    pub fn read(&self) -> Result<Vec<WrittenLogin>, Failure> {
+    /// Returns what was kept last, which is empty when nothing is kept.
+    pub fn read(&self) -> Result<Agreement, Failure> {
         let checksum_file = self.checksum_file();
         let checksum = read_file(self.open_checksums(), &self.checksum_name)
             .map_err(Failure::at(&checksum_file))?;
         let file = self.logins_file();
         let content = read_file(self.project.open(), LOGINS_FILE).map_err(Failure::at(&file))?;
         let (Some(checksum), Some(content)) = (checksum, content) else {
-            return Ok(Vec::new());
+            return Ok(Agreement::default());
         };
         if sha256::hexadecimal(&content).as_bytes() != checksum {
             return Err(Failure::about(&file, " is not as tenter up wrote it last"));
@@ -71,15 +71,15 @@ impl KeptLogins {
         })
     }
 
-    /// Keeps these logins in place of all that were kept before. The project's `.tenter` must be locked.
-    pub fn replace(&self, logins: &[WrittenLogin]) -> Result<(), Failure> {
+    /// Keeps the agreement in place of all that was kept before. The project's `.tenter` must be locked.
+    pub fn replace(&self, agreement: &Agreement) -> Result<(), Failure> {
         // Nothing old may still count when a write below fails.
         self.forget()?;
-        if logins.is_empty() {
+        if agreement.is_empty() {
             return Ok(());
         }
         let file = self.logins_file();
-        let content = serde_json::to_vec(&settled_form(logins))
+        let content = serde_json::to_vec(&settled_form(agreement))
             .map_err(io::Error::from)
             .map_err(Failure::at(&file))?;
         self.project
@@ -94,7 +94,7 @@ impl KeptLogins {
             .map_err(Failure::at(&self.checksum_file()))
     }
 
-    /// Removes what is kept, after which every login of the camp counts as new.
+    /// Removes what is kept, after which everything that needs a yes in the camp counts as new.
     /// The project's `.tenter` must be locked when it exists.
     pub fn forget(&self) -> Result<(), Failure> {
         // Without either file nothing counts, so the second is removed also when the first cannot be.
@@ -110,7 +110,7 @@ impl KeptLogins {
         open_folder(self.home.open()?, Path::new(CHECKSUMS_FOLDER))
     }
 
-    /// Returns the path of the file with the logins.
+    /// Returns the path of the file with what is settled.
     fn logins_file(&self) -> PathBuf {
         self.project.path.join(LOGINS_FILE)
     }

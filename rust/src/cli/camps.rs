@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::columns::{Row, print_rows};
 use super::output::{Output, readable, tell, warn};
 use super::{known_moment, text_cell, time_cell, unread, unwritten};
-use crate::camp::{Camps, ListedCamp};
+use crate::camp::{Camps, ListedCamp, State};
 use crate::refusal::Refusal;
 
 /// A camp as a program reads it. A field is `null` when its value is unknown.
@@ -19,6 +19,9 @@ struct CampForProgram {
     /// In the form of RFC 3339, in UTC.
     started: Option<String>,
     policy: Option<String>,
+    /// Whether the process that runs commands outside lives, which is left out for a camp without such commands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    door: Option<&'static str>,
     /// The text of the warning about the camp, which is left out when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     fault: Option<String>,
@@ -79,6 +82,14 @@ fn print_as_json(listed: &[ListedCamp]) -> io::Result<()> {
             tents: camp.are_tents_counted.then_some(camp.live_tents),
             started: known_moment(camp.started).map(|moment| moment.to_string()),
             policy: known_text(&camp.tenter_folder),
+            door: camp.has_door.map(|lives| {
+                let state = if lives {
+                    State::Running
+                } else {
+                    State::Crashed
+                };
+                state.word()
+            }),
             fault: fault_text(camp).map(|text| readable(&text)),
         })
         .collect();

@@ -21,8 +21,8 @@ use crate::login::timing::Outcome;
 
 /// Why a tent is not served.
 #[derive(Clone)]
-pub(super) enum NotServed {
-    /// The daemon is ending, so it cannot tell: another one may take its place.
+pub(crate) enum NotServed {
+    /// The process that was asked is ending, so it cannot tell: another one may take its place.
     Ending,
     /// The tent ended first.
     Ended,

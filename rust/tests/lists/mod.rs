@@ -27,7 +27,7 @@ pub fn right_list() -> Value {
         "version": 3,
         "kind": "tent",
         "finished": {
-            "version": 9,
+            "version": 10,
             "places": [
                 link("/bin", "usr/bin"),
                 place("/p", "write"),
@@ -43,6 +43,7 @@ pub fn right_list() -> Value {
             "search_path": [raw("/usr/bin")],
             "programs": [],
             "git_commands": [raw("add"), raw("commit")],
+            "outside": [],
             "start_folder": raw("/p"),
             "project_folder": raw(""),
             "protected_names": [],

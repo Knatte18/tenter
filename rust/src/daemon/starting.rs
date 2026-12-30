@@ -1,22 +1,25 @@
-//! Starts the daemon of a camp in the background, and waits until it serves.
+//! Starts a process of a camp in the background, and waits until it serves.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use super::Handed;
 use super::asking::Answer;
-use super::{Handed, WORD};
 use crate::kernel;
 use crate::list::{Object, Text};
 
-/// Starts the program at the path as the daemon of the camp with the folder, and returns when it serves the live tents.
-/// `records` is the `.tenter` folder of the project, and the environment holds variables for git, each as `NAME=value`.
-/// The daemon itself has no variables, and lives on when this process ends. After an error there is none.
-/// The camp must have no other daemon, and `SIGPIPE` must do nothing to this process.
+/// Starts the program at the path as the process that the word asks for, of the camp with the folder,
+/// and returns when it serves the live tents.
+/// `records` is the `.tenter` folder of the project,
+/// and the environment holds variables for what the process starts, each as `NAME=value`.
+/// The process itself has no variables, and lives on when this one ends. After an error there is none.
+/// The camp must have no other such process, and `SIGPIPE` must do nothing to this one.
 /// The words of an error are not safe to print.
 pub fn start(
     program: &Path,
+    word: &str,
     camp_folder: &Path,
     records: &Path,
     environment: Vec<Text>,
@@ -27,7 +30,7 @@ pub fn start(
     let (their_variables, mut variables) = io::pipe().map_err(failed)?;
     let mut command = Command::new(program);
     command
-        .arg(WORD)
+        .arg(word)
         .args([camp_folder, records])
         .current_dir("/")
         // Variables such as LD_PRELOAD would change what the daemon does.

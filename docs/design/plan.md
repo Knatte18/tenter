@@ -102,6 +102,8 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
    The first two are done.
+6. **Commands that run outside**, which the policy lists under `outside`, through [the door process](doors.md#the-door-process).
+   Done.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
 

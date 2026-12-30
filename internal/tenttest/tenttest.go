@@ -27,7 +27,7 @@ import (
 
 // Main runs the tests, unless the name or the first argument makes the test binary something else.
 // It is then the proxy of a camp, a false git or the attacking program.
-// Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
+// Once the test run is over, also when it is killed, no tent, camp daemon or door process of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
 	actAsFalseGit()

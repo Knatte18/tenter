@@ -104,6 +104,10 @@ struct ShownForm {
     git: Bytes,
     #[serde(default)]
     without: Vec<Bytes>,
+    #[serde(default)]
+    only_write: Vec<Bytes>,
+    #[serde(default)]
+    label: Bytes,
 }
 
 /// What is written down about a tent that is about to be made. The paths are full.
@@ -122,6 +126,10 @@ pub struct NewTent<'a> {
     pub maker: &'a [u8],
     /// The packs of the policy that the tent is started without.
     pub without: &'a [Text],
+    /// The looked-up paths of the folders given with `--write`.
+    pub only_write: &'a [Text],
+    /// The label that the user gave, and empty without one.
+    pub label: &'a [u8],
 }
 
 /// The form in which a tent's record is written.
@@ -138,11 +146,14 @@ struct TentForm {
     git: Bytes,
     maker: Bytes,
     without: Vec<Bytes>,
+    only_write: Vec<Bytes>,
+    label: Bytes,
 }
 
 /// Writes the record of a tent that this process makes in the tent's folder.
 pub(super) fn write_tent(folder: &Path, tent: &NewTent) -> io::Result<()> {
     let bytes = |text: &[u8]| Bytes::from(text.to_vec());
+    let all = |texts: &[Text]| texts.iter().map(|text| bytes(text.as_bytes())).collect();
     let form = TentForm {
         version: TENT_VERSION,
         process_id: process::id(),
@@ -155,11 +166,9 @@ pub(super) fn write_tent(folder: &Path, tent: &NewTent) -> io::Result<()> {
         bwrap: bytes(tent.bwrap),
         git: bytes(tent.git),
         maker: bytes(tent.maker),
-        without: tent
-            .without
-            .iter()
-            .map(|name| bytes(name.as_bytes()))
-            .collect(),
+        without: all(tent.without),
+        only_write: all(tent.only_write),
+        label: bytes(tent.label),
     };
     replace_file(&folder.join(TENT_FILE), &form)
 }
@@ -228,6 +237,18 @@ impl Tent {
     pub fn git(&self) -> &[u8] {
         let shown = self.shown.as_ref();
         shown.map_or(b"", |shown| shown.git.as_bytes())
+    }
+
+    /// Returns the folders that the tent was narrowed to with `--write`, and none when it was not or that is unknown.
+    pub fn only_write(&self) -> impl Iterator<Item = &[u8]> {
+        let shown = self.shown.iter();
+        shown.flat_map(|shown| shown.only_write.iter().map(Bytes::as_bytes))
+    }
+
+    /// Returns the label that the user gave the tent, which is empty without one and when that is unknown.
+    pub fn label(&self) -> &[u8] {
+        let shown = self.shown.as_ref();
+        shown.map_or(b"", |shown| shown.label.as_bytes())
     }
 
     /// Returns the packs of the policy that the tent was started without, and nothing when that is unknown.

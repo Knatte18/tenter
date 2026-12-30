@@ -7,17 +7,18 @@ Part of [the design](README.md).
 | Command | What it does |
 | --- | --- |
 | `tenter init <folder>` | Makes [a first policy](packs.md#the-first-policy) in the folder |
-| `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) is new or changed, unless it gets `--yes` |
+| `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) or [a command that runs outside](packs.md#commands-that-run-outside) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started, the process id of its `tenter run`, and the packs it was [started without](#fewer-packs-for-one-run) |
 | `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder, and with `--json` in a form for programs |
-| `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes to a login](network.md#settling-a-login) of the camp |
+| `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes](network.md#settling-a-login) to a login or a command of the camp |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
 | `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
 | `tenter completion <shell>` | Prints a script that completes tenter's commands in bash, zsh or fish |
 | `tenter --version` | Prints [the version of tenter](rust.md#the-version-of-a-build) in one line |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
+| `tenter outside <name>` | Run by the agent in its tent: has [a command that the policy lists](packs.md#commands-that-run-outside) run outside it. Everything after the name goes to that command |
 | `tenter approve` | Shows [a change an agent asks for](packs.md#when-an-agent-needs-more), and makes it when you say yes |
 | `tenter approve <number>` | Says yes to that one change, without asking |
 | `tenter learn <program>` | Proposes [a new pack](packs.md#making-a-pack-with-tenter-learn) by watching a tool |
@@ -27,7 +28,7 @@ Everything after the program's name belongs to the program, as in `tenter run do
 `tenter --help` lists the commands that are built, and `tenter <command> --help` explains one of them.
 Both work everywhere, also as root and in a tent, since they change nothing and start nothing.
 So do `tenter --version` and `tenter completion`.
-`tenter ask` works only in a tent, and every other command only outside.
+`tenter ask` and `tenter outside` work only in a tent, and every other command only outside.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in [one table](rust.md#the-commands) in `tenter`, which does every one of them.
@@ -48,11 +49,13 @@ Each line is of one of three kinds:
 What a command is asked to print, such as the rows of `tenter list`, goes to standard output without such a beginning.
 
 A command that is refused, or that fails, ends with the exit code 125, and any other with 0.
-`tenter up` ends with 3 instead when [a login](network.md#settling-a-login) needs a yes and there is no terminal to ask in.
+`tenter up` ends with 3 instead when [a login](network.md#settling-a-login)
+or [a command that runs outside](packs.md#commands-that-run-outside) needs a yes and there is no terminal to ask in.
 Every check before that question has then passed, and nothing is settled or started.
 A no in the terminal ends with 125.
 `tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
 Its 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
+`tenter outside` ends with the code of the command, and with 125 when tenter [refused it or cut it off](doors.md#when-it-ends).
 
 ## The camp
 
@@ -95,6 +98,8 @@ The camp runs the proxy and the git guard, one of each, however many tents there
 ### The camp daemon
 
 Each camp has one program in the background, the camp daemon, which is [`tenter`](rust.md#the-camp-daemon) itself.
+A camp with commands under `outside` has [the door process](doors.md#the-door-process) beside it,
+which `tenter up` and `tenter down` start and stop in the same way.
 `tenter up` starts it, and ends only when the daemon says that it serves, or says why it does not.
 
 - **It takes nothing with it from where `tenter up` was run.**
@@ -168,11 +173,12 @@ A git command that was under way is cut off,
 and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-that-is-stopped).
 
 **`tenter up` for a camp that has crashed or still runs** starts its daemon again, and the tents live on.
-It makes every check and asks about logins first.
-Before it asks, it names the live tents with an old login,
+It makes every check and asks about logins and commands first.
+Before it asks, it names the live tents with an old login or an old command,
 and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
 A policy with a fault, a proxy that does not fit, or a no,
-leaves the old daemon running and the settled logins as they were.
+leaves the old daemon running and what is settled as it was.
+The old door process also goes on after a no.
 The packs may have been updated by then.
 The old daemon is asked to end, and is killed after ten seconds.
 `tenter up` and `tenter down` wait for its lock too, which the proxy holds until it ends, also when the daemon is gone.
@@ -182,7 +188,7 @@ A login that is being renewed is no part of it, and goes on.
 A `tenter run` started meanwhile waits for the new daemon.
 When the new daemon does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
-So is a git command, and the agent must first look at whether it was done.
+So are a git command and a command that runs outside, and the agent must first look at whether it was done.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
 Run it for every camp after an update of tenter too.
 Until then `tenter run` can be refused, and says to run `tenter up`.
@@ -195,8 +201,8 @@ A tent of `v1.1.0` or an older version is such a tent.
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
 A `tenter run` that has not ended ten seconds after that is killed too, and `reset` then sets its terminal right.
-The camp daemon is stopped after the tents, in the same way as by `tenter up`.
-Then [every yes to a login](network.md#settling-a-login) of the camp is taken back.
+The door process and the camp daemon are stopped after the tents, in the same way as by `tenter up`.
+Then [every yes](network.md#settling-a-login) to a login or a command of the camp is taken back.
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows:
@@ -240,6 +246,8 @@ A camp whose record cannot be read, such as one of another version, is listed wi
 
 - The time is in RFC 3339, in UTC.
 - What is not known about a camp is `null`.
+- A camp with commands that run outside also has the key `door`,
+  which is `running` when [the door process](doors.md#the-door-process) lives and else `crashed`.
 - A camp whose record cannot be read also has the key `fault`, with the text of the warning.
 - Without any camp the array is empty, and the exit code is 0.
 - Messages and warnings go to standard error, so standard output is valid JSON whenever the exit code is 0.
@@ -247,13 +255,13 @@ A camp whose record cannot be read, such as one of another version, is listed wi
 - A byte in a path that is not UTF-8 is printed as the character U+FFFD, since JSON cannot hold it.
 
 A program that starts tents can use it to learn when to run `tenter up`:
-when the state of its camp is `crashed`, or when its camp is not in the list.
-On a camp that is `running`, `tenter up` would start the camp daemon again and cut off requests.
+when the state of its camp or its `door` is `crashed`, or when its camp is not in the list.
+On a camp where both are `running`, `tenter up` would start the camp daemon again and cut off requests.
 `tenter up` refuses a camp that is `stopping`, and `tenter down` finishes the stopping.
 An entry with `fault` is one for a person to look at.
 While there is one whose record cannot be read, `tenter up` refuses that camp and every new one,
 and still starts a crashed camp again when that camp's own record is whole.
-When `tenter up` ends with 3, a person must say yes to a login.
+When `tenter up` ends with 3, a person must say yes to a login or a command.
 A program cannot find a camp whose `path` is not UTF-8 by comparing paths,
 and must not take that camp as missing from the list.
 
@@ -267,7 +275,8 @@ Every command can be used without a person at a terminal:
 An agent in a tent can change none of it, whatever it runs:
 
 - `_tenter` is [locked](paths.md#tenters-own-folders) in its tent, and `.tenter` is closed.
-- The camp takes only `tenter ask` from a tent. `up`, `down`, `approve` and `learn` are refused there.
+- The camp takes only `tenter ask` and `tenter outside` from a tent, and the latter runs only what the policy lists.
+  `up`, `down`, `approve` and `learn` are refused there.
 
 Tenter does not ask whether a person or a program runs it outside.
 So [an agent that shall not change the policy must run in a tent](limits.md#other).
@@ -284,7 +293,8 @@ When the policy or a pack has changed since the last tent, `tenter run` prints t
 and goes on without asking.
 It prints the changed lines of a [file that is put in the tent](packs.md#files-a-pack-puts-in-the-tent) too,
 and says only that it has changed when it is not text in UTF-8 or holds more than 1 MiB.
-Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until you have run `tenter up`.
+Only a changed [login](network.md#logins-the-agent-never-sees) or [command that runs outside](packs.md#commands-that-run-outside)
+stops it, until you have run `tenter up`.
 
 | Shared by the tents of a camp | Own for each tent |
 | --- | --- |
@@ -323,7 +333,8 @@ They have the same files, network and locks as the agent that started them, no m
 - A subagent cannot get a worktree of its own, since [making one changes `.git`](git.md#worktrees).
 - `tenter run` does not work inside a tent, so whatever an agent starts there shares its tent.
 - An agent gets a tent of its own when a program outside starts it with `tenter run`.
-  An agent can ask such a program for it, through [the program's socket](packs.md#a-program-outside-the-tent).
+  An agent can ask such a program for it, as [a command that runs outside](packs.md#commands-that-run-outside)
+  or through [the program's socket](packs.md#a-program-outside-the-tent).
   That program must itself decide what an agent may ask for,
   since a new tent opens all the policy opens unless `--write` or `--without` narrows it.
 
@@ -370,6 +381,12 @@ tenter run --without claude dotnet test
 - `tenter show --without claude` shows what such a tent would open,
   and `tenter list` shows which packs each live tent was started without.
 
+### A label for one run
+
+`tenter run --label shop:review claude` gives the tent a label, which opens and closes nothing.
+[The commands that run outside](doors.md#what-a-command-gets) for that tent get it in `TENTER_LABEL`.
+It is one line of any length, and can hold a `:`. The agent cannot change it.
+
 ## What every tent has
 
 No policy can turn these off:
@@ -386,7 +403,8 @@ No policy can turn these off:
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
 - **Sockets of its own** to the proxy, the git guard and the camp, so that each knows which tent asks.
-  The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees).
+  The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees),
+  and a tent with commands that run outside has one to [the door process](doors.md#the-door-process).
   A socket is a file two programs talk through.
 - **No socket of another program outside**, unless [a line under `sockets`](packs.md#a-program-outside-the-tent) opens it.
   [limits.md](limits.md#other) names those that an older Linux leaves open.
@@ -402,6 +420,7 @@ No policy can turn these off:
   and that the agent shall not look for a way round a closed door.
   It says to ask for a path that the project names and that is missing, and that asking needs no leave.
   It says that a socket of a program outside needs a line under `sockets`.
+  It names the commands that the tent can have run outside, when there are any.
   It says what git can do here, where the policy lies, and how to ask for a change with `tenter ask`,
   which is in the `PATH` of every tent.
   It also says that a `403` from the proxy means a refusal, and that the answer says why.
@@ -436,9 +455,9 @@ A path under `exclude` that does not exist is more likely a typing error, and `t
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the login lines you said yes to](network.md#settling-a-login). Always closed to the agents | No |
-| `~/.tenter` | A checksum of those login lines for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the logins and commands you said yes to](network.md#settling-a-login). Always closed to the agents | No |
+| `~/.tenter` | A checksum of what you said yes to for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon and door process, their sockets, what is settled, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a mark for each command that runs outside, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.
@@ -468,4 +487,4 @@ A program that starts agents uses the same commands:
 `tenter up` once, and `tenter run` for each agent and each test run.
 It runs outside the tents.
 When the agents must reach it, a pack lists [the folder with its socket](packs.md#a-program-outside-the-tent)
-under `sockets`.
+under `sockets`, or a command of it under [`outside`](packs.md#commands-that-run-outside).

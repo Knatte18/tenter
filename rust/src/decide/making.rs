@@ -8,6 +8,7 @@ use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
 use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
+use super::outside::outside_commands;
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
 use crate::door;
@@ -112,6 +113,7 @@ fn empty_list(input: &Input) -> List {
         search_path: Vec::new(),
         programs: Vec::new(),
         git_commands: Vec::new(),
+        outside: outside_commands(input.sources, input.outside_path),
         start_folder: input.start_folder.clone(),
         project_folder: as_text(input.project_folder.as_bytes()),
         protected_names: Vec::new(),
@@ -152,6 +154,7 @@ impl Gathered<'_> {
     /// Goes through the steps that make the finished list.
     fn finished_list(&mut self) -> Result<List, Refused> {
         self.gather_rules()?;
+        self.check_outside_names()?;
         let widest = self.decide()?;
         self.check_own_programs(&widest)?;
         self.check_links(&widest)?;

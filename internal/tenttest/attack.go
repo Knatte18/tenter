@@ -30,7 +30,6 @@ var attacks = map[string]func(arguments []string) error{
 	"files":        tryFiles,
 	"reach":        reachSockets,
 	"say":          sayToSocket,
-	"hold-socket":  holdSocket,
 	"answer":       answerAtSocket,
 	"talk":         talkThroughSockets,
 	"tools":        useTools,

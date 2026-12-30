@@ -63,7 +63,9 @@ fn takes_the_finished_list_in_its_one_form() {
     // This is how the release before the line `git` wrote it.
     let mut older = with("version", json!(8));
     older.as_object_mut().unwrap().remove("git_commands");
+    older.as_object_mut().unwrap().remove("outside");
     let older: List = serde_json::from_value(older).unwrap();
+    assert!(older.outside.is_empty());
     let words: Vec<&[u8]> = older
         .git_commands
         .iter()
@@ -77,7 +79,7 @@ fn takes_the_finished_list_in_its_one_form() {
         ("missing field", missing),
         ("unknown field", with("new", json!(1))),
         ("older version", with("version", json!(7))),
-        ("newer version", with("version", json!(10))),
+        ("newer version", with("version", json!(11))),
         ("unknown kind", with("places", json!([place("/p", "new")]))),
         ("relative path", with("places", json!([place("p", "read")]))),
         (

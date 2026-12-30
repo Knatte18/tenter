@@ -11,11 +11,12 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 | `tenter make <list>` | Makes a tent or a git room from [a list](#the-list), sets its locks, and runs what lives in it |
 | `tenter end-of-the-tent …` | [What is left when a tent is gone](#the-end-of-a-tent) |
 | `tenter camp-daemon …` | [The camp daemon](#the-camp-daemon), with the git guard in it |
+| `tenter door-process …` | [The door process](#the-door-process), which runs commands outside for the tents of a camp |
 | `tenter renew-a-login …` | [The renewal of a login](#the-renewal-of-a-login) |
 | `tenter first-program-in-the-tent …` | The first program in each tent, at `/run/tenter/tenter` |
 | `git` | [The git shim](#the-git-shim) in a tent |
 
-- **In a tent, only the last two and `tenter ask` do anything.**
+- **In a tent, only the last two, `tenter ask` and `tenter outside` do anything.**
   The help, the version and the completion scripts are printed there, and every other word is refused.
   `tenter` knows a tent by `/etc/tenter`.
 - **The words of its own run before the table of commands is read**, and `tenter --help` does not list them.
@@ -366,9 +367,9 @@ The names lead to the end of the key in the file, one for each level.
   The help and the completion scripts are made from it.
 - **A completion script is fixed text.** It offers commands, options, and folders and files, and starts no program of tenter's.
   It offers no packs after `--without`, since it does not read the policy.
-- **No command runs as root, and only `tenter ask` in a tent.**
+- **No command runs as root, and only `tenter ask` and `tenter outside` run in a tent.**
   The help, the version and the completion scripts are printed in both.
-  `tenter ask` is refused outside the tents.
+  `tenter ask` and `tenter outside` are refused outside the tents.
 - **`tenter approve` takes the lock on `.tenter` only once it has an answer**, so a question holds up no other `tenter`.
   Under the lock it looks that the proposal still waits, reads the policy, checks the line again,
   and puts the new file in the place of the old in one move.
@@ -424,10 +425,11 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader takes the versions 8 and 9 and refuses any other.
+The reader takes the versions 8, 9 and 10 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
 A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`,
 so a live tent from before an update keeps its network and its git door.
+One without `outside`, as every one of version 8 or 9, has no commands that run outside.
 Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where `null` is written, it also takes an empty list, or an empty text that is no path.
@@ -437,7 +439,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 9 |
+| `version` | The number 10 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
@@ -447,6 +449,7 @@ The kinds are [the same words](#places).
 | `search_path` | The folders of `PATH` in the tent, but for tenter's own, `/run/tenter/bin`, which comes after them |
 | `programs` | `name` and `path` of each listed program that the tent holds |
 | `git_commands` | The words for [what the git door takes](git.md#the-commands-of-the-door), and none in a tent without `git` |
+| `outside` | [The commands that run outside](packs.md#commands-that-run-outside) as they are written: `file`, `name`, `words` and `takes_arguments`, and `program`, the full path of the program, or `null` when it was not found |
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
 | `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
@@ -465,17 +468,19 @@ The kinds are [the same words](#places).
 - A `login` is `null`, or has `file`, `key`, `header`, `adds`, `expires`, `renew` and `renew_environment`.
   `expires` and `renew` are `null` when the policy does not have them.
 
-**The settled logins** of a camp are JSON under the same rules, in the file `logins` in the camp's folder.
-They have `version`, which is the number 2, and `logins`, as in the finished list.
-`tenter up` writes them, and `rust/src/finished` reads them for it, for `tenter run` and for the renewal of a login.
+**What is settled** for a camp is JSON under the same rules, in the file `logins` in the camp's folder.
+It has `version`, which is the number 2, and `logins` and `outside`, as in the finished list.
+`outside` is left out when it is empty, and a file without it has none.
+`tenter up` writes the file, and `rust/src/finished` reads it for it, for `tenter run` and for the renewal of a login.
+`tenter run` takes the program of each command from there, so another `PATH` than that of `tenter up` changes nothing.
 A camp with nothing settled has no such file, or an empty one.
 
 `tenter up` also writes the same content in `.tenter/agreed-logins`, where it lasts over a reboot,
 and its SHA-256 checksum in `~/.tenter/agreed-checksums`, in a file named by the checksum of the path of `_tenter`.
-It reads them only for a camp that has no settled logins of its own.
+It reads them only for a camp that has nothing settled of its own.
 When one of the two files is missing, nothing counts as settled.
 The same holds when they do not fit together or the form is another, and `tenter up` then says so.
-`tenter down` removes both files, and so does a `tenter up` whose policy has no login.
+`tenter down` removes both files, and so does a `tenter up` whose policy needs no yes.
 
 `v1.1.0` and older versions wrote both with Go's `encoding/gob`, which nothing reads any longer.
 Such settled logins count as none, so `tenter up` asks about each login again, and says nothing when there is none.
@@ -496,6 +501,7 @@ It is one object in JSON, with bytes in base64, and a reader passes over a field
 | `started` | When the tent was asked for, in seconds since 1970, and 0 when that is unknown |
 | `bwrap`, `git`, `maker` | The paths of `bwrap`, of the real git and of the program that makes the tent, as bytes |
 | `without` | The names of the packs [left out of the tent](camp.md#fewer-packs-for-one-run), as bytes. A record without the field counts as one with none |
+| `only_write`, `label` | The looked-up folders given with `--write`, and the text given with `--label`, as bytes. Both are empty when they were not given, and a record without them counts as such |
 
 **The record of a camp** is the file `camp.json` in the camp's folder, under the same rules.
 `tenter up` writes it as `started`, and `tenter down` as `stopping`:
@@ -512,6 +518,7 @@ The daemon writes it, and `tenter up` and `tenter down` read it to end the daemo
 `tenter run` reads it too, to tell a new daemon from the one that did not answer.
 It has `version`, which is the number 1, and `process_id` and `process_start`, the number and start time of the process.
 The daemon holds the lock on `program.lock` beside it.
+The door process has a record and a lock in the same form, `door.json` and `door.lock`.
 
 ## The network log in its files
 
@@ -658,6 +665,43 @@ Its exit code is 1 when it ended by itself, and else 0.
 Whoever starts `camp-daemon` can have commits made in the name of a list that they write.
 It works only outside a tent, where they could make those commits themselves.
 
+## The door process
+
+`tenter door-process <folder of the camp> <.tenter>` runs [the commands of the tents](doors.md#the-door-process).
+`tenter up` starts it as it does the camp daemon, with the same two pipes, and the variables are for the commands.
+It reads once what is settled, and then serves every live tent whose list has commands.
+A `tenter run` asks it to serve a new tent over `door-socket` in the camp's folder,
+in [the form that the camp daemon takes](#the-camp-daemon).
+
+It listens on `outside` in the socket folder of the tent. A connection is one call:
+
+1. `tenter outside` sends one JSON object, and closes its side for writing:
+   `version`, which is 1, `words`, the name and the arguments, and `folder`, where the caller stands, as bytes.
+2. When the command has started, the door process sends a `+` with three open files:
+   the ends of three pipes, for the input, the output and the errors of the command.
+   The agent's side copies between these and its own streams, so no byte of them passes through the door process.
+3. It sends one JSON object and closes the connection: `code`, the exit code, and `reason`, which is empty then.
+   `code` is `null` when the call was refused or the command stopped, and `reason` says why.
+   A refused call gets this object alone, without the `+`.
+
+The caller is gone when the connection hangs up. The tent is gone when the process that makes it has ended.
+Either ends the process group of the command.
+After the end of the command, the agent's side takes what is left in the pipes and waits for no more,
+so a process that lives on and holds them does not hold up the call.
+
+The folder of the caller must be one that the list of the tent opens.
+It is opened without following any link, and the command starts in the folder that was opened,
+so a link that is put in its place later leads nowhere.
+
+A mark in `outside-commands` in the camp's folder names each command that runs,
+by its process id, its start time and the session of the door process.
+The next door process and `tenter down` end what is marked, when the one that made the marks was killed.
+
+The module `doorway` knows neither the policy nor the list.
+It takes calls on a listener and hands each to a filter, which refuses it, names a program to start,
+or gives code of `tenter` itself to run with the three streams.
+The module `outside` holds the process of a camp, and the filter that goes by the list.
+
 ## The proxy as a helper
 
 `tenter-proxy <folder of the camp> <.tenter>` carries the network traffic of the tents of one camp,
@@ -753,6 +797,7 @@ The crate is a library and a main file.
 `rust/src/main.rs` only hands the library's function `run` what differs between a release and a test,
 beside the arguments of the process: how long the command that renews a login may take,
 how long the git guard waits for a command and for your settings, what makes its rooms,
+how long a command that runs outside gets to end,
 what `tenter up` and the camp daemon start as the proxy and how long they wait for that,
 the user, the folder of the camps, the mark of a tent, the folder that says whose programs outlive the last login,
 and the paths of tenter's own programs, which the commands go by,
@@ -762,13 +807,14 @@ The library also shows some modules to the tests:
 `decide`, for the finished list, the search for new protected names and the check of a `renew`,
 `repositories`, since no command prints what it finds, `sha256`,
 `filter`, since a filter is judged call by call,
-`finished`, for the look-ups in it, which the guard uses, and for the form of the settled logins,
+`finished`, for the look-ups in it, which the guard uses, and for the form of what is settled,
 `login`, for how a login file is read and for when it is renewed,
 `camp`, for the signals to a process with a used number, for the starting and the stopping of a camp,
 for when it takes a tent, for the lock on `.tenter`, for the copy of the last policy and its packs,
 and for who may remove a tent's record,
 `guard`, for the rules of the git guard and the clearing up after it,
 `ask`, for what can be asked for, the numbers of the proposals and the change of the policy,
+`doorway`, for a call that is handed to code, which no command does yet,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
 
 These pieces decide what a tent holds, and what git may do:
@@ -780,7 +826,7 @@ These pieces decide what a tent holds, and what git may do:
 | `packs` | Copies and replaces the shipped packs |
 | `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
-| `finished` | Holds the finished list and the look-ups in it, and reads the settled logins |
+| `finished` | Holds the finished list and the look-ups in it, and reads what is settled |
 | `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found. It also checks the program and the `PATH` of a `renew` |
 | `guard` | Says which requests the git guard takes and in which checkout, and finds each `.git` that a tent can see. It clears up after a camp daemon that was killed: reads the notes of its commands, ends their processes and removes their locks |
 
@@ -796,7 +842,14 @@ These are the camp daemon, and renew a login:
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, the guard and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks, that of the daemon and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins, records a new tent, and stops a camp with its tents and its daemon. It takes the lock on `.tenter`, and keeps the copy of the last policy and the settled logins there. At the end of a tent it takes over the tent's record and removes it |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it |
+
+These run commands outside for the tents:
+
+| Piece | What it does |
+| --- | --- |
+| `doorway` | Takes the calls of one tent, has each judged by a filter, runs the program or the code that the filter names, and stops it when the caller is gone. It also holds the side of the caller, for `tenter outside` |
+| `outside` | [The door process](#the-door-process) of a camp: decides which tents are served, and judges each call by the list of its tent |
 
 These do the commands:
 
@@ -872,8 +925,7 @@ and neither depends on how the other does it.
 ### Examples that both sides read
 
 The folder `examples` holds an example of each form and rule in that table.
-Its folder `door` is something else: [an example for users](doors.md).
-Tests on both sides read the others, so that neither side changes a form alone:
+Tests on both sides read them, so that neither side changes a form alone:
 
 | Example | What it is |
 | --- | --- |
@@ -889,10 +941,10 @@ Tests on both sides read the others, so that neither side changes a form alone:
 Of `v1.1.0`, tenter still writes and reads the outcome file in the same form,
 and reads the tent's record for `tenter list` and `tenter down`,
 but not to serve the tent or to choose the one whose login counts.
-It refuses the finished list and the settled logins.
+It refuses the finished list and what is settled.
 
 The forms that only Rust knows, and that must not change by a mistake, have their examples in `rust/tests/kept`:
-the finished list, the settled logins, the list of a tent, the records of a tent, a camp and a camp daemon,
+the finished list, what is settled, the list of a tent, the records of a tent, a camp and a camp daemon,
 and the request of a `tenter run` to the daemon.
 
 ## Tests
@@ -915,6 +967,7 @@ The commands in the tests in Go are therefore done by a second small program, `r
 That one hands the same library other times, which it reads in the folder of the test's project.
 For the git guard, it reads the milliseconds in `git-wait`, or takes ten minutes, gives one minute for your settings,
 and takes the program that makes the rooms from the path in `tent-maker`.
+A command that runs outside gets one second to end there.
 It has the camp daemon start the program in `proxy` as its proxy, which is [the test program](tests.md#the-proxy-in-a-test),
 and wait for its answers for the milliseconds in `answer-wait`.
 For the renewal of a login, it runs the shell script in `renewal-script`, when there is one,

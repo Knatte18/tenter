@@ -1,5 +1,5 @@
-//! Keeps what an agent could have written away from the command that renews a login.
-//! It checks the program of the command, and takes folders out of its `PATH`.
+//! Keeps what an agent could have written away from the commands that tenter starts outside the tents.
+//! It checks the program of a command, and takes folders out of the `PATH` of one that renews a login.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -53,7 +53,7 @@ impl Opening<'_> {
     }
 }
 
-/// Why the command that renews a login cannot be used.
+/// Why a command cannot be started outside the tents.
 pub enum Unfit {
     /// An agent could replace what the command starts, through the place that the line at `decider` opens.
     Replaceable {
@@ -73,23 +73,30 @@ impl Unfit {
     }
 }
 
-/// Returns the full path that the program of the command is started by.
-/// The error says why an agent of one of the writers could replace what the command starts, or why it cannot be started.
-/// The command has at least one word, and its program is looked up in `outside_path`, a value of `PATH`,
-/// when the word is a name.
-pub fn check_program(
-    renew: &[Text],
-    outside_path: &[u8],
-    writers: &[Writer],
-) -> Result<PathBuf, Unfit> {
-    let command = renew[0].as_bytes();
-    let path = as_path(command);
+/// Returns the full path of the program that a command begins with, before any link is followed.
+/// It is looked up in `outside_path`, a value of `PATH`, when the word is a name.
+pub fn find_command(word: &[u8], outside_path: &[u8]) -> Option<PathBuf> {
+    let path = as_path(word);
     let (folders, name) = match (path.is_absolute(), path.file_name()) {
-        (true, Some(name)) => (vec![clean(parent(command))], name),
+        (true, Some(name)) => (vec![clean(parent(word))], name),
         _ => (full_folders(outside_path), path.as_os_str()),
     };
+    find_program(&folders, name)
+}
+
+/// Returns the full path that the program which a command begins with is started by.
+/// The error says why an agent of one of the writers could replace what the command starts, or why it cannot be started.
+/// The program is looked up in `outside_path`, a value of `PATH`, when the word is a name.
+/// `purpose` says what tenter starts it for, as in `renew a login`.
+pub fn check_program(
+    word: &Text,
+    outside_path: &[u8],
+    writers: &[Writer],
+    purpose: &str,
+) -> Result<PathBuf, Unfit> {
+    let command = word.as_bytes();
     let unstartable = |end: &[u8]| Unfit::Unstartable([command, end].concat());
-    let Some(program) = find_program(&folders, name) else {
+    let Some(program) = find_command(command, outside_path) else {
         return Err(unstartable(b" is not a program on this machine"));
     };
     let failed = |path: &[u8], error: std::io::Error| {
@@ -99,7 +106,7 @@ pub fn check_program(
     let mut found = look_up(&program).map_err(|error| failed(&way, error))?;
     for _ in 0..MOST_FIRST_LINES {
         if let Some(opening) = opening_of(&way, &found, writers) {
-            return Err(replaceable(&way, &opening));
+            return Err(replaceable(&way, &opening, purpose));
         }
         let Some(interpreter) = interpreter_of(&found.path)? else {
             return Ok(program);
@@ -123,11 +130,13 @@ pub fn check_program(
 }
 
 /// Returns why an agent could replace what lies at the way, since a tent opens it for writing.
-fn replaceable(way: &[u8], opening: &Opening) -> Unfit {
-    let reason: [&[u8]; 4] = [
+fn replaceable(way: &[u8], opening: &Opening, purpose: &str) -> Unfit {
+    let reason: [&[u8]; 6] = [
         b"tenter starts ",
         way,
-        b" outside the tents to renew a login, and an agent could replace it, since it lies in ",
+        b" outside the tents to ",
+        purpose.as_bytes(),
+        b", and an agent could replace it, since it lies in ",
         &opening.text(),
     ];
     let decider = opening.place.decider.as_ref().map(|position| Position {
@@ -288,9 +297,10 @@ impl Gathered<'_> {
             let Some(renew) = renew else {
                 continue;
             };
-            let renew: Vec<Text> = renew.iter().map(|word| text(word.as_bytes())).collect();
+            let program = text(renew[0].as_bytes());
             let writer = Writer { list, tent: None };
-            match check_program(&renew, list.outside_path.as_bytes(), &[writer]) {
+            let outside_path = list.outside_path.as_bytes();
+            match check_program(&program, outside_path, &[writer], "renew a login") {
                 Ok(_) => {}
                 Err(Unfit::Replaceable { decider, reason }) => {
                     return Err(match decider {

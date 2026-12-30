@@ -40,6 +40,7 @@ struct Answer {
     /// Why the lines that were read give no list.
     refused: Value,
     logins: Value,
+    outside: Value,
     /// The path in the `_tenter` folder of each file that was read.
     files: Vec<String>,
 }
@@ -64,7 +65,8 @@ fn answer_to(question: &ListQuestion, variables: &BTreeMap<&str, String>) -> Ans
     };
     let files = read.files.into_keys();
     let answer = Answer {
-        logins: json!(read.logins),
+        logins: json!(read.agreement.logins),
+        outside: json!(read.agreement.outside),
         files: files.map(|path| String::from_utf8(path).unwrap()).collect(),
         ..Answer::default()
     };
@@ -576,8 +578,9 @@ fn settles_programs_and_variables() {
                  commands: [tool, gone, only]\n\
                  env: [EDITOR, NOT_SET, \"A=~/x\", \"NAME=${folder-as-name}\"]\n\
                  network: [NRK.no]\n\
-                 exclude: [shut]",
-        pack: b"commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]",
+                 exclude: [shut]\n\
+                 outside: {use: tool -x, any: {run: BASE/opt/tool, arguments: any}}",
+        pack: b"commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]\noutside: {none: gone}",
         packs: "pack, second",
         files: &[("packs/second.yaml", "commands: [shared]")],
         ..ASKED
@@ -593,6 +596,24 @@ fn settles_programs_and_variables() {
     let programs = [("only", "guard/first/only"), ("shared", "bin1/shared"), ("tool", "bin1/tool")];
     let programs = programs.map(|(name, path)| (name.to_owned(), at(path)));
     assert_eq!(pairs(&list["programs"], "name", "path"), programs);
+    let outside = |file: &str, name: &str, words: &[&str], takes_arguments: bool, program: Option<&str>| {
+        json!({
+            "file": machine.raw(&format!("camp/_tenter/{file}.yaml")),
+            "name": raw(name),
+            "words": words.iter().map(|word| raw(*word)).collect::<Value>(),
+            "takes_arguments": takes_arguments,
+            "program": program.map(|path| machine.raw(path)),
+        })
+    };
+    let tool = at("opt/tool");
+    // What the tent closes is no matter outside it, so the first one in PATH counts.
+    let want = json!([
+        outside("policy", "use", &["tool", "-x"], false, Some("bin2/shut/tool")),
+        outside("policy", "any", &[&tool], true, Some("opt/tool")),
+        outside("packs/pack", "none", &["gone"], false, None),
+    ]);
+    assert_eq!(list["outside"], want);
+    assert_eq!(answer.outside, want);
     let search_path: Vec<String> = list["search_path"].as_array().unwrap().iter().map(read).collect();
     assert_eq!(search_path, ["bin1", "guard/first", "bin2", "scripts"].map(at));
     let network: Vec<(String, u64, String, u64)> = list["network"].as_array().unwrap().iter()
@@ -997,6 +1018,8 @@ fn refuses_lines_with_file_and_line() {
         ("program of renew behind a link", &[],
             asked(with_login("write: [BASE/bin2]", "~/a, expires: b, renew: bwrap")), "policy", 2, "to renew a login"),
         ("two values", &[], packed("env: [A=1]\nread: [.]", "env: [A=2]"), "pack", 1, "line 2 of policy"),
+        ("two commands for outside", &[], packed("outside: {a: b}", "read: [/usr]\noutside: {a: b}"), "pack", 2,
+            "listed twice"),
         ("link under commands", &[], asked("write: [BASE/bin2]\ncommands: [bwrap]"), "policy", 3, MADE_BY_AGENT),
         ("link under files", &[], asked("write: [.]\nfiles: {./way/file: a}"), "policy", 3, MADE_BY_AGENT),
         ("refused under files", &[], asked("files: {/etc/passwd: a}"), "policy", 2, "no line can name it"),

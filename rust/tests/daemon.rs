@@ -87,7 +87,7 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     assert_eq!(refused["serves"], false);
     let reason = refused["reason"].as_str().unwrap();
     assert!(
-        reason.ends_with("the camp has another daemon already"),
+        reason.ends_with("the camp daemon runs already"),
         "{refused}"
     );
 

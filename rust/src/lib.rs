@@ -3,8 +3,10 @@
 //! The function `run` does all that the program is started for.
 //! A user starts it with a command line, and the program starts itself with a word of its own:
 //! to make a tent, to be the camp daemon, which guards git for the tents of a camp and has their logins renewed,
+//! to be the door process, which runs commands outside for the tents of a camp,
 //! to renew a login, and to do what is left when a tent is gone.
-//! In a tent, the same file is the first program, stands where `git` is, and asks for a change of the policy.
+//! In a tent, the same file is the first program, stands where `git` is, asks for a change of the policy,
+//! and has a command run outside.
 //!
 //! A tent is made from a list, which says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -18,6 +20,7 @@ pub mod cli;
 pub mod daemon;
 pub mod decide;
 mod door;
+pub mod doorway;
 mod ending;
 mod escape;
 mod faults;
@@ -35,6 +38,7 @@ pub mod login;
 mod look_up;
 mod make;
 mod messages;
+mod outside;
 pub mod packs;
 mod places;
 pub mod policy;
@@ -54,6 +58,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use refusal::Refusal;
 
@@ -64,7 +69,13 @@ const NOT_STARTED: u8 = 125;
 const TENT_MARK: &str = "/etc/tenter";
 
 /// The words that this program starts itself with outside the tents. None is a command of the user.
-const OWN_WORDS: [&str; 4] = [make::WORD, ending::WORD, daemon::WORD, login::WORD];
+const OWN_WORDS: [&str; 5] = [
+    make::WORD,
+    ending::WORD,
+    daemon::WORD,
+    outside::WORD,
+    login::WORD,
+];
 
 /// What differs between the program in a release and the one that tests start.
 pub struct Settings {
@@ -72,6 +83,8 @@ pub struct Settings {
     pub renewal: login::Limits,
     /// How the camp daemon works.
     pub daemon: daemon::Settings,
+    /// What a command that runs outside for a tent gets to end between the signal that asks and the one that kills.
+    pub command_grace: Duration,
     /// Where the commands find the camps, and who runs them.
     pub machine: cli::Machine,
 }
@@ -124,6 +137,9 @@ fn run_outside(
         }
         [word, camp_folder, records] if word == daemon::WORD => {
             daemon::run(camp_folder, records, started_by, &settings.daemon)
+        }
+        [word, camp_folder, records] if word == outside::WORD => {
+            outside::run(camp_folder, records, settings.command_grace)
         }
         [word, camp_folder, file, expires @ ..] if word == login::WORD && !expires.is_empty() => {
             login::renew(camp_folder, file, expires, &settings.renewal)

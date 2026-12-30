@@ -1,4 +1,5 @@
-//! Tells what goes wrong in the camp daemon, in the file of faults in `.tenter`, and catches panics.
+//! Tells what goes wrong in the processes that a camp has in the background, in the file of faults in `.tenter`,
+//! and catches panics.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -26,13 +27,17 @@ pub(crate) const EXIT_FAILED: u8 = 1;
 /// The file of faults of one camp.
 pub(crate) struct Faults {
     records: RecordsFolder,
+    /// What the user knows this process by.
+    process: &'static str,
 }
 
 impl Faults {
     /// Returns the file in the `.tenter` folder with the path, which need not exist.
-    pub fn new(records: PathBuf) -> Self {
+    /// `process` is what the user knows this process by, as in `the camp daemon`.
+    pub fn new(records: PathBuf, process: &'static str) -> Self {
         Self {
             records: RecordsFolder { path: records },
+            process,
         }
     }
 
@@ -53,7 +58,8 @@ impl Faults {
     /// The process must note its panics.
     pub fn watch<Done>(&self, work: impl FnOnce() -> Done) -> Done {
         catch(work).unwrap_or_else(|place| {
-            let words = format!("the camp daemon ended, since tenter has a fault: {place}");
+            let process = self.process;
+            let words = format!("{process} ended, since tenter has a fault: {place}");
             self.write(words.as_bytes());
             process::exit(EXIT_FAILED.into())
         })

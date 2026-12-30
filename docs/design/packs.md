@@ -14,6 +14,7 @@ and has three more: `path`, `packs` and `git`.
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
 | `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
+| `outside` | Nothing in the tent. [Lists commands that the agent can have run outside it](#commands-that-run-outside) | Yes | Yes |
 | `commands` | [Programs](#programs) | Yes | Yes |
 | `scripts` | [Folders with scripts of your own](#scripts) | Yes | Yes |
 | `network` | [Addresses](network.md), and [logins](network.md#logins-the-agent-never-sees) for them | Yes | Yes, but not `all` |
@@ -33,7 +34,7 @@ and has three more: `path`, `packs` and `git`.
 - Addresses and programs from all the files are added together, so several packs may name the same program, such as `jq`.
   Two different values for one variable, or two different sets of rules for one address, stop the start.
   So does a plain line for an address that has rules.
-  So does a line that sets a variable tenter sets itself.
+  So does a line that sets a variable tenter sets itself, and a name under `outside` that two files list.
 
 ## What belongs where
 
@@ -62,7 +63,8 @@ Bundles, packs that hold what projects mostly take together, come later, once us
 ```
 
 The folder is in git, so it follows the project to other people and machines.
-Under someone else's policy, read the files in `_tenter` before you say yes to the logins that `tenter up` shows,
+Under someone else's policy, read the files in `_tenter`
+before you say yes to the logins and [the commands](#commands-that-run-outside) that `tenter up` shows,
 and look at the whole with `tenter show` before you start an agent.
 
 ### The first policy
@@ -271,6 +273,50 @@ files:
     Outside a repository it is the folder itself.
 - For a policy, the files lie in `_tenter/files/`.
 
+## Commands that run outside
+
+An agent can have a command run outside its tent when the policy or a pack lists it under `outside`:
+
+```yaml
+outside:
+  start-db: docker start testdb
+  jobs: {run: my-jobs, arguments: any}
+```
+
+In the tent, the agent runs `tenter outside start-db`.
+Input, output, errors and the exit code pass as if the command ran in the tent.
+[doors.md](doors.md#what-a-command-gets) says what a command gets, and when it ends.
+
+**The command runs with all your rights.
+When it runs a file that the agent can change, such as a test script in the project,
+the agent can in practice do anything outside.**
+The entry `tests: make -C /home/me/Code/shop test` is such a mistake:
+the agent changes the `Makefile` in `shop`, calls `tests`, and its own lines run as you.
+For such a file, list a command that starts a tent of its own,
+such as a script of yours that goes to the project and runs `tenter run make test`.
+
+- The name is what the agent calls the command by, and only a name that is listed can run.
+- There is no shell. The line is split into words at each space, once, when the policy is read.
+  Quotes, `\` and `${` are refused, and a sign such as `|` or `$` is passed on as it stands.
+  For more than words, write a script of your own and name that.
+- The first word is the name of a program, or its full path.
+- What the agent adds is refused, unless the entry says `arguments: any`.
+  Then it comes last, as separate words, and tenter judges none of it:
+  the program must be one you wrote to judge what it gets. [doors.md](doors.md) shows how.
+- The command can read what the policy closes to the agent,
+  so list none that prints a file the agent names.
+- `/tmp` in the tent is not `/tmp` outside. The agent sends contents on standard input.
+- An agent that shares files with another tent can have the agent there ask for a command that its own tent lacks.
+- `tenter up` finds the program in your `PATH` and keeps its full path.
+  It refuses a program that lies where a tent of the policy can write, as for [`renew`](network.md#renewing-a-login).
+  When there is no such program, it warns.
+- A new or changed entry needs your yes in `tenter up`, [the same way as a login](network.md#settling-a-login),
+  and the yes lasts as long. It is to the line and the path of the program.
+  A new version of the program at that path asks nothing.
+- `tenter show` lists the commands of a tent.
+  To start a tent without those of a pack, run [`tenter run --without`](camp.md#fewer-packs-for-one-run).
+- An agent [cannot ask for such a line](#when-an-agent-needs-more) with `tenter ask`.
+
 ## A program outside the tent
 
 Some programs that run on your machine take requests through a [socket](glossary.md).
@@ -302,7 +348,7 @@ sockets: ["${env:MY_SERVICE_DIR}"]
   Never open the socket of one that does whatever it is asked, such as that of Docker or `tmux`.
 
 Such a pack comes from the program or from you, and lies in `packs/`.
-[A door of your own](doors.md) has an example to copy, with a pack, a client and a server, and the rules for making it safe.
+To let the agent start a program only when it asks, list [a command](#commands-that-run-outside) instead.
 
 ## When an agent needs more
 

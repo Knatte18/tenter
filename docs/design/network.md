@@ -330,12 +330,15 @@ Where there is no terminal to ask in, it ends with [an exit code of its own](cam
   and the `tenter down` after it takes that yes back together with the older ones.
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
   An entry that is gone stops nothing.
+- [A command that runs outside](packs.md#commands-that-run-outside) is settled in the same question and kept in the same place:
+  its line, and the full path of its program.
 - When the files change while `tenter up` waits for the answer, it shows what is new and asks again.
 - `tenter up` writes down anew what is settled each time.
   When what was written before cannot be read, nothing counts as settled, and it asks about every entry again.
 - A live tent keeps the entry it was started with.
   Before it asks, `tenter up` names each one whose entry, or an `env` line beside it, has been changed or removed.
   Its login is not renewed until a tent with the new entry runs.
+  A command that has been changed or removed is refused to a live tent until it is started again.
 
 Read such a pack before you use it when it comes from someone else. `tenter up` shows the login lines before it asks,
 and `tenter show` prints them right after the packs once the camp is started, with `renew` and `trust`.

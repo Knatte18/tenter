@@ -12,7 +12,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [camp.md](camp.md) | Starting and stopping, and what every tent has |
 | [paths.md](paths.md) | Which files the agent can read and change, and the names tenter protects |
 | [packs.md](packs.md) | The policy, the packs, programs, scripts and variables, and how an agent asks for more |
-| [doors.md](doors.md) | How a program outside offers agents a few commands of its own, with an example to copy |
+| [doors.md](doors.md) | How to write a program that judges what an agent has run outside, with a whole one to begin with |
 | [git.md](git.md) | How the agent commits |
 | [network.md](network.md) | Which addresses the agent reaches, the log, and logins the agent never sees |
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
@@ -44,7 +44,7 @@ tenter init ~/Code/webshop          # makes a first policy, which you then chang
 tenter up ~/Code/webshop/_tenter    # starts the camp: from now on, work here happens in tents
 cd ~/Code/webshop
 tenter run claude                   # makes a tent, and starts Claude in it
-tenter down                         # stops every tent and the camp, and takes back the yes to logins
+tenter down                         # stops every tent and the camp, and takes back every yes
 ```
 
 - A **camp** is what the tents of one project share: the policy, the way to the network, and the way to commit.
@@ -62,13 +62,15 @@ Tenter is two programs: [`tenter`](rust.md), which you run, and `tenter-proxy`, 
 It makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
-The agent has two ways out of the tent:
+The agent has two ways out of the tent, and a third when the policy lists commands under `outside`:
 
 1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
    It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it.
 2. **The git door** takes `git add`, `git commit` and what else the policy lists to the git guard outside,
    which runs them, since the agent itself cannot write in `.git`.
    The guard is a part of the camp daemon.
+3. **The door process** runs [the listed commands](packs.md#commands-that-run-outside) outside, with all your rights,
+   when the agent calls them with `tenter outside`.
 
 ## What the machine needs
 

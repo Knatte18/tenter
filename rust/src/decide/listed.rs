@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use super::closing::Closing;
 use super::logins::written_logins;
 use super::making::{self, Input, Refused};
+use super::outside::outside_commands;
 use super::sources::{self, Sources, State, Unread};
-use crate::finished::{List, WrittenLogin};
+use crate::finished::{Agreement, List};
 use crate::list::{FullPath, Text};
 
 /// Which finished list is asked for.
@@ -37,8 +38,8 @@ pub struct Read {
     pub packs: Vec<Pack>,
     /// The content of each file that was read, by its path in the `_tenter` folder.
     pub files: BTreeMap<Vec<u8>, Vec<u8>>,
-    /// Every login of the policy and the packs.
-    pub logins: Vec<WrittenLogin>,
+    /// Everything in the policy and the packs that needs a yes from the user.
+    pub agreement: Agreement,
     pub list: Result<List, Refused>,
     /// What the lines close, and nothing when they give no list.
     pub closing: Closing,
@@ -63,7 +64,10 @@ pub fn read_list(
         Ok((list, closing)) => (Ok(list), closing),
         Err(refused) => (Err(refused), Closing::default()),
     };
-    let logins = written_logins(&sources);
+    let agreement = Agreement {
+        logins: written_logins(&sources),
+        outside: outside_commands(&sources, &variable("PATH").unwrap_or_default()),
+    };
     let packs = sources.packs.into_iter().map(|pack| Pack {
         name: pack.name,
         state: pack.state,
@@ -77,7 +81,7 @@ pub fn read_list(
     Ok(Read {
         packs,
         files,
-        logins,
+        agreement,
         list,
         closing,
     })

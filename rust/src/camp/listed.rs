@@ -5,11 +5,11 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::held::{DAEMON_LOCK_FILE, read_tent};
+use super::held::{CampProcess, read_tent};
 use super::lock::{is_locked, wait_while_locked};
 use super::project::{records_folder, share_records};
 use super::records::{CampRecord, read_camp};
-use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
+use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live, read_agreement};
 use crate::list::is_covered;
 
 /// The file in a camp's folder that is locked while the camp gets a new daemon.
@@ -91,6 +91,8 @@ pub struct ListedCamp {
     pub live_tents: usize,
     /// Whether there are no more live tents than were counted.
     pub are_tents_counted: bool,
+    /// Whether the door process lives, for a camp with commands that run outside.
+    pub has_door: Option<bool>,
     /// When the camp was made, in seconds since 1970, and 0 when that is unknown.
     pub started: i64,
     /// What could not be read.
@@ -209,13 +211,17 @@ pub(super) fn is_replaced(folder: &Path) -> Result<bool, Failure> {
 
 /// Returns the state that the camp in the folder has by its daemon alone, when it is not stopping.
 pub(super) fn state_without_mark(folder: &Path) -> Result<State, Failure> {
-    let path = folder.join(DAEMON_LOCK_FILE);
-    let has_daemon = is_locked(&path).map_err(Failure::at(&path))?;
-    Ok(if has_daemon {
+    Ok(if has_process(folder, CampProcess::Daemon)? {
         State::Running
     } else {
         State::Crashed
     })
+}
+
+/// Reports whether the camp in the folder has the process.
+fn has_process(folder: &Path, process: CampProcess) -> Result<bool, Failure> {
+    let path = folder.join(process.lock_file());
+    is_locked(&path).map_err(Failure::at(&path))
 }
 
 /// Returns what is known about the camp in the folder. The caller must hold the lock on all camps.
@@ -227,7 +233,18 @@ fn describe(folder: &Path) -> ListedCamp {
     let (live_tents, uncounted) = count_live_tents(folder);
     let are_tents_counted = uncounted.is_none();
     faults.extend(uncounted);
+    // What cannot be read is asked about again by the next tenter up, and tells nothing here.
+    let has_commands = read_agreement(folder).is_ok_and(|settled| !settled.outside.is_empty());
+    let door = has_commands.then(|| has_process(folder, CampProcess::Door));
+    let has_door = match door.transpose() {
+        Ok(has_door) => has_door,
+        Err(failure) => {
+            faults.push(failure);
+            None
+        }
+    };
     ListedCamp {
+        has_door,
         is_state_known: record.has_state && state.is_ok(),
         state: state.unwrap_or(State::Running),
         tenter_folder: record.tenter_folder,

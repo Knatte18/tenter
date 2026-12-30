@@ -13,8 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -111,45 +109,21 @@ func reachSockets(paths []string) error {
 	return nil
 }
 
-// sayToSocket sends the last of arguments to the socket in the first, after as many spaces as the second says.
-// It writes all that it is answered, also when the other side stopped reading before the end.
+// sayToSocket sends the second of arguments to the socket in the first, and nothing after it.
+// It writes all that it is answered.
 func sayToSocket(arguments []string) error {
-	spaces, err := strconv.Atoi(arguments[1])
-	if err != nil {
-		return err
-	}
-	connection, err := net.Dial("unix", arguments[0])
+	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: arguments[0], Net: "unix"})
 	if err != nil {
 		return err
 	}
 	defer connection.Close()
-	_, err = io.WriteString(connection, strings.Repeat(" ", spaces)+arguments[2])
-	if err != nil && !errors.Is(err, syscall.EPIPE) {
+	if _, err := io.WriteString(connection, arguments[1]); err != nil {
+		return err
+	}
+	if err := connection.CloseWrite(); err != nil {
 		return err
 	}
 	_, err = io.Copy(os.Stdout, connection)
-	if errors.Is(err, syscall.ECONNRESET) {
-		return nil
-	}
-	return err
-}
-
-// holdSocket opens as many connections to the socket in the first of arguments as the second says, and sends nothing.
-// It writes "held" when it has them, and keeps them until its input ends.
-func holdSocket(arguments []string) error {
-	wanted, err := strconv.Atoi(arguments[1])
-	if err != nil {
-		return err
-	}
-	for range wanted {
-		connection, err := net.Dial("unix", arguments[0])
-		if err != nil {
-			return err
-		}
-		defer connection.Close()
-	}
-	fmt.Println("held")
-	_, err = io.Copy(io.Discard, os.Stdin)
 	return err
 }
 

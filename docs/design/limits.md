@@ -16,6 +16,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   In a cache this holds only for the camp's own,
   and for those in what the policy, or a pack under `write` or `read`, opens there.
 - It cannot see or stop what runs outside its tent.
+- It starts nothing outside but the commands that the policy and its packs list under `outside` and that you said yes to.
 
 ## Not promised
 
@@ -77,12 +78,22 @@ These hold with the limits listed under [Not promised](#not-promised).
   whether it follows a link there has not been tried.
 - **Tenter does not look for a second name on git's object files**, the ones that hold the history,
   since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
+- **A command under [`outside`](packs.md#commands-that-run-outside) runs with all your rights.**
+  When it runs a file that the agent can change, such as a test script in the project,
+  the agent can in practice do anything outside.
+  With `tests: make -C /home/me/Code/shop test`, the agent changes the `Makefile` and calls `tests`.
+  List a command that starts a tent of its own for such a file.
+  `tenter up` refuses only a program that itself lies where a tent can write, and does not see what the program runs.
+- **A command under `outside` can read what the policy closes.** One that prints a file the agent names gives it away.
+- **An agent can have another tent ask for a command that its own lacks**, when they share files.
+- **A process that such a command puts in a session of its own lives on** when the call, the tent and the camp have ended.
+- **A command whose door process is killed in the moment between its start and its mark is not found again.**
 - **What [renews a login](network.md#renewing-a-login) can start what an agent wrote** in these cases:
   - It lies in a folder of the `PATH` that only a tent which has ended could write in,
     or one that starts while the command runs.
   - It is a second name, a hard link, in such a folder for a file that an agent can write in.
   - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
-- **An agent that can write in `~/.tenter` can give itself [a yes to a login](network.md#settling-a-login)**
+- **An agent that can write in `~/.tenter` can give itself [a yes to a login or a command](network.md#settling-a-login)**
   when it can also write in the project's `.tenter`, and `tenter up` after a reboot then does not ask.
   This takes a line that opens your home folder for writing, and a `~/.tenter` that was made or replaced while the tent ran,
   or your home folder in [a cache](packs.md#caches).
@@ -172,8 +183,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **Without `enable-linger`, a tent that outlives your last login is known to no command.**
   Linux then removes the folder where the camp is marked, and the camp daemon ends.
   Such a tent ends only with its own `tenter run`.
-- **The camp daemon ends when systemd stops the scope or service that `tenter up` was run in**,
-  and [is under its limits](camp.md#the-camp-daemon), such as on memory.
+- **The camp daemon and the door process end when systemd stops the scope or service that `tenter up` was run in**,
+  and [are under its limits](camp.md#the-camp-daemon), such as on memory.
 - **Two commands can renew one login at the same time**, and one can then lose what the other fetched.
   It happens when the small process that runs the first is killed:
   the command goes on, without a time limit and without a lock.
@@ -183,6 +194,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **The agent cannot reach a server on your machine**, such as a database for tests.
   One that has a socket file can be reached,
   through [a pack that lists its folder under `sockets`](packs.md#a-program-outside-the-tent).
+  A command under `outside` can use the others for the agent.
 - **Agents in different tents can overwrite each other's files**, in folders both can write in.
   They can also talk there, through files and pipes, and lend each other what their tents have, such as an open address.
   Through a socket they can do so only where Linux cannot refuse a socket made after the start.
@@ -213,7 +225,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   With `_tenter`, the agent could then change the policy for the next tent,
   which prints the changed lines when it starts.
   When `.tenter` has lost its lock too, the agent can hide even that.
-  It still cannot say yes to a login for you, since [that takes a checksum in `~/.tenter`](network.md#settling-a-login),
+  It still cannot say yes to a login or a command for you, since [that takes a checksum in `~/.tenter`](network.md#settling-a-login),
   except for a camp whose `_tenter` lies directly in your home folder, since its `.tenter` is `~/.tenter` and holds the checksum too.
   Stop the tents before you switch branches or run `git clean`.
 - **Claude cannot save a permission you give it in a tent**, since `.claude` is locked.

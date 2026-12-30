@@ -1,4 +1,4 @@
-// leftover.go ends the tents and camp daemons that a test run leaves, also when the run is killed and cleans up nothing.
+// leftover.go ends the tents, camp daemons and door processes that a test run leaves, even when the run is killed.
 // A process of its own does that, in a session of its own, so that what ends the run does not end it too.
 
 package tenttest
@@ -25,7 +25,7 @@ const enderWord = "end-leftovers"
 // machines is where the folder Machine of each project is told, one on each line. It is nil outside a test run.
 var machines *os.File
 
-// runTests runs the tests, and returns their exit code when no tent or camp daemon of theirs is left.
+// runTests runs the tests, and returns their exit code when no tent, camp daemon or door process of theirs is left.
 func runTests(m *testing.M) int {
 	own, err := os.Executable()
 	if err != nil {
@@ -54,7 +54,7 @@ func runTests(m *testing.M) int {
 }
 
 // endLeftovers waits until the test run that tells the folders Machine in told has ended.
-// It then kills every tenter, tent maker, camp daemon and proxy that works for one of them.
+// It then kills every tenter, tent maker, camp daemon, door process and proxy that works for one of them.
 // It returns when none is left.
 func endLeftovers(told io.Reader) {
 	const pause = 10 * time.Millisecond
@@ -96,7 +96,7 @@ func killWorkers(folders []string) (wasAny bool) {
 }
 
 // workplace returns the folder Machine that a process with the arguments given works for.
-// Such a process does a command of tenter, makes a tent, or is a camp daemon or a proxy.
+// Such a process does a command of tenter, makes a tent, or is a camp daemon, a door process or a proxy.
 // It returns nothing for any other process, also for one that renews a login, which ends by itself in time.
 func workplace(arguments []string) string {
 	// The proxy has as many arguments as its daemon, and the camp's folder in the same place.

@@ -4,7 +4,7 @@ You are in a tent: you see and reach only what a policy opens.
   A path that the project names and that does not exist here is often one that the policy does not open. Ask for it.
 - "Read-only file system": you can read it, not change it.
 - A socket of a program outside refuses you unless a line under sockets opens the folder it lies in.
-{git}- The network goes only through the proxy in HTTPS_PROXY and HTTP_PROXY.
+{git}{outside}- The network goes only through the proxy in HTTPS_PROXY and HTTP_PROXY.
   403: refused, and the answer says why. 503: try again, or do what the answer says.
 - Logins here are false and work only here. 401 from the proxy: if the answer says so, someone must log in outside the tent.
 - /tmp, and the home folder outside the opened folders, are gone when the tent ends.

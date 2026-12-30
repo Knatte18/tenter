@@ -7,12 +7,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
+use super::held::CampProcess;
 use super::listed::{REPLACING_FILE, State, state_without_mark, tents_in};
 use super::lock::wait_while_locked;
 use super::records::{CampRecord, read_camp, replace_file, write_camp};
-use super::stop::{StopWaits, end_daemon, look_at_daemon};
+use super::stop::{StopWaits, end_process, look_at_process};
 use super::{Camps, Failure, LOGINS_FILE, Lock};
-use crate::finished::{WrittenLogin, settled_form};
+use crate::finished::{Agreement, settled_form};
 use crate::list::is_covered;
 use crate::sha256;
 
@@ -199,16 +200,18 @@ impl Camps {
 }
 
 impl Replacement {
-    /// Ends the camp's old daemon when it has one, and returns when its process and its lock are gone.
-    /// The daemon is killed after the first wait, and it is an error when something is left after the second.
-    pub fn stop_daemon(&self, waits: StopWaits) -> Result<(), Failure> {
-        end_daemon(&self.tenter_folder, waits, || look_at_daemon(&self.folder))
+    /// Ends the camp's old process when it has one, and returns when that and its lock are gone.
+    /// It is killed after the first wait, and it is an error when something is left after the second.
+    pub fn stop_process(&self, process: CampProcess, waits: StopWaits) -> Result<(), Failure> {
+        end_process(&self.tenter_folder, process, waits, || {
+            look_at_process(&self.folder, process)
+        })
     }
 
-    /// Settles these logins for the camp, in place of all that were settled before.
-    pub fn settle(&self, logins: &[WrittenLogin]) -> Result<(), Failure> {
+    /// Settles the agreement for the camp, in place of all that was settled before.
+    pub fn settle(&self, agreement: &Agreement) -> Result<(), Failure> {
         let file = self.folder.join(LOGINS_FILE);
-        replace_file(&file, &settled_form(logins)).map_err(Failure::at(&file))
+        replace_file(&file, &settled_form(agreement)).map_err(Failure::at(&file))
     }
 }
 

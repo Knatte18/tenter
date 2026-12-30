@@ -5,7 +5,7 @@
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number,
 //! keeps a copy of what the last tent of a camp was made from,
-//! and keeps the logins that the user has settled while there is no camp.
+//! and keeps what the user has settled while there is no camp.
 
 mod added;
 mod held;
@@ -26,11 +26,12 @@ use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use crate::finished::{List, WrittenLogin, read_settled};
+use crate::finished::{Agreement, List, read_settled};
 use crate::sha256;
 pub use added::NotAdded;
-pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_daemon};
-pub(crate) use kept::KeptLogins;
+pub use held::CampProcess;
+pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_process};
+pub(crate) use kept::KeptAgreement;
 pub use last::{Files, read_last, replace_last};
 pub use listed::{Camp, CampTent, ListedCamp, State};
 pub use lock::Lock;
@@ -50,7 +51,7 @@ const LOCK_FILE: &str = "lock";
 /// The name of the folder in a camp's folder that holds a folder for each tent.
 const TENTS_FOLDER: &str = "tents";
 
-/// The file in a camp's folder with the logins that the user has settled.
+/// The file in a camp's folder with what the user has settled.
 const LOGINS_FILE: &str = "logins";
 
 /// The runtime folder, where the camps of one user are marked.
@@ -168,11 +169,11 @@ fn record_of(camp_folder: &Path) -> Result<Option<CampRecord>, Failure> {
     failure.map_or(Ok(Some(record)), Err)
 }
 
-/// Returns the settled logins of the camp with the folder given. A camp where nothing was settled has none.
-pub fn settled_logins(camp_folder: &Path) -> Result<Vec<WrittenLogin>, Failure> {
+/// Returns what is settled for the camp with the folder given, which is empty where nothing was.
+pub fn read_agreement(camp_folder: &Path) -> Result<Agreement, Failure> {
     let path = camp_folder.join(LOGINS_FILE);
     let content = match fs::read(&path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Agreement::default()),
         read => read.map_err(Failure::at(&path))?,
     };
     read_settled(&content).map_err(|_| {

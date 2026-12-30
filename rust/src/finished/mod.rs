@@ -2,7 +2,7 @@
 //!
 //! It has the one form that the file `list` in the tent's folder has, which `docs/design/rust.md` describes.
 //! Its look-ups tell what the list says about a path.
-//! The logins that a user has settled are read here too, since the list holds the same entries.
+//! What a user has settled is read here too, since the list holds the same logins and commands.
 
 mod network;
 mod settled;
@@ -19,14 +19,14 @@ use crate::list::{
 };
 use crate::look_up::Found;
 pub(crate) use network::Network;
-pub use settled::read_settled;
 pub(crate) use settled::settled_form;
+pub use settled::{Agreement, read_settled};
 
 /// The version of the form that is written.
-pub(crate) const VERSION: u64 = 9;
+pub(crate) const VERSION: u64 = 10;
 
 /// The oldest version that is taken too, so that a live tent keeps its network and its git door over an update.
-/// It lacks only the words for the git door.
+/// Each field that it lacks has a value to count in its place.
 const OLDEST_VERSION: u64 = 8;
 
 /// The name that git is listed by.
@@ -61,6 +61,9 @@ pub struct List {
     /// The words of the policy for what the git door takes. They count only in a tent with git.
     #[serde(default = "usual_git_commands")]
     pub git_commands: Vec<Text>,
+    /// The commands that the agent can have run outside. No two have the same name.
+    #[serde(default, deserialize_with = "objects")]
+    pub outside: Vec<OutsideCommand>,
     /// The folder the program starts in. The tent need not open it.
     pub start_folder: FullPath,
     /// The folder that the camp covers.
@@ -260,6 +263,38 @@ pub struct WrittenLogin {
     pub environment: Vec<Text>,
 }
 
+/// A command that an agent can have run outside its tent, as one file writes it, with the program it starts.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OutsideCommand {
+    pub file: Text,
+    /// What the agent calls the command by.
+    pub name: Text,
+    /// The command as it is written, one text for each word. There is at least one.
+    pub words: Vec<Text>,
+    /// Whether the agent can add arguments, which then come last.
+    pub takes_arguments: bool,
+    /// Where the program was found, before any link is followed, and nothing when it was not.
+    #[serde(deserialize_with = "nullable")]
+    pub program: Option<FullPath>,
+}
+
+impl OutsideCommand {
+    /// Reports whether the other is written alike in the same file, whatever program each starts.
+    pub fn has_line_of(&self, other: &Self) -> bool {
+        self.file == other.file
+            && self.name == other.name
+            && self.words == other.words
+            && self.takes_arguments == other.takes_arguments
+    }
+
+    /// Returns the words of the command with a space between them.
+    pub fn line(&self) -> Vec<u8> {
+        let words: Vec<&[u8]> = self.words.iter().map(Text::as_bytes).collect();
+        words.join(&b' ')
+    }
+}
+
 impl List {
     /// Returns a list that opens nothing, for a program that starts in the folder.
     pub(crate) fn that_opens_nothing(start_folder: FullPath) -> Self {
@@ -276,6 +311,7 @@ impl List {
             search_path: Vec::new(),
             programs: Vec::new(),
             git_commands: Vec::new(),
+            outside: Vec::new(),
             start_folder,
             project_folder: empty(),
             protected_names: Vec::new(),

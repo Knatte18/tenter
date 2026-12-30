@@ -18,6 +18,8 @@ mod list;
 mod missing_folders;
 mod one_path;
 mod output;
+mod outside;
+mod outside_programs;
 mod propose;
 mod refused;
 mod requests;
@@ -44,7 +46,7 @@ use jiff::tz::TimeZone;
 use rustix::process::{Signal, geteuid};
 
 use crate::TENT_MARK;
-use crate::camp::{Camp, Camps, Failure, KeptLogins, StopWaits};
+use crate::camp::{Camp, Camps, Failure, KeptAgreement, StopWaits};
 use crate::helper::Waits;
 use crate::kernel::{self, Action};
 use crate::list::Text;
@@ -148,7 +150,7 @@ impl Machine {
         }
         if self.is_tent()? {
             return Err(Refusal::new(
-                "this is a tent, and here only tenter ask works, of all of tenter's commands",
+                "this is a tent, and here only tenter ask and tenter outside work, of all of tenter's commands",
             ));
         }
         if !self.programs.tenter.is_absolute() {
@@ -172,7 +174,7 @@ impl Machine {
 /// It does not return when this process becomes the program that makes a tent.
 /// The command line does not hold the name of the program.
 /// Where tenter may not run, only a help, the version or a script is printed, and all else is refused for that reason.
-/// In a tent, its agent can also ask for a change of the policy, and nowhere else.
+/// In a tent, its agent can also ask for a change of the policy and have a command run outside, and nowhere else.
 pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     // A reader that has seen enough, such as head, then ends this process without a message.
     kernel::set_action(Signal::PIPE, &Action::DEFAULT)
@@ -215,6 +217,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
                 arguments,
                 only_write: asked.values_for("write"),
                 without: left_out(&asked),
+                label: asked.values_for("label").pop(),
             };
             match run::run(&camps, machine, &asked)? {}
         }
@@ -241,6 +244,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
             }
         }
         Does::Ask => propose::propose(machine, &asked.arguments)?,
+        Does::Outside => return outside::outside(machine, &asked.arguments),
         Does::Approve => {
             checked?;
             let number = asked.arguments.first().map(OsString::as_os_str);
@@ -302,13 +306,13 @@ fn no_camp(folder: &Path, advice: &str) -> Refusal {
     Refusal::new(format!("no camp covers {folder}{advice}"))
 }
 
-/// Returns the logins that are kept over a reboot for the camp of the `_tenter` folder, which must be looked up.
-fn kept_logins(tenter_folder: &Path) -> Result<KeptLogins, Refusal> {
+/// Returns what is kept over a reboot for the camp of the `_tenter` folder, which must be looked up.
+fn kept_agreement(tenter_folder: &Path) -> Result<KeptAgreement, Refusal> {
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
     if !home.is_absolute() {
         return Err(Refusal::new("HOME must hold a full path"));
     }
-    Ok(KeptLogins::of(tenter_folder, &home))
+    Ok(KeptAgreement::of(tenter_folder, &home))
 }
 
 /// Returns the refusal for the camp of the `_tenter` folder, which is stopping.

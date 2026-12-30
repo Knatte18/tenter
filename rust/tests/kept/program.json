@@ -2,7 +2,7 @@
   "version": 3,
   "kind": "tent",
   "finished": {
-    "version": 9,
+    "version": 10,
     "places": [
       {"path": "L3A=", "kind": "write", "decider": {"file": "L3BvbGljeS55YW1s", "line": 3}, "target": null, "content": null},
       {"path": "L3Atb2xk", "kind": "read", "decider": null, "target": null, "content": null},
@@ -27,6 +27,7 @@
     "search_path": ["L3Vzci9iaW4="],
     "programs": [],
     "git_commands": [],
+    "outside": [],
     "start_folder": "L3A=",
     "project_folder": "",
     "protected_names": [],

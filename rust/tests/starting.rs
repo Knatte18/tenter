@@ -13,9 +13,10 @@ use std::thread;
 
 use serde_json::{Value, json};
 use tenter::camp::{
-    Camps, Files, NewTent, NotAdded, NotStarted, Replacement, State, lock_records, read_last,
-    replace_last, settled_logins,
+    Camps, Files, NewTent, NotAdded, NotStarted, Replacement, State, lock_records, read_agreement,
+    read_last, replace_last,
 };
+use tenter::finished::Agreement;
 
 use tents::Project;
 
@@ -83,12 +84,12 @@ fn a_camp_is_started_once_and_has_crashed_until_it_has_a_daemon() {
     assert_eq!(read(&record), example);
     let logins = crashed.folder.join("logins");
     fs::write(&logins, SETTLED).unwrap();
-    let settled = settled_logins(&crashed.folder).unwrap();
-    for (content, want) in [
-        (&settled[..0], json!([])),
-        (&settled[..], read(&logins)["logins"].clone()),
+    let settled = read_agreement(&crashed.folder).unwrap();
+    for (agreement, want) in [
+        (&Agreement::default(), json!([])),
+        (&settled, read(&logins)["logins"].clone()),
     ] {
-        crashed.settle(content).unwrap();
+        crashed.settle(agreement).unwrap();
         assert_eq!(read(&logins)["logins"], want);
     }
     assert_eq!(
@@ -162,6 +163,8 @@ fn a_running_camp_takes_a_tent_once_its_logins_are_settled() {
         git: b"/usr/bin/git",
         maker: b"/usr/local/bin/tenter",
         without: &[serde_json::from_value(lists::raw("dotnet")).unwrap()],
+        only_write: &[serde_json::from_value(lists::raw("/home/me/Code/webshop/api")).unwrap()],
+        label: b"webshop:review",
     };
     let begun = replace(&camps, STARTED);
     let folder = begun.folder.clone();

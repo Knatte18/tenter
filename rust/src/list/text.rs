@@ -18,7 +18,7 @@ pub struct Bytes(Vec<u8>);
 pub struct Text(Vec<u8>);
 
 /// A path from the top folder, with no `.`, no `..`, no empty part and no zero byte.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FullPath(Vec<u8>);
 
 impl Bytes {

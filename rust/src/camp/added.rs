@@ -12,7 +12,7 @@ use super::listed::{REPLACING_FILE, State, is_replaced, state_without_mark, tent
 use super::lock::wait_while_locked;
 use super::records::{LIST_FILE, NewTent, replace_file, write_tent};
 use super::{Camp, Camps, Failure, LOCK_FILE, Lock, OwnTent, TENTS_FOLDER, record_of};
-use crate::finished::{List, WrittenLogin};
+use crate::finished::{Agreement, List, OutsideCommand, WrittenLogin};
 use crate::random;
 
 /// How many signs the name of a tent has.
@@ -27,7 +27,9 @@ pub enum NotAdded {
     Crashed,
     /// The list has this login, which is not settled as it is.
     Unsettled(WrittenLogin),
-    /// It cannot be told whether the logins of the list are settled.
+    /// The list has this command for outside, which is not settled as it is.
+    UnsettledCommand(OutsideCommand),
+    /// It cannot be told whether what the list needs a yes for is settled.
     SettledUnread(Failure),
     Failed(Failure),
 }
@@ -41,7 +43,8 @@ impl From<Failure> for NotAdded {
 impl Camps {
     /// Records a tent that this process is about to make in the camp, with its finished list.
     /// It waits while the camp is getting a new daemon, and only a running camp takes a tent.
-    /// Each login of the list must be settled, and no others are settled until the tent is recorded.
+    /// Each login and each command for outside in the list must be settled,
+    /// and nothing else is settled until the tent is recorded.
     pub fn add_tent(&self, camp: &Camp, tent: &NewTent, list: &List) -> Result<OwnTent, NotAdded> {
         let replacing = camp.folder.join(REPLACING_FILE);
         loop {
@@ -73,7 +76,7 @@ impl Camps {
         if state_without_mark(camp_folder)? == State::Crashed {
             return Err(NotAdded::Crashed);
         }
-        check_settled(camp_folder, &list.logins)?;
+        check_settled(camp_folder, list)?;
         // This removes what tents that have ended left behind.
         tents_in(camp_folder)?;
         let tents = camp_folder.join(TENTS_FOLDER);
@@ -87,14 +90,22 @@ impl Camps {
     }
 }
 
-/// Refuses a login that the user has not settled for the camp as it is.
-fn check_settled(camp_folder: &Path, logins: &[WrittenLogin]) -> Result<(), NotAdded> {
-    if logins.is_empty() {
+/// Refuses a list with something that the user has not settled for the camp as it is.
+fn check_settled(camp_folder: &Path, list: &List) -> Result<(), NotAdded> {
+    let needed = Agreement {
+        logins: list.logins.clone(),
+        outside: list.outside.clone(),
+    };
+    if needed.is_empty() {
         return Ok(());
     }
-    let settled = super::settled_logins(camp_folder).map_err(NotAdded::SettledUnread)?;
-    match logins.iter().find(|login| !settled.contains(login)) {
-        Some(login) => Err(NotAdded::Unsettled(login.clone())),
+    let settled = super::read_agreement(camp_folder).map_err(NotAdded::SettledUnread)?;
+    let mut unsettled = needed.without_known(&settled);
+    if let Some(login) = unsettled.logins.pop() {
+        return Err(NotAdded::Unsettled(login));
+    }
+    match unsettled.outside.pop() {
+        Some(command) => Err(NotAdded::UnsettledCommand(command)),
         None => Ok(()),
     }
 }

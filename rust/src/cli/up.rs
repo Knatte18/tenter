@@ -1,5 +1,5 @@
 //! Does `tenter up`, which checks the policy, brings its packs up to date, tries a tent and the proxy,
-//! settles the logins, and gives the camp a new daemon.
+//! settles the logins and the commands for outside, and gives the camp a new daemon.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -15,23 +15,26 @@ use rustix::process::Signal;
 use super::ask::can_ask;
 use super::init::current_folder;
 use super::output::{readable, tell, warn};
+use super::outside_programs::check_outside_programs;
 use super::sources::{pack_folders, tell_copied};
 use super::starting::{
     Makers, Outside, check_own_places, full_path, list_for, list_question, tent_from,
 };
-use super::{COMMIT, Machine, kept_logins, refuse_stopping, settling, trial, unread, user};
+use super::{COMMIT, Machine, kept_agreement, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
-    Camps, Lock, NotStarted, Replacement, State, TriedTent, lock_records, records_folder,
-    settled_logins,
+    CampProcess, Camps, Lock, NotStarted, Replacement, State, TriedTent, lock_records,
+    read_agreement, records_folder,
 };
 use crate::camp_path::{self, POLICY_NAME, words_at};
+use crate::decide::renewal::Writer;
 use crate::decide::{ReadList, Unread};
-use crate::finished::{List, WrittenLogin};
+use crate::finished::{Agreement, List};
 use crate::kernel::{self, Action};
 use crate::list::Text;
+use crate::outside::stop_left_commands;
 use crate::packs::{Collection, Scope, Updated};
 use crate::refusal::Refusal;
-use crate::{daemon, limit, look_up};
+use crate::{daemon, limit, look_up, outside};
 
 /// The name of the folder that holds the policy of a project.
 const TENTER_NAME: &str = "_tenter";
@@ -39,13 +42,14 @@ const TENTER_NAME: &str = "_tenter";
 /// The variable that names the `_tenter` folder, or the folder around it, when no argument does.
 const CONFIG_VARIABLE: &str = "TENTER_CONFIG_DIR";
 
-/// The exit code when a login needs a yes and there is no terminal to ask in.
-const LOGIN_NEEDS_YES: u8 = 3;
+/// The exit code when something needs a yes and there is no terminal to ask in.
+const NEEDS_YES: u8 = 3;
 
 /// Starts the camp of the `_tenter` folder given, or of the one in the folder given.
 /// Without either, the variable for it names the folder, and else the current one holds it.
 /// A camp that is already started gets a new daemon, and an error in a check leaves the old one running.
-/// It asks before it lets the tents use a login that is new or changed, unless `is_sure` is true.
+/// It asks before it lets the tents use a login or a command for outside that is new or changed,
+/// unless `is_sure` is true.
 /// The exit code tells whether the camp is started, or waits for a yes that nobody could be asked for.
 pub fn up(
     camps: &Camps,
@@ -62,28 +66,30 @@ pub fn up(
         machine,
         tenter_folder: named_tenter_folder(folder)?,
     };
-    // Those that the user was shown last and said yes to.
-    let mut agreed: Option<Vec<WrittenLogin>> = None;
+    // What the user was shown last and said yes to.
+    let mut agreed: Option<Agreement> = None;
     loop {
         let ready = start.prepare()?;
-        let known = agreed.as_deref().unwrap_or_default();
-        let is_agreed = settling::not_in(&ready.changed, known).is_empty();
+        let is_agreed = match &agreed {
+            Some(agreed) => ready.changed.without_known(agreed).is_empty(),
+            None => ready.changed.is_empty(),
+        };
         if agreed.is_none() || !is_agreed {
             settling::show(&ready.changed, &ready.settled);
-            settling::note_old_tents(camps, &start.tenter_folder, &ready.logins)?;
+            settling::note_old_tents(camps, &start.tenter_folder, &ready.agreement)?;
         }
         if is_sure || is_agreed {
             start.start_camp(&ready)?;
             return Ok(ExitCode::SUCCESS);
         }
         if !can_ask() {
-            settling::refuse_unasked().print();
-            return Ok(ExitCode::from(LOGIN_NEEDS_YES));
+            settling::refuse_unasked(&ready.changed).print();
+            return Ok(ExitCode::from(NEEDS_YES));
         }
         // Every tenter run would otherwise wait for the answer too, so the files are read again after it.
         let changed = ready.changed;
         drop(ready.lock);
-        settling::ask_to_settle()?;
+        settling::ask_to_settle(&changed)?;
         agreed = Some(changed);
     }
 }
@@ -101,12 +107,12 @@ struct Ready {
     /// Keeps every other tenter from changing the files that were read.
     lock: Lock,
     found: camp_path::Settled,
-    /// Every login of the policy and the packs.
-    logins: Vec<WrittenLogin>,
-    /// Those that were settled before.
-    settled: Vec<WrittenLogin>,
-    /// Those of the logins that are not settled as they are.
-    changed: Vec<WrittenLogin>,
+    /// Everything in the policy and the packs that needs a yes.
+    agreement: Agreement,
+    /// What was settled before.
+    settled: Agreement,
+    /// What of the agreement is not settled as it is.
+    changed: Agreement,
     /// The words that tell the user that the proxy was built from another commit, when it was.
     other_proxy: Option<Vec<u8>>,
 }
@@ -127,15 +133,17 @@ impl Start<'_> {
             let reason = "the policy was changed while tenter up read it, so run tenter up again";
             return Err(refuse_at(&found, reason.into()));
         }
+        if let Ok(list) = &read.list {
+            check_outside_programs(list, &[Writer { list, tent: None }])?;
+        }
         let makers = outside.check(self.machine)?;
         self.try_tent(&read, &makers, &found)?;
         let other_proxy = self.try_proxy(&found)?;
-        let settled = self.settled_logins(&read.logins)?;
-        let changed = settling::not_in(&read.logins, &settled);
+        let settled = self.settled_before(&read.agreement)?;
         Ok(Ready {
             other_proxy,
-            changed: changed.into_iter().cloned().collect(),
-            logins: read.logins,
+            changed: read.agreement.without_known(&settled),
+            agreement: read.agreement,
             settled,
             found,
             lock,
@@ -254,13 +262,13 @@ impl Start<'_> {
         Ok(done)
     }
 
-    /// Returns the settled logins of the camp, where `logins` are those that the policy and the packs have now.
-    /// A camp that has none, such as a new one, has those that were kept when it last had some.
-    /// Those that cannot be read count as none, so that the user is asked about all of them again.
-    fn settled_logins(&self, logins: &[WrittenLogin]) -> Result<Vec<WrittenLogin>, Refusal> {
-        let kept = kept_logins(&self.tenter_folder)?;
+    /// Returns what is settled for the camp, where `now` is what the policy and the packs need a yes for.
+    /// A camp with nothing settled, such as a new one, has what was kept when it last had something.
+    /// What cannot be read counts as nothing, so that the user is asked about everything again.
+    fn settled_before(&self, now: &Agreement) -> Result<Agreement, Refusal> {
+        let kept = kept_agreement(&self.tenter_folder)?;
         let camp_folder = self.camps.folder_of(&self.tenter_folder);
-        let settled = settled_logins(&camp_folder).and_then(|settled| {
+        let settled = read_agreement(&camp_folder).and_then(|settled| {
             if settled.is_empty() {
                 kept.read()
             } else {
@@ -268,16 +276,17 @@ impl Start<'_> {
             }
         });
         Ok(settled.unwrap_or_else(|failure| {
-            if !logins.is_empty() {
-                warn(&[&failure.text(), b", so each login counts as new".as_slice()].concat());
+            if !now.is_empty() {
+                let end = b", so each login and each command under outside counts as new";
+                warn(&[&failure.text(), end.as_slice()].concat());
             }
-            Vec::new()
+            Agreement::default()
         }))
     }
 
-    /// Keeps the settled logins for the time after a reboot, and tells the user when that cannot be done.
-    fn keep_logins(&self, logins: &[WrittenLogin]) -> Result<(), Refusal> {
-        if let Err(failure) = kept_logins(&self.tenter_folder)?.replace(logins) {
+    /// Keeps the agreement for the time after a reboot, and tells the user when that cannot be done.
+    fn keep(&self, agreement: &Agreement) -> Result<(), Refusal> {
+        if let Err(failure) = kept_agreement(&self.tenter_folder)?.replace(agreement) {
             let reason =
                 b", so after a reboot tenter up may ask again, or still count an earlier yes";
             warn(&[&failure.text(), reason.as_slice()].concat());
@@ -285,7 +294,7 @@ impl Start<'_> {
         Ok(())
     }
 
-    /// Settles the logins of the camp, gives it a new daemon and tells the user about it.
+    /// Settles what the camp needs a yes for, gives it a new daemon and tells the user about it.
     fn start_camp(&self, ready: &Ready) -> Result<(), Refusal> {
         let path = &ready.found.path;
         let now = Timestamp::now().as_second();
@@ -293,7 +302,7 @@ impl Start<'_> {
             .camps
             .replace(&self.tenter_folder, path, now)
             .map_err(|reason| self.explain(reason, &ready.found))?;
-        self.replace_daemon(&replacement, &ready.logins)?;
+        self.replace_daemon(&replacement, &ready.agreement)?;
         let (say, state): (fn(&[u8]), &[u8]) = match replacement.before {
             None => (tell, b" is started, and covers "),
             Some(State::Crashed) => (warn, b" had crashed, is started again, and covers "),
@@ -316,27 +325,30 @@ impl Start<'_> {
         Ok(())
     }
 
-    /// Stops the old daemon of a camp when it has one, keeps and settles the logins, and starts a new daemon.
+    /// Stops the old processes of a camp, keeps and settles the agreement, and starts a new daemon,
+    /// and a new door process when the agreement has commands for it.
     fn replace_daemon(
         &self,
         replacement: &Replacement,
-        logins: &[WrittenLogin],
+        agreement: &Agreement,
     ) -> Result<(), Refusal> {
-        replacement
-            .stop_daemon(self.machine.stop_waits)
-            .map_err(|failure| {
-                let reason = readable(&failure.text());
-                Refusal::new(format!(
-                    "the old camp daemon cannot be stopped: {reason}: run tenter up again"
-                ))
-            })?;
+        for process in [CampProcess::Door, CampProcess::Daemon] {
+            replacement
+                .stop_process(process, self.machine.stop_waits)
+                .map_err(|failure| {
+                    let (name, reason) = (process.name(), readable(&failure.text()));
+                    Refusal::new(format!(
+                        "{name} from before cannot be stopped: {reason}: run tenter up again"
+                    ))
+                })?;
+        }
         // An earlier yes that is replaced must not outlast a daemon that does not start.
-        self.keep_logins(logins)?;
-        // They are written also when none has changed, since those from before can have an older form.
-        replacement.settle(logins).map_err(|failure| {
+        self.keep(agreement)?;
+        // It is written also when nothing has changed, since what is there can have an older form.
+        replacement.settle(agreement).map_err(|failure| {
             let reason = readable(&failure.text());
             Refusal::because(
-                "the camp has crashed, since its logins could not be settled",
+                "the camp has crashed, since what needs a yes could not be settled",
                 reason,
             )
         })?;
@@ -346,15 +358,35 @@ impl Start<'_> {
                 .collect();
             Text::new(variable.into_vec())
         });
-        daemon::start(
-            &self.machine.programs.tenter,
-            &replacement.folder,
-            &records_folder(&self.tenter_folder),
-            environment.collect(),
-        )
-        .map_err(|reason| {
+        let environment: Vec<Text> = environment.collect();
+        let start = |word| {
+            daemon::start(
+                &self.machine.programs.tenter,
+                word,
+                &replacement.folder,
+                &records_folder(&self.tenter_folder),
+                environment.clone(),
+            )
+        };
+        start(daemon::WORD).map_err(|reason| {
             Refusal::because(
                 "the camp has crashed, since its new daemon did not start",
+                readable(&reason),
+            )
+        })?;
+        if agreement.outside.is_empty() {
+            // A door process that was killed can have left commands of the earlier policy.
+            if let Err(error) =
+                stop_left_commands(&replacement.folder, self.machine.stop_waits.asked)
+            {
+                // Running tenter up again would not end it.
+                warn(format!("a command that ran outside may still run: {error}").as_bytes());
+            }
+            return Ok(());
+        }
+        start(outside::WORD).map_err(|reason| {
+            Refusal::because(
+                "the camp runs, but no tent can run a command outside, since the door process did not start",
                 readable(&reason),
             )
         })

@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rustix::process::{getpid, set_child_subreaper};
 use serde::{Deserialize, Serialize};
 
-use crate::camp::{Camps, LiveTent, settled_logins};
+use crate::camp::{Camps, LiveTent, read_agreement};
 use crate::decide::renewal::{Writer, check_program, clean_path};
 use crate::finished::{List, Login};
 use crate::list::{Bytes, Text, nullable};
@@ -119,9 +119,9 @@ impl Job<'_> {
             .live_tents()
             .map_err(|failure| self.not_renewed(&failure.text()))?;
         let tents = with_lists(&tents).map_err(|reason| self.not_renewed(&reason))?;
-        let settled = settled_logins(self.camp_folder)
+        let settled = read_agreement(self.camp_folder)
             .map_err(|failure| self.not_renewed(&failure.text()))?;
-        let choice = choose(self, &tents, &settled);
+        let choice = choose(self, &tents, &settled.logins);
         let old = text_of_old(&choice);
         let Some((login, list)) = choice.newest else {
             if choice.old.is_empty() {
@@ -155,7 +155,7 @@ impl Job<'_> {
     ) -> Result<(), Fault> {
         let renew = login.renew.as_deref().unwrap_or_default();
         let outside_path = list.outside_path.as_bytes();
-        let program = check_program(renew, outside_path, writers)
+        let program = check_program(&renew[0], outside_path, writers, "renew a login")
             .map_err(|unfit| Fault::NotRun(unfit.into_reason()))?;
         let (path, taken_out) = clean_path(outside_path, writers);
         let as_text = |text: &'_ Text| OsStr::from_bytes(text.as_bytes()).to_owned();

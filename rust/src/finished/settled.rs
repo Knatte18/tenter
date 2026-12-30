@@ -1,47 +1,88 @@
-//! The settled logins of a camp, in the one form that their file has, which `docs/design/rust.md` describes.
+//! What a user has settled for a camp, in the one form that its file has, which `docs/design/rust.md` describes.
 
 use serde::de::Error;
 use serde::{Deserialize, Serialize};
 
-use super::WrittenLogin;
+use super::{OutsideCommand, WrittenLogin};
 use crate::list::{Object, objects};
 
 /// The only version of the form that is taken.
 const VERSION: u64 = 2;
 
-/// The settled logins as they are written.
+/// Everything in a policy and its packs that needs a yes from the user.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Agreement {
+    pub logins: Vec<WrittenLogin>,
+    pub outside: Vec<OutsideCommand>,
+}
+
+impl Agreement {
+    /// Reports whether nothing in it needs a yes.
+    pub fn is_empty(&self) -> bool {
+        self.logins.is_empty() && self.outside.is_empty()
+    }
+
+    /// Returns what `known` does not hold as it is.
+    #[must_use]
+    pub fn without_known(&self, known: &Self) -> Self {
+        let logins = self.logins.iter();
+        let outside = self.outside.iter();
+        Self {
+            logins: logins
+                .filter(|login| !known.logins.contains(login))
+                .cloned()
+                .collect(),
+            outside: outside
+                .filter(|command| !known.outside.contains(command))
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// What is settled, as it is written. A file without commands for outside was written before there were any,
+/// or for a camp that has none.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Form {
     version: u64,
     #[serde(deserialize_with = "objects")]
     logins: Vec<WrittenLogin>,
+    #[serde(default, deserialize_with = "objects")]
+    outside: Vec<OutsideCommand>,
 }
 
-/// Settled logins that are to be written.
+/// An agreement that is to be written.
 #[derive(Serialize)]
 pub(crate) struct ToSettle<'a> {
     version: u64,
     logins: &'a [WrittenLogin],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    outside: &'a [OutsideCommand],
 }
 
-/// Returns the logins in the form that their file has.
-pub(crate) fn settled_form(logins: &[WrittenLogin]) -> ToSettle<'_> {
+/// Returns the agreement in the form that its file has.
+pub(crate) fn settled_form(agreement: &Agreement) -> ToSettle<'_> {
     ToSettle {
         version: VERSION,
-        logins,
+        logins: &agreement.logins,
+        outside: &agreement.outside,
     }
 }
 
-/// Returns the settled logins that the content of their file holds. An empty file holds none.
-pub fn read_settled(content: &[u8]) -> serde_json::Result<Vec<WrittenLogin>> {
+/// Returns what the content of the file says is settled. An empty file settles nothing.
+pub fn read_settled(content: &[u8]) -> serde_json::Result<Agreement> {
     if content.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Agreement::default());
     }
-    let Object(Form { version, logins }) = serde_json::from_slice(content)?;
-    if version != VERSION {
+    let Object(form) = serde_json::from_slice::<Object<Form>>(content)?;
+    if form.version != VERSION {
+        let version = form.version;
         let reason = format!("the settled logins have version {version} and not {VERSION}");
         return Err(serde_json::Error::custom(reason));
     }
-    Ok(logins)
+    Ok(Agreement {
+        logins: form.logins,
+        outside: form.outside,
+    })
 }

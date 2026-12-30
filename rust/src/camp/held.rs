@@ -19,14 +19,43 @@ use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
 use crate::finished::List;
 use crate::list::Object;
 
-/// The file in a camp's folder that is locked for as long as the camp has a daemon.
-pub(super) const DAEMON_LOCK_FILE: &str = "program.lock";
+/// A process that a camp has in the background, and has only one of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CampProcess {
+    /// Every camp has it.
+    Daemon,
+    /// Runs commands outside the tents. Only a camp whose policy or packs list such commands has it.
+    Door,
+}
 
-/// The file that says which process is the daemon.
-const DAEMON_FILE: &str = "program.json";
+impl CampProcess {
+    /// Returns what the user knows the process by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Daemon => "the camp daemon",
+            Self::Door => "the door process",
+        }
+    }
 
-/// The only form of that file.
-const DAEMON_VERSION: u32 = 1;
+    /// Returns the name of the file in a camp's folder that is locked for as long as the camp has the process.
+    pub(super) fn lock_file(self) -> &'static str {
+        match self {
+            Self::Daemon => "program.lock",
+            Self::Door => "door.lock",
+        }
+    }
+
+    /// Returns the name of the file in a camp's folder that says which process it is.
+    fn record_file(self) -> &'static str {
+        match self {
+            Self::Daemon => "program.json",
+            Self::Door => "door.json",
+        }
+    }
+}
+
+/// The only form of the file that says which process it is.
+const PROCESS_VERSION: u32 = 1;
 
 // A daemon of an older version is known by these three, so they must stay as they are.
 
@@ -42,16 +71,16 @@ const OTHER_FORM: &str = " holds a tent that was made by another version of tent
 /// The folder in a tent's folder for the sockets that lead out of the tent.
 pub(super) const SOCKETS_FOLDER: &str = "sockets";
 
-/// The record of a camp daemon in its file.
+/// The record of a process of a camp in its file.
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct DaemonRecord {
+pub(crate) struct ProcessRecord {
     version: u32,
     pub process_id: i32,
     /// In the kernel's clock ticks since the machine started.
     pub process_start: u64,
 }
 
-/// A camp that has this process as its daemon, until this is dropped.
+/// A camp that has this process as one of its own, until this is dropped.
 /// A program that is started with the lock holds the camp too, until it ends.
 pub(crate) struct HeldCamp {
     path: PathBuf,
@@ -61,19 +90,22 @@ pub(crate) struct HeldCamp {
 }
 
 impl HeldCamp {
-    /// Makes this process the daemon of the camp whose folder is at the path. A camp has only one.
-    pub fn hold(path: &Path) -> Result<Self, Failure> {
+    /// Makes this process the one that is given, of the camp whose folder is at the path.
+    pub fn hold(path: &Path, process: CampProcess) -> Result<Self, Failure> {
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW;
         let folder = File::options()
             .read(true)
             .custom_flags(flags.bits().cast_signed())
             .open(path)
             .map_err(Failure::at(path))?;
-        let lock_file = path.join(DAEMON_LOCK_FILE);
+        let lock_file = path.join(process.lock_file());
         let lock = Lock::try_take(&lock_file)
             .map_err(Failure::at(&lock_file))?
-            .ok_or_else(|| Failure::about(path, ": the camp has another daemon already"))?;
-        let file = path.join(DAEMON_FILE);
+            .ok_or_else(|| {
+                let name = process.name();
+                Failure::about(path, format!(": {name} runs already"))
+            })?;
+        let file = path.join(process.record_file());
         write_record(&file).map_err(Failure::at(&file))?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -102,28 +134,31 @@ impl HeldCamp {
     }
 }
 
-/// Writes in the file that this process is the camp daemon. A reader finds a whole file or the one before it.
+/// Writes in the file that it is about this process. A reader finds a whole file or the one before it.
 fn write_record(file: &Path) -> io::Result<()> {
     let own = getpid();
-    let record = DaemonRecord {
-        version: DAEMON_VERSION,
+    let record = ProcessRecord {
+        version: PROCESS_VERSION,
         process_id: own.as_raw_nonzero().get(),
         process_start: start_time(own)?,
     };
     replace_file(file, &record)
 }
 
-/// Returns which process was the last daemon of the camp with the folder given, and nothing when it has had none.
+/// Returns which one was the last such process of the camp with the folder given, and nothing when it has had none.
 /// The process may have ended.
-pub(crate) fn read_daemon(camp_folder: &Path) -> Result<Option<DaemonRecord>, Failure> {
-    let file = camp_folder.join(DAEMON_FILE);
+pub(crate) fn read_process(
+    camp_folder: &Path,
+    process: CampProcess,
+) -> Result<Option<ProcessRecord>, Failure> {
+    let file = camp_folder.join(process.record_file());
     let content = match fs::read(&file) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         read => read.map_err(Failure::at(&file))?,
     };
-    let Object(record): Object<DaemonRecord> = serde_json::from_slice(&content)
+    let Object(record): Object<ProcessRecord> = serde_json::from_slice(&content)
         .map_err(|error| Failure::about(&file, format!(" cannot be read: {error}")))?;
-    if record.version != DAEMON_VERSION {
+    if record.version != PROCESS_VERSION {
         let words = " was written by another version of tenter: stop that camp with that version";
         return Err(Failure::about(&file, words));
     }
@@ -140,6 +175,10 @@ pub(crate) struct HeldTent {
     pub bwrap: PathBuf,
     /// Empty when the machine has no git.
     pub git: PathBuf,
+    /// The folders given with `--write`, looked up, and none when nothing was narrowed.
+    pub only_write: Vec<PathBuf>,
+    /// The label that the user gave, and empty without one.
+    pub label: OsString,
     /// The process that made the tent, and ends with it.
     pub maker: Arc<HeldProcess>,
 }
@@ -224,6 +263,8 @@ fn hold_tent(folder: &Path) -> Result<HeldTent, Failure> {
         socket_folder: folder.join(SOCKETS_FOLDER),
         bwrap: path(record.bwrap()),
         git: path(record.git()),
+        only_write: record.only_write().map(path).collect(),
+        label: path(record.label()).into_os_string(),
         maker: Arc::new(maker),
     })
 }

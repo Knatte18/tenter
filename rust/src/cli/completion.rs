@@ -196,6 +196,8 @@ fn bash_arguments(command: &Command) -> Vec<String> {
             ));
         }
         Takes::Nothing | Takes::Number => {}
+        // Which commands there are stands in the policy, and what follows one belongs to it.
+        Takes::Listed => lines.push("[[ -n $first ]] && kind=file options=''".into()),
         Takes::Proposal => lines.push(format!(
             "[[ -z $first ]] && words='{KEYS_TO_ASK_FOR}' || options=''"
         )),
@@ -219,7 +221,7 @@ fn bash_arguments(command: &Command) -> Vec<String> {
             None => continue,
             Some(Value::Folder) => "directory",
             // Which packs there are stands in the policy, which no script reads.
-            Some(Value::Pack) => "''",
+            Some(Value::Pack | Value::Label) => "''",
         };
         let name = option.name;
         lines.push(format!(
@@ -265,6 +267,7 @@ fn zsh(is_described: bool) -> String {
             specs.push(match option.value {
                 Some(Value::Folder) => quoted(&format!("*{option_spec}:folder:_files -/")),
                 Some(Value::Pack) => quoted(&format!("*{option_spec}:pack:")),
+                Some(Value::Label) => quoted(&format!("{option_spec}:text:")),
                 None => quoted(&option_spec),
             });
         }
@@ -272,7 +275,7 @@ fn zsh(is_described: bool) -> String {
         let (name, specs) = (command.name, specs.join(" "));
         // The options of tenter end where a program to run begins.
         let end = match command.takes {
-            Takes::Program => "-A '-*' ",
+            Takes::Program | Takes::Listed => "-A '-*' ",
             _ => "",
         };
         script.push_str(&format!(
@@ -291,6 +294,7 @@ fn zsh_arguments(command: &Command) -> Vec<String> {
         }
         Takes::Nothing => Vec::new(),
         Takes::Number => vec![quoted("1:number:")],
+        Takes::Listed => vec![quoted("1:name:"), quoted("*:argument:_files")],
         Takes::Proposal => vec![
             quoted(&format!("1:key:({KEYS_TO_ASK_FOR})")),
             quoted("2:value:_files"),
@@ -363,7 +367,7 @@ fn fish(is_described: bool) -> String {
         for option in options_after(command) {
             let what = match option.value {
                 Some(Value::Folder) => format!("-l {} -x {FOLDERS}", option.name),
-                Some(Value::Pack) => format!("-l {} -x", option.name),
+                Some(Value::Pack | Value::Label) => format!("-l {} -x", option.name),
                 None => format!("-l {}", option.name),
             };
             add(&takes_options, &what, option.line);
@@ -372,7 +376,7 @@ fn fish(is_described: bool) -> String {
             add(name, &format!("-a {}", one.name), one.line);
         }
         match command.takes {
-            Takes::Nothing | Takes::Number => {}
+            Takes::Nothing | Takes::Number | Takes::Listed => {}
             Takes::Proposal => add(name, &format!("-a \"{KEYS_TO_ASK_FOR}\""), ""),
             Takes::Folder => add(name, FOLDERS, ""),
             Takes::Path | Takes::Program => add(name, "-F", ""),

@@ -63,6 +63,9 @@ const USUAL_ANSWER_WAIT: Duration = Duration::from_secs(20);
 /// It is longer than the time that git gets between being asked to end and being killed.
 const END_WAIT: Duration = Duration::from_millis(2500);
 
+/// How long a command that runs outside gets between being asked to end and being killed.
+const COMMAND_GRACE: Duration = Duration::from_secs(1);
+
 /// How long `tenter down` waits for what it stops, after it has asked and after it has killed.
 /// It is longer than the time that the camp daemon waits for the end of its own programs.
 const STOP_WAIT: Duration = Duration::from_secs(3);
@@ -77,6 +80,7 @@ fn main() -> ExitCode {
             killed_after: Duration::from_secs(1),
         },
         daemon: daemon_settings(&arguments),
+        command_grace: COMMAND_GRACE,
         machine,
     };
     play_renewal_when_set(&arguments);

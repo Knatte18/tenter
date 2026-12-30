@@ -38,6 +38,7 @@ pub fn text(path: &[&'static Command]) -> String {
         Takes::Path => " [path]",
         Takes::Program => " <program> [argument]...",
         Takes::Proposal => " <key> <value> <reason>",
+        Takes::Listed => " <name> [argument]...",
         Takes::Number => " [number]",
         Takes::Command => " [command]",
     };

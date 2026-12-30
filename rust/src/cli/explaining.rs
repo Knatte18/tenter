@@ -5,11 +5,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::door;
-use crate::finished::List;
+use crate::finished::{List, OutsideCommand};
 
-/// The text for every tent. It names where the lines about git and the path of the policy go.
+/// The text for every tent. It names where the lines about git, those about commands outside
+/// and the path of the policy go.
 const EXPLANATION: &str = include_str!("explanation.txt");
 const GIT_PLACE: &str = "{git}";
+const OUTSIDE_PLACE: &str = "{outside}";
 const POLICY_PLACE: &str = "{policy}";
 
 /// The words of the policy for the commands that are refused whole over a file that they cannot change.
@@ -30,7 +32,9 @@ const CHANGING_FILES: [&str; 10] = [
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
     let about = about_git(&door::in_order(&words), list.holds_git());
-    let text = EXPLANATION.replace(GIT_PLACE, &about);
+    let text = EXPLANATION
+        .replace(GIT_PLACE, &about)
+        .replace(OUTSIDE_PLACE, &about_outside(&list.outside));
     let (before, after) = text
         .split_once(POLICY_PLACE)
         .expect("the text built into the program has room for the path of the policy");
@@ -40,6 +44,28 @@ pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
         after.as_bytes(),
     ]
     .concat()
+}
+
+/// Returns the lines about the commands that run outside, which are none when there are no such commands.
+fn about_outside(commands: &[OutsideCommand]) -> String {
+    if commands.is_empty() {
+        return String::new();
+    }
+    let names = commands.iter().map(|command| {
+        let name = String::from_utf8_lossy(command.name.as_bytes());
+        let takes = if command.takes_arguments {
+            " [argument]..."
+        } else {
+            ""
+        };
+        format!("  tenter outside {name}{takes}\n")
+    });
+    let names: String = names.collect();
+    format!(
+        "- These commands run outside the tent, and start in the folder you stand in:\n{names}\
+         \x20 Exit code 125 and \"tenter: error:\" mean that tenter refused or stopped it, and why.\n\
+         \x20 /tmp there is not /tmp here: send contents on standard input.\n"
+    )
 }
 
 /// Returns the lines about git for a tent whose git door takes what the words stand for.

@@ -202,21 +202,25 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   Commands that only look, such as `git status` and `git log`, work too.
   The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
   [Git](docs/design/git.md) says more.
+- **A few commands can run outside**, when the policy lists them under `outside` and you say yes in `tenter up`.
+  They run with all your rights.
+  [A program that judges what an agent asks for](docs/design/doors.md) shows how to let through only what you mean to.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `tenter init [folder]` | Makes a first policy in the folder |
-| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins it shows |
-| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, and `--without <pack>` leaves a pack of the policy out of the tent |
+| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins and commands it shows |
+| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, `--without <pack>` leaves a pack of the policy out of the tent, and `--label <text>` tells the commands that run outside what the tent is for |
 | `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
 | `tenter list` | Lists the running tents of this camp, with the packs each was started without |
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
 | `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
+| `tenter outside <name>` | Run by the agent in its tent. Has a command that the policy lists under `outside` run outside the tent, [with all your rights](docs/design/packs.md#commands-that-run-outside) |
 | `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
-| `tenter down` | Stops the camp and its tents, and takes back the yes to its logins. `--yes` skips the question about running tents |
+| `tenter down` | Stops the camp and its tents, and takes back the yes to its logins and commands. `--yes` skips the question about running tents |
 | `tenter --version` | Prints the version of tenter |
 
 Without a folder, `init` and `up` use the one you stand in.

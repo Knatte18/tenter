@@ -1,4 +1,4 @@
-//! Stops the live tents and the daemon of a camp, first by asking and then by force, and removes a stopped camp.
+//! Stops the live tents and the processes of a camp, first by asking and then by force, and removes a stopped camp.
 //!
 //! Each process is held before it is signalled, so that a number that was given to another process is never hit.
 
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::held::{DAEMON_LOCK_FILE, read_daemon, read_tent};
+use super::held::{CampProcess, read_process, read_tent};
 use super::listed::{Camp, CampTent, REPLACING_FILE, tents_in};
 use super::lock::{is_locked, wait_while_locked};
 use super::process::HeldProcess;
@@ -84,18 +84,29 @@ impl Camps {
         Ok(())
     }
 
-    /// Ends the daemon of the camp, and returns when its process and its lock are gone.
+    /// Ends the process of the camp, and returns when it and its lock are gone.
     /// It does nothing for a camp that is not stopping.
-    /// The daemon is killed after the first wait, and it is an error when something is left after the second.
-    pub fn stop_daemon(&self, camp: &Camp, waits: StopWaits) -> Result<(), Failure> {
-        end_daemon(named(camp), waits, || {
-            // A camp that is started anew meanwhile has a daemon that must live on.
+    /// The process is killed after the first wait, and it is an error when something is left after the second.
+    pub fn stop_process(
+        &self,
+        camp: &Camp,
+        process: CampProcess,
+        waits: StopWaits,
+    ) -> Result<(), Failure> {
+        end_process(named(camp), process, waits, || {
+            // A camp that is started anew meanwhile has processes that must live on.
             let lock = self.lock()?;
             if lock.is_none() || !is_stopping(&camp.folder)? {
-                return Ok(DaemonNow::default());
+                return Ok(ProcessNow::default());
             }
-            look_at_daemon(&camp.folder)
+            look_at_process(&camp.folder, process)
         })
+    }
+
+    /// Reports whether the camp is still stopping, which one that has been started anew or is gone is not.
+    pub fn is_still_stopping(&self, camp: &Camp) -> Result<bool, Failure> {
+        let lock = self.lock()?;
+        Ok(lock.is_some() && is_stopping(&camp.folder)?)
     }
 
     /// Removes all that is written about the camp when it is stopping. A camp that is started or gone stays as it is.
@@ -224,38 +235,42 @@ fn left_after(
     Ok(left)
 }
 
-/// What there is of a camp's daemon at one moment.
+/// What there is of a camp's process at one moment.
 #[derive(Default)]
-pub(super) struct DaemonNow {
+pub(super) struct ProcessNow {
     /// Nothing when no process is written down, and when that one has ended.
     process: Option<HeldProcess>,
-    /// Whether somebody holds the daemon's lock, which can also be a program that the daemon has started.
+    /// Whether somebody holds the lock of the process, which can also be a program that it has started.
     is_locked: bool,
 }
 
-/// Returns what there is of the daemon of the camp with the folder given.
-pub(super) fn look_at_daemon(camp_folder: &Path) -> Result<DaemonNow, Failure> {
-    let process = match read_daemon(camp_folder)? {
+/// Returns what there is of the process of the camp with the folder given.
+pub(super) fn look_at_process(
+    camp_folder: &Path,
+    process: CampProcess,
+) -> Result<ProcessNow, Failure> {
+    let lock = camp_folder.join(process.lock_file());
+    let process = match read_process(camp_folder, process)? {
         Some(record) => HeldProcess::hold_started(record.process_id.into(), record.process_start)
             .map_err(Failure::at(camp_folder))?,
         None => None,
     };
-    let lock = camp_folder.join(DAEMON_LOCK_FILE);
     let is_locked = is_locked(&lock).map_err(Failure::at(&lock))?;
-    Ok(DaemonNow { process, is_locked })
+    Ok(ProcessNow { process, is_locked })
 }
 
-/// Ends the daemon that `look` finds, and returns when neither its process nor its lock is left.
+/// Ends the process that `look` finds, and returns when neither it nor its lock is left.
 /// It is asked to end, and killed after the first wait. An error names the camp when something is left after the second.
-pub(super) fn end_daemon(
+pub(super) fn end_process(
     camp: &Path,
+    ending: CampProcess,
     waits: StopWaits,
-    look: impl Fn() -> Result<DaemonNow, Failure>,
+    look: impl Fn() -> Result<ProcessNow, Failure>,
 ) -> Result<(), Failure> {
     let mut is_killing = false;
     let mut deadline = Instant::now() + waits.asked;
     loop {
-        let DaemonNow { process, is_locked } = look()?;
+        let ProcessNow { process, is_locked } = look()?;
         let has_ended = match process {
             None => true,
             Some(process) => end_by(&process, deadline, is_killing).map_err(Failure::at(camp))?,
@@ -272,10 +287,11 @@ pub(super) fn end_daemon(
         }
         if is_killing {
             let waited = waits.killed;
+            let (name, lock) = (ending.name(), ending.lock_file());
             return Err(Failure::about(
                 camp,
                 format!(
-                    ": the camp daemon was killed, and its lock {DAEMON_LOCK_FILE} is still not free after {waited:?}"
+                    ": {name} was killed, and its lock {lock} is still not free after {waited:?}"
                 ),
             ));
         }

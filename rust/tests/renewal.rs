@@ -517,7 +517,13 @@ fn starts_no_program_that_an_agent_could_replace() {
             tent: Some(b"the tent of shop"),
         };
         let renew = login.renew.as_ref().unwrap();
-        let (is_replaceable, said) = match check_program(renew, search_path.as_bytes(), &[writer]) {
+        let checked = check_program(
+            &renew[0],
+            search_path.as_bytes(),
+            &[writer],
+            "renew a login",
+        );
+        let (is_replaceable, said) = match checked {
             Ok(_) => (false, Vec::new()),
             Err(Unfit::Replaceable { reason, .. }) => (true, reason),
             Err(Unfit::Unstartable(reason)) => (false, reason),
@@ -669,21 +675,32 @@ fn tells_when_a_key_ends() {
 }
 
 #[test]
-fn takes_the_settled_logins_in_their_one_form() {
+fn takes_what_is_settled_in_its_one_form() {
     let right: Value = serde_json::from_str(SETTLED).unwrap();
-    let logins = read_settled(SETTLED.as_bytes()).unwrap();
-    assert_eq!(serde_json::to_value(&logins).unwrap(), right["logins"]);
+    let settled = read_settled(SETTLED.as_bytes()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&settled.logins).unwrap(),
+        right["logins"]
+    );
+    assert!(settled.outside.is_empty());
     // Nothing is settled in a new camp.
     assert!(read_settled(b"").unwrap().is_empty());
     let with = |field: &str, value: Value| {
-        let mut wrong = right.clone();
-        wrong[field] = value;
-        wrong.to_string()
+        let mut changed = right.clone();
+        changed[field] = value;
+        changed.to_string()
     };
+    let commands = json!([{
+        "file": raw("/p/policy.yaml"), "name": raw("start-db"), "words": [raw("docker"), raw("start")],
+        "takes_arguments": false, "program": raw("/usr/bin/docker"),
+    }]);
+    let settled = read_settled(with("outside", commands.clone()).as_bytes()).unwrap();
+    assert_eq!(serde_json::to_value(&settled.outside).unwrap(), commands);
     for wrong in [
         with("version", json!(1)),
         with("new", json!(1)),
         with("logins", Value::Null),
+        with("outside", Value::Null),
         "{\"version\": 2}".to_owned(),
         SETTLED.replacen('{', "{\"version\": 2,", 1),
         SETTLED.replace("YXBpLmV4YW1wbGUuY29tOjQ0Mw==", "api.example.com"),

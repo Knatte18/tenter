@@ -12,7 +12,7 @@ use super::starting::{Outside, check_own_places, decider_text, list_for, list_qu
 use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten};
 use crate::camp::{Camp, Camps};
 use crate::decide::{PackState, ReadList, Refused, Unread};
-use crate::finished::{Entry, Kind, List, Position, Repository};
+use crate::finished::{Entry, Kind, List, OutsideCommand, Position, Repository};
 use crate::list::{FullPath, Text};
 use crate::look_up::{clean, explain, parent};
 use crate::places::sockets_outside;
@@ -238,6 +238,10 @@ impl Printed {
         });
         self.section("programs", programs);
         self.section("commands of the git door", of_texts(&list.git_commands));
+        self.section(
+            "commands that run outside, with all your rights",
+            list.outside.iter().map(outside_line),
+        );
         self.section("warnings", of_texts(&list.warnings));
         self.section("notes", of_texts(&list.notes));
         let variables = list.environment.iter().map(|variable| {
@@ -250,6 +254,29 @@ impl Printed {
         self.section("folders of PATH", search_path);
         self.section("starts in", [list.start_folder.as_bytes().to_vec()]);
     }
+}
+
+/// Returns the line about a command that runs outside.
+fn outside_line(command: &OutsideCommand) -> Vec<u8> {
+    let program = command.program.as_ref();
+    let program = program.map_or(b"not found".as_slice(), FullPath::as_bytes);
+    let arguments: &[u8] = if command.takes_arguments {
+        b", with any arguments"
+    } else {
+        b""
+    };
+    let parts: [&[u8]; 9] = [
+        command.name.as_bytes(),
+        b": ",
+        &command.line(),
+        arguments,
+        b"  (",
+        program,
+        b", ",
+        command.file.as_bytes(),
+        b")",
+    ];
+    parts.concat()
 }
 
 /// Returns the text with the line that decided it.

@@ -1,5 +1,0 @@
-# The door to example-door-server, which runs outside the tents.
-# Set EXAMPLE_DOOR_DIR to the agent's own socket folder where you start tenter run. Without it, the tent has no door.
-commands: [example-door]
-sockets:  ["${env:EXAMPLE_DOOR_DIR:-/nonexistent}"]
-env:      [EXAMPLE_DOOR_DIR]

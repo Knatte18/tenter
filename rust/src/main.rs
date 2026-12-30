@@ -28,6 +28,8 @@ fn main() -> ExitCode {
             proxy: None,
             waits: machine.proxy_waits,
         },
+        // It is shorter than what tenter up and tenter down wait for the process that stops the command.
+        command_grace: Duration::from_secs(5),
         machine,
     };
     tenter::run(&arguments, &settings)

@@ -2,8 +2,8 @@
 
 use serde_json::Value;
 use tenter::policy::{
-    AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, Path, PathForm,
-    PathLine, Position, Request, Variable, add_value, read_pack, read_policy,
+    AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, OutsideLine,
+    Path, PathForm, PathLine, Position, Request, Variable, add_value, read_pack, read_policy,
 };
 
 /// The name of the file that is read, in every position.
@@ -169,6 +169,16 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("variable tenter sets", Policy, "path: ..\nenv: [PATH=/a]", 2, "PATH"),
         ("file from elsewhere", Policy, "path: ..\nfiles:\n  /etc/a: ../a", 3, "../a"),
 
+        ("commands for outside as a list", Policy, "path: ..\noutside: [docker start testdb]", 2, "a command each"),
+        ("command for outside with a wrong name", Policy, "path: ..\noutside:\n  a/b: c", 3, "cannot be the name"),
+        ("command for outside that says nothing", Pack, "outside:\n  a: ' '", 2, "needs a command"),
+        ("command for outside by a relative path", Pack, "outside:\n  a: ./b", 2, "full path"),
+        ("command for outside with a variable", Pack, "outside:\n  a: b ${env:C}", 2, "without a shell"),
+        ("command for outside with quotes", Pack, "outside:\n  a: b 'c d'", 2, "without a shell"),
+        ("command for outside without run", Pack, "outside:\n  a: {arguments: any}", 2, "needs a run line"),
+        ("command for outside with some arguments", Pack, "outside:\n  a: {run: b, arguments: some}", 2, "only the word any"),
+        ("command for outside with an unknown key", Pack, "outside:\n  a: {run: b, folder: c}", 2, "unknown key folder"),
+
         ("path in a pack", Pack, "read: [/a]\npath: ..", 2, "path"),
         ("pack in a pack", Pack, "packs: [go]", 1, "packs"),
         ("git commands in a pack", Pack, "commands: [git]\ngit: [add]", 2, "only the policy"),
@@ -316,6 +326,9 @@ env: [EDITOR, "A=b=${folder-as-name}"]
 files:
   ~/.example/login.json: login/./a.json
 sockets: ["${env:SHARED}/service"]
+outside:
+  start-db: docker  start testdb
+  jobs: {run: /opt/my-jobs, arguments: any}
 "#;
     let policy = read_policy(FILE, content.as_bytes()).unwrap();
     let lines = &policy.lines;
@@ -371,6 +384,17 @@ sockets: ["${env:SHARED}/service"]
         variable("A", Some("b=${folder-as-name}")),
     ];
     assert_eq!(lines.env, variables);
+    let outside = |line, name: &str, words: &[&str], takes_arguments| OutsideLine {
+        position: at(line),
+        name: name.to_owned(),
+        words: texts(words),
+        takes_arguments,
+    };
+    let commands = [
+        outside(16, "start-db", &["docker", "start", "testdb"], false),
+        outside(17, "jobs", &["/opt/my-jobs"], true),
+    ];
+    assert_eq!(lines.outside, commands);
     assert_eq!(lines.files[0].source, "login/a.json");
     assert_eq!(lines.every_address, None);
 

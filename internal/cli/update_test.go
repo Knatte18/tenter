@@ -121,7 +121,7 @@ network:
 	}
 
 	// The daemon of v1.3.0 takes the request, but not the list of the new tent.
-	const unread = "/list cannot be read: the finished list has version 9 and not 8 at line 1 column 12"
+	const unread = "/list cannot be read: the finished list has version 10 and not 8 at line 1 column 13"
 	daemon := answerInPlaceOfDaemon(t, socket, func(_ int, tent string) string {
 		return filepath.Join(filepath.Dir(socket), "tents", tent) + unread
 	})
@@ -139,12 +139,12 @@ network:
 	}
 	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
 	const ofOtherVersion = " was written by another version of tenter, or is damaged"
-	mustRefuse(t, project, "the settled logins cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
+	mustRefuse(t, project, "what is settled cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
 		"run", "true")
 	mustEndWith(t, project, 3, "the logins above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
-		settledFile + ofOtherVersion + ", so each login counts as new",
+		settledFile + ofOtherVersion + ", so each login and each command under outside counts as new",
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network and no commits until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",

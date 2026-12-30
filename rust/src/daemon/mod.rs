@@ -25,7 +25,7 @@ use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
 use crate::ask::serve::Desk;
-use crate::camp::{Camps, HeldCamp};
+use crate::camp::{CampProcess, Camps, HeldCamp};
 use crate::faults::{EXIT_FAILED, Faults, note_panics};
 use crate::guard;
 use crate::guard::serve::Guard;
@@ -35,8 +35,9 @@ use crate::list::{Object, Text};
 use crate::listening::listen;
 use crate::refusal::Refusal;
 use crate::{kernel, limit};
-pub(crate) use asking::{NotAsked, ask_to_serve};
+pub(crate) use asking::{NotAsked, SOCKET, answer, answer_requests, ask_to_serve};
 use renewals::Renewals;
+pub(crate) use serving::NotServed;
 use serving::Serving;
 pub(crate) use starting::start;
 
@@ -102,16 +103,9 @@ pub(crate) fn run(
     started_by: &OsStr,
     settings: &Settings,
 ) -> Result<ExitCode, Refusal> {
-    kernel::keep_open_files()
-        .map_err(|error| Refusal::because("the open files cannot be marked", error))?;
-    let handed = |number| {
-        let file = kernel::take_open_file(number).map(File::from);
-        file.map_err(|error| Refusal::because("the camp daemon is started by tenter up", error))
-    };
-    let answers = handed(ANSWERS)?;
-    let variables = handed(VARIABLES)?;
+    let (answers, variables) = take_handed()?;
     note_panics();
-    let faults = Arc::new(Faults::new(records.into()));
+    let faults = Arc::new(Faults::new(records.into(), CampProcess::Daemon.name()));
     let start = Start {
         camp_folder: Path::new(camp_folder),
         records,
@@ -120,6 +114,19 @@ pub(crate) fn run(
         faults: &faults,
     };
     Ok(faults.watch(|| start.run(answers, variables)))
+}
+
+/// Returns the open files that a process of a camp was started with:
+/// where it says once whether it serves, and where the variables come from.
+/// It keeps every open file from the programs that this process starts, which must have one thread.
+pub(crate) fn take_handed() -> Result<(File, File), Refusal> {
+    kernel::keep_open_files()
+        .map_err(|error| Refusal::because("the open files cannot be marked", error))?;
+    let handed = |number| {
+        let file = kernel::take_open_file(number).map(File::from);
+        file.map_err(|error| Refusal::because("only tenter up starts this process", error))
+    };
+    Ok((handed(ANSWERS)?, handed(VARIABLES)?))
 }
 
 /// What a daemon is started with.
@@ -169,7 +176,8 @@ impl Start<'_> {
         limit::turn_off_core_dumps().map_err(failed("turn off core dumps"))?;
         limit::raise().map_err(failed("raise the limit on open files"))?;
         kernel::keep_exit_statuses().map_err(failed("keep how programs end"))?;
-        let camp = HeldCamp::hold(self.camp_folder).map_err(|failure| failure.text())?;
+        let camp = HeldCamp::hold(self.camp_folder, CampProcess::Daemon)
+            .map_err(|failure| failure.text())?;
 
         let faults = self.faults;
         let guard = Guard::new(
@@ -279,7 +287,11 @@ fn begin_serving(
     let (ended, ends_requests) = io::pipe().map_err(failed)?;
     let all = Arc::clone(serving);
     faults
-        .spawn(move || asking::answer_requests(&all, &listener, &ended))
+        .spawn(move || {
+            let faults = Arc::clone(&all.faults);
+            let serve = Arc::new(move |name: &OsStr| all.serve_named(name));
+            asking::answer_requests(&serve, &faults, &listener, &ended);
+        })
         .map_err(failed)?;
     Ok(ends_requests)
 }
@@ -290,7 +302,7 @@ fn proxy_failed(reason: &[u8]) -> Vec<u8> {
 }
 
 /// Reads the variables that the camp was started with, each with its name and value.
-fn read_variables(mut file: File) -> io::Result<Variables> {
+pub(crate) fn read_variables(mut file: File) -> io::Result<Variables> {
     let mut content = Vec::new();
     file.read_to_end(&mut content)?;
     let Object(Handed { environment }) = serde_json::from_slice(&content)?;

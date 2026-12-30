@@ -403,8 +403,9 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		t.Error("the signal from outside did nothing; want it to end the process")
 	}
 
-	// The first program in a tent is the released file. All that it does there for a user is print help and ask for a line.
-	const isTent, daemonWord = "this is a tent", "camp-daemon"
+	// The first program in a tent is the released file.
+	// All that it does there for a user is print help, ask for a line and have a listed command run outside.
+	const isTent, daemonWord, doorWord = "this is a tent", "camp-daemon", "door-process"
 	releasedInTent := func(arguments ...string) tenttest.Finished {
 		t.Helper()
 		script := []string{"run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh"}
@@ -414,7 +415,7 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	if !slices.Contains(commands, "run") {
 		t.Errorf("in a tent, tenter --help names the commands %q; want run among them", commands)
 	}
-	own := []string{"make", "end-of-the-tent", daemonWord, "renew-a-login", "unknown"}
+	own := []string{"make", "end-of-the-tent", daemonWord, doorWord, "renew-a-login", "unknown"}
 	for _, word := range append(commands, own...) {
 		if word == "help" || word == "completion" {
 			continue
@@ -422,6 +423,8 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		want := isTent
 		if word == "ask" {
 			want = "tenter ask takes a key, a value and a reason"
+		} else if word == "outside" {
+			want = "the policy of this tent lists none under outside"
 		}
 		if got := releasedInTent(word, "/none"); got.Code != 125 || !strings.Contains(got.Errors, want) {
 			t.Errorf("tenter %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, want)
@@ -431,9 +434,9 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	released := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "released"))
 	for _, word := range own {
 		outside, want := exec.Command(released, word, "/none"), ""
-		if word == daemonWord {
-			// Without an open file to answer in, the daemon does not start.
-			outside, want = exec.Command(released, word, "/none", "/none"), "the camp daemon is started by tenter up"
+		if word == daemonWord || word == doorWord {
+			// Without an open file to answer in, neither process starts.
+			outside, want = exec.Command(released, word, "/none", "/none"), "only tenter up starts this process"
 		}
 		got := tenttest.Run(t, outside)
 		if got.Code != 125 || !strings.Contains(got.Errors, want) || strings.Contains(got.Errors, isTent) {

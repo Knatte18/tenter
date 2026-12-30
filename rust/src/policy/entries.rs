@@ -207,7 +207,7 @@ impl Reader {
                     adds_node = node;
                 }
                 "expires" => expires = Some(self.field("expires", node)?),
-                "renew" => renew = Some(self.renew_command(node)?),
+                "renew" => renew = Some(self.command_words("renew", node)?),
                 unknown => {
                     return Err(self.refuse(word, format!("unknown key {unknown} under login")));
                 }
@@ -236,20 +236,24 @@ impl Reader {
     }
 
     /// Returns the words of the command that the node holds.
-    fn renew_command(&self, node: &Node) -> Result<Vec<String>, LineError> {
-        let text = self.checked("renew", node)?;
+    /// `key` is what the command stands under.
+    pub(super) fn command_words(&self, key: &str, node: &Node) -> Result<Vec<String>, LineError> {
+        let text = self.checked(key, node)?;
         let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
         let Some(program) = words.first() else {
-            return Err(self.refuse(node, "renew needs a command, such as example renew"));
+            let reason = format!("{key} needs a command, such as example start");
+            return Err(self.refuse(node, reason));
         };
         if program.contains('/') && !program.starts_with('/') {
             let reason = format!(
-                "renew begins with the name of a program or its full path, and not with {program}"
+                "{key} begins with the name of a program or its full path, and not with {program}"
             );
             return Err(self.refuse(node, reason));
         }
         if text.contains("${") {
-            let reason = "renew runs as it is written, without a shell, so a ${ is never filled in";
+            let reason = format!(
+                "{key} runs as it is written, without a shell, so a ${{ is never filled in"
+            );
             return Err(self.refuse(node, reason));
         }
         Ok(words)

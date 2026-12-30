@@ -20,7 +20,7 @@ pub struct Command {
 pub struct Choice {
     /// The name without the two dashes.
     pub name: &'static str,
-    /// What follows the option, which can then be given several times. An option without a value is a switch.
+    /// What follows the option. An option without a value is a switch.
     pub value: Option<Value>,
     pub line: &'static str,
 }
@@ -31,6 +31,8 @@ pub enum Value {
     Folder,
     /// A pack that the policy names.
     Pack,
+    /// A text of the user's own, of which one counts.
+    Label,
 }
 
 impl Value {
@@ -39,6 +41,7 @@ impl Value {
         match self {
             Self::Folder => "folder",
             Self::Pack => "pack",
+            Self::Label => "text",
         }
     }
 
@@ -47,6 +50,7 @@ impl Value {
         match self {
             Self::Folder => "./docs",
             Self::Pack => "claude",
+            Self::Label => "review",
         }
     }
 }
@@ -63,6 +67,8 @@ pub enum Takes {
     Program,
     /// The key of a line for the policy, its value, and why it is needed.
     Proposal,
+    /// The name of a command that the policy lists under `outside`, and everything after it.
+    Listed,
     /// At most one number of a proposal.
     Number,
     /// The names that lead to a command.
@@ -80,6 +86,7 @@ pub enum Does {
     Camps,
     Log,
     Ask,
+    Outside,
     Approve,
     Down,
     Help,
@@ -152,14 +159,15 @@ The folder is a _tenter folder, or one that holds a _tenter folder.
 Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
 A camp that is already started gets a new camp daemon, and its tents live on.
 It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
-tenter up asks before it lets the tents use a login that is new or changed. A yes lasts until tenter down.
+tenter up asks before it lets the tents use a login, or have a command run outside, that is new or changed.
+A yes lasts until tenter down.
 The exit code is 3 when it must ask and there is no terminal to ask in, and 125 when it fails for another reason.",
         examples: &["tenter up", "tenter up ./shop"],
         takes: Takes::Folder,
         options: &[Choice {
             name: "yes",
             value: None,
-            line: "agree to the logins it shows, without asking",
+            line: "agree to the logins and commands it shows, without asking",
         }],
         below: &[],
         does: Does::Up,
@@ -186,6 +194,11 @@ It is 125 when tenter could not start the program.",
                 line: "let the program change only this folder of the project; can be given several times",
             },
             WITHOUT,
+            Choice {
+                name: "label",
+                value: Some(Value::Label),
+                line: "tell the commands that run outside for this tent, in TENTER_LABEL, what it is for",
+            },
         ],
         below: &[],
         does: Does::Run,
@@ -266,6 +279,22 @@ The reason says why the line is needed. It is one argument, so put it in quotes.
         does: Does::Ask,
     },
     Command {
+        name: "outside",
+        line: "run from inside a tent a command that the policy lists under outside",
+        about: "Runs from inside a tent a command that the policy lists under outside.
+An agent runs it in its tent, and the command runs outside, with all the rights of the user.
+In the tent, /etc/tenter names the commands it has.
+Everything after the name goes to the command, which must be listed with arguments: any to take it.
+Input, output and errors pass as they come, and the exit code is the command's own.
+It is 125 when tenter did not run the command or cut it off.
+The command starts in the folder you stand in, and is stopped when tenter outside is.",
+        examples: &["tenter outside start-db", "tenter outside jobs add nightly"],
+        takes: Takes::Listed,
+        options: &[],
+        below: &[],
+        does: Does::Outside,
+    },
+    Command {
         name: "approve",
         line: "show what agents ask for, and change the policy when you say yes",
         about: "Shows what agents ask for, and changes the policy when you say yes.
@@ -284,7 +313,7 @@ Without a terminal to ask in, it prints the proposals and changes nothing.",
         about: "Stops the camp and its tents.
 The camp is the one that covers the folder you stand in.
 tenter down asks before it stops running tents.
-It takes back every yes to the camp's logins, so the next tenter up asks about them again.",
+It takes back every yes to the camp's logins and commands, so the next tenter up asks about them again.",
         examples: &["tenter down", "tenter down --yes"],
         takes: Takes::Nothing,
         options: &[Choice {

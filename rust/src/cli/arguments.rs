@@ -51,7 +51,10 @@ impl Asked {
             } else {
                 asked.take_option(text, &mut words)?;
             }
-            let takes_all = matches!(asked.command().takes, Takes::Program | Takes::Proposal);
+            let takes_all = matches!(
+                asked.command().takes,
+                Takes::Program | Takes::Proposal | Takes::Listed
+            );
             if takes_all && !asked.arguments.is_empty() {
                 asked.arguments.extend(words.cloned());
                 break;
@@ -204,6 +207,9 @@ impl Asked {
             Takes::Program if self.arguments.first().is_none_or(|name| name.is_empty()) => {
                 Err(Refusal::new(format!("name a program, as in {name} bash")))
             }
+            Takes::Listed if self.arguments.is_empty() => Err(Refusal::new(format!(
+                "name a command, as in {name} start-db: in a tent, /etc/tenter names those that it has"
+            ))),
             _ => Ok(()),
         }
     }

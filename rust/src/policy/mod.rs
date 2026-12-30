@@ -5,6 +5,7 @@
 
 mod adding;
 mod entries;
+mod outside;
 mod paths;
 mod spacing;
 mod values;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 pub use adding::{add_value, line_with, lists_value};
 pub use entries::{AddedHeader, Entry, Login, Request};
+pub use outside::OutsideLine;
 pub(crate) use paths::is_protected;
 pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};
 pub use values::{Address, Variable};
@@ -78,6 +80,8 @@ pub struct Lines {
     pub every_address: Option<Position>,
     pub env: Vec<Variable>,
     pub files: Vec<PutInFile>,
+    /// No two have the same name.
+    pub outside: Vec<OutsideLine>,
 }
 
 /// The name of a pack, a program or a command of git.
@@ -188,6 +192,7 @@ impl Reader {
             "network" => self.add_network(lines, value)?,
             "env" => lines.env = self.variables(value)?,
             "files" => lines.files = self.put_in_files(value)?,
+            "outside" => lines.outside = self.outside_lines(value)?,
             unknown => return Err(self.refuse(key, format!("unknown key {unknown}"))),
         }
         Ok(())
