@@ -837,7 +837,8 @@ and neither depends on how the other does it.
 ### Examples that both sides read
 
 The folder `examples` holds an example of each form and rule in that table.
-Tests on both sides read them, so that neither side changes a form alone:
+Its folder `door` is something else: [an example for users](doors.md).
+Tests on both sides read the others, so that neither side changes a form alone:
 
 | Example | What it is |
 | --- | --- |

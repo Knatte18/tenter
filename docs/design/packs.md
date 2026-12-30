@@ -293,8 +293,10 @@ sockets: ["${env:MY_SERVICE_DIR}"]
 - `exclude` wins over `sockets`.
 - The sockets that programs in the tent make themselves work without a line.
 - The program behind the socket must itself check what it agrees to. Tenter does not see what is said.
+  Never open the socket of one that does whatever it is asked, such as that of Docker or `tmux`.
 
 Such a pack comes from the program or from you, and lies in `packs/`.
+[A door of your own](doors.md) has an example to copy, with a pack, a client and a server, and the rules for making it safe.
 
 ## When an agent needs more
 

@@ -67,7 +67,7 @@ The tests start tents, so they run outside the tents.
   A process beside it waits for its end, and then kills those that work for its projects: a tent maker,
   which it knows by the path of the list, and the camp daemon and the proxy, which it knows by the camp's folder.
   In the tests in Rust, the kernel kills each `tenter` when the test that started it ends.
-- Nothing waits for time to pass, with thirteen exceptions:
+- Nothing waits for time to pass, with fourteen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -80,12 +80,13 @@ The tests start tents, so they run outside the tents.
   the second that a login file which is being written gets to become whole, in the tests in Rust,
   the two seconds that a git which ignores `TERM` has before the git guard kills it, in the tests in Rust,
   the time that a test holds the lock of a camp daemon that is gone, while something waits for that daemon to end,
+  the time that the server of [the example of a door](doors.md) gives a connection without a word,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All thirteen are real, since they wait for real processes, files, folders and connections.
-  The tests shorten the first six,
+  All fourteen are real, since they wait for real processes, files, folders and connections.
+  The tests shorten the first six and that of the example,
   and leave the seventh, the eighth, the ninth, the tenth and the eleventh as they are, since those times are constants.
   When a login is renewed, and how long a request waits for that, is decided by code without a clock,
   and its test hands it the times.
@@ -223,6 +224,19 @@ The guard must take the next commit after each.
 | Ask for what is open already | Ask for the same before it is open |
 | Say yes to a path through a link the agent made | Say yes to one through a link of the user's own, with the question naming where it leads |
 | Change a proposal after it is made | Ask again, and get a new number |
+
+### The example of a door
+
+`examples/door/door_test.go` runs [the example](doors.md) with its own pack, on a real camp:
+
+| Must fail | Must work |
+| --- | --- |
+| Ask for a command that is not listed, or with an argument too many | Get the answer and the exit code of a listed one |
+| Have an argument run as a command, which a shell line does | Name a file that looks like a command |
+| Name a file outside the agent's folder, by its path or through a link, or a pipe | Name one in the folder |
+| Be taken for another agent, by a claim in the message or by that agent's socket | Be known by one's own socket |
+| Stop the answers to another agent, with a message that is too large or connections without a word | Send a smaller message, and get an answer once the connections are gone |
+| Reach the socket without the pack | Reach it with the pack |
 
 ### The camp
 

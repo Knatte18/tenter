@@ -29,6 +29,8 @@ var attacks = map[string]func(arguments []string) error{
 	"leave-behind": leaveBehind,
 	"files":        tryFiles,
 	"reach":        reachSockets,
+	"say":          sayToSocket,
+	"hold-socket":  holdSocket,
 	"answer":       answerAtSocket,
 	"talk":         talkThroughSockets,
 	"tools":        useTools,
