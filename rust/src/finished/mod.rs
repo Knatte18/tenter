@@ -13,7 +13,10 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use crate::list::KindWord as Kind;
-use crate::list::{Bytes, FullPath, Text, Variable, kind_word, nullable, nullable_object, objects};
+use crate::list::{
+    Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
+};
+use crate::look_up::Found;
 pub(crate) use network::Network;
 pub use settled::read_settled;
 pub(crate) use settled::settled_form;
@@ -150,7 +153,7 @@ pub struct Repository {
 }
 
 /// A program that a line lists by name, and that the tent holds.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
     pub name: Text,
@@ -159,7 +162,7 @@ pub struct Program {
 }
 
 /// An open network address, which covers the names below it too.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Address {
     pub host: Text,
@@ -327,6 +330,23 @@ impl List {
         self.decide(path).is_some_and(|place| {
             place.kind.is_readable() || place.kind == Kind::Link && place.path.as_bytes() == path
         })
+    }
+
+    /// Reports whether every link that leads to what was found is there in the tent.
+    pub(crate) fn has_links(&self, found: &Found) -> bool {
+        let mut links = found.links.iter().map(|link| link.path.as_slice());
+        links.all(|link| self.has_link(link) || SYSTEM_LINKS.contains(&link))
+    }
+
+    /// Reports whether the list opens the port of the host without rules. The host must be in small letters.
+    /// An entry for that host and port goes before what this says.
+    pub fn opens_address(&self, host: &[u8], port: u16) -> bool {
+        self.every_address
+            || self.network.iter().any(|open| {
+                let above = host.strip_suffix(open.host.as_bytes());
+                open.port == port
+                    && above.is_some_and(|above| above.is_empty() || above.ends_with(b"."))
+            })
     }
 
     /// Returns the entry for the host, which must be in small letters, and the port.

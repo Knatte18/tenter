@@ -75,7 +75,7 @@ impl Gathered<'_> {
             .any(|folder| is_covered(folder.path.as_bytes(), path))
     }
 
-    /// Closes the missing folders under `exclude` that must be made, and skips the others.
+    /// Closes the missing folders under `exclude` that must be made, and skips the others, which stay recorded.
     /// One must be made when `decided` opens the folder around it for writing.
     pub fn settle_missing_folders(&mut self, decided: &Decisions) {
         for folder in mem::take(&mut self.missing_folders) {
@@ -89,6 +89,7 @@ impl Gathered<'_> {
                     line_text,
                     &reason,
                 );
+                self.missing_folders.push(folder);
                 continue;
             }
             self.make_folder(&folder.path, &folder.rule.from);

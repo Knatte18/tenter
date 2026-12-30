@@ -358,6 +358,7 @@ No policy can turn these off:
 - **A short text for the agent**, `/etc/tenter`.
   It says that this is a tent, that what is missing or denied may be closed on purpose,
   and that the agent shall not look for a way round a closed door.
+  It says to ask for a path that the project names and that is missing, and that asking needs no leave.
   It says that a socket of a program outside needs a line under `sockets`.
   It says what git can do here, where the policy lies, and how to ask for a change with `tenter ask`,
   which is in the `PATH` of every tent.

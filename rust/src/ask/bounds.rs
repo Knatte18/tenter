@@ -2,22 +2,21 @@
 
 use super::{Line, Opens};
 use crate::decide::{Closing, ReadList, is_name_of_tenter, place_of_tenter};
-use crate::finished::{Kind, List};
+use crate::finished::{Kind, List, Place};
 use crate::list::{FullPath, is_covered};
 use crate::look_up::{as_path, clean, full_folders, look_up, names};
 
 /// What the finished list of a tent says about the lines that its agent can ask for.
 pub struct Bounds {
     /// The home folder outside, as it is written and looked up.
-    homes: Vec<Vec<u8>>,
-    /// The value of `PATH` outside.
-    outside_path: Vec<u8>,
-    places: Vec<(FullPath, Kind)>,
+    pub(super) homes: Vec<Vec<u8>>,
+    /// The part of the finished list that says what is open and closed, and the value of `PATH` outside.
+    /// It names neither the lines that decided nor the addresses with rules.
+    pub(super) open: List,
     login_files: Vec<FullPath>,
     /// The host and the port of each address with rules.
     ruled_addresses: Vec<(Vec<u8>, u16)>,
-    opens_every_address: bool,
-    closing: Closing,
+    pub(super) closing: Closing,
 }
 
 impl Bounds {
@@ -26,25 +25,29 @@ impl Bounds {
         let logins = list.entries.iter().filter_map(|entry| entry.login.as_ref());
         Self {
             homes: both_forms(list.home.as_bytes()).unwrap_or_default(),
-            outside_path: list.outside_path.as_bytes().to_vec(),
-            places: list
-                .places
-                .iter()
-                .map(|place| (place.path.clone(), place.kind))
-                .collect(),
+            open: List {
+                places: bare_places(&list.places),
+                widest: bare_places(&list.widest),
+                search_path: list.search_path.clone(),
+                programs: list.programs.clone(),
+                network: list.network.clone(),
+                every_address: list.every_address,
+                outside_path: list.outside_path.clone(),
+                ..List::that_opens_nothing(list.start_folder.clone())
+            },
             login_files: logins.map(|login| login.file.clone()).collect(),
             ruled_addresses: list
                 .entries
                 .iter()
                 .map(|entry| (entry.host.as_bytes().to_vec(), entry.port))
                 .collect(),
-            opens_every_address: list.every_address,
             closing: Closing::default(),
         }
     }
 
     /// Returns what a policy with its packs says, as they were read.
-    /// It knows what they close outside the open folders too. There is nothing when they give no finished list.
+    /// It knows what they close outside the open folders too, and what they hold to reading.
+    /// There is nothing when they give no finished list.
     pub fn of_policy(read: ReadList) -> Option<Self> {
         let list = read.list.ok()?;
         Some(Self {
@@ -68,21 +71,23 @@ impl Bounds {
 
     /// Returns why the address cannot be asked for.
     fn address_fault(&self, host: &str, port: u16) -> Option<&'static str> {
-        if self.opens_every_address {
-            return Some("is open already, since the policy opens every address");
-        }
         let mut ruled = self.ruled_addresses.iter();
         ruled
             .any(|(other, at)| other == host.as_bytes() && *at == port)
             .then_some("has rules already, and only someone outside can change them")
     }
 
-    /// Returns why the path cannot be asked for. A path that leads elsewhere through links is judged by both.
-    fn path_fault(&self, value: &str, is_writing: bool) -> Option<&'static str> {
-        let written = match (value.strip_prefix('~'), self.homes.first()) {
+    /// Returns the full path that the value of a line names, with the home folder in place of a `~`.
+    pub(super) fn full_path(&self, value: &str) -> Vec<u8> {
+        match (value.strip_prefix('~'), self.homes.first()) {
             (Some(rest), Some(home)) => [home, rest.as_bytes()].concat(),
             _ => value.as_bytes().to_vec(),
-        };
+        }
+    }
+
+    /// Returns why the path cannot be asked for. A path that leads elsewhere through links is judged by both.
+    fn path_fault(&self, value: &str, is_writing: bool) -> Option<&'static str> {
+        let written = self.full_path(value);
         // A path refused for its own text is never looked up, so that the answer says nothing of what lies there.
         let text = clean(&written).into_os_string().into_encoded_bytes();
         if let Some(fault) = self.fault_of_text(&[text]) {
@@ -133,15 +138,14 @@ impl Bounds {
 
     /// Reports whether the path is closed or lies in a closed folder.
     fn closes(&self, path: &[u8]) -> bool {
-        let around = self.places.iter().filter(|(place, _)| place.covers(path));
-        let nearest = around.max_by_key(|(place, _)| place.as_bytes().len());
-        nearest.is_some_and(|(_, kind)| matches!(kind, Kind::ClosedFolder | Kind::ClosedFile))
+        let around = self.open.decide(path);
+        around.is_some_and(|place| matches!(place.kind, Kind::ClosedFolder | Kind::ClosedFile))
             || self.closing.closes(path)
     }
 
     /// Reports whether writing at the path could change what the shell outside finds as a program.
     fn meets_shell_folder(&self, path: &[u8]) -> bool {
-        let folders = full_folders(&self.outside_path);
+        let folders = full_folders(self.open.outside_path.as_bytes());
         folders.iter().any(|folder| {
             let folder = folder.as_os_str().as_encoded_bytes();
             // A folder that cannot be looked up is judged by its name alone.
@@ -151,6 +155,18 @@ impl Bounds {
                 .any(|folder| is_covered(folder, path) || is_covered(path, folder))
         })
     }
+}
+
+/// Returns the places with nothing but their paths and kinds.
+fn bare_places(places: &[Place]) -> Vec<Place> {
+    let bare = places.iter().map(|place| Place {
+        path: place.path.clone(),
+        kind: place.kind,
+        decider: None,
+        target: None,
+        content: None,
+    });
+    bare.collect()
 }
 
 /// Returns the full path as it is written, cleaned, and then what it leads to.

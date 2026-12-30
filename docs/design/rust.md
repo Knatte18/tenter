@@ -368,6 +368,9 @@ The names lead to the end of the key in the file, one for each level.
 - **`tenter approve` takes the lock on `.tenter` only once it has an answer**, so a question holds up no other `tenter`.
   Under the lock it looks that the proposal still waits, reads the policy, checks the line again,
   and puts the new file in the place of the old in one move.
+  It writes nothing when the policy opens this already, and the proposal is then gone too.
+  It writes nothing either for a path to write that a line opens only for reading,
+  or for a path to read that would close for writing the place its link leads to, and the proposal then waits still.
   Right before the move it reads the old file once more, and stops when someone saved it meanwhile.
   It then makes the finished list from the new policy, and puts the old file back when that is refused.
   The proposal is removed before the lock is let go.
@@ -754,7 +757,7 @@ These are the camp daemon, and renew a login:
 | --- | --- |
 | `daemon` | Decides which tents are served, takes the requests at the camp's socket, has logins renewed, and says when the daemon ends. It also starts the daemon for `tenter up` |
 | `guard` | Also [serves the git guard to the tents](#the-camp-daemon) |
-| `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
+| `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
 | `faults` | Writes the file of faults in `.tenter`, and catches panics |
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults and the proposals |
@@ -815,6 +818,7 @@ Nothing else than this does:
 | [The messages between the camp daemon and the proxy](#the-proxy-as-a-helper), and the part of the finished list in them | They are two programs |
 | [A line of the network log, and the name of a day's file](#the-network-log-in-its-files) | The proxy writes the files and removes old ones by their names, and `tenter log` finds and reads them |
 | The form of a host name, the default port, and which parts of a path are ambiguous | The policy checks them when it is read, and the proxy for each request |
+| Which names an open address covers: its own and those below it, on its port | The proxy judges each request by it, and `tenter ask` and `tenter approve` say by it what is open already |
 | How a login file is read: through no link, only an ordinary file of at most 1 MiB that holds a whole JSON object, with up to a second of patience while it is being written | The daemon reads the end of the key in it, and the proxy the key |
 | Where a key ends: a number, a date or a JWT, in a login file | The daemon decides when to renew, and the proxy whether a key can be used |
 | The names of the proxy's sockets in a tent's folder: `proxy`, and `via-` with a port | The proxy makes them, and `tenter run` leads the tent's ports to them |
@@ -837,7 +841,7 @@ Tests on both sides read them, so that neither side changes a form alone:
 
 | Example | What it is |
 | --- | --- |
-| `rules-of-a-request.json` | The default port, host names that are accepted and refused, and paths that are clear and ambiguous |
+| `rules-of-a-request.json` | The default port, host names that are accepted and refused, names that an open address covers and does not, and paths that are clear and ambiguous |
 | `list-of-the-camp.json` | A policy and its finished list. The test of the proxy takes from it what [the proxy is told](#the-proxy-as-a-helper) |
 | `login-files.json` | What can lie at the path of a login file, also while it is being read, and what the reading finds |
 | `ends-of-keys.json` | A login file with ends of keys in every form, and with values that look like one. Each end is in seconds since 1970 |

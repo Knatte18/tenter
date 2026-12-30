@@ -62,6 +62,13 @@ impl Refused {
     pub fn words(&self) -> Vec<u8> {
         words_at(self.position.as_ref(), &self.text)
     }
+
+    /// Returns the same words, but without the line when that stands in the file,
+    /// which must be named as it was read by. It is for a file that does not hold the line any longer.
+    pub fn words_beside(&self, file: &[u8]) -> Vec<u8> {
+        let position = self.position.as_ref();
+        words_at(position.filter(|line| !line.is_in(file)), &self.text)
+    }
 }
 
 impl From<LineError> for Refused {
@@ -73,7 +80,7 @@ impl From<LineError> for Refused {
     }
 }
 
-/// Returns the finished list of a tent, and what its lines close. It adds the path in the `_tenter` folder and the
+/// Returns the finished list of a tent, and what its lines close and hold to reading. It adds the path in the `_tenter` folder and the
 /// content of each ready-made file that it read to `read_files`, also when the lines give no list.
 pub fn make(
     input: &Input,

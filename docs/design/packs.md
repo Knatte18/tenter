@@ -310,23 +310,36 @@ Only someone outside the tents can add it: you, or [an agent you run there](camp
    The proposal goes to the camp, which keeps it in `.tenter` under a number that no other proposal had.
    It waits there also when the tent has ended.
    At most 20 proposals of one tent wait at once, and 100 of a camp. The camp refuses more.
+   What the tent has open already is refused too, and the answer says that it is open.
 2. You run `tenter approve` in a terminal outside the tent:
 
    ```text
    $ tenter approve
    Proposal 7. The agent in ~/Code/webshop/cart says: dotnet restore fetches packages from there
+   A yes lets the agents of this camp reach nuget.org and every name below it, once they are started again.
    It asks for:
      + network: [nuget.org]
    Approve? [y/N]
    ```
 
-   The line stands last, right above the question.
+   The line stands last, right above the question, and above it stands in plain words what a yes does.
+   For a path that leads elsewhere through a link, that names the other place too.
+   It also says when the path or the program does not exist now, and when the line opens nothing new.
    The camp refuses a line or a reason that goes over several lines or has more than 200 characters,
    since a long one could push the real line off the screen.
    It also refuses control characters and other signs that cannot be seen.
 
 3. On `y`, tenter writes the line into the policy. Every other answer is a no. Either way the proposal is then gone.
-   It waits still when tenter could not write the line.
+   A yes to what the policy opens already adds nothing.
+   A yes to `write` for a path that the policy or a pack opens only for reading cannot be carried out,
+   since [that line wins](paths.md),
+   and the question says so.
+   Nor is a yes to `read` carried out for a path that leads through a link to a place open for writing,
+   when the tent does not have that link:
+   the new line would win and close the place for writing.
+   The question says so, and the agent can use the place by its own path.
+   When a yes cannot be carried out, tenter says why, and what becomes of the proposal, which usually waits still.
+   `tenter approve` then ends with the exit code 125.
 
 Without a terminal, `tenter approve` prints the proposals and changes nothing.
 `tenter approve 7` says yes to number 7 without asking, and prints the line that it adds.
@@ -339,7 +352,7 @@ Tenter adds the value to the list that is there, or a new line at the end of the
 Comments and every other line stay as they are.
 It writes the file only when the new text says what the old one did with that one value more,
 and nobody has saved the file meanwhile.
-Otherwise it changes nothing, and prints the line for you to write by hand or says to run `tenter approve` again.
+Otherwise it changes nothing and says why. When it cannot add the line itself, it prints it for you to write by hand.
 When the policy with the line would let no tent start, such as by a path through a link that an agent can replace,
 it puts the old text back and says why.
 A value that the list holds already is not added again.
@@ -353,8 +366,7 @@ a folder that holds a login a pack names, all of `/run`, what [every tent has of
 and a path with a `*` or a variable in it.
 It also refuses writing in a folder your shell finds programs in, or in one that holds such a folder.
 A path is judged both as it is written and by where it leads.
-An address that has [rules](network.md#logins-the-agent-never-sees) is refused too,
-and so is every address when the policy has `network: all`.
+An address that has [rules](network.md#logins-the-agent-never-sees) is refused too.
 Such a line, and every other kind, is written straight into the policy from outside.
 
 `tenter approve` checks all of this again, by the policy as it is then, and trusts nothing that lies in `.tenter`.

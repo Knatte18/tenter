@@ -116,7 +116,7 @@ fn takes_one_value_and_a_reason_that_show_as_they_are() {
 }
 
 #[test]
-fn refuses_lines_that_open_more_than_an_agent_should_get_by_asking() {
+fn judges_what_a_line_would_open_and_says_it_in_plain_words() {
     let project = Project::new("asking-bounds");
     let at = |path: &str| project.around.join(path);
     let folders = [
@@ -127,6 +127,7 @@ fn refuses_lines_that_open_more_than_an_agent_should_get_by_asking() {
         "shut",
         "programs/bin",
         "data",
+        "shared/sub",
         "runtime",
     ];
     for folder in folders {
@@ -135,10 +136,17 @@ fn refuses_lines_that_open_more_than_an_agent_should_get_by_asking() {
     fs::write(at("project/_tenter/packs/default.yaml"), "commands: []\n").unwrap();
     fs::write(at("keys/login.json"), "{}").unwrap();
     symlink(at("home"), at("way-home")).unwrap();
+    symlink("notes", at("home/papers")).unwrap();
+    symlink(at("project"), at("home/work")).unwrap();
+    for program in ["listed", "tool"] {
+        let file = at("programs/bin").join(program);
+        fs::write(&file, "").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).unwrap();
+    }
     let bounds = bounds_of(
         &project,
-        "write: [.]\nexclude: [./secret, BASE/shut]\n\
-         network: [{address: api.example.com, via: API_URL, allow: [GET /], \
+        "write: [.]\nread: [BASE/shared, BASE/later]\nexclude: [./secret, BASE/shut, BASE/data/later-shut, BASE/data/later-folder/]\ncommands: [listed]\n\
+         network: [open.example, {address: api.example.com, via: API_URL, allow: [GET /], \
          login: {file: BASE/keys/login.json, key: token}}]",
     );
     // The last of each is a part of the reason, and is empty for a line that can be asked for.
@@ -163,6 +171,8 @@ fn refuses_lines_that_open_more_than_an_agent_should_get_by_asking() {
         ("read", "BASE/keys/login.json", "a login"),
         ("read", "BASE/shut", "closed"),
         ("write", "BASE/shut/new", "closed"),
+        ("write", "BASE/data/later-shut", "closed"),
+        ("read", "BASE/data/later-folder", "closed"),
         ("read", "BASE/project/secret/in", "closed"),
         ("write", "BASE/programs", "finds programs in"),
         ("write", "BASE/programs/bin/new", "finds programs in"),
@@ -181,9 +191,64 @@ fn refuses_lines_that_open_more_than_an_agent_should_get_by_asking() {
         }
     }
 
+    // The last of each is a part of what the user is told.
+    let meanings = [
+        (
+            "network",
+            "NuGet.org",
+            "reach nuget.org and every name below it, once they are started again",
+        ),
+        ("network", "open.example:80", "below it on port 80,"),
+        ("network", "A.open.example", "is open already"),
+        ("commands", "tool", "run tool, once"),
+        ("commands", "listed", "is open already"),
+        ("commands", "absent", "No program absent is found"),
+        ("read", "~/notes", "read ~/notes and what lies in it, once"),
+        (
+            "read",
+            "~/papers",
+            "read ~/papers, which leads to ~/notes, and what lies in it, once",
+        ),
+        (
+            "write",
+            "BASE/way-home/notes",
+            "read and change BASE/way-home/notes, which leads to ~/notes, and",
+        ),
+        (
+            "read",
+            "~/work",
+            "~/work leads to BASE/project, which is open for writing already, \
+             and this line would win over that and close it for writing",
+        ),
+        ("read", "~/gone", "~/gone does not exist now, so"),
+        ("write", "~/gone", "tenter makes a folder there"),
+        ("read", "BASE/shared/in", "is open already, and nothing"),
+        ("read", "BASE/project", "is open already, so"),
+        ("write", "BASE/project", "is open already, so"),
+        (
+            "write",
+            "BASE/shared",
+            "BASE/shared stays closed for writing",
+        ),
+        ("write", "BASE/later", "BASE/later stays closed for writing"),
+        (
+            "write",
+            "BASE/shared/sub",
+            "read and change BASE/shared/sub and",
+        ),
+    ];
+    for (key, value, want) in meanings {
+        let line = Line::new(key, &value.replace("BASE", base)).unwrap();
+        let meaning = String::from_utf8(bounds.meaning(&line)).unwrap();
+        let want = want.replace("BASE", base);
+        assert!(meaning.contains(&want), "{key}: {value}: {meaning}");
+        let is_open = bounds.opened_already(&line).is_some();
+        assert_eq!(is_open, want.contains("open already"), "{key}: {value}");
+    }
+
     let open = bounds_of(&project, "network: all");
-    let reason = open.check(&Line::new("network", "nuget.org").unwrap());
-    assert!(reason.unwrap_err().contains("every address"));
+    let line = Line::new("network", "nuget.org").unwrap();
+    assert_eq!(open.opened_already(&line), Some("is open already"));
 }
 
 #[test]

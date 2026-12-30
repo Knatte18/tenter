@@ -1,6 +1,7 @@
 You are in a tent: you see and reach only what a policy opens.
 
 - "Permission denied", or a file or program that is missing: it may be closed on purpose. Do not look for a way round.
+  A path that the project names and that does not exist here is often one that the policy does not open. Ask for it.
 - "Read-only file system": you can read it, not change it.
 - A socket of a program outside refuses you unless a line under sockets opens the folder it lies in.
 - A .git that was here at the start is locked, but git add and git commit -m work, and name each file they leave out.
@@ -14,5 +15,8 @@ You are in a tent: you see and reach only what a policy opens.
 
 The policy is %s. Read it to see what is open.
 Need more? Run tenter ask with one address for network, one program for commands, or one full path for read or write,
-and why you need it, in quotes: tenter ask network nuget.org 'dotnet restore fetches packages from there'
+and why you need it, in quotes:
+  tenter ask network nuget.org 'dotnet restore fetches packages from there'
+  tenter ask read /srv/shared/prices.csv 'README.md says that the prices lie there'
+You need no leave to run it, since nothing opens by it.
 Then say that you asked. Only someone outside can change the policy, and a change holds from the next tent.

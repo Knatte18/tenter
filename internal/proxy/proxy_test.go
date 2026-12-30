@@ -60,7 +60,12 @@ var numbers = map[string][]string{
 type rules struct {
 	DefaultPort uint16 `json:"default_port"`
 	Hosts       struct{ Accepted, Refused []string }
-	Paths       struct{ Clear, Ambiguous []string }
+	// Below holds an open address, the names that it covers and some that it does not.
+	Below struct {
+		Open            string
+		Covered, Others []string
+	}
+	Paths struct{ Clear, Ambiguous []string }
 }
 
 // readRules returns the example of the rules.
@@ -343,6 +348,18 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		other := example.DefaultPort + 1
 		add(host, other, fmt.Sprintf("\nnetwork: [%s:%d]\n", host, other))
 	}
+	for _, host := range example.Below.Others {
+		add(host, example.DefaultPort, "\nnetwork: ["+host+"]\n")
+	}
+	for _, host := range example.Below.Covered {
+		row := tests[0]
+		row.name, row.asked = "covered "+host, fmt.Sprintf("CONNECT %s:%d", host, example.DefaultPort)
+		// The names that the test leads nowhere are looked up all the same.
+		if numbers[host] == nil {
+			row.code, row.text, row.reached = 502, "no such name", ""
+		}
+		tests = append(tests, row)
+	}
 	for _, host := range example.Hosts.Refused {
 		reason := formReason
 		// The proxy asks whether a name is a number before it asks for its form.
@@ -356,7 +373,7 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 			t.Parallel()
 			list := place.List{EveryAddress: tt.every, Entries: []place.Entry{{Host: "api.nrk.no", Port: 443, Variable: "API_URL"}}}
 			if !tt.every {
-				list.Network = []place.Address{{Host: "nrk.no", Port: 443}, {Host: "nrk.no", Port: 80}}
+				list.Network = []place.Address{{Host: example.Below.Open, Port: 443}, {Host: example.Below.Open, Port: 80}}
 			}
 			w := &world{}
 			connection, _ := serveTent(t, w, list)

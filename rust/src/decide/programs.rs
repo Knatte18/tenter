@@ -11,7 +11,7 @@ use super::look_up::{Found, as_path, explain, find_program, look_up, name_of, pa
 use super::making::{Refused, position_text, refuse_at};
 use super::refused::refused_reason;
 use crate::finished::{Kind, List, Program};
-use crate::list::{CERTIFICATES_FILE, SYSTEM_LINKS, Text, Variable, is_covered};
+use crate::list::{CERTIFICATES_FILE, Text, Variable, is_covered};
 use crate::policy::{self, FOLDER_AS_NAME, Name};
 
 /// The port of the tent's own address that leads to the proxy.
@@ -299,11 +299,7 @@ impl Gathered<'_> {
 
 /// Reports whether the tent of the list has the folder found, and every link that leads to it.
 fn is_in_tent(list: &List, found: &Found) -> bool {
-    let has_links = found
-        .links
-        .iter()
-        .all(|link| list.has_link(&link.path) || SYSTEM_LINKS.contains(&link.path.as_slice()));
-    if !found.exists || !has_links {
+    if !found.exists || !list.has_links(found) {
         return false;
     }
     let is_readable = list

@@ -241,7 +241,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Does::Approve => {
             checked?;
             let number = asked.arguments.first().map(OsString::as_os_str);
-            approve::approve(&camps, machine, number)?;
+            return approve::approve(&camps, machine, number);
         }
         Does::Down => {
             checked?;

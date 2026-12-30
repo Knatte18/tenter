@@ -22,6 +22,9 @@ use tents::Project;
 /// A finished list with something in every field, as it is written but for the space between its parts.
 const LIST: &str = include_str!("kept/finished-list.json");
 
+/// The names that an open address covers, which both sides judge alike.
+const RULES: &str = include_str!("../../examples/rules-of-a-request.json");
+
 /// Returns a finished list with these places, each of which is a path in the folder and a kind.
 fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {
     let mut list: Value = serde_json::from_str(LIST).unwrap();
@@ -109,6 +112,11 @@ fn looks_up_what_the_list_says_about_a_path() {
         ],
     );
     written["widest"] = json!([place("/p", "write"), place("/p/read", "read")]);
+    let example: Value = serde_json::from_str(RULES).unwrap();
+    let (port, below) = (&example["default_port"], &example["below"]);
+    let open = raw(below["open"].as_str().unwrap());
+    written["network"] = json!([{"host": open, "port": port, "decider": null}]);
+    written["every_address"] = json!(false);
     let list: List = serde_json::from_value(written).unwrap();
 
     let deciders = [
@@ -163,6 +171,15 @@ fn looks_up_what_the_list_says_about_a_path() {
         let got = entry.map(|entry| (entry.host.as_bytes(), entry.port));
         let want = is_there.then_some((host.as_bytes(), port));
         assert_eq!(got, want, "{host}:{port}");
+    }
+
+    let port = u16::try_from(port.as_u64().unwrap()).unwrap();
+    for (sort, is_open) in [("covered", true), ("others", false)] {
+        for host in below[sort].as_array().unwrap() {
+            let host = host.as_str().unwrap().as_bytes();
+            assert_eq!(list.opens_address(host, port), is_open, "{sort}: {host:?}");
+            assert!(!list.opens_address(host, port + 1), "{host:?}");
+        }
     }
 }
 

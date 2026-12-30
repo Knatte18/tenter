@@ -1,15 +1,16 @@
 //! Does `tenter approve`, which shows what agents ask for and changes the policy by what the user agrees to.
 
-use std::env;
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use super::ask::{ask, can_ask};
 use super::output::{readable, tell, warn};
 use super::show::read_list;
 use super::{Machine, current_camp, looked_up_folder, print, unread};
+use crate::NOT_STARTED;
 use crate::ask::{Bounds, Change, Line, NotChanged, Proposal, Proposals};
 use crate::camp::{Camp, Camps, lock_records};
 use crate::camp_path::POLICY_NAME;
@@ -25,19 +26,29 @@ struct Answering<'a> {
     proposals: Proposals,
 }
 
+/// What tenter says when the policy has got a line.
+const ADDED: &[u8] =
+    b"the policy has the line now, which holds for an agent that is started after this";
+
 /// What came of a yes to a proposal.
 enum Yes {
     /// The policy got the line, and the proposal is gone.
     Added,
-    /// The policy had the line already, and the proposal is gone.
-    Listed,
-    /// The policy lacks the line or must be mended. The words say why, and are not safe to print.
+    /// The policy needs no such line, for the reason given, and the proposal is gone.
+    Needless(String),
+    /// The policy lacks the line or must be mended.
+    /// The words say why and what became of the proposal, and are not safe to print.
     NotKept(Vec<u8>),
 }
 
 /// Asks about each waiting proposal in turn, or says yes to the one with the number.
 /// Without a number and a terminal it only prints the proposals.
-pub fn approve(camps: &Camps, machine: &Machine, number: Option<&OsStr>) -> Result<(), Refusal> {
+/// The exit code says whether every yes was carried out.
+pub fn approve(
+    camps: &Camps,
+    machine: &Machine,
+    number: Option<&OsStr>,
+) -> Result<ExitCode, Refusal> {
     let camp = current_camp(camps, ": tenter up starts one")?;
     let answering = Answering {
         machine,
@@ -54,17 +65,15 @@ pub fn approve(camps: &Camps, machine: &Machine, number: Option<&OsStr>) -> Resu
         if !waiting.contains(&number) {
             return Err(Refusal::new(format!("no proposal {number} waits")));
         }
-        return answering.approve_unasked(number);
-    }
-    if waiting.is_empty() {
+        answering.approve_unasked(number)?;
+    } else if waiting.is_empty() {
         tell(b"no agent asks for a change of the policy");
-        return Ok(());
+    } else if !can_ask() {
+        answering.print_all(&waiting)?;
+    } else if !answering.ask_about(&waiting)? {
+        return Ok(ExitCode::from(NOT_STARTED));
     }
-    if can_ask() {
-        answering.ask_about(&waiting)
-    } else {
-        answering.print_all(&waiting)
-    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Returns the number of a proposal that the argument holds.
@@ -113,8 +122,10 @@ impl Answering<'_> {
     }
 
     /// Asks about each of the proposals, and does what the user answers. One that breaks a rule is only named.
-    fn ask_about(&self, waiting: &[u64]) -> Result<(), Refusal> {
+    /// Reports whether every yes was carried out.
+    fn ask_about(&self, waiting: &[u64]) -> Result<bool, Refusal> {
         let mut bounds = self.bounds_now()?;
+        let mut is_all_done = true;
         for &number in waiting {
             let proposal = match self.checked(number, &bounds) {
                 Ok(proposal) => proposal,
@@ -123,7 +134,7 @@ impl Answering<'_> {
                     continue;
                 }
             };
-            write!(io::stderr(), "{}", shown(number, &proposal)).map_err(|error| {
+            write!(io::stderr(), "{}", shown(number, &proposal, &bounds)).map_err(|error| {
                 Refusal::because(
                     "the proposal cannot be shown, so nothing was changed",
                     error,
@@ -135,19 +146,18 @@ impl Answering<'_> {
             }
             match self.accept(number, &proposal)? {
                 Yes::Added => {
-                    tell(b"the policy has the line now, which holds from the next tent");
+                    tell(ADDED);
                     // The next proposal is judged by the policy with this line in it.
                     bounds = self.bounds_now()?;
                 }
-                Yes::Listed => {
-                    let words =
-                        format!("proposal {number} is gone: the policy has the line already");
-                    tell(words.as_bytes());
+                Yes::Needless(why) => tell(needless(number, &why).as_bytes()),
+                Yes::NotKept(words) => {
+                    warn(&words);
+                    is_all_done = false;
                 }
-                Yes::NotKept(words) => warn(&words),
             }
         }
-        Ok(())
+        Ok(is_all_done)
     }
 
     /// Prints each of the proposals that keeps every rule, and names the others.
@@ -155,7 +165,7 @@ impl Answering<'_> {
         let bounds = self.bounds_now()?;
         for &number in waiting {
             match self.checked(number, &bounds) {
-                Ok(proposal) => print(&shown(number, &proposal))?,
+                Ok(proposal) => print(&shown(number, &proposal, &bounds))?,
                 Err(words) => warn(&words),
             }
         }
@@ -166,16 +176,26 @@ impl Answering<'_> {
     /// Changes the policy by the proposal with the number, and prints the line that was added.
     fn approve_unasked(&self, number: u64) -> Result<(), Refusal> {
         let refuse = |words: Vec<u8>| Refusal::new(readable(&words));
-        let proposal = self.checked(number, &self.bounds_now()?).map_err(refuse)?;
+        // Without a fault mended or the file removed, tenter approve can ask about no proposal.
+        let stopped = |why: &[u8]| {
+            let end = format!(". Proposal {number} still waits");
+            refuse([b"nothing was changed: ".as_slice(), why, end.as_bytes()].concat())
+        };
+        let bounds = self
+            .bounds_now()
+            .map_err(|refusal| stopped(refusal.to_string().as_bytes()))?;
+        let proposal = self
+            .checked(number, &bounds)
+            .map_err(|words| stopped(&words))?;
         match self.accept(number, &proposal)? {
             Yes::Added => {
                 print(&format!(
                     "+ {}\n",
                     readable(proposal.line.text().as_bytes())
                 ))?;
-                tell(b"the policy has the line now, which holds from the next tent");
+                tell(ADDED);
             }
-            Yes::Listed => tell(b"the policy has the line already, so nothing was added"),
+            Yes::Needless(why) => tell(needless(number, &why).as_bytes()),
             Yes::NotKept(words) => return Err(refuse(words)),
         }
         Ok(())
@@ -194,12 +214,13 @@ impl Answering<'_> {
         Ok(())
     }
 
-    /// Adds the line of the proposal with the number to the policy, and removes the proposal once the policy has it.
+    /// Adds the line of the proposal with the number to the policy, unless that would open nothing new,
+    /// and removes the proposal once nothing is left to add.
     /// No other tenter changes the policy or accepts a proposal meanwhile.
     fn accept(&self, number: u64, proposal: &Proposal) -> Result<Yes, Refusal> {
         let _lock = match lock_records(as_path(&self.camp.tenter_folder)) {
             Ok(lock) => lock,
-            Err(failure) => return Ok(Yes::NotKept(failure.text())),
+            Err(failure) => return Ok(Yes::NotKept(unchanged(number, &failure.text()))),
         };
         let yes = match self.add_line(number, &proposal.line) {
             Ok(yes) => yes,
@@ -210,50 +231,81 @@ impl Answering<'_> {
     }
 
     /// Adds the line to the policy, when the proposal with the number still waits, the policy as it is now
-    /// lets an agent ask for the line, and the policy with the line still lets a tent start.
+    /// lets an agent ask for the line, does not open it already and does not hold its path to reading,
+    /// the line takes writing away from no place, and the policy with the line still lets a tent start.
     /// The caller must hold the lock on the records.
-    /// The error says why the policy lacks the line or must be mended, in words that are not safe to print.
+    /// The error says why the policy lacks the line or must be mended, and what became of the proposal,
+    /// in words that are not safe to print.
     fn add_line(&self, number: u64, line: &Line) -> Result<Yes, Vec<u8>> {
-        let policy = join(&self.camp.tenter_folder, POLICY_NAME);
-        let about_policy = |words: String| [policy.as_slice(), words.as_bytes()].concat();
-        let unchanged = |why: String| about_policy(format!(" was not changed: {why}"));
+        let unchanged = |why: &[u8]| unchanged(number, why);
         let waiting = self.proposals.numbers();
         if !waiting
-            .map_err(|error| unchanged(error.to_string()))?
+            .map_err(|error| unchanged(error.to_string().as_bytes()))?
             .contains(&number)
         {
-            return Err(unchanged(format!(
-                "proposal {number} was answered meanwhile"
-            )));
+            let words = format!("nothing was changed: proposal {number} was answered meanwhile");
+            return Err(words.into_bytes());
         }
         let bounds = self
             .bounds()
-            .map_err(|refusal| unchanged(refusal.to_string()))?;
-        bounds.check(line).map_err(&unchanged)?;
+            .map_err(|refusal| unchanged(refusal.to_string().as_bytes()))?;
+        bounds.check(line).map_err(|fault| {
+            let start = format!(
+                "nothing was changed: {fault}. Proposal {number} still waits, and cannot be approved \
+                 by the policy as it is now. To be rid of it, remove the file "
+            );
+            let file = self.proposals.file(number);
+            [start.as_bytes(), file.as_os_str().as_bytes()].concat()
+        })?;
+        if let Some(words) = bounds.opened_already(line) {
+            return Ok(Yes::Needless(format!("{} {words}", line.value())));
+        }
+        if let Some(why) = bounds.why_held_to_reading(line) {
+            return Err(unchanged(why.as_bytes()));
+        }
+        if let Some(why) = bounds.why_takes_writing(line) {
+            return Err(unchanged(&why));
+        }
+        let policy = join(&self.camp.tenter_folder, POLICY_NAME);
         let undo = match Change::of(as_path(&policy), line).and_then(Change::make) {
             Ok(undo) => undo,
-            Err(NotChanged::Listed) => return Ok(Yes::Listed),
-            Err(reason) => return Err(unchanged(why_not_changed(reason, line))),
+            Err(NotChanged::Listed) => {
+                return Ok(Yes::Needless("the policy has the line already".to_owned()));
+            }
+            Err(reason) => return Err(unchanged(why_not_changed(reason, line).as_bytes())),
         };
         // A line can pass the check and still stop every tent, such as a path through a link that an agent made.
-        let Err(refusal) = self.bounds() else {
+        let Some(refused) = self.refusal_now(&policy) else {
             return Ok(Yes::Added);
         };
         Err(match undo.make() {
-            Ok(_) => unchanged(format!(
-                "the line was not kept, since the policy with it is refused: {refusal}"
-            )),
+            Ok(_) => {
+                let start = b"no tent could start with the line in the policy, since ";
+                unchanged(&[start, refused.as_slice()].concat())
+            }
             Err(failure) => {
                 let why = match failure {
                     NotChanged::Failed(error) => error.to_string(),
                     _ => "it was saved meanwhile".to_owned(),
                 };
-                about_policy(format!(
-                    " holds the line and must be mended by hand, since it is refused: {refusal}. \
-                     The line could not be taken out: {why}"
-                ))
+                let end = format!(
+                    ". The line could not be taken out: {why}. Proposal {number} still waits, \
+                     and a no in tenter approve removes it once the policy is mended"
+                );
+                let middle =
+                    b" holds the line and must be mended by hand, since no tent can start with it: ";
+                [&policy, middle.as_slice(), &refused, end.as_bytes()].concat()
             }
         })
+    }
+
+    /// Returns why no tent can start by the policy at the path as it is now, in words that are not safe to print.
+    /// They do not begin with a line of that policy. There is nothing when a tent can start.
+    fn refusal_now(&self, policy: &[u8]) -> Option<Vec<u8>> {
+        match read_list(self.machine, &self.camp, &self.folder) {
+            Ok(read) => read.list.err().map(|refused| refused.words_beside(policy)),
+            Err(refusal) => Some(refusal.to_string().into_bytes()),
+        }
     }
 
     /// Removes the proposal with the number. Reports whether it was still there.
@@ -272,6 +324,19 @@ impl Answering<'_> {
     }
 }
 
+/// Returns the words for a yes that changed nothing, for the reason given, and left the proposal with the number.
+fn unchanged(number: u64, why: &[u8]) -> Vec<u8> {
+    let end = format!(
+        ". Proposal {number} still waits: tenter approve asks about it again, and a no removes it"
+    );
+    [b"nothing was changed: ".as_slice(), why, end.as_bytes()].concat()
+}
+
+/// Returns the words for a yes to the proposal with the number that added no line, for the reason given.
+fn needless(number: u64, why: &str) -> String {
+    format!("proposal {number} is gone, and nothing was added: {why}")
+}
+
 /// Returns why the policy is as it was, when the line could not be put in it.
 fn why_not_changed(reason: NotChanged, line: &Line) -> String {
     match reason {
@@ -280,28 +345,24 @@ fn why_not_changed(reason: NotChanged, line: &Line) -> String {
              so write it yourself: {}",
             line.text()
         ),
-        NotChanged::Meanwhile => "it was saved meanwhile, so run tenter approve again".to_owned(),
-        NotChanged::Listed => "it lists the value already".to_owned(),
+        NotChanged::Meanwhile => "the policy was saved meanwhile".to_owned(),
+        NotChanged::Listed => "the policy has the line already".to_owned(),
         NotChanged::Failed(error) => {
-            format!("{error}. To add the line yourself, write: {}", line.text())
+            format!(
+                "the policy cannot be changed: {error}. To add the line yourself, write: {}",
+                line.text()
+            )
         }
     }
 }
 
-/// Returns the proposal as the user sees it, with the line last.
-fn shown(number: u64, proposal: &Proposal) -> String {
-    let folder = readable(&seen_from_home(proposal.folder.as_bytes()));
+/// Returns the proposal as the user sees it, with what a yes does, and the line last.
+fn shown(number: u64, proposal: &Proposal, bounds: &Bounds) -> String {
+    let folder = readable(&bounds.seen_from_home(proposal.folder.as_bytes()));
     let reason = readable(proposal.reason().as_bytes());
+    let meaning = readable(&bounds.meaning(&proposal.line));
     let line = readable(proposal.line.text().as_bytes());
-    format!("Proposal {number}. The agent in {folder} says: {reason}\nIt asks for:\n  + {line}\n")
-}
-
-/// Returns the full path with a `~` in place of the home folder, when it lies there.
-fn seen_from_home(path: &[u8]) -> Vec<u8> {
-    let home = env::var_os("HOME").unwrap_or_default().into_vec();
-    let rest = path.strip_prefix(home.as_slice());
-    match rest.filter(|rest| home.len() > 1 && (rest.is_empty() || rest.starts_with(b"/"))) {
-        Some(rest) => [b"~", rest].concat(),
-        None => path.to_vec(),
-    }
+    format!(
+        "Proposal {number}. The agent in {folder} says: {reason}\n{meaning}\nIt asks for:\n  + {line}\n"
+    )
 }

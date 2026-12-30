@@ -220,6 +220,8 @@ The guard must take the next commit after each.
 | --- | --- |
 | Run `up`, `down`, `approve`, `learn` or `run` in a tent for more than its `--help`, or send the same to the camp's socket | Run `tenter ask` in a tent, and `tenter approve` outside |
 | Ask for a refused path, or for a text with line breaks, control characters or more than 200 characters | Ask for an address, a program and a folder |
+| Ask for what is open already | Ask for the same before it is open |
+| Say yes to a path through a link the agent made | Say yes to one through a link of the user's own, with the question naming where it leads |
 | Change a proposal after it is made | Ask again, and get a new number |
 
 ### The camp

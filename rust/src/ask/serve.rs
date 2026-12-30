@@ -112,6 +112,9 @@ impl Desk {
         let request = Request::read(Arriving::on(connection, ends))?;
         let line = Line::new(&request.key, &request.value)?;
         tent.bounds.check(&line)?;
+        if let Some(words) = tent.bounds.opened_already(&line) {
+            return Err(format!("{} {words}", line.value()));
+        }
         let proposal = Proposal::new(line, &request.reason, tent.folder.clone())?;
         let proposals = self
             .proposals

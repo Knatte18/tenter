@@ -46,6 +46,13 @@ pub(crate) struct WrittenPosition {
     line: usize,
 }
 
+impl WrittenPosition {
+    /// Reports whether the place lies in the file, which must be named as the policy was read by.
+    pub fn is_in(&self, file: &[u8]) -> bool {
+        self.file.as_bytes() == file
+    }
+}
+
 impl From<Position> for WrittenPosition {
     fn from(position: Position) -> Self {
         Self {
