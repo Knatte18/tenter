@@ -1,4 +1,4 @@
-//! Makes tents that take orders, and tents whose program takes the place of the first one, as the git guard does.
+//! Makes tents that take orders, and tents whose program takes the place of the first one, as the git doorman does.
 
 mod lists;
 mod tents;

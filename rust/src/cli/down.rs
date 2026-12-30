@@ -13,8 +13,8 @@ use super::{kept_agreement, looked_up_folder, no_camp, unread};
 use crate::camp::{
     Camp, CampProcess, CampTent, Camps, Failure, KeptAgreement, StopWaits, lock_records,
 };
-use crate::guard::clear_killed;
-use crate::outside::stop_left_commands;
+use crate::doors::git_door::doorman::clear_killed;
+use crate::doors::outside_door::process::stop_left_commands;
 use crate::refusal::Refusal;
 
 /// Stops the camp that covers the current folder, with its live tents and its processes.

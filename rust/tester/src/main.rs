@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use tenter::camp::StopWaits;
 use tenter::cli::{Machine, OwnPrograms};
-use tenter::guard::serve;
+use tenter::doors::git_door::doorman::serve;
 use tenter::helper::Waits;
 use tenter::login::{self, Limits};
 use tenter::{Settings, daemon};
@@ -143,7 +143,7 @@ fn daemon_settings(arguments: &[OsString]) -> daemon::Settings {
     let machine = machine_of(arguments, daemon::WORD);
     let set = |file| machine.and_then(|machine| set_in(machine, file));
     daemon::Settings {
-        guard: serve::Settings {
+        doorman: serve::Settings {
             command_limit: wait_set(machine, GIT_WAIT_FILE, USUAL_GIT_WAIT),
             settings_limit: Duration::from_mins(1),
             maker: set(MAKER_FILE).map(PathBuf::from),

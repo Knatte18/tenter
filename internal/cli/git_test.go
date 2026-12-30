@@ -102,14 +102,14 @@ done`
 	}
 }
 
-func TestFilterOfTheUserTakesThePlaceOfTheGitGuard(t *testing.T) {
+func TestDoormanOfTheUserTakesThePlaceOfTheGitDoorman(t *testing.T) {
 	t.Parallel()
-	const replaces = "it takes the place of tenter's own filter for git"
+	const replaces = "it takes the place of tenter's own doorman for git"
 	project := withOutside(t)
 	writeProgram(t, filepath.Join(toolsOf(project), "my-git"), `case " $* " in
 *" --amend "*) echo "no amending" >&2; exit 3 ;;
 esac
-exec git -c user.name=Filter -c user.email=filter@example.com "$@"`)
+exec git -c user.name=Doorman -c user.email=doorman@example.com "$@"`)
 	main := project.MakeRepository(t, "main")
 	policy := "path: ..\nwrite: [.]\npacks: [git]\nread: [" + strconv.Quote(tenttest.Attacker(t)) + "]\n"
 	project.Write(t, "_tenter/policy.yaml", policy+"outside:\n  git: {run: my-git, arguments: any}\n")
@@ -133,17 +133,17 @@ exec git -c user.name=Filter -c user.email=filter@example.com "$@"`)
 			t.Errorf("%s ended with %d and wrote %q; want %d and %q", tt.script, got.Code, got.Errors, tt.code, tt.errors)
 		}
 	}
-	if seen := tenttest.GitOutside(t, main, "log", "--format=%an %s"); seen != "Filter unheard\nFilter from input\nFilter two  words\nme before\n" {
-		t.Errorf("the commits are %q; want three that the filter made after the first", seen)
+	if seen := tenttest.GitOutside(t, main, "log", "--format=%an %s"); seen != "Doorman unheard\nDoorman from input\nDoorman two  words\nme before\n" {
+		t.Errorf("the commits are %q; want three that the doorman made after the first", seen)
 	}
 
-	// Nothing leads round the filter: the git folder is locked, and the git guard has no socket in the tent.
+	// Nothing leads round the doorman: the git folder is locked, and the git doorman has no socket in the tent.
 	if got := project.InTent(t, "main", "touch .git/planted"); got.Code == 0 {
-		t.Error("beside a filter of the user's, the tent could write in .git; want it locked")
+		t.Error("beside a doorman of the user's, the tent could write in .git; want it locked")
 	}
-	asked := project.Command(append([]string{"run"}, tenttest.Attack(t, "guard", "{}", "0")...)...)
+	asked := project.Command(append([]string{"run"}, tenttest.Attack(t, "doorman", "{}", "0")...)...)
 	if got := tenttest.Run(t, asked); got.Code == 0 || !strings.Contains(got.Errors, "sockets/door: connect: no such file") {
-		t.Errorf("beside a filter of the user's, a call to the git guard gave %d, %q and %q; want no socket", got.Code, got.Output, got.Errors)
+		t.Errorf("beside a doorman of the user's, a call to the git doorman gave %d, %q and %q; want no socket", got.Code, got.Output, got.Errors)
 	}
 	if told := project.InTent(t, ".", "cat /etc/tenter").Output; !strings.Contains(told, "outside the tent gets git add and git commit,") {
 		t.Errorf("the agent can read\n%s; want that a program of the user's gets the commands", told)

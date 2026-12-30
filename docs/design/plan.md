@@ -16,7 +16,7 @@ Tenter itself adds:
 1. **One finished list** of what is open, made from the policy, its packs, `--write` and `--without`,
    with every path looked up.
    `bwrap` gets its mounts, the folders it puts into the tent, from it.
-   The git guard judges by it and makes its rooms from it,
+   The git doorman judges by it and makes its rooms from it,
    and `tenter show` prints what it would be without `--write`.
    Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
    A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
@@ -66,13 +66,13 @@ For the git door, [the trial](../research/trial-git-door.md) holds what the code
   Git cuts what follows `-c` at the first `=`, so a filter with that sign in its name would escape.
 - `GIT_NO_LAZY_FETCH=1` is set, and `--trailer` is refused.
 - A `.git` that is a file is covered with an empty file.
-- The guard checks whether the commit was made, since git can make it and then end with an error.
+- The doorman checks whether the commit was made, since git can make it and then end with an error.
 
 ### Landlock, for sockets
 
 Landlock is a part of Linux where a program gives up rights to files, for itself and all it starts.
 Tenter uses it for sockets, and in [the git door](git.md#the-git-door).
-There any version of it keeps the git that answers the guard from attaching to a process beside it.
+There any version of it keeps the git that answers the doorman from attaching to a process beside it.
 The rest of this section is about sockets.
 A mount cannot close a socket that is made after the start, and Landlock can, from its version 9.
 
@@ -98,7 +98,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
    Done.
 3. **The camp daemon**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, and [tried with the real Claude](tests.md#with-the-real-claude). [To try](#to-try) says what is left.
-4. **The git door**: the git shim in the tent and the git guard outside, with `/etc/gitconfig`.
+4. **The git door**: the git shim in the tent and the git doorman outside, with `/etc/gitconfig`.
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
    The first two are done.

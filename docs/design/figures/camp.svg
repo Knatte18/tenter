@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 520" width="1100" height="520" role="img" aria-labelledby="title desc">
   <title id="title">A camp with three tents</title>
-  <desc id="desc">Three tents, each with one agent, its own processes, network and temporary folder. They share the policy, the proxy, the git guard and the real folders.</desc>
+  <desc id="desc">Three tents, each with one agent, its own processes, network and temporary folder. They share the policy, the proxy, the git doorman and the real folders.</desc>
   <defs>
     <style>
       text { font-family: "Segoe UI", Ubuntu, "DejaVu Sans", Arial, sans-serif; fill: #1e293b; }
@@ -13,7 +13,7 @@
       .agent { fill: #166534; stroke: #14532d; stroke-width: 2.5; }
       .box { fill: #c9ced6; stroke: #4b5869; stroke-width: 1.5; }
       .proxy { fill: #93b1dc; stroke: #1d4ed8; stroke-width: 2.5; }
-      .guard { fill: #dcc488; stroke: #8a5a00; stroke-width: 2.5; }
+      .doorman { fill: #dcc488; stroke: #8a5a00; stroke-width: 2.5; }
       .line { stroke: #334155; stroke-width: 2; fill: none; }
     </style>
   </defs>
@@ -62,8 +62,8 @@
   <rect class="proxy" x="308" y="384" width="230" height="86" rx="8"/>
   <text class="area mid" x="423" y="418">The proxy</text>
   <text class="note mid" x="423" y="444">the only way to the network</text>
-  <rect class="guard" x="562" y="384" width="230" height="86" rx="8"/>
-  <text class="area mid" x="677" y="418">The git guard</text>
+  <rect class="doorman" x="562" y="384" width="230" height="86" rx="8"/>
+  <text class="area mid" x="677" y="418">The git doorman</text>
   <text class="note mid" x="677" y="444">commits to the project</text>
   <rect class="box" x="816" y="384" width="230" height="86" rx="8"/>
   <text class="area mid" x="931" y="418">Your real folders</text>

@@ -1,5 +1,5 @@
 //! Starts `git` in real tents where the git folder is locked, and looks at what git, the shim or a stand-in for the
-//! git guard gets to do.
+//! git doorman gets to do.
 
 mod lists;
 mod tents;
@@ -16,8 +16,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use serde_json::{Value, json};
-use tenter::calling::Call;
-use tenter::doorway::serve::{CallEnd, Ended, Filter, Streams, Work, take_calls};
+use tenter::doors::door::calling::Call;
+use tenter::doors::door::doorway::serve::{CallEnd, Doorman, Ended, Streams, Work, take_calls};
 
 use lists::{link, raw};
 use tents::{PART, Project, USUAL_LIMITS, own_program, run_test_in_tent};
@@ -455,7 +455,7 @@ const LISTING: &[&str] = &[
 /// Gives the request of each call to the sender, and does nothing but answer it.
 struct StandIn(Sender<Value>);
 
-impl Filter for StandIn {
+impl Doorman for StandIn {
     fn judge(&self, call: &Call) -> Result<Work, String> {
         let [request] = call.words.as_slice() else {
             return Err("a call has one request".to_owned());
@@ -472,7 +472,7 @@ impl Filter for StandIn {
 }
 
 /// Answers every call at the socket in the tent, once it has given its request to the receiver that is returned.
-fn stand_in_for_the_guard() -> Receiver<Value> {
+fn stand_in_for_the_doorman() -> Receiver<Value> {
     fs::create_dir("/tmp/sockets").unwrap();
     let listener = UnixListener::bind("/tmp/sockets/door").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -489,9 +489,9 @@ fn stand_in_for_the_guard() -> Receiver<Value> {
     requests
 }
 
-/// Starts git with each command line in a tent, beside a stand-in for the guard, and checks what that gets.
-fn check_what_the_guard_gets() {
-    let requests = stand_in_for_the_guard();
+/// Starts git with each command line in a tent, beside a stand-in for the doorman, and checks what that gets.
+fn check_what_the_doorman_gets() {
+    let requests = stand_in_for_the_doorman();
     let run = |line: &str| {
         let ended = Command::new("git")
             .args(line.split(' '))
@@ -576,11 +576,11 @@ fn check_what_the_guard_gets() {
 }
 
 #[test]
-fn the_commands_of_the_door_reach_the_guard_as_requests() {
+fn the_commands_of_the_door_reach_the_doorman_as_requests() {
     if env::var_os(PART).is_some() {
-        return check_what_the_guard_gets();
+        return check_what_the_doorman_gets();
     }
-    let project = repository("guard");
+    let project = repository("doorman");
     fs::create_dir(project.folder.join("inner")).unwrap();
     for (name, content) in [
         ("input", INPUT),
@@ -606,7 +606,7 @@ fn the_commands_of_the_door_reach_the_guard_as_requests() {
         list["finished"]["git_commands"] = words.iter().map(raw).collect();
         run_test_in_tent(
             &mut list,
-            "the_commands_of_the_door_reach_the_guard_as_requests",
+            "the_commands_of_the_door_reach_the_doorman_as_requests",
             "start git",
         );
         // The lock on sockets lets a program in the tent use only a socket that was made there.

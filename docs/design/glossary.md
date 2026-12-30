@@ -11,14 +11,14 @@ Part of [the design](README.md).
 | **Pack** | A file that opens what one tool or purpose needs | [packs.md](packs.md) |
 | **Cache** | A folder with what a tool fetched or built, which a pack opens for writing and tenter does not search | [packs.md](packs.md#caches) |
 | **Protected name** | A name in tenter's own list, such as `.git` or `.vscode`, that is locked by itself | [paths.md](paths.md#names-tenter-protects) |
-| **Camp daemon** | The program that runs outside the tents for as long as the camp, starts the proxy and holds the git guard | [camp.md](camp.md#the-camp-daemon) |
+| **Camp daemon** | The program that runs outside the tents for as long as the camp, starts the proxy and holds the git doorman | [camp.md](camp.md#the-camp-daemon) |
 | **Proxy** | The program `tenter-proxy`, which the camp daemon starts, and which lets network traffic through or stops it | [network.md](network.md) |
 | **Door process** | The program that runs the commands listed under `outside`, one for each camp that has such commands | [doors.md](doors.md#the-door-process) |
-| **Filter program** | A program of yours, listed under `outside`, that judges what an agent asks for and does it or refuses | [doors.md](doors.md) |
-| **Git door** | The whole way for `git add`, `git commit` and the other commands that the policy lists out of the tent: the git shim, the git guard and the git rooms | [git.md](git.md#the-git-door) |
+| **Doorman** | What stands outside the tent and says yes or no to a call. It may be a script or a program, such as one of yours that the policy lists under `outside` | [doors.md](doors.md) |
+| **Git door** | The whole way for `git add`, `git commit` and the other commands that the policy lists out of the tent: the git shim, the git doorman and the git rooms | [git.md](git.md#the-git-door) |
 | **Git shim** | The part in the tent, which stands where `git` is and sends the commands of the door out | [git.md](git.md#what-happens-to-a-command) |
-| **Git guard** | The part outside, in the camp daemon, which judges a command and carries it out. It is the filter for git that tenter ships, and [one of your own](git.md#a-filter-of-your-own) can take its place | [git.md](git.md#the-git-door) |
-| **Git room** | A small tent that the guard runs git in. Each command has two, gone when it is over | [git.md](git.md#the-git-door) |
+| **Git doorman** | The part outside, in the camp daemon, which judges a command and carries it out. It is the doorman for git that tenter ships, and [one of your own](git.md#a-doorman-of-your-own) can take its place | [git.md](git.md#the-git-door) |
+| **Git room** | A small tent that the git doorman runs git in. Each command has two, gone when it is over | [git.md](git.md#the-git-door) |
 | **False login** | What the agent has in place of a real login, such as Claude's | [network.md](network.md#logins-the-agent-never-sees) |
 | **Filter** | The list of system calls every tent refuses | [camp.md](camp.md#what-every-tent-has) |
 | **Script** | An executable file of your own that `tenter run` starts by name | [packs.md](packs.md#scripts) |

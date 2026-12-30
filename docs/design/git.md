@@ -15,7 +15,7 @@ In the tent, `git` is a small program of tenter's, the git shim, in place of the
 
 | The agent runs | What happens |
 | --- | --- |
-| A command [that its tent has](#the-commands-of-the-door), such as `git add`, where `.git` is locked | The shim sends it out to the git guard |
+| A command [that its tent has](#the-commands-of-the-door), such as `git add`, where `.git` is locked | The shim sends it out to the git doorman |
 | The same where the agent can write in `.git`, such as in a repository it has just made | The shim becomes the real git, in the tent |
 | What only asks, such as `git status`, `git diff` and `git log` | The shim becomes the real git, in the tent |
 | Everything else, such as `git stash`, an alias, or a command that its tent does not have | The shim starts the real git, in the tent, and waits for it |
@@ -33,14 +33,14 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 - When the policy can let the command in, the line also names the pack `git` and gives the line `git`,
   which together do so and keep what the tent has already.
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
-- An alias, such as one for `commit`, does not reach the guard. The line then says to write the command out.
+- An alias, such as one for `commit`, does not reach the doorman. The line then says to write the command out.
 - `git branch` and `git tag` that only list something, such as `git branch --merged`, run in the tent too.
 - With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the shim always becomes the real git.
-- The guard gets none of the agent's variables.
+- The doorman gets none of the agent's variables.
   With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used.
-- When nothing answers at the guard, the shim says that someone outside must run `tenter up`.
-- With [a filter of your own](#a-filter-of-your-own), the shim sends the command there and not to the guard.
+- When nothing answers at the doorman, the shim says that someone outside must run `tenter up`.
+- With [a doorman of your own](#a-doorman-of-your-own), the shim sends the command there and not to the doorman.
 
 The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has, those that the policy can add,
 and what the agent can do itself where one is missing:
@@ -81,7 +81,7 @@ git:   [add, commit, restore, switch, cherry-pick]
   and so do `git restore` and `git checkout` with paths.
 - **An agent with both `switch` and `reset` can move any branch that no worktree has checked out**, and so can one
   with `checkout` in place of `switch`: it checks the branch out, and resets it. This is accepted.
-  Where another worktree has the branch, git refuses to check it out, and the guard takes no option that gets past that.
+  Where another worktree has the branch, git refuses to check it out, and the doorman takes no option that gets past that.
 - The line counts only with the pack `git`, and is refused without it. A pack cannot have the line.
   When [`--without git`](camp.md#fewer-packs-for-one-run) leaves the pack out of a tent that holds `git` all the same,
   such as by the pack `claude`, the line still says what the door takes.
@@ -93,21 +93,21 @@ git:   [add, commit, restore, switch, cherry-pick]
 
 ## The git door
 
-![The agent runs git commit in the tent, and the git shim sends it out to the git guard. The guard runs git in the room for questions and then in the room for the command, which writes the commit in the real .git. The agent itself can only read .git](figures/commit.svg)
+![The agent runs git commit in the tent, and the git shim sends it out to the git doorman. The doorman runs git in the room for questions and then in the room for the command, which writes the commit in the real .git. The agent itself can only read .git](figures/commit.svg)
 
 The git door is the whole way out of the tent for [these commands](#the-commands-of-the-door), and has three parts:
 
 - **The git shim** stands where `git` is in the tent, and sends the commands out.
-- **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
+- **The git doorman** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
-  It is the filter for git that tenter ships, and gets its calls through
+  It is the doorman for git that tenter ships, and gets its calls through
   [the same code](rust.md#the-door-process) as the commands under `outside`.
-- **A git room** is a small tent that the guard runs git in.
+- **A git room** is a small tent that the doorman runs git in.
   The [`tenter`](rust.md#the-git-rooms) that the daemon was started from makes it.
 
-**The guard makes two rooms for each command**, and both are gone when the command is over:
+**The doorman makes two rooms for each command**, and both are gone when the command is over:
 
-- **In the room for questions**, git answers all that the guard asks about the repository, one question after the other.
+- **In the room for questions**, git answers all that the doorman asks about the repository, one question after the other.
   Nothing can be written there, not even in `/tmp`.
 - **In the room for the command**, one git does the command itself.
   It can write in the repository's git folder, or for [some commands](#commands-that-change-files) in the project's files.
@@ -134,9 +134,10 @@ In the room for questions, tenter's own first program starts each git, and puts 
 Git cannot attach to that program, read its memory or see its open files.
 Where Linux has [Landlock](plan.md#landlock-for-sockets), it can do so to no other process in the room either,
 and so cannot have one start a program for it.
-It can end the first program, and the guard then refuses the command, since a question without an answer never counts as an answer.
+It can end the first program, and the doorman then refuses the command,
+since a question without an answer never counts as an answer.
 
-The guard also takes away what would make git try, so that an ordinary commit does not fail:
+The doorman also takes away what would make git try, so that an ordinary commit does not fail:
 
 - It turns off the settings that start a program, such as `core.fsmonitor`, `tag.gpgSign`, `merge.autoStash`
   and the filters that files are sent through, and git's own clean-up, which is left to the git commands you run yourself.
@@ -150,16 +151,16 @@ The guard also takes away what would make git try, so that an ordinary commit do
   The room for questions has no such covers, since git itself tells there which repositories to cover.
 - Git hooks are skipped. The answer names those that git would have run, by the repository's own `core.hooksPath`,
   and says nothing of hooks when there are none, or when the tent cannot read them.
-  Git 2.54 also runs hooks that the settings name, and the guard turns each of them off by its name.
+  Git 2.54 also runs hooks that the settings name, and the doorman turns each of them off by its name.
 - A file that needs a filter, as with Git LFS, is left out, or [stops the command](#commands-that-change-files).
-  The guard asks git which files do before it takes any.
+  The doorman asks git which files do before it takes any.
 
 To turn the filters off for the command,
-the guard lays a copy of the repository's `info/attributes` over the file in its room.
+the doorman lays a copy of the repository's `info/attributes` over the file in its room.
 The copy needs a file to lie on,
-so the guard makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
+so the doorman makes an empty `info/attributes`, and the folder `info`, in a git folder that lacks them.
 The room for questions has the real file, which git needs to tell which files a filter is for.
-There the guard turns off by its name each filter that the settings describe.
+There the doorman turns off by its name each filter that the settings describe.
 
 The rest of its rules:
 
@@ -168,7 +169,7 @@ The rest of its rules:
   since a commit takes all that is staged there.
 - **It judges by the list the tent was started with**, also which commands the tent has.
   A policy that has changed since counts from the next tent.
-  When the repository or a closed place is no longer as that list says, the guard refuses, and says to start a new tent.
+  When the repository or a closed place is no longer as that list says, the doorman refuses, and says to start a new tent.
 - **It works only where `.git` is locked** for the tent that asks.
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
 - **It never adds a closed file or a new repository.** It leaves it out, adds the rest, and names it.
@@ -180,7 +181,8 @@ The rest of its rules:
 - **It starts no editor and asks no questions.**
   A commit or a `git tag -a` without a message is refused, and the answer says to use `-m`.
   With `-F <file>`, the shim reads the file in the tent and sends the text.
-- **A commit or tag gets your own name and address**, and your own ignore file counts. The guard reads both outside the tent.
+- **A commit or tag gets your own name and address**, and your own ignore file counts.
+  The doorman reads both outside the tent.
   A name, an address or an ignore file that the repository itself sets goes before yours.
 - **It never signs a commit or a tag** with your key.
 - **It takes at most 16 commands of one tent at once**, those that wait included, and refuses one more.
@@ -197,12 +199,12 @@ You push from an ordinary terminal, after looking at what was committed.
 ### A command that is stopped
 
 Git makes lock files while it works, such as `index.lock`, and a lock that is left makes every later commit fail.
-The guard stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
+The doorman stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
 and when the tent or the camp daemon ends. The time that a command waits for its turn does not count.
 
 1. It asks git to end, with the signal `TERM`. Git then removes its own locks.
 2. A git that is left after two seconds is killed, with its room.
-3. After a kill, or when git itself crashes, the guard removes the locks that the commands of the door take,
+3. After a kill, or when git itself crashes, the doorman removes the locks that the commands of the door take,
    but only those that were made while the command ran, and none that a link leads to.
    They are the locks of the worktree's own git folder, on the checked-out branch, on a branch or tag that the command makes,
    on `packed-refs` and in `reftable`.
@@ -212,25 +214,25 @@ The index is then as it was before.
 A stopped `switch`, `checkout` of a branch or commit, `reset --hard`, `merge`, `cherry-pick` or `revert`
 can have changed some of the files, and the index, before `HEAD` or the branch has moved.
 
-When the camp daemon is asked to end, the guard stops its commands in this way first.
+When the camp daemon is asked to end, the doorman stops its commands in this way first.
 The daemon can be killed too, and the kernel then kills each room.
-The guard therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
+The doorman therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
 The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
 
 A process that was killed can still take long to end, as on a network disk that is gone.
-When it is not gone after five seconds, the guard removes no lock of its command, and tenter says so.
+When it is not gone after five seconds, the doorman removes no lock of its command, and tenter says so.
 A `tenter up` or `tenter down` that meets such a process removes no lock of any noted command,
 since two commands can share a folder.
 The notes stay for a later `tenter up` to try again, but `tenter down` removes them with the camp's folder.
 
-### What the guard leaves out
+### What the doorman leaves out
 
 `git add`, and `git commit` with `-a`, `-i`, `-o` or paths, leave out closed files, files that need a filter and other repositories.
 The rest is taken, and the answer names what is left out, with the line that closes it or the name of the filter.
 
 - What tenter closes by a rule of its own, such as `.tenter`, is named only when the command names it.
 - A closed file that git ignores too, such as an `.env` in `.gitignore`, is named only when the command names it or has `-f`.
-- When a folder that git ignores holds something that git knows and the guard leaves out,
+- When a folder that git ignores holds something that git knows and the doorman leaves out,
   such as a closed file, a submodule or a file that needs a filter,
   `git add -A` stages all the rest, but ends with 1.
   Git then advises to use `-f`, which would also stage the other ignored files.
@@ -249,10 +251,10 @@ They, and `reset` with paths, get a room for the command where git can write in 
 in exactly those that the asking tent can write in.
 The git folder is only for reading there, so a link that an agent has made leads git to no hook and no setting.
 
-Git works on a copy of the index. The guard holds the lock on the real one meanwhile, `index.lock`, as git itself does,
+Git works on a copy of the index. The doorman holds the lock on the real one meanwhile, `index.lock`, as git itself does,
 and puts the copy in its place when git is done.
 
-**The guard first works out which files the command would change**,
+**The doorman first works out which files the command would change**,
 and refuses the whole command when it cannot change one.
 The answer names the file, and nothing is changed. It is refused over a file that:
 
@@ -265,7 +267,7 @@ The answer names the file, and nothing is changed. It is refused over a file tha
   as when one of them lies in a closed or read-only folder;
 - lies outside the repository.
 
-`add` and `commit` [leave such files out](#what-the-guard-leaves-out) instead.
+`add` and `commit` [leave such files out](#what-the-doorman-leaves-out) instead.
 
 `git clean` removes only files that git does not know and does not ignore.
 Without paths, it leaves alone a folder that holds nothing else. With the path of such a folder, it removes the files there.
@@ -285,18 +287,18 @@ A link that an agent makes in the project while git works therefore leads to no 
 and what is closed in the git folder is closed at both paths.
 Git's answer has the folder's own path in the place of the other.
 
-The guard looks up each name itself, and gives git the full name of a commit or the name of a branch that is there:
+The doorman looks up each name itself, and gives git the full name of a commit or the name of a branch that is there:
 
 - A name is that of a branch when there is one, and else that of a commit. `-` and `@{-1}` are the one checked out before.
 - `git switch topic` makes the branch when only one remote has it, as git does, but notes no branch to follow.
 - `git switch` goes to a commit only with `--detach`.
 - A new name is refused when git has no room for it, or could take it for an option.
 
-**The guard refuses the whole command, as [above](#commands-that-change-files), when it cannot change one of the files.**
+**The doorman refuses the whole command, as [above](#commands-that-change-files), when it cannot change one of the files.**
 The files that differ between the checked-out commit and the target decide it,
 so a closed file that git ignores and only the target holds counts too.
 With `-f` or `--hard`, the files with changes that are in no commit count as well.
-For `cherry-pick` and `revert`, the guard first has git work out the files that would come of it.
+For `cherry-pick` and `revert`, the doorman first has git work out the files that would come of it.
 Without `-n`, it refuses one whose change is already there, since git would start another git to say so.
 A submodule may get another commit, but none may come or go.
 Git keeps the folder of a submodule as it is, and `git status` then shows it as changed.
@@ -347,16 +349,17 @@ The answer says to have it done outside the tent.
 - `git clean` takes neither `-d` nor `-x`, and `-f` only once.
 - An option that changes the settings of the repository, such as `--track`, is refused.
 - Every command but `mv` refuses a path with an `attr:` word, such as `:(attr:-filter)`,
-  since git would match it by other attributes when it does the command than when the guard asks about it.
+  since git would match it by other attributes when it does the command than when the doorman asks about it.
   The answer says to name the files.
 - `--amend` is refused, since it takes away a commit that may be yours or already pushed.
   The agent makes a new commit instead.
 - `--author` is refused, since it puts another name on the commit.
-- The guard writes git's command line itself, and passes on no word of the agent's as an option.
+- The doorman writes git's command line itself, and passes on no word of the agent's as an option.
 
-## A filter of your own
+## A doorman of your own
 
-A program of yours can take the place of the git guard, with an entry named `git` under [`outside`](packs.md#commands-that-run-outside):
+A program of yours can take the place of tenter's git doorman,
+with an entry named `git` under [`outside`](packs.md#commands-that-run-outside):
 
 ```yaml
 packs: [git]
@@ -367,11 +370,11 @@ outside:
 
 - **Tenter then checks nothing of what a command does.** None of the rules of [the git door](#the-git-door) holds:
   no git room, no closed file left out, no hook skipped. `tenter up` says so when it asks for your yes.
-  [doors.md](doors.md#a-filter-for-git) says what such a program must look out for.
+  [doors.md](doors.md#a-doorman-for-git) says what such a program must look out for.
 - The agent writes `git commit` as before.
   The shim sends a command whose name [the line `git`](#the-commands-of-the-door) lets in, where `.git` is locked.
   The agent can also reach the program with any words, as `tenter outside git`:
-  see [a filter for git](doors.md#a-filter-for-git).
+  see [a doorman for git](doors.md#a-doorman-for-git).
 - The program gets the words as the agent wrote them, also those before the command, such as `-C <folder>`,
   and the agent's input. The shim refuses none of them.
   It reads the input at once, also when the program does not,
@@ -379,9 +382,10 @@ outside:
 - The program gets none of the agent's variables.
   The shim names in one line those that are set and change what a path means, such as `GIT_LITERAL_PATHSPECS`,
   or give the name or time of a commit or tag, such as `GIT_AUTHOR_NAME`.
-- `.git` stays locked in the tent, and the git guard does not listen for it.
+- `.git` stays locked in the tent, and tenter's git doorman does not listen for it.
 - The entry must say `arguments: any`, and is refused without.
-- It holds for each tent that has the entry, so one in a pack is gone with `--without` that pack, and the guard is then back.
+- It holds for each tent that has the entry, so one in a pack is gone with `--without` that pack.
+  Tenter's own is then back.
 
 ## New repositories
 

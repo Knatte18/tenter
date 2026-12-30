@@ -15,8 +15,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, from_value};
-use tenter::calling::{Call, Failed, Input};
-use tenter::doorway::serve::{CallEnd, Ended, Filter, Programs, Streams, Work, take_calls};
+use tenter::doors::door::calling::{Call, Failed, Input};
+use tenter::doors::door::doorway::serve::{
+    CallEnd, Doorman, Ended, Programs, Streams, Work, take_calls,
+};
 
 use lists::raw;
 use tents::Project;
@@ -47,7 +49,7 @@ fn sleeper() -> Child {
     command.spawn().unwrap()
 }
 
-impl Filter for Known {
+impl Doorman for Known {
     fn judge(&self, call: &Call) -> Result<Work, String> {
         let words: Vec<&[u8]> = call.words.iter().map(|word| word.as_bytes()).collect();
         if let [b"sh", script] = words.as_slice() {
@@ -109,12 +111,12 @@ fn a_call_is_done_by_code_in_the_process_or_by_a_program() {
         };
         let faults = |words: &str| panic!("{words}");
         let (waits, has_begun) = mpsc::channel();
-        let filter = Known {
+        let doorman = Known {
             waits,
             programs: Arc::new(programs),
             folder: project.folder.clone(),
         };
-        let serving = scope.spawn(move || take_calls(listener, ended, &filter, 2, &faults));
+        let serving = scope.spawn(move || take_calls(listener, ended, &doorman, 2, &faults));
         // This call holds one of the two places until the door ends,
         // so each later call is taken only when the one before it gave its place back before its answer.
         let waiting = scope.spawn(|| call(&["wait"]));

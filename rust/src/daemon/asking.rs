@@ -13,8 +13,8 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connec
 use serde::{Deserialize, Serialize};
 
 use super::serving::NotServed;
+use crate::doors::git_door::doorman::waiting::Ends;
 use crate::faults::Faults;
-use crate::guard::waiting::Ends;
 use crate::list::Object;
 use crate::listening::next_connection;
 

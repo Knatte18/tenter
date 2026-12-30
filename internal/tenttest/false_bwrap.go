@@ -14,7 +14,7 @@ import (
 
 // RunWhenOpened makes each later tent run a shell script between opening what it mounts and mounting it.
 // The script starts in the project's folder, with the PATH of the session, and can run several times for one tent.
-// The camp must be started before, and the tents must not use the git guard, whose rooms would run the script too.
+// The camp must be started before, and the tents must not use the git doorman, whose rooms would run the script too.
 // The test fails when the script has not run to its end once.
 func (project *Project) RunWhenOpened(t *testing.T, script string) {
 	t.Helper()

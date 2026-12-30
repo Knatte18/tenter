@@ -14,21 +14,18 @@
 //! The modules that work out the list start no program, and the modules that make a tent do not call them.
 
 pub mod ask;
-pub mod calling;
 pub mod camp;
 mod camp_path;
 pub mod cli;
 pub mod daemon;
 pub mod decide;
-mod door;
-pub mod doorway;
+pub mod doors;
 mod ending;
 mod escape;
 mod faults;
 pub mod filter;
 pub mod finished;
 mod first;
-pub mod guard;
 pub mod helper;
 mod kernel;
 mod limit;
@@ -39,7 +36,6 @@ pub mod login;
 mod look_up;
 mod make;
 mod messages;
-mod outside;
 pub mod packs;
 mod places;
 pub mod policy;
@@ -49,7 +45,6 @@ mod refusal;
 pub mod repositories;
 mod rooms;
 pub mod sha256;
-mod shim;
 mod stay;
 mod tent;
 mod terminal;
@@ -74,7 +69,7 @@ const OWN_WORDS: [&str; 5] = [
     make::WORD,
     ending::WORD,
     daemon::WORD,
-    outside::WORD,
+    doors::outside_door::process::WORD,
     login::WORD,
 ];
 
@@ -93,7 +88,7 @@ pub struct Settings {
 /// Does what the arguments ask for, and gives the exit code of the process.
 /// The arguments are all those of this process, with the name it was started by first.
 pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
-    if let Some(code) = shim::run_when_asked(arguments) {
+    if let Some(code) = doors::git_door::shim::run_when_asked(arguments) {
         return code;
     }
     let done = match arguments.get(1..).unwrap_or_default() {
@@ -139,8 +134,8 @@ fn run_outside(
         [word, camp_folder, records] if word == daemon::WORD => {
             daemon::run(camp_folder, records, started_by, &settings.daemon)
         }
-        [word, camp_folder, records] if word == outside::WORD => {
-            outside::run(camp_folder, records, settings.command_grace)
+        [word, camp_folder, records] if word == doors::outside_door::process::WORD => {
+            doors::outside_door::process::run(camp_folder, records, settings.command_grace)
         }
         [word, camp_folder, file, expires @ ..] if word == login::WORD && !expires.is_empty() => {
             login::renew(camp_folder, file, expires, &settings.renewal)

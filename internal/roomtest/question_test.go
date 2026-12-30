@@ -1,4 +1,5 @@
-// question_test.go tests the room where git answers the git guard's questions, with an attacking program in git's place.
+// question_test.go tests the room where git answers the git doorman's questions.
+// An attacking program takes git's place there.
 
 package roomtest_test
 
@@ -20,16 +21,16 @@ import (
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
-// requestFrom returns a tent in which a program sends request to the git guard.
+// requestFrom returns a tent in which a program sends request to the git doorman.
 // The program writes the code and the errors that it gets.
-func requestFrom(t *testing.T, project *tenttest.Project, request tenttest.GuardRequest) *exec.Cmd {
+func requestFrom(t *testing.T, project *tenttest.Project, request tenttest.DoormanRequest) *exec.Cmd {
 	t.Helper()
 	request.Version = 1
 	content, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return project.Command(append([]string{"run"}, tenttest.Attack(t, "guard", string(content), "0")...)...)
+	return project.Command(append([]string{"run"}, tenttest.Attack(t, "doorman", string(content), "0")...)...)
 }
 
 // openPipe returns the pipe at path, open for writing, once a program has opened it for reading.
@@ -65,7 +66,7 @@ func roomProcesses(daemon, proxy int) []int {
 	return slices.DeleteFunc(processesBelow(daemon), func(process int) bool { return process == proxy })
 }
 
-func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
+func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	read := project.PutFalseGit(t)
@@ -118,7 +119,7 @@ func TestGitThatAnswersTheGuardCanOnlyReadWhatTheTentCan(t *testing.T) {
 		[]string{"search", "/", hidden},
 		[]string{"wait-at-pipe", pipe},
 		[]string{"reach", filepath.Join(near, "covered"), late})
-	asked := requestFrom(t, project, tenttest.GuardRequest{Folder: []byte(near), Command: "add", Paths: [][]byte{[]byte("kept")}})
+	asked := requestFrom(t, project, tenttest.DoormanRequest{Folder: []byte(near), Command: "add", Paths: [][]byte{[]byte("kept")}})
 	var output strings.Builder
 	asked.Stdout, asked.Stderr = &output, &output
 	if err := asked.Start(); err != nil {
@@ -238,7 +239,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	daemon, proxy := project.ProgramID(t), project.ProxyID(t)
 
 	endStarter := []string{"end-starter"}
-	const noAnswer = "128 tenter: error: the git guard got no answer from git: "
+	const noAnswer = "128 tenter: error: the git doorman got no answer from git: "
 	tests := []struct {
 		name string
 		// question is the git command that attack takes the place of.
@@ -257,7 +258,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		{"the time limit", "check-attr", []string{"wait-at-pipe", pipe}, false, "128 tenter: error: git had not ended after 20s and was stopped"},
 		{"the end of the tent", "check-attr", []string{"wait-at-pipe", pipe}, true, ""},
 	}
-	request := tenttest.GuardRequest{Folder: []byte(main), Command: "commit", Options: []string{"--all", "--allow-empty"}, Message: []byte("good")}
+	request := tenttest.DoormanRequest{Folder: []byte(main), Command: "commit", Options: []string{"--all", "--allow-empty"}, Message: []byte("good")}
 	for _, tt := range tests {
 		project.AttackAsGit(t, tt.question, tt.attack)
 		asked := requestFrom(t, project, request)
@@ -276,7 +277,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		}
 		_ = asked.Wait()
 		if said := output.String(); !strings.HasPrefix(said, tt.said) {
-			t.Errorf("%s: the guard said %q; want it to begin with %q", tt.name, said, tt.said)
+			t.Errorf("%s: the doorman said %q; want it to begin with %q", tt.name, said, tt.said)
 		}
 		if left := roomProcesses(daemon, proxy); len(left) != 0 {
 			t.Errorf("%s left the processes %v", tt.name, left)
@@ -288,7 +289,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 
 	project.AttackAsGit(t, "")
 	if got := tenttest.Run(t, requestFrom(t, project, request)); !strings.HasPrefix(got.Output, "0 tenter: left out, in need of the filter planted, ") {
-		t.Errorf("with the real git, the guard said %q; want the commit made without the file that needs a filter", got.Output)
+		t.Errorf("with the real git, the doorman said %q; want the commit made without the file that needs a filter", got.Output)
 	}
 	if seen := tenttest.GitOutside(t, main, "log", "--format=%s"); !slices.Equal(strings.Fields(seen), []string{"good", "filtered", "before"}) {
 		t.Errorf("with the real git, the commits are %q; want a new one", seen)

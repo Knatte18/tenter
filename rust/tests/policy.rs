@@ -178,7 +178,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("command for outside without run", Pack, "outside:\n  a: {arguments: any}", 2, "needs a run line"),
         ("command for outside with some arguments", Pack, "outside:\n  a: {run: b, arguments: some}", 2, "only the word any"),
         ("command for outside with an unknown key", Pack, "outside:\n  a: {run: b, folder: c}", 2, "unknown key folder"),
-        ("filter for git without arguments", Policy, "path: ..\noutside:\n  git: my-git", 3, "arguments: any"),
+        ("doorman for git without arguments", Policy, "path: ..\noutside:\n  git: my-git", 3, "arguments: any"),
 
         ("path in a pack", Pack, "read: [/a]\npath: ..", 2, "path"),
         ("pack in a pack", Pack, "packs: [go]", 1, "packs"),

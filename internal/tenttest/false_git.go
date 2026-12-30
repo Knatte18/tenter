@@ -55,7 +55,7 @@ func (project *Project) PutFalseGit(t *testing.T) []string {
 	return []string{folder, realGit(t)}
 }
 
-// AttackAsGit has the false git try attacks when the git guard next runs the git command given.
+// AttackAsGit has the false git try attacks when the git doorman next runs the git command given.
 // Each attack is its name with its arguments after it. What they write goes to the errors of that git.
 func (project *Project) AttackAsGit(t *testing.T, command string, attacks ...[]string) {
 	t.Helper()
@@ -96,12 +96,12 @@ func actAsFalseGit() {
 	if err := json.Unmarshal(content, &does); err != nil {
 		panic(err)
 	}
-	// Only the git guard gives git this variable.
+	// Only the git doorman gives git this variable.
 	_, isInRoom := os.LookupEnv("GIT_COMMON_DIR")
 	if !isInRoom || len(os.Args) < 2 || os.Args[1] != does.Command {
 		panic(syscall.Exec(does.Real, os.Args, os.Environ()))
 	}
-	// The guard tells the agent what a git that fails writes as errors, and nothing of its output.
+	// The doorman tells the agent what a git that fails writes as errors, and nothing of its output.
 	os.Stdout = os.Stderr
 	for _, one := range does.Attacks {
 		attack(one[0], one[1:])

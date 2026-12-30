@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tenter::cli::Machine;
-use tenter::guard::serve;
+use tenter::doors::git_door::doorman::serve;
 use tenter::login::Limits;
 use tenter::{Settings, daemon};
 
@@ -20,7 +20,7 @@ fn main() -> ExitCode {
             killed_after: Duration::from_secs(10),
         },
         daemon: daemon::Settings {
-            guard: serve::Settings {
+            doorman: serve::Settings {
                 command_limit: Duration::from_mins(1),
                 settings_limit: Duration::from_secs(5),
                 maker: None,

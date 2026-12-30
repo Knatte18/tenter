@@ -11,7 +11,7 @@ use super::look_up::{as_path, explain, look_up, parent};
 use super::outside::outside_commands;
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
-use crate::door;
+use crate::doors::git_door::table;
 use crate::finished::{Kind, List, VERSION};
 use crate::list::{Bytes, FullPath, Text, is_covered};
 use crate::policy::{LineError, Position};
@@ -212,9 +212,9 @@ impl Gathered<'_> {
         let words = match &self.input.sources.policy.git {
             Some(listed) => {
                 let listed: Vec<&str> = listed.iter().map(|name| name.text.as_str()).collect();
-                door::in_order(&listed)
+                table::in_order(&listed)
             }
-            None => door::USUAL_WORDS.to_vec(),
+            None => table::USUAL_WORDS.to_vec(),
         };
         words
             .iter()

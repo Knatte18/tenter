@@ -27,13 +27,14 @@ outside:
 
 In a tent, the agent now runs `tenter outside testdb start`.
 
-Such a program is called a filter here. It needs no library and nothing from tenter:
+Such a program is called a doorman here: it stands outside the tent, and says yes or no to a call.
+It needs no library and nothing from tenter:
 
 - What the agent asks for comes as ordinary arguments, and its input as ordinary input.
-- What the filter prints goes to the agent as it comes, and so does its exit code. Any refusal is a text and a code.
+- What the doorman prints goes to the agent as it comes, and so does its exit code. Any refusal is a text and a code.
 - It can be in any language, and you can try it by hand outside a tent: `testdb start`, `testdb rm`.
 
-A command that takes nothing from the agent needs no filter.
+A command that takes nothing from the agent needs no doorman.
 List it as it is, such as `start-db: docker start testdb`.
 
 ## Mistakes to avoid
@@ -47,19 +48,19 @@ Everything the agent sends is made to trick you, so look out for these:
   Hand it on as an argument of its own, in quotes: `wc -l -- "$1"`. Never use `eval`.
 - **A link that leads elsewhere.** The file `notes.txt` can be a link to your keys,
   and the agent can swap it after you have looked at it.
-  Take contents on input instead of a file name, or let the filter know the files itself.
-- **A file the policy closes.** The filter runs as you, and can read `.env` where the agent cannot.
+  Take contents on input instead of a file name, or let the doorman know the files itself.
+- **A file the policy closes.** The doorman runs as you, and can read `.env` where the agent cannot.
   So do not print or send a file that the agent names.
 - **A program that runs a file the agent can change.** `make`, `npm test`, `git` in the agent's repository
   and a test script all run what the agent wrote, now with all your rights.
-  Have the filter start a tent for these: `cd ~/Code/shop && exec tenter run make test`.
+  Have the doorman start a tent for these: `cd ~/Code/shop && exec tenter run make test`.
 
 `/tmp` in the tent is not `/tmp` outside. Have the agent send contents on standard input:
 `tenter outside note < /tmp/text`.
 
-## A filter for git
+## A doorman for git
 
-An entry named `git` takes the place of [the git guard](git.md#the-git-door), the filter for git that tenter ships:
+An entry named `git` takes the place of [the git doorman](git.md#the-git-door), the doorman for git that tenter ships:
 
 ```yaml
 outside:
@@ -70,12 +71,12 @@ The agent writes `git commit -m "Fix the cart"` as before, and `my-git` gets the
 The shim sends only a command that [the policy lists](git.md#the-commands-of-the-door),
 and only where `.git` is locked in the tent.
 It goes by the name of the command alone, so with `restore` listed, `git reset --hard` comes as well.
-The agent can also call the filter itself, as `tenter outside git push --force`,
-with any words and from any folder that the policy opens, so the filter must refuse every form that it does not know.
+The agent can also call the doorman itself, as `tenter outside git push --force`,
+with any words and from any folder that the policy opens, so the doorman must refuse every form that it does not know.
 
-**Tenter checks nothing of what such a filter does**, and `tenter up` says so when it asks you to agree.
-The agent still cannot write in `.git` itself, but whatever your filter lets through is done with all your rights.
-A filter that only passes the words on to `git` lets the agent run any program outside:
+**Tenter checks nothing of what such a doorman does**, and `tenter up` says so when it asks you to agree.
+The agent still cannot write in `.git` itself, but whatever your doorman lets through is done with all your rights.
+A doorman that only passes the words on to `git` lets the agent run any program outside:
 
 - Git starts the hooks, the filters and the other programs that the settings of a repository name,
   and an agent may have made that repository.
@@ -105,7 +106,7 @@ and turn off what starts programs, as with `-c core.hooksPath=/dev/null`.
   So in a loop that reads a list, the agent must put `< /dev/null` after the call, or the rest of the list is gone.
 - **No time limit.** The command runs until it is done, or until the one who called it is gone.
 
-With a label, whoever starts the tents can tell a filter what each is for:
+With a label, whoever starts the tents can tell a doorman what each is for:
 
 ```sh
 tenter run --label shop:review claude
@@ -128,7 +129,7 @@ that would do harm in the hands of an agent it can share files with.
 - **125 with a text that begins with `tenter: error: `** is from tenter.
   `the command was not run outside: ` follows when the call was refused,
   and `the command outside was cut off: ` when the command had begun.
-  A command that the agent writes as `git ...` for [a filter for git](#a-filter-for-git) ends with 128 in place of 125,
+  A command that the agent writes as `git ...` for [a doorman for git](#a-doorman-for-git) ends with 128 in place of 125,
   as git does when it gives up, with the same text.
 - When `tenter outside` or its tent ends first, the command and all in its process group get `TERM`,
   and `KILL` after five seconds.

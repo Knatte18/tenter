@@ -33,13 +33,13 @@ use crate::camp_path::POLICY_NAME;
 use crate::daemon::{self, NotAsked, ask_to_serve};
 use crate::decide::renewal::{Unfit, Writer, check_program};
 use crate::decide::{PROXY_PORT, is_unmatched_exclude};
+use crate::doors::outside_door;
 use crate::ending;
 use crate::finished::{List, OutsideCommand};
 use crate::kernel::{self, Action};
 use crate::list::{self, ForProgram, Program, Relay, Text};
 use crate::look_up::as_path;
 use crate::make;
-use crate::outside;
 use crate::random;
 use crate::refusal::Refusal;
 use crate::stay::Signals;
@@ -344,7 +344,13 @@ impl Start<'_> {
 
     /// Has the door process take the calls of the tent, or tells the user that no command can run outside for it.
     fn have_calls_taken(&self, own: &OwnTent) -> Result<(), Refusal> {
-        let ask = || ask_to_serve(own.camp_folder(), outside::CAMP_SOCKET, own.name());
+        let ask = || {
+            ask_to_serve(
+                own.camp_folder(),
+                outside_door::process::CAMP_SOCKET,
+                own.name(),
+            )
+        };
         let mut asked = ask();
         if matches!(asked, Err(NotAsked::NoAnswer(_))) {
             // Another process may be taking the place of the one that did not answer, and this waits for it.

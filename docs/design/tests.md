@@ -73,13 +73,13 @@ The tests start tents, so they run outside the tents.
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
-  the time that a command gets from the git guard before it is stopped,
+  the time that a command gets from the git doorman before it is stopped,
   the waits of the camp daemon for the proxy to answer and to end,
   the camp daemon and the door process, which look once a second whether the camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
   the five seconds that the program that makes a git room has to end after it was killed,
   the second that a login file which is being written gets to become whole, in the tests in Rust,
-  the two seconds that a git which ignores `TERM` has before the git guard kills it, in the tests in Rust,
+  the two seconds that a git which ignores `TERM` has before the git doorman kills it, in the tests in Rust,
   the time that a test holds the lock of a camp daemon that is gone, while something waits for that daemon to end,
   the second that a command outside which ignores `TERM` has before the door process kills it,
   and the short pauses in the terminal tests:
@@ -93,7 +93,7 @@ The tests start tents, so they run outside the tents.
   and its test hands it the times.
   The process that renews a login reads the real clock,
   so its test of the three minutes before the end of a key gives the key an end a minute to each side.
-  The git guard's limit on a command is long in every test but those that wait for it.
+  The git doorman's limit on a command is long in every test but those that wait for it.
   The camp daemon gets its limits from [the second small program](rust.md#tests).
 - Nothing needs the internet, but for the tests with the real Claude.
 
@@ -113,7 +113,7 @@ The refusal of local addresses is tested with only the lookup replaced, so that 
 Some attacks change a folder after tenter has opened it and before `bwrap` mounts it.
 Such a test puts a stand-in for `bwrap` first in `PATH`: a script that makes the change, and then becomes the real `bwrap`.
 The program you run has no hook for this.
-The git guard makes its rooms with the same `bwrap`,
+The git doorman makes its rooms with the same `bwrap`,
 so the stand-in is put in place after `tenter up`, and such a test commits nothing.
 
 ## What is tested
@@ -200,7 +200,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
 | Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
 | Have git read a closed settings file that the repository includes | Commit with an included settings file that is open, and with objects that another repository lends |
-| Swap files for links or pipes while the guard works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
+| Swap files for links or pipes while the doorman works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Remove, move or restore a file that is closed or locked, also only in another running tent, that needs a filter or that lies in another repository | `git rm`, `git mv`, `git restore`, and the same with `git reset` and `git checkout`, on other files |
 | Change something outside the checkout, a hook or a setting: by a path, through a link, or with a folder swapped for a link while git works | Restore the same files right after |
@@ -209,7 +209,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Use a command that the policy does not list, also with a request sent without the shim | Use one that it lists, on a file with the name of an option, such as `--cached` |
 | Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp`. Make a clone, a worktree and a merge of one's own beside a locked `.git` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
-| Have the guard start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder, also when the file that made the tent is gone |
+| Have the doorman start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder, also when the file that made the tent is gone |
 | Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
@@ -220,7 +220,7 @@ For the last two rows, and for the locks of the room that changes files, an atta
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
 by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.
-The guard must take the next commit after each.
+The doorman must take the next commit after each.
 
 ### Asking for more, step 5
 
@@ -244,7 +244,7 @@ The guard must take the next commit after each.
 | Run a new or changed command, or one whose program is another file, before a yes | Run it after `tenter up --yes`, also when its program has a new version |
 | List a program that a tent can write | |
 
-- [The filter in the guide](doors.md) is taken from the text itself, and run by hand and through the door.
+- [The doorman in the guide](doors.md) is taken from the text itself, and run by hand and through the door.
 - A command is stopped when its caller is killed, when its tent ends, also when it ignores `TERM`,
   and by `tenter up` and `tenter down`. When the door process is killed, the next `tenter up` stops it.
   The agent is told that it was cut off. A process in a session of its own lives on each time.
@@ -254,8 +254,9 @@ The guard must take the next commit after each.
 - A tent that was started while the door process was dead is told that someone outside must run `tenter up`,
   and can call after that.
 - A command starts a tent of its own.
-- A git filter of the user's gets the words, the folder and the input of the agent's `git commit`, and its refusal reaches the agent.
-  `.git` stays locked in that tent, and the git guard has no socket there.
+- A git doorman of the user's gets the words, the folder and the input of the agent's `git commit`,
+  and its refusal reaches the agent.
+  `.git` stays locked in that tent, and the git doorman has no socket there.
 
 ### The camp
 

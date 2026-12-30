@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use rustix::event::PollFlags;
 use serde::Serialize;
 
-use crate::guard::failure;
-use crate::guard::waiting::{Ends, Input, wait};
+use crate::doors::git_door::doorman::failure;
+use crate::doors::git_door::doorman::waiting::{Ends, Input, wait};
 
 /// How long a request may take to come, and an answer to be taken.
 pub const LONGEST_SENDING: Duration = Duration::from_secs(10);

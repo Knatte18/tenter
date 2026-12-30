@@ -28,13 +28,14 @@ use crate::camp::{
 use crate::camp_path::{self, POLICY_NAME, words_at};
 use crate::decide::renewal::Writer;
 use crate::decide::{ReadList, Unread};
+use crate::doors::outside_door;
+use crate::doors::outside_door::process::stop_left_commands;
 use crate::finished::{Agreement, List};
 use crate::kernel::{self, Action};
 use crate::list::Text;
-use crate::outside::stop_left_commands;
 use crate::packs::{Collection, Scope, Updated};
 use crate::refusal::Refusal;
-use crate::{daemon, limit, look_up, outside};
+use crate::{daemon, limit, look_up};
 
 /// The name of the folder that holds the policy of a project.
 pub(super) const TENTER_NAME: &str = "_tenter";
@@ -384,7 +385,7 @@ impl Start<'_> {
             }
             return Ok(());
         }
-        start(outside::WORD).map_err(|reason| {
+        start(outside_door::process::WORD).map_err(|reason| {
             Refusal::because(
                 "the camp runs, but no tent can run a command outside, since the door process did not start",
                 readable(&reason),

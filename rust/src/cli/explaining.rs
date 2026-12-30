@@ -4,7 +4,7 @@ use std::ops::Not;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use crate::door;
+use crate::doors::git_door::table;
 use crate::finished::{List, OutsideCommand};
 
 /// The text for every tent. It names where the lines about git, those about commands outside
@@ -31,9 +31,9 @@ const CHANGING_FILES: [&str; 10] = [
 /// Returns what the agent in a tent with the finished list can read. `policy` is the full path of the policy.
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
-    let words = door::in_order(&words);
-    let about = if list.holds_git() && list.has_own_git_filter() && !words.is_empty() {
-        about_own_filter(&words)
+    let words = table::in_order(&words);
+    let about = if list.holds_git() && list.has_own_git_doorman() && !words.is_empty() {
+        about_own_doorman(&words)
     } else {
         about_git(&words, list.holds_git())
     };
@@ -77,7 +77,7 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
 
 /// Returns the lines about git for a tent where a program of the user's own takes what the words stand for.
 /// There is at least one word.
-fn about_own_filter(words: &[&str]) -> String {
+fn about_own_doorman(words: &[&str]) -> String {
     let names: Vec<String> = words.iter().map(|word| format!("git {word}")).collect();
     format!(
         "- A .git that was here at the start is locked. A program of the user's outside the tent gets {},\n\
@@ -85,7 +85,7 @@ fn about_own_filter(words: &[&str]) -> String {
          \x20 in a loop that reads a list, end it with < /dev/null.\n\
          \x20 A git command that does not go to it cannot change that .git in the tent.\n\
          \x20 In a repository you make yourself, all of git works.\n",
-        door::joined(&names, "and")
+        table::joined(&names, "and")
     )
 }
 
@@ -95,7 +95,7 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
     let named = |wanted: &[&str]| {
         let names = words.iter().filter(|word| wanted.contains(word));
         let names: Vec<String> = names.map(|word| format!("git {word}")).collect();
-        names.is_empty().not().then(|| door::joined(&names, "and"))
+        names.is_empty().not().then(|| table::joined(&names, "and"))
     };
     let works = match named(words) {
         Some(works) => format!("but {works} work there"),
@@ -126,7 +126,7 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
     if !losing.is_empty() {
         lines.push(format!(
             "  With {}, work that is in no commit is gone for good.",
-            door::joined(&losing, "and")
+            table::joined(&losing, "and")
         ));
     }
     if words.contains(&"merge") {
@@ -138,18 +138,18 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
     failing.retain(|word| !words.contains(word));
     lines.push(format!(
         "  What else changes it fails, such as git {}. Ask for it to be run outside.",
-        door::joined(&failing[..2], "and")
+        table::joined(&failing[..2], "and")
     ));
-    let ways = door::ways_round(words);
+    let ways = table::ways_round(words);
     let ways = ways
         .iter()
         .map(|way| format!(" {}{}.", way[..1].to_uppercase(), &way[1..]));
     lines.push(format!(" {}", ways.collect::<String>()));
-    let others = door::words_beside(words);
+    let others = table::words_beside(words);
     if holds_git && !others.is_empty() {
         lines.push(format!(
             "  The policy can let in more. With the pack git, its line git names every command that works, and can also hold\n  {}.",
-            door::joined(&others, "and")
+            table::joined(&others, "and")
         ));
     }
     lines.push("  In a repository you make yourself, all of git works.\n".into());

@@ -1,4 +1,4 @@
-// maker_test.go tests which program the git guard lets make the rooms.
+// maker_test.go tests which program the git doorman lets make the rooms.
 
 package roomtest_test
 
@@ -34,7 +34,7 @@ while [ ! -e ../again ]; do sleep 0.01; done; git commit --quiet --allow-empty -
 	}
 	waitFor("ready")
 
-	// The file that made the tent is gone. The guard's own program is a link that no tent can change,
+	// The file that made the tent is gone. The doorman's own program is a link that no tent can change,
 	// and the file it leads to lies at first where no tent can change it either.
 	second := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "second", "tenter"))
 	maker := filepath.Join(project.Machine, "tenter")

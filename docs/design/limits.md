@@ -11,7 +11,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
 - It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
   [a cache of a pack](packs.md#caches). Commits, and the other commands that the policy lists, go through the git door,
-  or to [a filter of your own](#commits).
+  or to [a doorman of your own](#commits).
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
 - It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
   In a cache this holds only for the camp's own,
@@ -106,7 +106,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   Nobody should work in such a folder,
   and an agent that can write in it can already leave false packages and build files there.
   Never run git or start a camp in one.
-- **A commit can hold something the git guard would have left out**, such as a new repository or a link,
+- **A commit can hold something the git doorman would have left out**, such as a new repository or a link,
   when the agent changes files while git works. You see it in the commit before you push.
   It can also hold a file with a closed name that was made while the tent ran,
   and what an agent staged itself in a repository that it made in an earlier tent.
@@ -115,7 +115,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 ### Commits
 
-- **Tenter checks nothing of what [a git filter of your own](git.md#a-filter-of-your-own) does.**
+- **Tenter checks nothing of what [a git doorman of your own](git.md#a-doorman-of-your-own) does.**
   With an entry named `git` under `outside`, the commands that change a locked `.git` go to that program,
   and so does whatever the agent gives `tenter outside git`.
   The program runs with all your rights.
@@ -123,7 +123,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   and change files that are locked in another tent.
 - **A new file in an open folder inside a closed one can be missed** by `git add`.
   Git finds it only when the command names that file and no other.
-- **The git guard can remove a lock that is not its own**, after it has killed a git, when git itself crashes,
+- **The git doorman can remove a lock that is not its own**, after it has killed a git, when git itself crashes,
   or when the camp daemon was killed.
   It is a lock that another git made while the command ran and still holds:
   one of your own git in the same worktree, or one in the folder that the worktrees share.
@@ -151,7 +151,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An `includeIf` line with `hasconfig` in your settings does not count**, so a commit can get another address than outside.
 - **An ignore file that the repository names itself does not count** when the tent does not open it, and git says nothing of it.
 - **A skipped hook that the tent cannot read is not named**, since the answer would tell the agent that it is there.
-- **A fault in git could let an agent take over the git that answers the guard**, through a file that it has prepared.
+- **A fault in git could let an agent take over the git that answers the doorman**, through a file that it has prepared.
   That git can write nothing, start nothing and reach no network, and it is gone when the command is over.
   On a Linux without [Landlock](plan.md#landlock-for-sockets),
   that it can start nothing rests on `kernel.yama.ptrace_scope` being 1 or more,
@@ -160,8 +160,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   - read what the asking tent can read itself, also in the other repositories in the checkout,
     and your own ignore file;
   - end the program that starts it, or answer wrongly, but only for the agent's own command;
-  - use a socket that a program outside makes in an opened folder while the guard asks its questions.
-    The guard looks for sockets to cover once, before the first question.
+  - use a socket that a program outside makes in an opened folder while the doorman asks its questions.
+    The doorman looks for sockets to cover once, before the first question.
     A Linux with version 9 or later of [Landlock](plan.md#landlock-for-sockets) refuses this one too.
 
 ### Other

@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use super::Machine;
-use crate::calling::outside::run_outside;
+use crate::doors::outside_door::caller::run_outside;
 use crate::refusal::Refusal;
 
 /// Has the command run outside this tent, and returns its exit code.

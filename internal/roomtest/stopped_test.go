@@ -161,12 +161,12 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		{"tenter up", func(*exec.Cmd) {
 			project.StopGitAfter(t, 10*time.Minute)
 			project.MustRun(t, "up")
-		}, "the git guard gave no answer", true},
+		}, "the git doorman gave no answer", true},
 		{"the end of the tent", func(tent *exec.Cmd) { _ = tent.Process.Kill() }, "", false},
 		{"a killed daemon and tenter up", func(*exec.Cmd) {
 			killBeside()
 			project.MustRun(t, "up")
-		}, "the git guard gave no answer", true},
+		}, "the git doorman gave no answer", true},
 		{"a killed daemon and tenter down", func(*exec.Cmd) {
 			killBeside()
 			project.MustRun(t, "down", "--yes")
@@ -184,7 +184,7 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 		daemon, proxy := project.ProgramID(t), project.ProxyID(t)
 		rooms := roomProcesses(daemon, proxy)
 		if !slices.Contains(rooms, firstProcess) {
-			t.Errorf("%s: the git guard has the processes %v; want %d among them", tt.name, rooms, firstProcess)
+			t.Errorf("%s: the git doorman has the processes %v; want %d among them", tt.name, rooms, firstProcess)
 		}
 		if tt.stopsDaemon {
 			rooms = append(rooms, daemon, proxy)
@@ -199,7 +199,7 @@ func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 			folders, foldersErr := filepath.Glob(filepath.Join(campFolder, "rooms", "*"))
 			return notesErr == nil && foldersErr == nil && len(notes)+len(folders) == 0 && len(locksIn(t, gitFolder)) == 0
 		}
-		// Only the end of the tent is something that nobody waits for the guard to act on.
+		// Only the end of the tent is something that nobody waits for the doorman to act on.
 		if tent.ProcessState.ExitCode() != -1 && !isCleared() {
 			t.Errorf("%s left the locks %q, a note or the folder of a room", tt.name, locksIn(t, gitFolder))
 		}

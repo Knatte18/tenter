@@ -195,7 +195,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   It lets through the addresses you list, and refuses the rest, also servers on your own machine and local network.
 - **Logins stay outside.** When a pack handles a login, as `claude` does, the agent has only a false one.
   The proxy puts the real one in the requests that the pack allows.
-- **Commits go through the git door.** Its part outside the tent, the git guard, checks each command and carries it out.
+- **Commits go through the git door.** Its part outside the tent, the git doorman, checks each command and carries it out.
   `git add` and `git commit -m` work as usual, but skip git hooks.
   `git add` leaves out closed files, other repositories, and files that need a filter, as with Git LFS.
   Others, such as `git restore`, `git switch` and `git cherry-pick`, work when the policy lists them under `git`,

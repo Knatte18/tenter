@@ -1,4 +1,4 @@
-//! Serves the live tents of the camp, by the git guard, the proxy and the desk for proposals, until each tent ends.
+//! Serves the live tents of the camp, by the git doorman, the proxy and the desk for proposals, until each tent ends.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -13,9 +13,9 @@ use super::renewals::{LoginPlace, Renewals};
 use crate::ask::serve::Desk;
 use crate::camp::process::HeldProcess;
 use crate::camp::{Camps, HeldTent};
+use crate::doors::git_door::doorman::serve::GitDoorman;
 use crate::faults::Faults;
 use crate::finished::Network;
-use crate::guard::serve::Guard;
 use crate::helper::{Asked, Helper, Undone};
 use crate::login::timing::Outcome;
 
@@ -45,7 +45,7 @@ pub(super) struct Serving {
     pub camp_folder: PathBuf,
     pub faults: Arc<Faults>,
     pub renewals: Arc<Renewals>,
-    pub guard: Arc<Guard>,
+    pub doorman: Arc<GitDoorman>,
     /// Takes what the agents ask for.
     pub desk: Arc<Desk>,
     pub proxy: Helper,
@@ -65,10 +65,10 @@ pub(super) struct ServedTent {
     outcome: OnceLock<Result<(), NotServed>>,
 }
 
-/// What the guard, the desk and the proxy are told of a tent.
+/// What the doorman, the desk and the proxy are told of a tent.
 struct Untold {
     socket_folder: PathBuf,
-    to_guard: crate::guard::serve::Tent,
+    to_doorman: crate::doors::git_door::doorman::serve::Tent,
     to_desk: crate::ask::serve::Tent,
     to_proxy: Network,
 }
@@ -86,7 +86,7 @@ impl Serving {
         let mut unserved: Vec<Vec<u8>> = failures.iter().map(|failure| failure.text()).collect();
         // The first tent that is served can ask for a command before the last one is.
         for tent in &tents {
-            self.guard
+            self.doorman
                 .know(tent.name.as_bytes(), &tent.list, &tent.maker);
         }
         thread::scope(|scope| {
@@ -142,14 +142,16 @@ impl Serving {
             return Ok(Arc::clone(tent));
         }
         // Before anything that can fail, so that what the tent holds counts also when it is not served.
-        self.guard.know(&name, &held.list, &held.maker);
+        self.doorman.know(&name, &held.list, &held.maker);
         let logins = LoginPlace::of_entries(&held.list);
-        let to_guard = self.guard.describe(&name, &held.list, held.bwrap, held.git);
+        let to_doorman = self
+            .doorman
+            .describe(&name, &held.list, held.bwrap, held.git);
         let tent = Arc::new(ServedTent {
             name: name.clone(),
             untold: Mutex::new(Some(Untold {
                 socket_folder: held.socket_folder,
-                to_guard: to_guard.map_err(NotServed::Because)?,
+                to_doorman: to_doorman.map_err(NotServed::Because)?,
                 to_desk: crate::ask::serve::Tent::new(&name, &held.list),
                 to_proxy: Network::from(held.list),
             })),
@@ -187,13 +189,13 @@ impl Serving {
         watched
     }
 
-    /// Has the guard, the desk and the proxy serve the tent, and looks whether it still lives then.
+    /// Has the doorman, the desk and the proxy serve the tent, and looks whether it still lives then.
     fn tell_of(&self, tent: &ServedTent) -> Result<(), NotServed> {
         let mut untold = tent.untold.lock().unwrap_or_else(PoisonError::into_inner);
         let told = untold.take().expect("a tent is told of once");
         drop(untold);
-        self.guard
-            .serve(told.to_guard, &told.socket_folder)
+        self.doorman
+            .serve(told.to_doorman, &told.socket_folder)
             .map_err(NotServed::Because)?;
         self.desk
             .serve(told.to_desk, &told.socket_folder)
@@ -226,7 +228,7 @@ impl Serving {
     /// Has nothing serve the tent any longer.
     fn let_go_of(&self, tent: &ServedTent) {
         self.renewals.release(&tent.name);
-        self.guard.forget(&tent.name);
+        self.doorman.forget(&tent.name);
         self.desk.forget(&tent.name);
         self.proxy.forget(&tent.name);
     }
@@ -286,7 +288,7 @@ impl Serving {
         self.proxy.call_off();
         *self.lock_tents() = None;
         self.desk.close();
-        let commands = self.guard.stop();
+        let commands = self.doorman.stop();
         self.proxy.end(by);
         commands.wait_until(by);
     }

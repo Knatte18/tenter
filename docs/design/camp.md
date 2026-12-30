@@ -59,10 +59,10 @@ Its 125 means that the program never started, but [a program can end with 125 to
 
 ## The camp
 
-![A camp with three tents, which share the policy, the proxy and the git guard](figures/camp.svg)
+![A camp with three tents, which share the policy, the proxy and the git doorman](figures/camp.svg)
 
 There is one camp for each `_tenter` folder, and it has one policy.
-The camp runs the proxy and the git guard, one of each, however many tents there are.
+The camp runs the proxy and the git doorman, one of each, however many tents there are.
 
 - `tenter up` takes a `_tenter` folder, or a folder that holds one. It uses the first of these:
   1. the folder given as an argument
@@ -107,7 +107,7 @@ which `tenter up` and `tenter down` start and stop in the same way.
   It has a session of its own, starts in `/`, and gets no open files and an empty environment.
   The proxy starts in the same way.
   Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
-  `tenter up` hands the daemon the variables as data, and only the git guard uses them.
+  `tenter up` hands the daemon the variables as data, and only the git doorman uses them.
 - **It stays in the cgroup of whatever ran `tenter up`**, under that cgroup's limits, such as on memory.
   A cgroup is a group of processes that Linux limits together, and systemd makes one for each scope and service.
   A session of its own does not move the daemon out, and what the daemon starts is in that cgroup too.
@@ -129,14 +129,14 @@ which `tenter up` and `tenter down` start and stop in the same way.
     and behaves the same on a machine without one.
 - **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
-  The git guard and the proxy then listen in a folder of that tent's own,
+  The git doorman and the proxy then listen in a folder of that tent's own,
   and so does the daemon itself, for what the agent [asks for](packs.md#when-an-agent-needs-more).
   All of this listening stops when the `tenter run` ends, also when that was killed.
 - **It and the proxy have as many open files as the machine allows them.**
   `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
-- **The [git guard](git.md#the-git-door) is a part of it.**
+- **The [git doorman](git.md#the-git-door) is a part of it.**
   When the daemon is asked to end, git gets the time to end too.
 - **It has one helper, the [proxy](network.md)**, which is a process of its own, `tenter-proxy`.
   - It speaks with the proxy [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
@@ -166,7 +166,7 @@ which `tenter up` and `tenter down` start and stop in the same way.
   When a link, a pipe or anything else than an ordinary file has the name, the daemon goes on, and writes nothing there.
 
 **When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
-The commands of a tent with [its own git filter](doors.md#a-filter-for-git) still go out.
+The commands of a tent with [its own git doorman](doors.md#a-doorman-for-git) still go out.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
 `tenter list` and `tenter log` work, and `tenter list` says that the daemon has crashed.
 Such a crash is a fault in tenter, to be fixed there, unless something outside ended the daemon or the proxy.
@@ -177,7 +177,7 @@ and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-
 **`tenter up` for a camp that has crashed or still runs** starts its daemon again, and the tents live on.
 It makes every check and asks about logins and commands first.
 Before it asks, it names the live tents with an old login or an old command,
-those of the camp whose git the guard no longer answers,
+those of the camp whose git the doorman no longer answers,
 and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
 A policy with a fault, a proxy that does not fit, or a no,
 leaves the old daemon running and what is settled as it was.
@@ -306,7 +306,7 @@ stops it, until you have run `tenter up`.
 | --- | --- |
 | The policy | Processes: an agent cannot see or stop another's |
 | The real folders the policy opens | `/tmp`, and a home folder that is empty but for what is opened |
-| The proxy and the git guard | The network: two agents can use the same port, and do not meet there |
+| The proxy and the git doorman | The network: two agents can use the same port, and do not meet there |
 | | Environment variables, and so the [Claude account](claude.md#the-login) |
 
 - **The program starts in the folder you stand in.**
@@ -357,7 +357,7 @@ tenter run --write ./fix-cart claude
   Each is relative to the folder you stand in, must exist, and must lie in something the policy opens for writing.
 - It only takes away: what the policy has under `read`, `sockets` or `exclude` stays so.
 - The folders the packs open, such as the package folders, stay as they are.
-- The git guard follows it: it takes commands in `fix-cart` when that is a whole repository or worktree,
+- The git doorman follows it: it takes commands in `fix-cart` when that is a whole repository or worktree,
   and nowhere else.
 
 A running agent cannot get more folders. It must be started again.
@@ -408,9 +408,9 @@ No policy can turn these off:
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
-- **Sockets of its own** to the proxy, the camp and, when it holds `git`, the git guard,
+- **Sockets of its own** to the proxy, the camp and, when it holds `git`, the git doorman,
   so that each knows which tent asks.
-  A tent with [a git filter of your own](git.md#a-filter-of-your-own) has none to the git guard.
+  A tent with [a git doorman of your own](git.md#a-doorman-of-your-own) has none to tenter's.
   The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees),
   and a tent with commands that run outside has one to [the door process](doors.md#the-door-process).
   A socket is a file two programs talk through.
@@ -421,7 +421,7 @@ No policy can turn these off:
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
   A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
   It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door),
-  and an empty one that says when [a filter of your own](git.md#a-filter-of-your-own) gets them.
+  and an empty one that says when [a doorman of your own](git.md#a-doorman-of-your-own) gets them.
   A tent with [commands that run outside](packs.md#commands-that-run-outside) has an empty file that says so.
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.

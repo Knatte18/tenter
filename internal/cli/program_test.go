@@ -250,7 +250,7 @@ func TestProxyThatHangsHoldsUpOnlyItsOwnCamp(t *testing.T) {
 			_ = waiting.Wait()
 		}
 	})
-	// The git guard makes this socket for a tent that has git, just before the daemon asks the proxy.
+	// The git doorman makes this socket for a tent that has git, just before the daemon asks the proxy.
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		doors, err := filepath.Glob(filepath.Join(campFolder, "tents", "*", "sockets", "door"))
 		if err != nil {

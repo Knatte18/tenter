@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 500" width="900" height="500" role="img" aria-labelledby="title desc">
   <title id="title">The way of a commit</title>
-  <desc id="desc">The agent runs git commit in the tent, and the git shim sends it out to the git guard. The guard runs git in two rooms: first the room for questions, then the room for the command, which writes the commit in the real .git. The agent itself can only read .git.</desc>
+  <desc id="desc">The agent runs git commit in the tent, and the git shim sends it out to the git doorman. The doorman runs git in two rooms: first the room for questions, then the room for the command, which writes the commit in the real .git. The agent itself can only read .git.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
       <path d="M0 0 L10 5 L0 10 z" fill="#334155"/>
@@ -17,7 +17,7 @@
       .agent { fill: #166534; stroke: #14532d; stroke-width: 2.5; }
       .box { fill: #c9ced6; stroke: #4b5869; stroke-width: 1.5; }
       .open { fill: #a5cfb3; stroke: #166534; stroke-width: 2; }
-      .guard { fill: #dcc488; stroke: #8a5a00; stroke-width: 2.5; }
+      .doorman { fill: #dcc488; stroke: #8a5a00; stroke-width: 2.5; }
       .line { stroke: #334155; stroke-width: 2; fill: none; marker-end: url(#arrow); }
     </style>
   </defs>
@@ -41,10 +41,10 @@
   <text class="code" x="216" y="420">webshop/.git</text>
   <text class="note" x="216" y="442">the same, only read</text>
 
-  <!-- The git guard and its rooms -->
+  <!-- The git doorman and its rooms -->
   <path class="line" d="M390 130 H456"/>
-  <rect class="guard" x="460" y="85" width="420" height="265" rx="8"/>
-  <text class="area mid" x="670" y="116">The git guard</text>
+  <rect class="doorman" x="460" y="85" width="420" height="265" rx="8"/>
+  <text class="area mid" x="670" y="116">The git doorman</text>
   <text class="note mid" x="670" y="138">judges the command, and runs git in two rooms</text>
   <rect class="open" x="490" y="155" width="360" height="70" rx="8"/>
   <text class="head mid" x="670" y="184">The room for questions</text>

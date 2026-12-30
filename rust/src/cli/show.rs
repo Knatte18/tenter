@@ -237,8 +237,8 @@ impl Printed {
             parts.concat()
         });
         self.section("programs", programs);
-        let git_title = if list.has_own_git_filter() {
-            "git commands that go to your own filter, which tenter does not check"
+        let git_title = if list.has_own_git_doorman() {
+            "git commands that go to your own doorman, which tenter does not check"
         } else {
             "commands of the git door"
         };

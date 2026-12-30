@@ -128,7 +128,7 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 		}
 	}
 
-	// The list of this tent does not hold the repository, so the guard would refuse it.
+	// The list of this tent does not hold the repository, so the doorman would refuse it.
 	made := project.InTent(t, ".", `cd tree && git init --quiet made && cd made && git config a.b c && touch file && git add file &&
 		git commit --quiet -m x && git worktree add --quiet -b side ../side && git -C ../side commit --quiet --allow-empty -m y &&
 		git merge --quiet side && git clone --quiet . ../copy && git rm --quiet file && git commit --quiet -m z &&
@@ -160,7 +160,7 @@ func TestGitInARoomReadsWhatTheTentOpensAndNothingClosed(t *testing.T) {
 		folder string
 		// include is the settings file that the repository includes, seen from the project. It may be empty.
 		include string
-		// author is who makes the commit, and is empty when the guard must refuse it.
+		// author is who makes the commit, and is empty when the doorman must refuse it.
 		author string
 	}{
 		{"borrower", "", "You"},
@@ -190,25 +190,25 @@ packs: [git]
 
 	for _, tt := range tests {
 		folder := filepath.Join(project.Folder, tt.folder)
-		content, err := json.Marshal(tenttest.GuardRequest{Version: 1, Folder: []byte(folder), Command: "commit", Options: []string{"--all"},
+		content, err := json.Marshal(tenttest.DoormanRequest{Version: 1, Folder: []byte(folder), Command: "commit", Options: []string{"--all"},
 			Message: []byte("x")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		// The git in the tent would itself fail at a closed settings file, so the request is sent without it.
-		words := tenttest.Attack(t, "guard", string(content), "0")
+		words := tenttest.Attack(t, "doorman", string(content), "0")
 		got := tenttest.Run(t, project.Command(append([]string{"run"}, words...)...))
 		code, want := "0", "me before\n\nkept\n"
 		if tt.author == "" {
 			code = "128"
 			if !strings.Contains(got.Output, "Permission denied") {
-				t.Errorf("%s: the guard said %q; want that git may not read %s", tt.folder, got.Output, tt.include)
+				t.Errorf("%s: the doorman said %q; want that git may not read %s", tt.folder, got.Output, tt.include)
 			}
 		} else {
 			want = tt.author + " x\n\nkept\n" + want
 		}
 		if !strings.HasPrefix(got.Output, code+" ") {
-			t.Errorf("%s: the guard said %q; want the code %s\n%s", tt.folder, got.Output, code, got.Errors)
+			t.Errorf("%s: the doorman said %q; want the code %s\n%s", tt.folder, got.Output, code, got.Errors)
 		}
 		if seen := tenttest.GitOutside(t, folder, "log", "--name-only", "--format=%an %s"); seen != want {
 			t.Errorf("%s has the commits %q; want %q", tt.folder, seen, want)
@@ -227,8 +227,8 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	pipe := filepath.Join(piped, ".git", "config")
 	project.Write(t, "open/file", "text\n")
 	autostash := filepath.Join(open, ".git", "MERGE_AUTOSTASH")
-	request := func(change func(*tenttest.GuardRequest)) string {
-		asked := tenttest.GuardRequest{Version: 1, Folder: []byte(open), Command: "commit", Message: []byte("x"),
+	request := func(change func(*tenttest.DoormanRequest)) string {
+		asked := tenttest.DoormanRequest{Version: 1, Folder: []byte(open), Command: "commit", Message: []byte("x"),
 			Options: []string{"--allow-empty"}}
 		change(&asked)
 		content, err := json.Marshal(asked)
@@ -238,7 +238,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		return string(content)
 	}
 	send := func(content string, spaces int) string {
-		words := tenttest.Attack(t, "guard", content, strconv.Itoa(spaces))
+		words := tenttest.Attack(t, "doorman", content, strconv.Itoa(spaces))
 		for i, word := range words {
 			words[i] = "'" + word + "'"
 		}
@@ -246,7 +246,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	}
 	const commit = "git commit --allow-empty -m x"
 	const largest = 4 << 20
-	good := request(func(*tenttest.GuardRequest) {})
+	good := request(func(*tenttest.DoormanRequest) {})
 	tests := []struct {
 		name, folder, script string
 		options              []string
@@ -261,18 +261,18 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		{name: "a variable about paths", folder: "open", script: "GIT_GLOB_PATHSPECS=1 git add file", want: "env -u GIT_GLOB_PATHSPECS"},
 		{name: "no message", folder: "open", script: "git commit --allow-empty", want: "give it with -m"},
 		{name: "a setting", folder: "open", script: "git -c core.editor=x commit -m x", want: "core.editor=x"},
-		{name: "another version", folder: "open", script: send(request(func(asked *tenttest.GuardRequest) { asked.Version = 2 }), 0),
+		{name: "another version", folder: "open", script: send(request(func(asked *tenttest.DoormanRequest) { asked.Version = 2 }), 0),
 			want: "another version"},
 		{name: "a folder outside", folder: "open",
-			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(project.Home) }), 0), want: "in no repository"},
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Folder = []byte(project.Home) }), 0), want: "in no repository"},
 		{name: "a folder behind ..", folder: "open",
-			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(open + "/../shown") }), 0), want: "in no repository"},
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Folder = []byte(open + "/../shown") }), 0), want: "in no repository"},
 		{name: "an option that is not listed", folder: "open",
-			script: send(request(func(asked *tenttest.GuardRequest) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
 		{name: "another command", folder: "open",
-			script: send(request(func(asked *tenttest.GuardRequest) { asked.Command = "push" }), 0), want: "no command push"},
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Command = "push" }), 0), want: "no command push"},
 		{name: "a command that the policy does not list", folder: "open",
-			script: send(request(func(asked *tenttest.GuardRequest) {
+			script: send(request(func(asked *tenttest.DoormanRequest) {
 				asked.Command, asked.Options, asked.Message, asked.Paths = "rm", nil, nil, [][]byte{[]byte("kept")}
 			}), 0), want: "does not have git rm"},
 		{name: "cut off", folder: "open", script: send(good[:len(good)-5], 0), want: "cut off"},
@@ -281,7 +281,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 			before: func() error { return os.WriteFile(autostash, []byte("0000\n"), 0o644) }},
 		// The git in the tent would wait for the pipe itself, so the request is sent without it.
 		{name: "a pipe with the settings", folder: "piped",
-			script: send(request(func(asked *tenttest.GuardRequest) { asked.Folder = []byte(piped) }), 0), want: "must be an ordinary file",
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Folder = []byte(piped) }), 0), want: "must be an ordinary file",
 			before: func() error { return errors.Join(os.Remove(pipe), syscall.Mkfifo(pipe, 0o644)) }},
 	}
 	for _, tt := range tests {
@@ -291,7 +291,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 			}
 		}
 		got := project.InTent(t, tt.folder, tt.script, tt.options...)
-		// The attacking program writes to standard output what the guard said, with the code first.
+		// The attacking program writes to standard output what the doorman said, with the code first.
 		if said := got.Output + got.Errors; !strings.Contains(said, tt.want) || !strings.Contains(said, "tenter: error: ") {
 			t.Errorf("%s: the tent wrote %q; want a refusal that holds %q", tt.name, said, tt.want)
 		}
@@ -300,7 +300,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		}
 	}
 	if err := os.Remove(autostash); err != nil {
-		t.Errorf("the guard did not leave the changes that were set aside: %v", err)
+		t.Errorf("the doorman did not leave the changes that were set aside: %v", err)
 	}
 	for _, folder := range []string{"open", "other", "shown"} {
 		if seen := tenttest.GitOutside(t, filepath.Join(project.Folder, folder), "log", "--format=%s"); seen != "before\n" {
@@ -322,7 +322,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	}
 }
 
-func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
+func TestTheDoormanLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
@@ -365,7 +365,7 @@ packs: [git]
 	project.MustRun(t, "up", "--yes")
 
 	policy := "closed in this tent by " + filepath.Join(project.Folder, "_tenter", "policy.yaml")
-	const filtered = "in need of the filter planted, a program that the git guard does not start: b.filtered"
+	const filtered = "in need of the filter planted, a program that the git doorman does not start: b.filtered"
 	const known = "D\tgone\nM\tkept\nM\tmix/file\nM\tpart/open/known\n"
 	leftOfKnown := []string{policy + ":3: closed.txt, part/known, shut/known", policy + ":4: put", "in another repository: library"}
 	const all = "D\tgone\nM\tkept\nM\tmix/file\nA\tmix/new\nA\tnew\nM\tpart/open/known\n"
@@ -493,7 +493,7 @@ packs: [git]
 	}
 	tenttest.GitOutside(t, main, "-c", "filter.planted.clean=tr a-z A-Z", "add", "c.filtered")
 	got := project.InTent(t, "main", "git commit -qm x .")
-	if got.Code != 0 || !strings.Contains(got.Errors, "a program that the git guard does not start: c.filtered\n") {
+	if got.Code != 0 || !strings.Contains(got.Errors, "a program that the git doorman does not start: c.filtered\n") {
 		t.Errorf("a commit beside a staged filtered file ended with %d and wrote %q; want 0 and c.filtered named", got.Code, got.Errors)
 	}
 	if committed := tenttest.GitOutside(t, main, "show", "HEAD:c.filtered"); committed != "before\n" {
@@ -548,7 +548,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	project.Write(t, "main/closed.txt", secret)
 	project.Write(t, "tree/file", secret)
 	project.Write(t, "main/.gitattributes", "*.filtered filter=a=b\n")
-	// The guard leaves out a file with only a new time that needs a filter.
+	// The doorman leaves out a file with only a new time that needs a filter.
 	// Git still compares its content when it commits, and the planted filter must not start then.
 	past := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(main, "gone.filtered"), past, past); err != nil {
@@ -567,7 +567,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		code    int
 		want    []string
 	}{
-		{"git add .", 0, []string{"the filter a=b, a program that the git guard does not start: a.filtered, gone.filtered\n",
+		{"git add .", 0, []string{"the filter a=b, a program that the git doorman does not start: a.filtered, gone.filtered\n",
 			"another repository: inner\n"}},
 		{"git add -f closed.txt", 1, []string{"closed in this tent by ", "_tenter/policy.yaml:3: closed.txt\n"}},
 		{"git add -N a.filtered", 1, []string{"a.filtered"}},
@@ -602,7 +602,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	if objects := tenttest.GitOutside(t, main, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
 		t.Error("an object holds what a closed file does")
 	}
-	// This git would itself start the planted monitor, which the last check of the test would take for the guard's work.
+	// This git would itself start the planted monitor, which the last check of the test would take for the doorman's work.
 	if seen := tenttest.GitOutside(t, main, "-c", "core.fsmonitor=false", "log", "--name-only", "--format=%s"); seen != "good\n\ngone.filtered\ncompared\n\n.gitattributes\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
 		t.Errorf("the commits are %q; want the good one after the first", seen)
 	}
@@ -638,7 +638,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		before := tenttest.StateOf(t, target)
 		project.InTent(t, "linked-"+name, "echo after > kept; git add kept; git commit --allow-empty -m planted")
 		if after := tenttest.StateOf(t, target); after != before {
-			t.Errorf("through the link %s, the guard changed %q to %q", name, before, after)
+			t.Errorf("through the link %s, the doorman changed %q to %q", name, before, after)
 		}
 	}
 
@@ -656,10 +656,10 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		: > /tmp/stop; wait $swapping
 		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
 	if swapped.Code != 0 {
-		t.Errorf("after files were swapped while the guard worked, the next commit ended with %d: %s", swapped.Code, swapped.Errors)
+		t.Errorf("after files were swapped while the doorman worked, the next commit ended with %d: %s", swapped.Code, swapped.Errors)
 	}
 	if seen := tenttest.GitOutside(t, attacked, "show", "--format=%s", "HEAD:swapped"); seen != "last\n" {
-		t.Errorf("after files were swapped while the guard worked, the last commit holds %q; want the last text", seen)
+		t.Errorf("after files were swapped while the doorman worked, the last commit holds %q; want the last text", seen)
 	}
 	if objects := tenttest.GitOutside(t, attacked, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
 		t.Error("a swapped file put what a closed file holds in an object")

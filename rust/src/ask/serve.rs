@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::request::{Answer, Request, SOCKET_NAME};
 use super::{Bounds, Line, Proposal, Proposals};
+use crate::doors::git_door::doorman::failure;
+use crate::doors::git_door::doorman::waiting::Ends;
 use crate::faults::{Faults, catch};
 use crate::finished::List;
-use crate::guard::failure;
-use crate::guard::waiting::Ends;
 use crate::list::FullPath;
 use crate::listening::{Arriving, listen, next_connection, reply};
 

@@ -12,7 +12,7 @@ use std::path::Path;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::door;
+use crate::doors::git_door::table;
 pub use crate::list::KindWord as Kind;
 use crate::list::{
     Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
@@ -29,8 +29,8 @@ pub(crate) const VERSION: u64 = 11;
 /// Each field that it lacks has a value to count in its place.
 const OLDEST_VERSION: u64 = 8;
 
-/// The first version of a tent whose git asks the git guard in the form that the guard takes.
-const FIRST_THAT_CALLS_GUARD: u64 = 11;
+/// The first version of a tent whose git asks the git doorman in the form that the doorman takes.
+const FIRST_THAT_CALLS_DOORMAN: u64 = 11;
 
 /// The name that git is listed by, among the programs and among the commands that run outside.
 pub(crate) const GIT_NAME: &[u8] = b"git";
@@ -283,8 +283,8 @@ pub struct OutsideCommand {
 }
 
 impl OutsideCommand {
-    /// Reports whether the command is a filter for git, in the place of the one that tenter has.
-    pub fn is_git_filter(&self) -> bool {
+    /// Reports whether the command is a doorman for git, in the place of the one that tenter has.
+    pub fn is_git_doorman(&self) -> bool {
         self.name.as_bytes() == GIT_NAME
     }
 
@@ -345,19 +345,19 @@ impl List {
     }
 
     /// Reports whether a program of the user's own takes the commands of git that go out of the tent.
-    pub fn has_own_git_filter(&self) -> bool {
-        self.outside.iter().any(OutsideCommand::is_git_filter)
+    pub fn has_own_git_doorman(&self) -> bool {
+        self.outside.iter().any(OutsideCommand::is_git_doorman)
     }
 
-    /// Reports whether the tent holds git and asks the git guard in a form of an older tenter,
-    /// which the guard no longer takes.
-    pub fn has_lost_git_guard(&self) -> bool {
-        self.holds_git() && self.version < FIRST_THAT_CALLS_GUARD
+    /// Reports whether the tent holds git and asks the git doorman in a form of an older tenter,
+    /// which the doorman no longer takes.
+    pub fn has_lost_git_doorman(&self) -> bool {
+        self.holds_git() && self.version < FIRST_THAT_CALLS_DOORMAN
     }
 
-    /// Reports whether the git of the tent has the git guard do what changes a locked repository.
-    pub fn calls_git_guard(&self) -> bool {
-        self.holds_git() && !self.has_lost_git_guard() && !self.has_own_git_filter()
+    /// Reports whether the git of the tent has the git doorman do what changes a locked repository.
+    pub fn calls_git_doorman(&self) -> bool {
+        self.holds_git() && !self.has_lost_git_doorman() && !self.has_own_git_doorman()
     }
 
     /// Returns the place that decides for the path, when something opens or closes it.
@@ -453,7 +453,7 @@ fn nearest<'a>(places: &'a [Place], path: &[u8]) -> Option<&'a Place> {
 
 /// Returns the words for what the git door takes in a tent whose policy lists nothing.
 fn usual_git_commands() -> Vec<Text> {
-    let words = door::USUAL_WORDS.iter();
+    let words = table::USUAL_WORDS.iter();
     words
         .map(|word| Text::new((*word).into()).expect("no word holds a zero byte"))
         .collect()

@@ -4,11 +4,12 @@ use std::os::fd::{AsRawFd, OwnedFd};
 
 use super::ground::Ground;
 use super::open;
+use crate::doors::git_door::shim;
 use crate::filter::Made;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
-use crate::{filter, limit, rooms, shim, stay};
+use crate::{filter, limit, rooms, stay};
 
 /// Where this program's own file lies in the tent.
 pub const OWN_FILE: &str = "/run/tenter/tenter";

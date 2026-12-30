@@ -163,16 +163,16 @@ func TestListedCommandsRunOutside(t *testing.T) {
 	}
 }
 
-func TestFilterOfTheGuideTakesTwoWordsAndNoMore(t *testing.T) {
+func TestDoormanOfTheGuideTakesTwoWordsAndNoMore(t *testing.T) {
 	t.Parallel()
 	guide := readFile(t, "../../docs/design/doors.md")
 	_, after, _ := strings.Cut(guide, "```sh\n#!/bin/sh\n")
-	filter, _, isWhole := strings.Cut(after, "```")
+	doorman, _, isWhole := strings.Cut(after, "```")
 	if !isWhole {
-		t.Fatal("the guide has no filter")
+		t.Fatal("the guide has no doorman")
 	}
 	project := withOutside(t, "testdb: {run: testdb, arguments: any}")
-	writeProgram(t, filepath.Join(toolsOf(project), "testdb"), filter)
+	writeProgram(t, filepath.Join(toolsOf(project), "testdb"), doorman)
 	writeProgram(t, filepath.Join(toolsOf(project), "docker"), `echo "docker $*"`)
 	project.MustRun(t, "up", "--yes")
 	for _, tt := range []struct {
@@ -191,7 +191,7 @@ func TestFilterOfTheGuideTakesTwoWordsAndNoMore(t *testing.T) {
 		calls := map[string]*exec.Cmd{"by hand": byHand, "from a tent": call(project, nil, append([]string{"testdb"}, tt.words...)...)}
 		for how, command := range calls {
 			if got := tenttest.Run(t, command); got.Output != tt.output || got.Code != tt.code {
-				t.Errorf("%s, the filter gave %q for %q and ended with %d; want %q and %d\n%s",
+				t.Errorf("%s, the doorman gave %q for %q and ended with %d; want %q and %d\n%s",
 					how, got.Output, tt.words, got.Code, tt.output, tt.code, got.Errors)
 			}
 		}

@@ -21,7 +21,7 @@ pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutI
 pub use values::{Address, Variable};
 use yaml::Node;
 
-use crate::door;
+use crate::doors::git_door::table;
 
 /// The pack that a policy must name to list commands of git.
 const GIT_PACK: &str = "git";
@@ -213,7 +213,7 @@ impl Reader {
 
     /// Returns the commands of git that a list names.
     fn git_commands(&self, value: &Node) -> Result<Vec<Name>, LineError> {
-        self.names("git", value, door::fault_of)
+        self.names("git", value, table::fault_of)
     }
 
     /// Returns the programs that a list names.

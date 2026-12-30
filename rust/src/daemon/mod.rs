@@ -1,6 +1,6 @@
 //! The camp daemon, which each camp has in the background for as long as the camp is started.
 //!
-//! It has the live tents served through sockets in each tent's folder: by the git guard and the desk that takes
+//! It has the live tents served through sockets in each tent's folder: by the git doorman and the desk that takes
 //! what agents ask for, which are parts of it, and by the proxy, a program that it starts and that ends with it.
 //! It says when a login is renewed, and has the same program do that in a process that can outlive it.
 //! It ends when it is asked to, when the camp's folder is gone, and when the proxy fails.
@@ -26,10 +26,10 @@ use signal_hook::iterator::Signals;
 
 use crate::ask::serve::Desk;
 use crate::camp::{CampProcess, Camps, HeldCamp};
+use crate::doors::git_door::doorman;
+use crate::doors::git_door::doorman::serve::GitDoorman;
+use crate::doors::git_door::doorman::settings::Variables;
 use crate::faults::{EXIT_FAILED, Faults, note_panics};
-use crate::guard;
-use crate::guard::serve::Guard;
-use crate::guard::settings::Variables;
 use crate::helper::{Helper, Undone, Waits};
 use crate::list::{Object, Text};
 use crate::listening::listen;
@@ -59,8 +59,8 @@ const LOOK_PAUSE: Duration = Duration::from_secs(1);
 
 /// What a camp daemon works with.
 pub struct Settings {
-    /// How the git guard works.
-    pub guard: guard::serve::Settings,
+    /// How the git doorman works.
+    pub doorman: doorman::serve::Settings,
     /// What the command line of the proxy begins with, before the two paths that the daemon got itself.
     /// Without it, that is the program `tenter-proxy` beside the path that this process was started by.
     pub proxy: Option<Vec<OsString>>,
@@ -180,11 +180,11 @@ impl Start<'_> {
             .map_err(|failure| failure.text())?;
 
         let faults = self.faults;
-        let guard = Guard::new(
+        let doorman = GitDoorman::new(
             self.camp_folder,
             self.started_by,
             variables,
-            &self.settings.guard,
+            &self.settings.doorman,
             faults,
         )?;
         let (tell, events) = mpsc::channel();
@@ -203,7 +203,7 @@ impl Start<'_> {
             camp_folder: self.camp_folder.into(),
             faults: Arc::clone(faults),
             renewals: Arc::new(Renewals::new(self.camp_folder.into(), Arc::clone(faults))),
-            guard,
+            doorman,
             desk: Desk::new(self.records.into(), faults),
             proxy,
             tents: Mutex::new(Some(Default::default())),
@@ -237,7 +237,7 @@ impl Start<'_> {
     }
 }
 
-/// Waits until the guard and the proxy are ready, and serves the live tents and the requests to serve more.
+/// Waits until the doorman and the proxy are ready, and serves the live tents and the requests to serve more.
 /// It returns what has the requests end when it is dropped.
 fn begin_serving(
     serving: &Arc<Serving>,
@@ -259,10 +259,10 @@ fn begin_serving(
         })
         .map_err(failed)?;
     // The proxy gets ready meanwhile, and the daemon still ends at once when it is asked to.
-    let guard = Arc::clone(&serving.guard);
+    let doorman = Arc::clone(&serving.doorman);
     faults
         .spawn(move || {
-            let _ = tell.send(Event::ClearedUp(guard.clear_up_after_the_last()));
+            let _ = tell.send(Event::ClearedUp(doorman.clear_up_after_the_last()));
         })
         .map_err(failed)?;
     serving.proxy.wait_until_ready().map_err(|undone| {

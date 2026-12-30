@@ -1,4 +1,4 @@
-//! The tents that the git guard runs git in: read-only ones, those that take one order after the other,
+//! The tents that the git doorman runs git in: read-only ones, those that take one order after the other,
 //! and those whose program takes the place of the first one.
 
 mod alone;
