@@ -151,6 +151,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **Without `enable-linger`, a tent that outlives your last login is known to no command.**
   Linux then removes the folder where the camp is marked, and the camp daemon ends.
   Such a tent ends only with its own `tenter run`.
+- **The camp daemon ends when systemd stops the scope or service that `tenter up` was run in**,
+  and [is under its limits](camp.md#the-camp-daemon), such as on memory.
 - **Two commands can renew one login at the same time**, and one can then lose what the other fetched.
   It happens when the small process that runs the first is killed:
   the command goes on, without a time limit and without a lock.

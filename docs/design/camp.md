@@ -92,6 +92,25 @@ Each camp has one program in the background, the camp daemon, which is [`tenter-
   The proxy starts in the same way.
   Variables such as `SSL_CERT_FILE` would otherwise change which servers it trusts.
   `tenter up` hands the daemon the variables as data, and only the git guard uses them.
+- **It stays in the cgroup of whatever ran `tenter up`**, under that cgroup's limits, such as on memory.
+  A cgroup is a group of processes that Linux limits together, and systemd makes one for each scope and service.
+  A session of its own does not move the daemon out, and what the daemon starts is in that cgroup too.
+  - When systemd stops the scope or service that the cgroup belongs to, it ends the processes in it,
+    unless the unit's `KillMode=` says otherwise.
+    The camp has then crashed.
+  - A scope does not end by itself while a process lives in it, so an ordinary terminal is no problem.
+    Something has to stop it, such as a program that stops the scope it made,
+    or a logout where `KillUserProcesses=` is on.
+    When a process there is killed for memory, the daemon ends too where the scope's `OOMPolicy=` is `stop` or `kill`.
+  - A service is different: by default it ends when its main process does,
+    and systemd then ends the daemon too.
+    So a daemon that `tenter up` starts in a service lasts no longer than the service's main process.
+    With `systemd-run` without `--scope`, that process is `tenter up` itself.
+  - A program that gives its commands a scope that it stops, or that has a memory limit,
+    runs `tenter up` outside that scope.
+  - `tenter up` starts the daemon again when it has ended.
+  - Tenter starts nothing through systemd, so that it needs no session bus
+    and behaves the same on a machine without one.
 - **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
   The git guard and the proxy then listen in a folder of that tent's own,
@@ -124,7 +143,8 @@ Each camp has one program in the background, the camp daemon, which is [`tenter-
 **When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
 `tenter list` and `tenter log` work, and `tenter list` says that the daemon has crashed.
-Such a crash is a fault in tenter, to be fixed there, and nothing starts the daemon again by itself.
+Such a crash is a fault in tenter, to be fixed there, unless something outside ended the daemon or the proxy.
+Nothing starts the daemon again by itself.
 A git command that was under way is cut off,
 and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-that-is-stopped).
 
