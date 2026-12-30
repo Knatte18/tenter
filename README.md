@@ -40,10 +40,11 @@ When you update tenter, build both again, and run `tenter up` in each project wh
 Once `tenter up` has been run for each camp and no tent of the old version is left, you can delete `tenter-tent`.
 `tenter camps` lists your camps, and `tenter up` names each tent of another version.
 
-The release `v1.1.0` is `tenter` and `tenter-tent`, without `tenter-proxy`. Build both from a clone of that release:
+The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
+Build both from a clone of the release you want, here `v1.2.0`:
 
 ```sh
-git clone --branch v1.1.0 https://github.com/Knatte18/tenter.git
+git clone --branch v1.2.0 https://github.com/Knatte18/tenter.git
 cd tenter
 cargo build --release --locked
 install -D target/x86_64-unknown-linux-gnu/release/tenter-tent ~/.local/bin/tenter-tent
