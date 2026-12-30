@@ -298,12 +298,12 @@ func TestExamplesAreReadOnBothSides(t *testing.T) {
 	}
 }
 
-func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
+func TestDirectLibrariesAreTheListedOnes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		file   string
 		read   func(content string) []string
-		agreed []string
+		listed []string
 	}{
 		{"go.mod", goLibraries, []string{
 			"github.com/spf13/cobra",
@@ -329,8 +329,8 @@ func TestDirectLibrariesAreTheAgreedOnes(t *testing.T) {
 	for _, tt := range tests {
 		direct := tt.read(readFile(t, tt.file))
 		slices.Sort(direct)
-		if !slices.Equal(direct, tt.agreed) {
-			t.Errorf("%s has %q as its direct libraries and programs; the agreed ones are %q", tt.file, direct, tt.agreed)
+		if !slices.Equal(direct, tt.listed) {
+			t.Errorf("%s has %q as its direct libraries and programs; the listed ones are %q", tt.file, direct, tt.listed)
 		}
 	}
 }

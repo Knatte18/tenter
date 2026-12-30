@@ -31,4 +31,4 @@
 
 ## Libraries
 
-- `PATTERN-few-dependencies` — a new library, in Go or in Rust: it needs a yes from the owner of the repository. The tests hold the lists of the direct ones. (test)
+- `PATTERN-few-dependencies` — a new library, in Go or in Rust: choose a known and well kept one without asking, and say in the change description which you added and why. Ask the owner of the repository first only about a doubtful one, such as one that is little known or no longer kept. The tests hold the lists of the direct ones, and a new one goes into its list in the same change. (test)

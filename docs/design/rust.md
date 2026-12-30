@@ -711,7 +711,7 @@ and the real git lies at `/run/tenter/git`.
 
 ## Libraries and `unsafe`
 
-The owner of the repository has said yes to these, and [`PATTERN.md`](../../PATTERN.md) asks for the same for any other:
+These are the direct libraries of `tenter-tent`, and [`PATTERN.md`](../../PATTERN.md) says how a new one is chosen:
 
 | Library | Why |
 | --- | --- |
