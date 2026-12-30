@@ -1,7 +1,8 @@
 //! The program that stands where `git` is in the tent.
 //!
 //! It becomes the real git for a command that only asks.
-//! An add or a commit it sends to the git guard when the git folder is locked, and otherwise becomes the real git too.
+//! A command that the git door takes from this tent, such as an add or a commit, it sends to the git guard
+//! when the git folder is locked, and otherwise becomes the real git too.
 //! Any other command it starts and waits for.
 //! When such a one fails and the git folder is locked, it says so and what to do instead.
 //! It protects nothing: the lock and the guard do.
@@ -74,7 +75,8 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
     // Who started this process may have set the signal to be ignored.
     kernel::keep_exit_statuses()?;
     let asked = Asked::read(arguments);
-    let for_guard = asked.for_guard();
+    let taken = command::taken_words();
+    let for_guard = asked.for_guard(&taken);
     let is_plain = || for_guard.is_some() && (asked.asks_for_help() || !asked.is_locked());
     if asked.names_folders || asked.only_asks() || is_plain() {
         return Err(real_git(arguments).exec());
@@ -86,7 +88,7 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
     if let Some(signal) = status.signal() {
         wait::end_by_signal(signal);
     } else if asked.has_failed(status) && asked.is_locked() {
-        say(&asked.advice());
+        say(&asked.advice(&taken));
     }
     Ok(ExitCode::from(tent::code_of(status)))
 }

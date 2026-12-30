@@ -69,6 +69,7 @@ fn git_in_a_tent_answers_as_git_or_says_what_to_do_instead() {
         ("git log", 0, &*log, ""),
         ("git config --get a.b", 1, "", ""),
         ("git -C . branch new", 128, "", "git show HEAD:<file>"),
+        ("git rm -qf file", 128, "", "rm or mv in place of git rm"),
         (
             "git -c alias.ci=commit ci -qam x",
             128,
@@ -112,8 +113,8 @@ fn git_in_a_tent_answers_as_git_or_says_what_to_do_instead() {
 /// What each git in the tent of the stand-in reads.
 const INPUT: &str = "a\0b\nc";
 
-/// A command line that is sent: its words, split at the spaces, and the command, the options, the message and the
-/// paths of the request.
+/// A command line that is sent: its words, split at the spaces, and the command, the options, the message or the
+/// commit that files come from, and the paths of the request.
 type Sent = (
     &'static str,
     &'static str,
@@ -215,6 +216,52 @@ const SENT: &[Sent] = &[
         Some("x"),
         &["plain", "tab\tand \"\u{e9}\""],
     ),
+    ("rm -rq a", "rm", &["-r", "--quiet"], None, &["a"]),
+    (
+        "rm -fn --cached -- --cached",
+        "rm",
+        &["--force", "--dry-run", "--cached"],
+        None,
+        &["--cached"],
+    ),
+    (
+        "mv -fkv a b",
+        "mv",
+        &["--force", "-k", "--verbose"],
+        None,
+        &["a", "b"],
+    ),
+    (
+        "restore -SWs HEAD a",
+        "restore",
+        &["--staged", "--worktree"],
+        Some("HEAD"),
+        &["a"],
+    ),
+    (
+        "restore -q --source=HEAD --pathspec-from-file list",
+        "restore",
+        &["--quiet"],
+        Some("HEAD"),
+        &["plain", "tab\tand \"\u{e9}\""],
+    ),
+    (
+        "reset -q HEAD file",
+        "reset",
+        &["--quiet"],
+        Some("HEAD"),
+        &["file"],
+    ),
+    ("reset file gone", "reset", &[], None, &["file", "gone"]),
+    ("reset -- HEAD", "reset", &[], None, &["HEAD"]),
+    ("checkout -- file", "checkout", &[], None, &["file"]),
+    (
+        "checkout HEAD -- file",
+        "checkout",
+        &[],
+        Some("HEAD"),
+        &["file"],
+    ),
 ];
 
 /// The command lines that the shim refuses, each with a part of the reason.
@@ -230,6 +277,15 @@ const REFUSED: &[(&str, &str)] = &[
     ("commit --author=x -m x", "leave it out"),
     ("commit -m x -F y", "together"),
     ("commit -m", "needs a value"),
+    ("rm -rx a", "-r, -f, --force"),
+    ("restore -p file", "take whole files"),
+    ("checkout -p", "take whole files"),
+    ("checkout main", "the -- before the paths is missing"),
+    ("checkout -b new", "git checkout [<commit>] -- <paths>"),
+    ("checkout HEAD --", "the paths are missing"),
+    ("reset --hard", "git reset [-q] [<commit>] [--] <paths>"),
+    ("reset HEAD", "the paths are missing"),
+    ("reset HEAD main -- file", "only one commit"),
 ];
 
 /// Answers every request at the socket in the tent, once it has given it to the receiver that is returned.
@@ -266,13 +322,18 @@ fn check_what_the_guard_gets() {
         (ended, requests.try_iter().collect::<Vec<Value>>())
     };
     let folder = env::current_dir().unwrap();
-    let request = |folder: &Path, (_, command, options, message, paths): &Sent| {
+    let request = |folder: &Path, (_, command, options, text, paths): &Sent| {
+        let (message, source) = match *command {
+            "commit" => (*text, None),
+            _ => (None, *text),
+        };
         json!({
             "version": 1,
             "folder": raw(folder.as_os_str().as_bytes()),
             "command": command,
             "options": options,
             "message": message.map(raw),
+            "source": source.map(raw),
             "paths": paths.iter().map(raw).collect::<Vec<Value>>(),
         })
     };
@@ -309,7 +370,7 @@ fn check_what_the_guard_gets() {
 }
 
 #[test]
-fn add_and_commit_reach_the_guard_as_requests() {
+fn the_commands_of_the_door_reach_the_guard_as_requests() {
     if env::var_os(PART).is_some() {
         return check_what_the_guard_gets();
     }
@@ -323,9 +384,11 @@ fn add_and_commit_reach_the_guard_as_requests() {
         fs::write(project.folder.join(name), content).unwrap();
     }
     let mut list = list_with_git(&project, "");
+    let words = ["add", "commit", "rm", "mv", "restore"];
+    list["finished"]["git_commands"] = words.map(raw).into_iter().collect();
     run_test_in_tent(
         &mut list,
-        "add_and_commit_reach_the_guard_as_requests",
+        "the_commands_of_the_door_reach_the_guard_as_requests",
         "start git",
     );
     // The lock on sockets lets a program in the tent use only a socket that was made there.

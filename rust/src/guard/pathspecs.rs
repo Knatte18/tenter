@@ -21,6 +21,8 @@ pub struct Pathspec {
     pub is_literal: bool,
     /// Whether a word gives the path a meaning that its text alone does not tell.
     pub is_odd: bool,
+    /// Whether a word has git match the path by the attributes of files.
+    pub has_attributes: bool,
 }
 
 impl Pathspec {
@@ -53,6 +55,7 @@ pub fn read_pathspec(written: &[u8]) -> Pathspec {
         is_from_top: false,
         is_literal: false,
         is_odd: false,
+        has_attributes: false,
     };
     let Some(magic) = written.strip_prefix(b":") else {
         return read;
@@ -67,7 +70,10 @@ pub fn read_pathspec(written: &[u8]) -> Pathspec {
                 b"top" => read.is_from_top = true,
                 b"literal" => read.is_literal = true,
                 b"glob" | b"" => {}
-                _ => read.is_odd = true,
+                _ => {
+                    read.is_odd = true;
+                    read.has_attributes |= word.starts_with(b"attr:");
+                }
             }
         }
         return read;

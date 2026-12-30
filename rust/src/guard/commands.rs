@@ -1,4 +1,4 @@
-//! Carries out the agent's own add or commit, with only the files that the guard can take.
+//! Carries out the agent's own command. An add or a commit gets only the files that the guard can take.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -11,14 +11,16 @@ use std::time::Duration;
 use super::judge::find_checkout;
 use super::left_out::LeftOut;
 use super::maker::Maker;
+use super::reach::TentPlaces;
 use super::request::Taken;
-use super::rooms::{Asking, Done, MESSAGE_FILE, Noting, Report, Room, Run, Unanswered};
+use super::rooms::{Asking, Changes, Done, MESSAGE_FILE, Noting, Report, Room, Run, Unanswered};
 use super::selection::Selection;
 use super::settings::{Purpose, Variables};
 use super::waiting::{Ends, GRACE_AFTER_ASKING, MOST_PASSED_ON};
 use super::your_settings::Reader;
 use super::{failure, read_list};
-use crate::shim::request::Request;
+use crate::door::{Command, Work};
+use crate::finished::List;
 
 /// The file in a git folder that holds the changes that a merge set aside.
 const AUTOSTASH: &str = "MERGE_AUTOSTASH";
@@ -30,6 +32,8 @@ const EXIT_ALL_LEFT_OUT: u8 = 1;
 pub struct Tent<'a> {
     /// The finished list of the tent, in its JSON form.
     pub list: &'a [u8],
+    /// The places of every other running tent of the camp.
+    pub others: &'a [TentPlaces],
     /// The path of the real git, inside and outside.
     pub git: &'a Path,
     /// The path of `bwrap`.
@@ -49,12 +53,12 @@ pub struct Tent<'a> {
 }
 
 /// Runs git for the request in the name of the tent, and returns what git answered.
-/// It judges the folder of the request first, and runs nothing for one that the tent may not change.
+/// It judges the folder and the command of the request first, and runs nothing where the tent may not change anything,
+/// and no command that the list of the tent does not let in.
 /// No other command may work in the same git folder meanwhile.
 /// The words of a refusal hold the bytes of paths as they are, so it is not safe to print.
-pub fn carry_out(tent: &Tent, request: &Taken, ends: &Ends) -> Result<Done, Vec<u8>> {
-    let request = request.request();
-    let folder = request.folder.as_bytes();
+pub fn carry_out(tent: &Tent, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8>> {
+    let folder = taken.request().folder.as_bytes();
     let checkout = find_checkout(tent.list, folder)?;
     // Git would wait until the time limit for a file such as a pipe, and the answer would not name it.
     if let Err(mut words) = checkout.check_files() {
@@ -62,6 +66,7 @@ pub fn carry_out(tent: &Tent, request: &Taken, ends: &Ends) -> Result<Done, Vec<
         return Err(words);
     }
     let list = read_list(tent.list)?;
+    check_let_in(&list, taken.command())?;
     let maker = Maker::of(tent.maker, &list, tent.camp_folder)?;
     let asking = Asking {
         list: tent.list,
@@ -88,16 +93,33 @@ pub fn carry_out(tent: &Tent, request: &Taken, ends: &Ends) -> Result<Done, Vec<
         room.ignored = ignored?;
     }
     room.take_covers(ends)?;
-    if request.command == "commit" {
-        room.commit(&yours, request, ends)
-    } else {
-        room.add(request, ends)
+    match taken.command().work {
+        Work::Add => room.add(taken, ends),
+        Work::Commit => room.commit(&yours, taken, ends),
+        Work::Remove | Work::Move | Work::Restore | Work::Unstage | Work::CheckOut => {
+            room.change_files(taken, tent.others, ends)
+        }
     }
+}
+
+/// Refuses a command that the list of the tent does not let in.
+fn check_let_in(list: &List, command: &Command) -> Result<(), Vec<u8>> {
+    let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
+    if command.is_let_in_by(&words) {
+        return Ok(());
+    }
+    Err(format!(
+        "this tent does not have git {}: someone outside must add {} to the line git of the policy \
+         and start a new tent",
+        command.name, command.word
+    )
+    .into_bytes())
 }
 
 impl Room {
     /// Makes the commit that the request asks for.
-    fn commit(&mut self, yours: &Reader, request: &Request, ends: &Ends) -> Result<Done, Vec<u8>> {
+    fn commit(&mut self, yours: &Reader, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8>> {
+        let request = taken.request();
         let autostash = self.checkout.git_folder.join(AUTOSTASH);
         match fs::symlink_metadata(&autostash) {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -155,7 +177,7 @@ impl Room {
             .message
             .as_ref()
             .map(|message| message.as_bytes().to_vec());
-        let mut done = self.run_own(request, run, &chosen.left, ends)?;
+        let mut done = self.run_own(taken, run, &chosen.left, ends)?;
         if done.code == 0 && chosen.is_emptied && request.has("--dry-run") {
             done.code = EXIT_ALL_LEFT_OUT;
         }
@@ -163,14 +185,15 @@ impl Room {
     }
 
     /// Adds the files that the request asks for.
-    fn add(&mut self, request: &Request, ends: &Ends) -> Result<Done, Vec<u8>> {
+    fn add(&mut self, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8>> {
+        let request = taken.request();
         let mut arguments = vec![b"add".to_vec()];
         arguments.extend(request.options.iter().map(|option| option.clone().into()));
         if request.paths.is_empty() && !request.has("--all") {
             if !request.has("--update") {
                 // Git says itself that nothing was named.
                 let run = self.git(Purpose::TheCommand, arguments);
-                return self.run_own(request, run, &LeftOut::default(), ends);
+                return self.run_own(taken, run, &LeftOut::default(), ends);
             }
             if self.known.is_empty() {
                 return Ok(Done::default());
@@ -187,22 +210,24 @@ impl Room {
         arguments.extend(options);
         let mut run = self.git(Purpose::TheCommand, arguments);
         run.input = input;
-        self.run_own(request, run, &chosen.left, ends)
+        self.run_own(taken, run, &chosen.left, ends)
     }
 
     /// Runs the agent's own command. It adds to what git wrote which hooks were skipped, the files left out,
     /// and whether a commit was made after all.
-    fn run_own(
+    pub(super) fn run_own(
         &mut self,
-        request: &Request,
+        taken: &Taken,
         mut run: Run,
         left: &LeftOut,
         ends: &Ends,
     ) -> Result<Done, Vec<u8>> {
         run.most = MOST_PASSED_ON;
-        let is_commit = run.changes && request.command == "commit" && !request.has("--dry-run");
-        let hooked = if run.changes {
-            self.hooked_events(request, ends)?
+        let (request, command) = (taken.request(), taken.command());
+        let changes = run.changes != Changes::Nothing;
+        let is_commit = changes && command.work == Work::Commit && !request.has("--dry-run");
+        let hooked = if changes {
+            self.hooked_events(command, request, ends)?
         } else {
             Vec::new()
         };
@@ -239,7 +264,7 @@ impl Room {
 }
 
 /// Returns the input that gives git the paths, and the options that make it read them.
-fn on_input(paths: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
+pub(super) fn on_input(paths: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
     let mut input = paths.join(&0);
     input.push(0);
     let options = ["--pathspec-from-file=-", "--pathspec-file-nul"];
@@ -257,7 +282,7 @@ fn all_left_out(left: &LeftOut) -> Done {
 
 /// Returns what git said when it could not answer the guard: the agent's own command would fail the same way.
 /// Any other failure comes back as it is.
-fn own_answer(unanswered: Unanswered) -> Result<Done, Vec<u8>> {
+pub(super) fn own_answer(unanswered: Unanswered) -> Result<Done, Vec<u8>> {
     match unanswered {
         Unanswered::Git { code, mut said } => {
             said.push(b'\n');

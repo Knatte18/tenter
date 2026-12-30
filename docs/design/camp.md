@@ -339,7 +339,8 @@ tenter run --write ./fix-cart claude
   Each is relative to the folder you stand in, must exist, and must lie in something the policy opens for writing.
 - It only takes away: what the policy has under `read`, `sockets` or `exclude` stays so.
 - The folders the packs open, such as the package folders, stay as they are.
-- The git guard follows it: it takes commits in `fix-cart` when that is a whole repository or worktree, and nowhere else.
+- The git guard follows it: it takes commands in `fix-cart` when that is a whole repository or worktree,
+  and nowhere else.
 
 A running agent cannot get more folders. It must be started again.
 
@@ -367,6 +368,7 @@ No policy can turn these off:
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
   A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
+  It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door).
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.

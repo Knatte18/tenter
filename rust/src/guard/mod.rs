@@ -5,10 +5,12 @@
 //! which `docs/design/git.md` tells about, ends what is left of them, and removes the locks that git left.
 
 mod attributes;
+mod changes;
 pub mod commands;
 mod covers;
 pub mod git_names;
 mod hooks;
+mod index;
 pub mod judge;
 mod left_out;
 mod locks;
@@ -17,6 +19,7 @@ pub mod maker;
 mod notes;
 pub mod pathspecs;
 mod questions;
+pub mod reach;
 pub mod request;
 pub mod rooms;
 mod selection;

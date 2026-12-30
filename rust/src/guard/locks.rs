@@ -16,7 +16,7 @@ use super::failure;
 use super::notes::Note;
 use crate::tent::open::without_links_as;
 
-// The patterns of the locks that an add or a commit takes, by the folder that they lie in.
+// The patterns of the locks that the commands of the door take, by the folder that they lie in.
 // A `*` stands for any part of a name, and a pattern holds at most one.
 const GIT_FOLDER_LOCKS: &[&str] = &[
     "index.lock",

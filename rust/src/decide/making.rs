@@ -10,6 +10,7 @@ use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
+use crate::door;
 use crate::finished::{Kind, List, VERSION};
 use crate::list::{Bytes, FullPath, Text, is_covered};
 use crate::policy::{LineError, Position};
@@ -110,6 +111,7 @@ fn empty_list(input: &Input) -> List {
         environment: Vec::new(),
         search_path: Vec::new(),
         programs: Vec::new(),
+        git_commands: Vec::new(),
         start_folder: input.start_folder.clone(),
         project_folder: as_text(input.project_folder.as_bytes()),
         protected_names: Vec::new(),
@@ -178,6 +180,9 @@ impl Gathered<'_> {
         self.list_repositories(&mut list, &narrowed, &widest);
         self.add_link_warnings(&narrowed);
         self.settle_programs(&mut list);
+        if list.holds_git() {
+            list.git_commands = self.git_commands();
+        }
         list.environment = self.environment()?;
         let warnings = mem::take(&mut self.warnings);
         list.warnings = warnings
@@ -197,6 +202,21 @@ impl Gathered<'_> {
         list.skipped = mem::take(&mut self.skipped);
         list.folders_to_make = mem::take(&mut self.folders_to_make);
         Ok(list)
+    }
+
+    /// Returns the words for what the git door takes: those that the policy lists, or the usual ones.
+    fn git_commands(&self) -> Vec<Text> {
+        let words = match &self.input.sources.policy.git {
+            Some(listed) => {
+                let listed: Vec<&str> = listed.iter().map(|name| name.text.as_str()).collect();
+                door::in_order(&listed)
+            }
+            None => door::USUAL_WORDS.to_vec(),
+        };
+        words
+            .iter()
+            .map(|word| super::lines::text(word.as_bytes()))
+            .collect()
     }
 
     /// Leaves only the folders given with `--write` open for writing, of all that the policy opens for it

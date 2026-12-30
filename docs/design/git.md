@@ -4,6 +4,7 @@ Part of [the design](README.md).
 
 The agent uses `git` as usual.
 It can look at the history and the changes, and commit in the repositories it can write in.
+It can also remove, move and restore files with git, when [the policy lists those commands](#the-commands-of-the-door).
 It cannot push, and it cannot change the project's `.git` in any other way. No policy can open it for writing.
 The policy must list the pack `git`.
 
@@ -13,8 +14,8 @@ In the tent, `git` is a small program of tenter's, the git shim, in place of the
 
 | The agent runs | What happens |
 | --- | --- |
-| `git add`, `git commit` where `.git` is locked | The shim sends it out to the git guard |
-| `git add`, `git commit` where the agent can write in `.git`, such as in a repository it has just made | The shim becomes the real git, in the tent |
+| A command [that its tent has](#the-commands-of-the-door), such as `git add`, where `.git` is locked | The shim sends it out to the git guard |
+| The same where the agent can write in `.git`, such as in a repository it has just made | The shim becomes the real git, in the tent |
 | What only asks, such as `git status`, `git diff` and `git log` | The shim becomes the real git, in the tent |
 | Everything else, such as `git merge`, `git switch` or an alias | The shim starts the real git, in the tent, and waits for it |
 
@@ -25,31 +26,57 @@ mounted over the file that the name `git` leads to, such as `/usr/bin/git`.
 The real git lies at `/run/tenter/git`, and an agent that starts it there gains nothing, since the lock is the same.
 
 When a command that the shim waited for fails and `.git` is locked,
-the shim adds one line that says so, and what to do instead.
+the shim adds one line that says so, names the commands that this tent has, and says what to do instead.
 It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
-- An alias for `add` or `commit` does not reach the guard. The line then says to write the command out.
+- An alias, such as one for `commit`, does not reach the guard. The line then says to write the command out.
 - With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the shim always becomes the real git.
 - The guard gets none of the agent's variables.
   With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit is not used.
 - When nothing answers at the guard, the shim says that someone outside must run `tenter up`.
 
-The [text for the agent](camp.md#what-every-tent-has) names what it can do itself:
+The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has,
+and what it can do itself where one is missing:
 
-- `git show HEAD:<file> > <file>` undoes a change.
-- `rm` or `mv`, and then `git add -A`, does the work of `git rm` and `git mv`.
+- Without `restore`, `git show HEAD:<file> > <file>` undoes a change.
+- Without `rm` or `mv`, the plain `rm` or `mv`, and then `git add -A`, does the work of `git rm` or `git mv`.
 
 You make the branch before the agent starts.
+
+## The commands of the door
+
+The line `git` of the policy lists the commands that change the locked `.git` through the git door:
+
+```yaml
+packs: [git]
+git:   [add, commit, rm, mv, restore]
+```
+
+| Word | What it lets in |
+| --- | --- |
+| `add` | `git add`, and `git stage`, which is the same command |
+| `commit` | `git commit` |
+| `rm` | `git rm` |
+| `mv` | `git mv` |
+| `restore` | `git restore`, and the forms of `git reset` and `git checkout` that do the same: `git reset [-q] [<commit>] [--] <paths>` and `git checkout [<commit>] -- <paths>` |
+
+- Without the line, a tent that holds `git` has `add` and `commit`.
+- The line counts only with the pack `git`, and is refused without it. A pack cannot have the line.
+- `tenter up` refuses a command that the door does not know, and names those that it takes.
+- `config`, `remote`, `submodule`, `worktree`, `bisect`, `filter-branch`, `gc` and others like them are refused,
+  whatever the policy says, since such a command can change what runs outside the tent.
+- What only asks, such as `git status`, needs no line.
+- `tenter show` names the commands. A changed line holds from the next tent.
 
 ## The git door
 
 ![The agent runs git commit in the tent, and the git shim sends it out to the git guard. The guard runs git in the room for questions and then in the room for the command, which writes the commit in the real .git. The agent itself can only read .git](figures/commit.svg)
 
-The git door is the whole way out of the tent for `git add` and `git commit`, and has three parts:
+The git door is the whole way out of the tent for [these commands](#the-commands-of-the-door), and has three parts:
 
-- **The git shim** stands where `git` is in the tent, and sends the two commands out.
+- **The git shim** stands where `git` is in the tent, and sends the commands out.
 - **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
 - **A git room** is a small tent that the guard runs git in.
@@ -59,12 +86,14 @@ The git door is the whole way out of the tent for `git add` and `git commit`, an
 
 - **In the room for questions**, git answers all that the guard asks about the repository, one question after the other.
   Nothing can be written there, not even in `/tmp`.
-- **In the room for the command**, one git does the command itself, and can write in the repository's git folder.
+- **In the room for the command**, one git does the command itself.
+  It can write in the repository's git folder, or for [some commands](#commands-that-change-files) in the project's files,
+  and never in both.
 
 Making a room takes far longer than a question, so the questions share one.
 
 A room is not one of the camp's tents, and no agent runs in it.
-It has the files of the tent that asks, only for reading and with the same files closed,
+It has the files of the tent that asks, with the same files closed, and only for reading where nothing else is said,
 but without the listed programs and the links that lead to them.
 Git can start none of them, and each would take time to mount.
 A program stays when it lies in a folder that the tent opens or in the repository's checkout,
@@ -73,7 +102,7 @@ There is no network.
 
 Git can start programs that a repository's settings name,
 and an agent may have written those settings in an earlier tent.
-Such a program would be shut in, but could still write in the repository's git folder.
+Such a program would be shut in, but could still write where git can.
 The filter on system calls that every git in a room runs under therefore refuses to start a new process.
 Git can then start no program, whatever the agent changes in the project while git works.
 This filter is the lock. [The trial](../research/trial-git-door.md) tried it, and no program got past it.
@@ -97,7 +126,8 @@ The guard also takes away what would make git try, so that an ordinary commit do
 - Git hooks are skipped. The answer names those that git would have run, by the repository's own `core.hooksPath`,
   and says nothing of hooks when there are none, or when the tent cannot read them.
   Git 2.54 also runs hooks that the settings name, and the guard turns each of them off by its name.
-- A file that needs a filter, as with Git LFS, is left out. The guard asks git which files do before it takes any.
+- A file that needs a filter, as with Git LFS, is left out, or [stops the command](#commands-that-change-files).
+  The guard asks git which files do before it takes any.
 
 To turn the filters off for the command,
 the guard lays a copy of the repository's `info/attributes` over the file in its room.
@@ -111,7 +141,8 @@ The rest of its rules:
 - **It knows [which tent asks](camp.md#what-every-tent-has).**
   That tent must be able to write in the top folder of the repository or worktree,
   since a commit takes all that is staged there.
-- **It judges by the list the tent was started with.** A policy that has changed since counts from the next tent.
+- **It judges by the list the tent was started with**, also which commands the tent has.
+  A policy that has changed since counts from the next tent.
   When the repository or a closed place is no longer as that list says, the guard refuses, and says to start a new tent.
 - **It works only where `.git` is locked** for the tent that asks.
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
@@ -143,9 +174,12 @@ and when the tent or the camp daemon ends. The time that a command waits for its
 
 1. It asks git to end, with the signal `TERM`. Git then removes its own locks.
 2. A git that is left after two seconds is killed, with its room.
-3. After a kill, or when git itself crashes, the guard removes the locks that an `add` or a `commit` takes,
+3. After a kill, or when git itself crashes, the guard removes the locks that the commands of the door take,
    but only those that were made while the command ran, and none that a link leads to.
    They are the locks of the worktree's own git folder, on the checked-out branch, on `packed-refs` and in `reftable`.
+
+A command [that changes files](#commands-that-change-files) can have changed some of them when it is stopped.
+The index is then as it was before.
 
 When the camp daemon is asked to end, the guard stops its commands in this way first.
 The daemon can be killed too, and the kernel then kills each room.
@@ -172,16 +206,53 @@ The rest is taken, and the answer names what is left out, with the line that clo
   so a staged file that would be left out is not committed, and stays staged.
 - In an open folder inside a closed one, git finds a new file only when the command names that file and no other.
 
+### Commands that change files
+
+`rm`, `mv` and `restore` change the project's files, and so does `checkout`.
+They, and `reset`, get a room for the command where git can write in the files of the checkout,
+in exactly those that the asking tent can write in.
+The git folder is only for reading there, so a link that an agent has made leads git to no hook and no setting.
+
+Git works on a copy of the index. The guard holds the lock on the real one meanwhile, `index.lock`, as git itself does,
+and puts the copy in its place when git is done.
+
+**The guard first works out which files the command would change**,
+and refuses the whole command when it cannot change one.
+The answer names the file, and nothing is changed. It is refused over a file that:
+
+- is closed, locked or open only for reading in the asking tent, or that a line opens by a path of its own;
+- is closed or locked in another running tent of the camp, since a new file in its place would not be locked there;
+- needs a filter, when git would write its content;
+- lies in a submodule or another repository;
+- lies behind a link, for `rm` and `mv`;
+- would be moved by `mv` between two folders that the policy opens for writing apart,
+  as when one of them lies in a closed or read-only folder;
+- lies outside the repository.
+
+`add` and `commit` [leave such files out](#what-the-guard-leaves-out) instead.
+
 ### Options the door takes
 
 | Command | Options |
 | --- | --- |
 | `git add` | `-A` `--all`, `-u` `--update`, `-f` `--force`, `-n` `--dry-run`, `-v` `--verbose`, `-N` `--intent-to-add`, `--chmod=+x`, `--chmod=-x` |
 | `git commit` | `-m` `--message`, `-F` `--file`, `-a` `--all`, `-i` `--include`, `-o` `--only`, `-q` `--quiet`, `-s` `--signoff`, `-n` `--no-verify`, `--no-gpg-sign`, `--allow-empty`, `--dry-run` |
-| Both | Paths, `--`, `--pathspec-from-file`, `--pathspec-file-nul` |
+| `git rm` | `-r`, `-f` `--force`, `-q` `--quiet`, `-n` `--dry-run`, `--cached` |
+| `git mv` | `-f` `--force`, `-k`, `-n` `--dry-run`, `-v` `--verbose` |
+| `git restore` | `-S` `--staged`, `-W` `--worktree`, `-s` `--source`, `-q` `--quiet` |
+| `git reset` | `-q` `--quiet`, and one commit before the paths |
+| `git checkout` | One commit before the `--` |
+| All | Paths, `--` |
+| `add`, `commit`, `rm` and `restore` | `--pathspec-from-file`, `--pathspec-file-nul` |
 | Before the command | `-C <folder>`, `--no-pager`, `-P`, `-c commit.gpgsign=false` |
 
+- Short options can be joined, as in `git rm -rq`.
 - A long option must be written out. Git itself also takes a shortened one.
+- `-p` is refused, since git would ask questions. The answer says to take whole files.
+- `reset` and `checkout` need paths, and `checkout` the `--` too. The refusal of another form names what is missing.
+- Every command but `mv` refuses a path with an `attr:` word, such as `:(attr:-filter)`,
+  since git would match it by other attributes when it does the command than when the guard asks about it.
+  The answer says to name the files.
 - `--amend` is refused, since it takes away a commit that may be yours or already pushed.
   The agent makes a new commit instead.
 - `--author` is refused, since it puts another name on the commit.

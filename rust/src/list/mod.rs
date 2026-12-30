@@ -22,7 +22,7 @@ use crate::filter::Made;
 use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
-pub use files::CERTIFICATES_FILE;
+pub use files::{CERTIFICATES_FILE, GIT_COMMANDS_FILE};
 pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
@@ -92,6 +92,7 @@ pub struct Finished {
     /// Every variable but `PATH`.
     pub environment: Vec<Variable>,
     pub search_path: Vec<FullPath>,
+    git_commands: Vec<Text>,
     pub start_folder: FullPath,
 }
 
@@ -251,6 +252,7 @@ impl TryFrom<finished::List> for Finished {
             places,
             environment: list.environment,
             search_path: list.search_path,
+            git_commands: list.git_commands,
             start_folder: list.start_folder,
         })
     }

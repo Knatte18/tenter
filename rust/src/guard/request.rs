@@ -4,6 +4,7 @@ use std::io::{ErrorKind, Read};
 
 use serde::Deserialize;
 
+use crate::door::{Command, Leading, Work};
 use crate::list::Object;
 use crate::listening::LONGEST_SENDING;
 use crate::shim::request::{FORM_VERSION, LONGEST_REQUEST, Request};
@@ -11,36 +12,11 @@ use crate::shim::request::{FORM_VERSION, LONGEST_REQUEST, Request};
 /// The most bytes of one path.
 const LONGEST_PATH: usize = 1 << 16;
 
-/// The most bytes of all paths that exclude. Linux bounds each argument of a program, and all of them together.
-const LONGEST_EXCLUDING: usize = 1 << 19;
+/// The most bytes of all paths that git gets as arguments. Linux bounds each of them, and all of them together.
+pub(super) const LONGEST_ARGUMENTS: usize = 1 << 19;
 
 /// What an argument takes beyond its text: Linux counts its end and the number that leads to it too.
 const PER_ARGUMENT: usize = 16;
-
-/// The options that an add may have. Git gets each as it stands here.
-const ADD_OPTIONS: &[&str] = &[
-    "--all",
-    "--update",
-    "--force",
-    "--dry-run",
-    "--verbose",
-    "--intent-to-add",
-    "--chmod=+x",
-    "--chmod=-x",
-];
-
-/// The options that a commit may have. Git gets each as it stands here.
-const COMMIT_OPTIONS: &[&str] = &[
-    "--all",
-    "--include",
-    "--only",
-    "--quiet",
-    "--signoff",
-    "--no-verify",
-    "--no-gpg-sign",
-    "--allow-empty",
-    "--dry-run",
-];
 
 /// The version of a request, whose rest can have any form when it is another one than the guard's.
 #[derive(Deserialize)]
@@ -49,18 +25,26 @@ struct Version {
 }
 
 /// A request that the guard takes.
-pub struct Taken(Request);
+pub struct Taken {
+    request: Request,
+    command: &'static Command,
+}
 
 impl Taken {
     /// Reports whether the request is for a commit with options that git refuses together.
     /// Paths beside `--all` count as such.
     pub fn contradicts_itself(&self) -> bool {
-        self.0.contradicts_itself()
+        self.request.contradicts_itself()
     }
 
     /// Returns the request itself.
     pub(super) fn request(&self) -> &Request {
-        &self.0
+        &self.request
+    }
+
+    /// Returns the command that the request is for.
+    pub(super) fn command(&self) -> &'static Command {
+        self.command
     }
 }
 
@@ -98,12 +82,17 @@ impl Request {
     }
 }
 
+/// Returns how many bytes a path takes as an argument of git.
+pub(super) fn argument_size(path: &[u8]) -> usize {
+    path.len() + PER_ARGUMENT
+}
+
 /// Reads the one request that comes from a tent, and refuses one for a command, an option or a combination
 /// that the guard does not take. The words of a refusal hold text of the agent as it is, so it is not safe to print.
 pub fn read_request(from: impl Read) -> Result<Taken, Vec<u8>> {
     let request = read_form(from)?;
-    check(&request)?;
-    Ok(Taken(request))
+    let command = check(&request)?;
+    Ok(Taken { request, command })
 }
 
 /// Reads the request, whatever it asks for.
@@ -142,25 +131,41 @@ fn read_form(from: impl Read) -> Result<Request, String> {
     Ok(request)
 }
 
-/// Refuses a request that the guard does not take.
-fn check(request: &Request) -> Result<(), String> {
-    let command = &request.command;
-    let taken = match command.as_str() {
-        "add" => ADD_OPTIONS,
-        "commit" => COMMIT_OPTIONS,
-        _ => return Err(format!("the git guard takes no command {command}")),
-    };
-    if let Some(option) = request
-        .options
-        .iter()
-        .find(|option| !taken.contains(&option.as_str()))
-    {
+/// Returns the command of the request, and refuses a request that the guard does not take.
+fn check(request: &Request) -> Result<&'static Command, String> {
+    let name = &request.command;
+    let command = Command::named(name.as_bytes())
+        .filter(|command| command.name == name)
+        .ok_or_else(|| format!("the git guard takes no command {name}"))?;
+    let taken = command.plain_options();
+    if let Some(option) = request.options.iter().find(|one| !taken.contains(one)) {
         return Err(format!(
-            "the git guard does not take git {command} {option}: it takes {}",
+            "the git guard does not take git {name} {option}: it takes {}",
             taken.join(", ")
         ));
     }
-    let mut excluding = 0;
+    check_paths(request, command)?;
+    if let Some(source) = &request.source {
+        if !command.takes_commit() {
+            return Err(format!("git {name} takes no commit"));
+        }
+        let source = source.as_bytes();
+        if source.contains(&0) || source.len() > LONGEST_PATH {
+            return Err("the name of the commit holds a zero byte or is too long".into());
+        }
+    }
+    if command.work == Work::Commit && request.message.is_none() && !request.has("--dry-run") {
+        return Err(
+            "a commit through the git door needs its message on the command line: give it with -m"
+                .into(),
+        );
+    }
+    Ok(command)
+}
+
+/// Refuses a request whose paths the guard does not take, or that lacks paths which its command must have.
+fn check_paths(request: &Request, command: &Command) -> Result<(), String> {
+    let mut as_arguments = 0;
     for path in &request.paths {
         let path = path.as_bytes();
         if path.contains(&0) {
@@ -169,21 +174,32 @@ fn check(request: &Request) -> Result<(), String> {
         if path.len() > LONGEST_PATH {
             return Err(format!("a path holds more than {LONGEST_PATH} bytes"));
         }
-        if super::pathspecs::read_pathspec(path).excludes {
-            excluding += path.len() + PER_ARGUMENT;
+        let spec = super::pathspecs::read_pathspec(path);
+        // Git would match such a path by other attributes while the guard asks than while the command runs.
+        // A move takes its paths as they are written.
+        if spec.has_attributes && command.work != Work::Move {
+            return Err(format!(
+                "git {} does not take {}, which picks files by their attributes: name the files instead",
+                command.name,
+                String::from_utf8_lossy(path)
+            ));
+        }
+        if spec.excludes {
+            as_arguments += argument_size(path);
         }
     }
-    if excluding > LONGEST_EXCLUDING {
+    if as_arguments > LONGEST_ARGUMENTS {
         return Err(format!(
-            "the paths that exclude take more than {LONGEST_EXCLUDING} bytes: name the files to take instead"
+            "the paths that exclude take more than {LONGEST_ARGUMENTS} bytes: name the files to take instead"
         ));
     }
-    let is_dry = request.options.iter().any(|option| option == "--dry-run");
-    if command == "commit" && request.message.is_none() && !is_dry {
-        return Err(
-            "a commit through the git door needs its message on the command line: give it with -m"
-                .into(),
-        );
+    // Without paths, git would work on the whole index, or on a commit or a branch.
+    if let Leading::Commit { form, .. } = command.leading
+        && request.paths.is_empty()
+    {
+        return Err(format!(
+            "the git guard takes only {form}: the paths are missing"
+        ));
     }
     Ok(())
 }

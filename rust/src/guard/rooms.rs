@@ -1,5 +1,6 @@
 //! Decides what the git rooms hold, the small tents that git runs in for one command:
-//! the asking tent's list without its programs, only for reading, and the git folder.
+//! the asking tent's list without its programs, and the git folder.
+//! The git that does the command can write in the git folder, or in the project's files, and never in both.
 //! It also runs git in the room for the command, and notes it meanwhile.
 
 use std::collections::HashSet;
@@ -16,6 +17,7 @@ use rustix::io::Errno;
 use rustix::process::{Signal, getgid, getuid, pidfd_send_signal};
 
 use super::attributes::take_attributes;
+use super::index::OwnIndex;
 use super::judge::NEW_TENT_ADVICE;
 use super::maker::{Folder, Maker, could_not_run, how_it_went};
 use super::notes::{Broken, Noted};
@@ -65,6 +67,17 @@ pub struct Noting {
     pub report: Report,
 }
 
+/// What a git may write in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Changes {
+    #[default]
+    Nothing,
+    GitFolder,
+    /// The files of the checkout that the asking tent can write in, and an index of its own,
+    /// which becomes that of the checkout afterwards.
+    ProjectFiles,
+}
+
 /// One git to run.
 #[derive(Default)]
 pub struct Run {
@@ -77,8 +90,7 @@ pub struct Run {
     pub message: Option<Vec<u8>>,
     /// Every variable of git, each with its name and value.
     pub environment: Vec<(Vec<u8>, Vec<u8>)>,
-    /// Whether git may write in the git folder.
-    pub changes: bool,
+    pub changes: Changes,
     /// The most bytes that are kept of each output.
     pub most: usize,
 }
@@ -140,6 +152,8 @@ pub struct Room {
     pub covers: Vec<Place>,
     /// The files that git knows, sorted and as seen from the top folder.
     pub(super) known: Vec<Vec<u8>>,
+    /// Those of them that are submodules, by their full paths.
+    pub(super) submodules: Vec<Vec<u8>>,
     /// What the `info/attributes` of the repository holds in the room for the command.
     attributes: Vec<u8>,
     /// The content of the user's own ignore file, when it counts.
@@ -180,6 +194,7 @@ impl Room {
             places,
             covers: Vec::new(),
             known: Vec::new(),
+            submodules: Vec::new(),
             attributes,
             ignored: None,
             own: Own::default(),
@@ -206,7 +221,7 @@ impl Room {
     /// When one of the ends comes, a git that changes nothing is killed with its room, and any other is asked to end
     /// and killed two seconds later.
     pub fn run(&mut self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
-        if run.changes {
+        if run.changes != Changes::Nothing {
             return self.run_the_command(run, ends);
         }
         let order = Order {
@@ -266,11 +281,25 @@ impl Room {
             folder,
             &self.noting,
         )?;
-        noted.follow(|folder| self.start(folder, run, ends))
+        noted.follow(|folder| {
+            if run.changes != Changes::ProjectFiles {
+                return self.start(folder, run, None, ends);
+            }
+            let index = OwnIndex::take(&self.checkout.git_folder, folder)?;
+            let done = self.start(folder, run, Some(&index), ends)?;
+            index.put_back().map_err(Broken::AfterStart)?;
+            Ok(done)
+        })
     }
 
-    /// Runs git in the room for the command, which has the folder given.
-    fn start(&self, folder: &Folder, run: &Run, ends: &Ends) -> Result<Done, Broken> {
+    /// Runs git in the room for the command, which has the folder given, with the index when it gets one of its own.
+    fn start(
+        &self,
+        folder: &Folder,
+        run: &Run,
+        index: Option<&OwnIndex>,
+        ends: &Ends,
+    ) -> Result<Done, Broken> {
         let failed = |error: io::Error| could_not_run(error.to_string().as_bytes());
         let (their_input, to_git) = io::pipe().map_err(failed)?;
         let (from_git, their_output) = io::pipe().map_err(failed)?;
@@ -278,12 +307,19 @@ impl Room {
         let mut input = Input::new(to_git, run.input.clone()).map_err(failed)?;
         let mut output = Output::new(from_git, run.most).map_err(failed)?;
         let mut errors = Output::new(errors_from_git, run.most).map_err(failed)?;
-        let mut list = self.list_with(
-            Made::RoomForTheCommand,
-            self.places_for(run),
-            self.start_folder(run),
-        );
-        list.environment = variables(&run.environment);
+        let mut places = self.places_for(run);
+        let mut environment = variables(&run.environment);
+        if let Some(index) = index {
+            let bytes = index.folder().as_os_str().as_bytes();
+            put(&mut places, plain(bytes, Kind::Write));
+            environment.push(Variable {
+                name: text(b"GIT_INDEX_FILE"),
+                value: text(index.path().as_os_str().as_bytes()),
+            });
+        }
+        let start_folder = self.start_folder(run);
+        let mut list = self.list_with(Made::RoomForTheCommand, places, start_folder);
+        list.environment = environment;
         list.program = Some(Program {
             name: text(GIT_NAME),
             path: Some(text(self.git.as_bytes())),
@@ -307,12 +343,19 @@ impl Room {
     /// Returns the places of the room for the git that does the command.
     fn places_for(&self, run: &Run) -> Vec<Place> {
         let mut places = self.places.to_vec();
+        let mut git_folders = Kind::Write;
+        if run.changes == Changes::ProjectFiles {
+            // A link that an agent has made in the project can lead to the git folder,
+            // where git would then write a hook or a setting.
+            git_folders = Kind::Read;
+            self.open_project_files(&mut places);
+        }
         places.retain(|place| {
             let path = place.path.as_bytes();
             !self.covers.iter().any(|cover| cover.path.covers(path))
         });
         places.extend_from_slice(&self.covers);
-        let mut places = self.with_git_folders(places, Kind::Write);
+        let mut places = self.with_git_folders(places, git_folders);
         let common = self.checkout.common_folder.as_os_str().as_bytes();
         let attributes = join(&join(common, b"info"), b"attributes");
         put(&mut places, put_in(attributes, &self.attributes));
@@ -323,6 +366,23 @@ impl Room {
             put(&mut places, put_in(MESSAGE_FILE.to_vec(), content));
         }
         places
+    }
+
+    /// Opens for writing what the asking tent can write in of the checkout, and nothing outside it.
+    fn open_project_files(&self, places: &mut Vec<Place>) {
+        let top = self.top();
+        for place in places.iter_mut() {
+            let path = place.path.as_bytes();
+            let mut listed = self.list.places.iter();
+            if place.kind == Kind::Read
+                && is_covered(path, top)
+                && listed.any(|one| one.path.as_bytes() == path && one.kind == Kind::Write)
+            {
+                place.kind = Kind::Write;
+            }
+        }
+        // The tent can write in the top folder, by a place there or around it.
+        put(places, plain(top, Kind::Write));
     }
 
     /// Returns the places with the git folders of the checkout in them, open as `kind` says.

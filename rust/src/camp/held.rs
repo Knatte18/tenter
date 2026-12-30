@@ -7,6 +7,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rustix::fs::OFlags;
 use rustix::process::getpid;
@@ -129,7 +130,7 @@ pub(crate) struct HeldTent {
     /// Empty when the machine has no git.
     pub git: PathBuf,
     /// The process that made the tent, and ends with it.
-    pub maker: HeldProcess,
+    pub maker: Arc<HeldProcess>,
 }
 
 impl Camps {
@@ -200,6 +201,6 @@ fn hold_tent(folder: &Path) -> Result<HeldTent, Failure> {
         socket_folder: folder.join(SOCKETS_FOLDER),
         bwrap: path(record.bwrap()),
         git: path(record.git()),
-        maker,
+        maker: Arc::new(maker),
     })
 }

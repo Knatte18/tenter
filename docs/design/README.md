@@ -66,8 +66,8 @@ The agent has two ways out of the tent:
 
 1. **The proxy** lets network traffic through to the addresses the policy lists, and stops the rest.
    It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it.
-2. **The git door** takes `git add` and `git commit` to the git guard outside, which runs them,
-   since the agent itself cannot write in `.git`.
+2. **The git door** takes `git add`, `git commit` and what else the policy lists to the git guard outside,
+   which runs them, since the agent itself cannot write in `.git`.
    The guard is a part of the camp daemon.
 
 ## What the machine needs

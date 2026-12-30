@@ -60,7 +60,7 @@ pub(super) struct ServedTent {
     untold: Mutex<Option<Untold>>,
     /// The login of each entry of the tent, where the entry has one that is renewed.
     logins: Vec<Option<LoginPlace>>,
-    maker: HeldProcess,
+    maker: Arc<HeldProcess>,
     /// Whether the tent is served, once that is known.
     outcome: OnceLock<Result<(), NotServed>>,
 }
@@ -84,6 +84,11 @@ impl Serving {
         let held = self.camps.hold_tents(&self.camp_folder);
         let (tents, failures) = held.map_err(|failure| failure.text())?;
         let mut unserved: Vec<Vec<u8>> = failures.iter().map(|failure| failure.text()).collect();
+        // The first tent that is served can ask for a command before the last one is.
+        for tent in &tents {
+            self.guard
+                .know(tent.name.as_bytes(), &tent.list, &tent.maker);
+        }
         thread::scope(|scope| {
             let mut asking = Vec::new();
             for tent in tents {
@@ -136,8 +141,10 @@ impl Serving {
         if let Some(tent) = tents.get(&name) {
             return Ok(Arc::clone(tent));
         }
+        // Before anything that can fail, so that what the tent holds counts also when it is not served.
+        self.guard.know(&name, &held.list, &held.maker);
         let logins = LoginPlace::of_entries(&held.list);
-        let to_guard = self.guard.describe(&held.list, held.bwrap, held.git);
+        let to_guard = self.guard.describe(&name, &held.list, held.bwrap, held.git);
         let tent = Arc::new(ServedTent {
             name: name.clone(),
             untold: Mutex::new(Some(Untold {
@@ -186,7 +193,7 @@ impl Serving {
         let told = untold.take().expect("a tent is told of once");
         drop(untold);
         self.guard
-            .serve(&tent.name, told.to_guard, &told.socket_folder)
+            .serve(told.to_guard, &told.socket_folder)
             .map_err(NotServed::Because)?;
         self.desk
             .serve(told.to_desk, &told.socket_folder)

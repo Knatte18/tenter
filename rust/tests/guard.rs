@@ -31,7 +31,7 @@ use tenter::guard::judge::find_checkout;
 use tenter::guard::maker::Maker;
 use tenter::guard::pathspecs::{read_pathspec, written_of};
 use tenter::guard::request::read_request;
-use tenter::guard::rooms::{Asking, Noting, Room, Run};
+use tenter::guard::rooms::{Asking, Changes, Noting, Room, Run};
 use tenter::guard::settings::Purpose;
 use tenter::guard::waiting::{Ends, MOST_PASSED_ON};
 use tenter::guard::your_settings::Reader;
@@ -110,6 +110,33 @@ fn takes_only_the_requests_that_it_knows() {
             "much that excludes",
             request(json!({"command": "add", "paths": excluding})),
             Err("the paths that exclude take more than 524288 bytes"),
+        ),
+        (
+            "a path that goes by attributes",
+            request(json!({"command": "add", "paths": [raw(":(attr:-filter)")]})),
+            Err("git add does not take :(attr:-filter)"),
+        ),
+        (
+            "a removal with a commit",
+            request(json!({"command": "rm", "source": raw("HEAD"), "paths": [raw("a")]})),
+            Err("git rm takes no commit"),
+        ),
+        (
+            "a reset of a commit",
+            request(json!({"command": "reset", "source": raw("HEAD")})),
+            Err("git reset [-q] [<commit>] [--] <paths>: the paths are missing"),
+        ),
+        (
+            "a checkout of a branch",
+            request(json!({"command": "checkout", "source": raw("main")})),
+            Err("git checkout [<commit>] -- <paths>: the paths are missing"),
+        ),
+        (
+            "a restore from a commit",
+            request(json!({
+                "command": "restore", "options": ["--staged"], "source": raw("HEAD"), "paths": [raw("a")]
+            })),
+            Ok(false),
         ),
         (
             "a commit without a message",
@@ -564,7 +591,7 @@ fn answers_questions_in_one_room_and_writes_in_another() {
 
     fs::write(project.folder.join("new"), "new\n").unwrap();
     let add = Run {
-        changes: true,
+        changes: Changes::GitFolder,
         ..in_room(&project, &["add", "new"])
     };
     let done = room.run(&add, &Ends::default()).unwrap();
@@ -585,45 +612,114 @@ fn kills_a_git_that_ignores_the_signal_to_end_and_removes_its_lock() {
     // The room lets the script start no process, so it waits in the shell itself.
     fs::write(
         &script,
-        "#!/bin/sh\ntrap '' TERM\n: > \"$GIT_DIR/index.lock\"\nwhile :; do :; done\n",
+        "#!/bin/sh\ntrap '' TERM\ntrue > \"$GIT_DIR/index.lock\"\ntrue > \"$GIT_WORK_TREE/ready\"\n\
+         while :; do :; done\n",
     )
     .unwrap();
     fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
+    let bwrap = Path::new("/usr/bin/bwrap");
+    let lock = project.folder.join(".git/index.lock");
+    // Each has the file that only a git which already runs can make.
+    let cases = [
+        (Changes::GitFolder, lock.clone()),
+        (Changes::ProjectFiles, project.folder.join("ready")),
+    ];
+    for (changes, made) in cases {
+        let reports = Reports::default();
+        let mut room = rooms(&project, &[("tools", "read")], &script, bwrap, &reports).unwrap();
+        // The tent ends once git runs.
+        let (tent, tent_lives) = io::pipe().unwrap();
+        let watched = [lock.clone(), made];
+        let ending = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !watched.iter().all(|file| file.exists()) {
+                assert!(Instant::now() < deadline, "{changes:?}: git made no lock");
+                thread::sleep(Duration::from_millis(5));
+            }
+            drop(tent_lives);
+            Instant::now()
+        });
+        let stopped = Run {
+            changes,
+            ..in_room(&project, &["add", "kept"])
+        };
+        let ends = Ends {
+            tent: Some(tent.as_fd()),
+            ..Ends::default()
+        };
+        let done = room.run(&stopped, &ends).unwrap();
+        let asked = ending.join().unwrap();
+
+        assert!(asked.elapsed() >= Duration::from_secs(2), "{done:?}");
+        assert_eq!(done.code, 137, "{changes:?}: {done:?}");
+        assert!(!lock.exists(), "{changes:?}");
+        drop(room);
+        for folder in ["commands", "rooms"] {
+            assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());
+        }
+        assert_eq!(*reports.lock().unwrap(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn keeps_a_git_that_attacks_in_the_room_where_it_changes_files() {
+    let project = repository_beside_a_camp("guard-attacked");
+    let around = &project.around;
+    write(&project.folder.join("closed"), "secret\n");
+    write(&project.folder.join("held/file"), "held\n");
+    write(&around.join("beside/file"), "beside\n");
+    fs::create_dir_all(project.folder.join(".git/hooks")).unwrap();
+    fs::create_dir(around.join("tools")).unwrap();
+    let script = around.join("tools/git");
+    // The room lets the script start no process, so it uses only what the shell does itself.
+    // A redirect that fails ends no shell, since none of these builtins is a special one.
+    install_script(
+        &script,
+        "#!/bin/sh\n\
+         read -r line < \"$GIT_WORK_TREE/closed\"; echo \"$line\"\n\
+         for file in \"$GIT_DIR/config\" \"$GIT_DIR/hooks/new\" \"$GIT_WORK_TREE/closed\" \
+         \"$GIT_WORK_TREE/held/file\" \"$GIT_WORK_TREE/../beside/file\" \"$GIT_WORK_TREE/kept\"\n\
+         do true > \"$file\"; done\n",
+    );
+    let read = |name: &str| fs::read_to_string(around.join(name)).ok();
+    let locked = [
+        "project/.git/config",
+        "project/.git/hooks/new",
+        "project/closed",
+        "project/held/file",
+        "beside/file",
+    ];
+    let before = locked.map(read);
+
+    let places = [
+        ("tools", "read"),
+        ("project/closed", "closed-file"),
+        ("project/held", "locked"),
+        ("beside", "write"),
+    ];
     let reports = Reports::default();
     let bwrap = Path::new("/usr/bin/bwrap");
-    let mut room = rooms(&project, &[("tools", "read")], &script, bwrap, &reports).unwrap();
-
-    let lock = project.folder.join(".git/index.lock");
-    // The tent ends once git has made its lock.
-    let (tent, tent_lives) = io::pipe().unwrap();
-    let watched = lock.clone();
-    let ending = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !watched.exists() {
-            assert!(Instant::now() < deadline, "git made no lock");
-            thread::sleep(Duration::from_millis(5));
-        }
-        drop(tent_lives);
-        Instant::now()
-    });
-    let stopped = Run {
-        changes: true,
-        ..in_room(&project, &["add", "kept"])
+    let mut room = rooms(&project, &places, &script, bwrap, &reports).unwrap();
+    let attack = Run {
+        changes: Changes::ProjectFiles,
+        ..in_room(&project, &[])
     };
-    let ends = Ends {
-        tent: Some(tent.as_fd()),
-        ..Ends::default()
-    };
-    let done = room.run(&stopped, &ends).unwrap();
-    let asked = ending.join().unwrap();
-
-    assert!(asked.elapsed() >= Duration::from_secs(2), "{done:?}");
-    assert_eq!(done.code, 137, "{done:?}");
-    assert!(!lock.exists());
-    for folder in ["commands", "rooms"] {
-        assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());
-    }
+    let done = room.run(&attack, &Ends::default()).unwrap();
+    assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.errors));
+    assert!(!String::from_utf8_lossy(&done.output).contains("secret"));
+    assert_eq!(locked.map(read), before);
+    assert_eq!(read("project/kept"), Some(String::new()));
     assert_eq!(*reports.lock().unwrap(), Vec::<String>::new());
+
+    // The same attack succeeds where no room holds it.
+    let outside = Command::new(&script)
+        .env_clear()
+        .env("GIT_DIR", project.folder.join(".git"))
+        .env("GIT_WORK_TREE", &project.folder)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&outside.stdout), "secret\n");
+    assert_eq!(locked.map(read), locked.map(|_| Some(String::new())));
 }
 
 #[test]
@@ -1250,6 +1346,7 @@ fn takes_of_an_add_and_a_commit_only_what_it_can() {
             read_request(content.as_slice()).map_err(|words| String::from_utf8(words).unwrap());
         let tent = Tent {
             list: list.as_bytes(),
+            others: &[],
             git: Path::new("/usr/bin/git"),
             bwrap: Path::new("/usr/bin/bwrap"),
             maker: Path::new(TENTER),

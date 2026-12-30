@@ -54,6 +54,9 @@ struct Skipped {
 /// The files that are left out, each as seen from the top folder.
 type SkippedFiles = BTreeMap<Vec<u8>, Skipped>;
 
+/// A file as seen from the top folder, and the name of the filter that it needs.
+type Filtered = (Vec<u8>, Vec<u8>);
+
 /// What git would take, and the folders that it could not search.
 #[derive(Default)]
 struct Taken {
@@ -221,7 +224,7 @@ impl Room {
     }
 
     /// Asks git the question about the paths of one group, with those that exclude.
-    fn ask_about(
+    pub(super) fn ask_about(
         &mut self,
         question: &[&str],
         group: &[&[u8]],
@@ -273,26 +276,46 @@ impl Room {
         if rest.is_empty() {
             return Ok(skipped);
         }
-        let mut question = self.git(
-            Purpose::QuestionAboutAttributes,
-            ["check-attr", "-z", "--stdin", "filter"],
-        );
-        question.folder = Some(as_path(self.top()).to_path_buf());
-        question.input = self.present_of(&rest);
-        let done = self.question(question, &[], ends)?;
-        // Each file has three texts: its name, the name of the attribute and the value.
-        for &[file, _, value] in split_zero(&done.output).as_chunks::<3>().0 {
-            if value != b"unspecified" && value != b"unset" {
-                let one = Skipped {
-                    shown: file.to_vec(),
-                    reason: needs_filter(value),
-                    is_named: true,
-                    is_covered: false,
-                };
-                skipped.insert(file.to_vec(), one);
-            }
+        let present = self.present_of(&rest);
+        for (file, filter) in self.ask_filters(None, present, ends)? {
+            let one = Skipped {
+                shown: file.clone(),
+                reason: needs_filter(&filter),
+                is_named: true,
+                is_covered: false,
+            };
+            skipped.insert(file, one);
         }
         Ok(skipped)
+    }
+
+    /// Returns those of the files that need a filter, each with the name of the filter.
+    /// Each of the files is as seen from the top folder and ends with a zero byte.
+    /// The attributes are those of the folder, or those that the option `from` of git names.
+    pub(super) fn ask_filters(
+        &mut self,
+        from: Option<&str>,
+        files: Vec<u8>,
+        ends: &Ends,
+    ) -> Result<Vec<Filtered>, Unanswered> {
+        let words = ["check-attr"]
+            .into_iter()
+            .chain(from)
+            .chain(["-z", "--stdin", "filter"]);
+        let mut question = self.git(Purpose::QuestionAboutAttributes, words);
+        question.folder = Some(as_path(self.top()).to_path_buf());
+        question.input = files;
+        let done = self.question(question, &[], ends)?;
+        // Each file has three texts: its name, the name of the attribute and the value.
+        let texts = split_zero(&done.output);
+        let filtered = texts
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|[_, _, value]| *value != b"unspecified" && *value != b"unset");
+        Ok(filtered
+            .map(|[file, _, filter]| (file.to_vec(), filter.to_vec()))
+            .collect())
     }
 
     /// Returns those of the files that have not been removed from the checkout, each followed by a zero byte.
@@ -431,7 +454,7 @@ impl Room {
     }
 
     /// Returns the full path of what git names as seen from the top folder.
-    fn in_checkout(&self, file: &[u8]) -> Vec<u8> {
+    pub(super) fn in_checkout(&self, file: &[u8]) -> Vec<u8> {
         clean(&join(self.top(), file))
             .into_os_string()
             .into_encoded_bytes()
@@ -504,7 +527,7 @@ fn is_closed(place: &Place) -> bool {
 }
 
 /// Returns the paths in groups that each fit in one question.
-fn in_groups<'a, 'b>(paths: &'a [&'b [u8]]) -> Vec<&'a [&'b [u8]]> {
+pub(super) fn in_groups<'a, 'b>(paths: &'a [&'b [u8]]) -> Vec<&'a [&'b [u8]]> {
     let mut groups = Vec::new();
     let (mut start, mut size) = (0, 0);
     for (at, path) in paths.iter().enumerate() {

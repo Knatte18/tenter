@@ -4,12 +4,13 @@ Part of [the design](README.md).
 
 A **pack** is a file that opens what one tool, or one purpose, needs.
 The **policy** is written with the same lines but `cache`, for what only this project needs,
-and has two more: `path` and `packs`.
+and has three more: `path`, `packs` and `git`.
 
 | Line | What it opens | In a policy | In a pack |
 | --- | --- | --- | --- |
 | `path` | Nothing. Says where relative paths start | Yes | |
 | `packs` | What the packs named there open | Yes | |
+| `git` | [Commands of git](git.md#the-commands-of-the-door) that change a locked `.git` through the git door | Yes, with the pack `git` | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
 | `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
@@ -203,6 +204,10 @@ Network tools such as `curl` are left out.
 `git` opens the program and the two folders it needs, `/usr/lib/git-core` and `/usr/share/git-core`.
 When a worktree belongs to a repository outside the open folders,
 it also opens [that repository's git folder](git.md#worktrees) for reading.
+
+With the pack, the agent has `git add` and `git commit`.
+The line `git` in the policy lists the commands instead, as in `git: [add, commit, rm, mv, restore]`.
+[git.md](git.md#the-commands-of-the-door) says what each word lets in.
 
 ## Scripts
 

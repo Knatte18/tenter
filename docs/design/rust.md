@@ -181,6 +181,7 @@ The list names the kind and never a filter, so git in a room cannot get the filt
 
 - **The small files**, each with the rights `0444`: `/etc/passwd`, `/etc/group` and `/etc/hosts`,
   which hold only the user, the group and `localhost`, and those with a text from the list.
+  A tent with `git` also has `/run/tenter/git-commands`, with each of the list's `git_commands` on a line of its own.
 - **A link to `tenter`** in `/run/tenter/bin`, a folder that comes last in the `PATH` of the program.
   Only a `tent` has it.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
@@ -420,8 +421,11 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader refuses any other version, and a field that is unknown, missing or there twice,
-and also a text with a zero byte.
+The reader takes the versions 8 and 9 and refuses any other.
+It refuses a field that is unknown or there twice, and also a text with a zero byte.
+A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`,
+so a live tent from before an update keeps its network and its git door.
+Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where `null` is written, it also takes an empty list, or an empty text that is no path.
 
@@ -430,7 +434,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 8 |
+| `version` | The number 9 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
@@ -439,6 +443,7 @@ The kinds are [the same words](#places).
 | `environment` | `name` and `value` of each variable but `PATH` |
 | `search_path` | The folders of `PATH` in the tent, but for tenter's own, `/run/tenter/bin`, which comes after them |
 | `programs` | `name` and `path` of each listed program that the tent holds |
+| `git_commands` | The words for [what the git door takes](git.md#the-commands-of-the-door), and none in a tent without `git` |
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
 | `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
@@ -600,6 +605,10 @@ A daemon that is ending gives no answer, and `tenter run` then asks the next one
 For each tent whose list has the program `git`, the guard listens on `door` in the socket folder,
 in the place of an earlier socket.
 Its limits and its texts to the agent are those of [the git door](git.md#the-git-door).
+It knows the places of every live tent whose list the daemon has read,
+also of those without `git` and those that it cannot serve,
+so that [no command takes a lock away from another tent](git.md#commands-that-change-files).
+A daemon that starts learns them all before the guard takes the first request.
 Each request has a thread of its own, which starts the rooms and lives until they are over.
 While git lists the files that it knows, a second thread looks for other repositories in the checkout.
 The first one waits for its end before the command goes on.
@@ -685,8 +694,13 @@ The daemon reads of a login file only when its key ends.
 It is so when the name it is started by, or the file it runs from, is called `git` or begins with `git-`,
 and the real git lies at `/run/tenter/git`.
 
+- **The one table of the git door's commands** is `rust/src/door.rs`,
+  with the options of each and the word that lets it in.
+  The policy, the shim, the guard and the text for the agent all go by it.
+- It reads the words that its tent has in `/run/tenter/git-commands`.
 - It sends the git guard a request of options that it has read itself.
-  The guard refuses an option that is not on its own list, since an agent can send a request without the shim.
+  The guard refuses an option that is not in the table, and a command that the finished list does not let in,
+  since an agent can send a request without the shim.
 - `INT`, `QUIT`, `TERM` and `HUP` stay ignored for git when the shim was started to ignore them.
 - A path in quotes in a `--pathspec-from-file` file is read by git's own rules.
 - When nobody reads the output or the errors of the shim any longer,
@@ -771,11 +785,13 @@ These do the commands:
 
 | Piece | What it does |
 | --- | --- |
-| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, the text in `/etc/tenter`, and where `bwrap` and git lie |
+| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap` and git lie. `explaining.rs` writes the text in `/etc/tenter` |
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
 
-Three pieces serve more than one other: `list` holds the list that a tent is made from and the small files that follow from it,
+Four pieces serve more than one other:
+`list` holds the list that a tent is made from and the small files that follow from it,
+`door.rs` holds [the table of the git door's commands](#the-git-shim),
 `look_up.rs` follows a path link by link, for the finished list and for the home folder,
 and `messages.rs` writes what tenter says to the user, for the commands and the end of a tent.
 

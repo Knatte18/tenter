@@ -7,6 +7,9 @@ use super::{Bytes, List, User};
 /// Where the certificates that a variable under `trust` leads to lie in the tent.
 pub const CERTIFICATES_FILE: &str = "/run/tenter/certificates.pem";
 
+/// Where a tent that holds git has the words for what the git door takes, one in each line.
+pub const GIT_COMMANDS_FILE: &str = "/run/tenter/git-commands";
+
 /// The names that a tent knows without asking anyone.
 const HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 
@@ -43,7 +46,14 @@ impl List {
             let content = content.as_ref().map(Bytes::as_bytes)?;
             Some((path, Cow::Borrowed(content)))
         });
-        let files = always.into_iter().chain(given);
+        let git_commands = self.git.is_some().then(|| {
+            let words = self.finished.git_commands.iter();
+            let lines: Vec<u8> = words
+                .flat_map(|word| [word.as_bytes(), b"\n"].concat())
+                .collect();
+            (GIT_COMMANDS_FILE, Cow::Owned(lines))
+        });
+        let files = always.into_iter().chain(given).chain(git_commands);
         files
             .map(|(path, content)| File { path, content })
             .collect()

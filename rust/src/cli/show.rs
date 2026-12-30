@@ -226,6 +226,7 @@ impl Printed {
             parts.concat()
         });
         self.section("programs", programs);
+        self.section("commands of the git door", of_texts(&list.git_commands));
         self.section("warnings", of_texts(&list.warnings));
         self.section("notes", of_texts(&list.notes));
         let variables = list.environment.iter().map(|variable| {

@@ -1,5 +1,5 @@
 //! Gathers what a tent is started with: the question for its finished list, the programs outside that make it,
-//! the user, the settings of git and what an agent can read about its tent.
+//! the user and the settings of git.
 
 use std::env;
 use std::ffi::OsStr;
@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use rustix::process::getgid;
 
+use super::explaining::explanation;
 use super::output::{readable, warn};
 use super::{Machine, user};
 use crate::decide::{ListQuestion, ReadList, Unread, read_list};
@@ -25,9 +26,6 @@ const GIT_NAME: &str = "git";
 
 /// How long git may take to read the user's settings.
 const LONGEST_READING: Duration = Duration::from_secs(5);
-
-/// What an agent can read about its tent. It has `%s` where the path of the policy goes.
-const EXPLANATION: &str = include_str!("explanation.txt");
 
 /// The programs in `PATH` that tenter starts outside the tents. One is missing when no folder there has it.
 pub struct Outside {
@@ -131,14 +129,6 @@ pub fn tent_from(
         .filter(|home| home.as_bytes().starts_with(b"/"))
         .ok_or_else(|| Refusal::new("HOME must hold a full path"))?;
     let git = git_of(makers, &finished, &home)?;
-    let (before, after) = EXPLANATION
-        .split_once("%s")
-        .expect("the text built into the program has room for the path of the policy");
-    let explanation = [
-        before.as_bytes(),
-        policy.as_os_str().as_bytes(),
-        after.as_bytes(),
-    ];
     Ok(ForTent {
         bwrap: makers.bwrap.clone(),
         user: User {
@@ -147,7 +137,7 @@ pub fn tent_from(
             group: getgid().as_raw(),
             home,
         },
-        explanation: explanation.concat(),
+        explanation: explanation(&finished, policy),
         git,
         finished,
     })

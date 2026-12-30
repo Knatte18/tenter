@@ -1,158 +1,25 @@
-//! Reads the words that stand after add or commit on a command line, and knows which options the git door takes.
+//! Reads the words that stand after a command of the git door on a command line.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
+use super::command::names_commit;
+use crate::door::{Choice, Command, Leading, Purpose};
 use crate::escape;
 use crate::refusal::Refusal;
 
-/// A command that the git guard runs.
-#[derive(Clone, Copy)]
-pub enum GuardCommand {
-    Add,
-    Commit,
-}
-
-/// What an option is for.
-#[derive(Clone, Copy)]
-enum Purpose {
-    /// Git gets it as it is.
-    PassedOn,
-    /// Git gets it with `+x` or `-x`.
-    Mode,
-    /// Its value is a paragraph of the message.
-    Message,
-    /// Its value is a file with the message.
-    MessageFile,
-    /// Its value is a file with paths.
-    PathFile,
-    /// A zero byte ends each path in that file.
-    EndsPathsWithZero,
-}
-
-/// An option that the door takes.
-struct Taken {
-    /// The letter of its short form.
-    short: Option<char>,
-    /// Its long form, with the dashes.
-    long: &'static str,
-    purpose: Purpose,
-}
-
-/// Returns an option that git gets as it is.
-const fn flag(short: Option<char>, long: &'static str) -> Taken {
-    taken(short, long, Purpose::PassedOn)
-}
-
-/// Returns an option with the purpose given.
-const fn taken(short: Option<char>, long: &'static str, purpose: Purpose) -> Taken {
-    Taken {
-        short,
-        long,
-        purpose,
-    }
-}
-
-/// The options that only add has.
-const ADD_OPTIONS: &[Taken] = &[
-    flag(Some('A'), "--all"),
-    flag(Some('u'), "--update"),
-    flag(Some('f'), "--force"),
-    flag(Some('n'), "--dry-run"),
-    flag(Some('v'), "--verbose"),
-    flag(Some('N'), "--intent-to-add"),
-    taken(None, "--chmod", Purpose::Mode),
-];
-
-/// The options that only commit has.
-const COMMIT_OPTIONS: &[Taken] = &[
-    taken(Some('m'), "--message", Purpose::Message),
-    taken(Some('F'), "--file", Purpose::MessageFile),
-    flag(Some('a'), "--all"),
-    flag(Some('i'), "--include"),
-    flag(Some('o'), "--only"),
-    flag(Some('q'), "--quiet"),
-    flag(Some('s'), "--signoff"),
-    flag(Some('n'), "--no-verify"),
-    flag(None, "--no-gpg-sign"),
-    flag(None, "--allow-empty"),
-    flag(None, "--dry-run"),
-];
-
-/// The options for a file with paths, which both commands have.
-const PATH_OPTIONS: &[Taken] = &[
-    taken(None, "--pathspec-from-file", Purpose::PathFile),
-    taken(None, "--pathspec-file-nul", Purpose::EndsPathsWithZero),
-];
-
-impl GuardCommand {
-    /// Returns the name that git knows the command by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Add => "add",
-            Self::Commit => "commit",
-        }
-    }
-
-    /// Returns the options of the command that the door takes.
-    fn options(self) -> impl Iterator<Item = &'static Taken> {
-        let own = match self {
-            Self::Add => ADD_OPTIONS,
-            Self::Commit => COMMIT_OPTIONS,
-        };
-        own.iter().chain(PATH_OPTIONS)
-    }
-
-    /// Returns what to do instead of an option that the door does not take, when that is known.
-    fn instead_of(self, option: &[u8]) -> Option<&'static str> {
-        let instead = match (self, option) {
-            (Self::Add, b"-p" | b"--patch" | b"-e" | b"--edit") => "add whole files",
-            (Self::Add, b"-i" | b"--interactive") => "name the files",
-            (Self::Commit, b"-p" | b"--patch") => "commit whole files",
-            (Self::Commit, b"--amend") => {
-                "make a new commit, since the door changes none that is there"
-            }
-            (Self::Commit, b"--no-edit") => "leave it out, and give the message with -m",
-            (Self::Commit, b"-e" | b"--edit") => "give the whole message with -m",
-            (Self::Commit, b"--author") => {
-                "leave it out, since a commit has the name in the git settings outside the tent"
-            }
-            (Self::Commit, b"--trailer") => "write it as the last line of the message",
-            _ => return None,
-        };
-        Some(instead)
-    }
-
-    /// Returns the refusal of an option that the door does not take.
-    fn refuse(self, option: &[u8]) -> Refusal {
-        let refused = format!(
-            "the git door does not take git {} {}",
-            self.name(),
-            escape::text(option)
-        );
-        if let Some(instead) = self.instead_of(option) {
-            return Refusal::because(&refused, instead);
-        }
-        let taken: Vec<String> = self
-            .options()
-            .flat_map(|one| {
-                let short = one.short.map(|letter| format!("-{letter}"));
-                short.into_iter().chain([one.long.to_owned()])
-            })
-            .collect();
-        Refusal::because(&refused, format!("it takes {}", taken.join(", ")))
-    }
-}
-
 /// What the words after a command ask for.
 pub struct Words<'a> {
-    pub command: GuardCommand,
-    /// The options without a text of their own, each in its long form.
+    pub command: &'static Command,
+    /// The options without a text of their own, each as git gets it.
     pub options: Vec<String>,
     /// The paragraphs of the message.
     pub messages: Vec<&'a [u8]>,
     /// The file with the message, where `-` is standard input. There is none beside `messages`.
     pub message_file: Option<&'a OsStr>,
+    /// The commit that the files get their content from, when one is named.
+    pub source: Option<&'a [u8]>,
     /// Empty when there is a `path_file`.
     pub paths: Vec<&'a [u8]>,
     /// The file with the paths, where `-` is standard input.
@@ -162,22 +29,28 @@ pub struct Words<'a> {
 }
 
 impl<'a> Words<'a> {
-    /// Reads the words after the command as git would.
+    /// Reads the words after the command as git would, in the folder that the command works in.
     /// It refuses what the door does not take, and says what to do instead.
-    pub fn read(command: GuardCommand, words: &'a [OsString]) -> Result<Self, Refusal> {
+    pub fn read(command: &'static Command, words: &'a [OsString]) -> Result<Self, Refusal> {
         let mut read = Self {
             command,
             options: Vec::new(),
             messages: Vec::new(),
             message_file: None,
+            source: None,
             paths: Vec::new(),
             path_file: None,
             has_zero_bytes: false,
         };
+        // How many words stand before the `--`, when there is one.
+        let mut before = None;
         let mut words = words.iter().map(|word| word.as_bytes());
         while let Some(word) = words.next() {
             match word {
-                b"--" => read.paths.extend(words.by_ref()),
+                b"--" => {
+                    before = Some(read.paths.len());
+                    read.paths.extend(words.by_ref());
+                }
                 [b'-', b'-', ..] => read.take_long(word, &mut words)?,
                 [b'-', letters @ ..] if !letters.is_empty() => {
                     read.take_short(letters, &mut words)?;
@@ -185,6 +58,7 @@ impl<'a> Words<'a> {
                 _ => read.paths.push(word),
             }
         }
+        read.take_leading_commit(before)?;
         read.check()?;
         Ok(read)
     }
@@ -198,9 +72,9 @@ impl<'a> Words<'a> {
         let end = word.iter().position(|&byte| byte == b'=');
         let name = &word[..end.unwrap_or(word.len())];
         let given = end.map(|end| &word[end + 1..]);
-        let mut options = self.command.options();
+        let mut options = self.command.options.iter();
         let Some(taken) = options.find(|one| one.long.as_bytes() == name) else {
-            return Err(self.command.refuse(name));
+            return Err(refuse(self.command, name));
         };
         let value = match (taken.takes_value(), given) {
             (false, None) => b"",
@@ -221,9 +95,9 @@ impl<'a> Words<'a> {
         words: &mut impl Iterator<Item = &'a [u8]>,
     ) -> Result<(), Refusal> {
         for (at, &letter) in letters.iter().enumerate() {
-            let mut options = self.command.options();
+            let mut options = self.command.options.iter();
             let Some(taken) = options.find(|one| one.short == Some(char::from(letter))) else {
-                return Err(self.command.refuse(&[b'-', letter]));
+                return Err(refuse(self.command, &[b'-', letter]));
             };
             if !taken.takes_value() {
                 self.take(taken, b"")?;
@@ -239,7 +113,7 @@ impl<'a> Words<'a> {
     }
 
     /// Takes in one option. The value is empty when it has none.
-    fn take(&mut self, taken: &Taken, value: &'a [u8]) -> Result<(), Refusal> {
+    fn take(&mut self, taken: &Choice, value: &'a [u8]) -> Result<(), Refusal> {
         match taken.purpose {
             Purpose::PassedOn => self.options.push(taken.long.to_owned()),
             Purpose::Mode => {
@@ -257,6 +131,47 @@ impl<'a> Words<'a> {
             Purpose::MessageFile => self.message_file = Some(file_name(taken, value)?),
             Purpose::PathFile => self.path_file = Some(file_name(taken, value)?),
             Purpose::EndsPathsWithZero => self.has_zero_bytes = true,
+            Purpose::Source => self.source = Some(value),
+        }
+        Ok(())
+    }
+
+    /// Takes the commit that stands first out of the paths, for a command that has it there.
+    /// `before` is how many of the paths stand before a `--`, when there is one.
+    /// It refuses a form of the command that is about no paths, and says what is missing.
+    fn take_leading_commit(&mut self, before: Option<usize>) -> Result<(), Refusal> {
+        let Leading::Commit {
+            form,
+            needs_separator,
+        } = self.command.leading
+        else {
+            return Ok(());
+        };
+        let lacking = |what: &str| Refusal::new(format!("the git door takes only {form}: {what}"));
+        let has_commit = match (before, self.paths.first()) {
+            (Some(0), _) | (None, None) => false,
+            (Some(1), _) => true,
+            (Some(_), _) => return Err(lacking("only one commit can stand before the --")),
+            (None, _) if needs_separator => {
+                return Err(lacking("the -- before the paths is missing"));
+            }
+            (None, Some(first)) => {
+                let is_commit = names_commit(first);
+                if is_commit && fs::symlink_metadata(OsStr::from_bytes(first)).is_ok() {
+                    let what = format!(
+                        "{} is both a commit and a file, so write -- before the paths",
+                        escape::text(first)
+                    );
+                    return Err(lacking(&what));
+                }
+                is_commit
+            }
+        };
+        if has_commit {
+            self.source = Some(self.paths.remove(0));
+        }
+        if self.paths.is_empty() {
+            return Err(lacking("the paths are missing"));
         }
         Ok(())
     }
@@ -276,11 +191,27 @@ impl<'a> Words<'a> {
     }
 }
 
-impl Taken {
-    /// Reports whether a value stands after the option.
-    fn takes_value(&self) -> bool {
-        !matches!(self.purpose, Purpose::PassedOn | Purpose::EndsPathsWithZero)
+/// Returns the refusal of an option that the door does not take with the command.
+fn refuse(command: &Command, option: &[u8]) -> Refusal {
+    let refused = format!(
+        "the git door does not take git {} {}",
+        command.name,
+        escape::text(option)
+    );
+    if let Some(instead) = command.instead_of(option) {
+        return Refusal::because(&refused, instead);
     }
+    if let Leading::Commit { form, .. } = command.leading {
+        return Refusal::because(&refused, format!("it takes only {form}"));
+    }
+    let mut taken = Vec::new();
+    for one in command.options {
+        taken.extend(one.short.map(|letter| format!("-{letter}")));
+        taken.push(one.long.to_owned());
+    }
+    // An option without a long form is listed by its short one alone.
+    taken.dedup();
+    Refusal::because(&refused, format!("it takes {}", taken.join(", ")))
 }
 
 /// Returns the next of the words as the value of the option, whose name must be safe to print.
@@ -293,7 +224,7 @@ fn next_value<'a>(
 }
 
 /// Returns the value of an option that takes the name of a file.
-fn file_name<'a>(taken: &Taken, value: &'a [u8]) -> Result<&'a OsStr, Refusal> {
+fn file_name<'a>(taken: &Choice, value: &'a [u8]) -> Result<&'a OsStr, Refusal> {
     if value.is_empty() {
         let reason = format!("the option {} needs the name of a file", taken.long);
         return Err(Refusal::new(reason));

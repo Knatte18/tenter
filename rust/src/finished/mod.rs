@@ -12,6 +12,7 @@ use std::path::Path;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::door;
 pub use crate::list::KindWord as Kind;
 use crate::list::{
     Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
@@ -21,8 +22,15 @@ pub(crate) use network::Network;
 pub use settled::read_settled;
 pub(crate) use settled::settled_form;
 
-/// The only version of the form that is taken.
-pub(crate) const VERSION: u64 = 8;
+/// The version of the form that is written.
+pub(crate) const VERSION: u64 = 9;
+
+/// The oldest version that is taken too, so that a live tent keeps its network and its git door over an update.
+/// It lacks only the words for the git door.
+const OLDEST_VERSION: u64 = 8;
+
+/// The name that git is listed by.
+const GIT_NAME: &[u8] = b"git";
 
 /// The finished list. A text is empty where a list of an older version of tenter did not have it.
 #[derive(Serialize, Deserialize)]
@@ -50,6 +58,9 @@ pub struct List {
     pub search_path: Vec<FullPath>,
     #[serde(deserialize_with = "objects")]
     pub programs: Vec<Program>,
+    /// The words of the policy for what the git door takes. They count only in a tent with git.
+    #[serde(default = "usual_git_commands")]
+    pub git_commands: Vec<Text>,
     /// The folder the program starts in. The tent need not open it.
     pub start_folder: FullPath,
     /// The folder that the camp covers.
@@ -264,6 +275,7 @@ impl List {
             environment: Vec::new(),
             search_path: Vec::new(),
             programs: Vec::new(),
+            git_commands: Vec::new(),
             start_folder,
             project_folder: empty(),
             protected_names: Vec::new(),
@@ -279,6 +291,13 @@ impl List {
             outside_path: empty(),
             widest: Vec::new(),
         }
+    }
+
+    /// Reports whether git is among the programs of the tent.
+    pub fn holds_git(&self) -> bool {
+        self.programs
+            .iter()
+            .any(|program| program.name.as_bytes() == GIT_NAME)
     }
 
     /// Returns the place that decides for the path, when something opens or closes it.
@@ -372,10 +391,18 @@ fn nearest<'a>(places: &'a [Place], path: &[u8]) -> Option<&'a Place> {
     around.max_by_key(|place| place.path.as_bytes().len())
 }
 
-/// Reads the version, and refuses any but the one that is taken.
+/// Returns the words for what the git door takes in a tent whose policy lists nothing.
+fn usual_git_commands() -> Vec<Text> {
+    let words = door::USUAL_WORDS.iter();
+    words
+        .map(|word| Text::new((*word).into()).expect("no word holds a zero byte"))
+        .collect()
+}
+
+/// Reads the version, and refuses any but those that are taken.
 fn own_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     let version = u64::deserialize(deserializer)?;
-    if version != VERSION {
+    if !(OLDEST_VERSION..=VERSION).contains(&version) {
         let reason = format!("the finished list has version {version} and not {VERSION}");
         return Err(D::Error::custom(reason));
     }

@@ -71,6 +71,20 @@ done`
 			t.Errorf("%s got the line %q; want it to hold %q", tt.command, said, tt.said)
 		}
 	}
+
+	// The text and the line name what the tent has, and no way round it.
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\ngit: [mv, rm, restore]\n")
+	told := project.InTent(t, ".", "cat /etc/tenter; git branch new")
+	for _, want := range []string{"but git rm, git mv and git restore work there", "of what changes it only git rm, mv and restore works there"} {
+		if !strings.Contains(told.Output+told.Errors, want) {
+			t.Errorf("with rm, mv and restore, the tent was told\n%s\n%s; want %q", told.Output, told.Errors, want)
+		}
+	}
+	for _, way := range []string{instead, "in place of", "git commit"} {
+		if strings.Contains(told.Output+told.Errors, way) {
+			t.Errorf("with rm, mv and restore, the tent was told\n%s\n%s; want nothing of %q", told.Output, told.Errors, way)
+		}
+	}
 }
 
 func TestCommitsInATentHaveYourName(t *testing.T) {

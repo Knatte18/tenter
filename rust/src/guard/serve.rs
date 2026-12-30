@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 
 use super::commands::{self, carry_out};
 use super::judge::find_checkout;
+use super::reach::TentPlaces;
 use super::request::{Taken, read_request};
 use super::rooms::{Done, Report};
 use super::settings::Variables;
 use super::turns::Turns;
 use super::waiting::Ends;
 use super::{clear_killed_by, failure};
+use crate::camp::process::HeldProcess;
 use crate::escape;
 use crate::faults::{Faults, catch};
 use crate::finished::List;
@@ -28,9 +30,6 @@ use crate::shim::request::{Answer, FORM_VERSION};
 
 /// The name of the guard's socket in the socket folder of each tent that holds git.
 const SOCKET_NAME: &str = "door";
-
-/// The name of the program that a tent must have to get a socket.
-const GIT_NAME: &[u8] = b"git";
 
 /// How many requests a tent may have at once, those that wait for their turn included.
 const MOST_WAITING: usize = 16;
@@ -72,6 +71,8 @@ pub(crate) struct Guard {
 
 /// What the guard knows of a tent that it serves.
 pub(crate) struct Tent {
+    /// The name that the tent has in its camp.
+    name: Vec<u8>,
     /// The finished list of the tent, in its JSON form. It is empty when the tent holds no git.
     list: Vec<u8>,
     /// Empty when the machine has no git.
@@ -84,9 +85,25 @@ pub(crate) struct Tent {
 struct Tents {
     /// Those that are served, by name.
     served: HashMap<Vec<u8>, Served>,
+    /// What each tent holds in place by its name, also of those without git and those that are not served.
+    held: HashMap<Vec<u8>, Holding>,
     /// The threads that served a tent and may not have ended yet.
     ending: Vec<JoinHandle<()>>,
     is_stopped: bool,
+}
+
+/// What a tent holds in place, for as long as the process that made it runs.
+struct Holding {
+    places: TentPlaces,
+    maker: Arc<HeldProcess>,
+}
+
+impl Tents {
+    /// Forgets what each tent held that has ended. A tent of which that cannot be told counts as running.
+    fn forget_ended(&mut self) {
+        self.held
+            .retain(|_, one| !one.maker.has_ended().unwrap_or(false));
+    }
 }
 
 /// The commands that end after the guard was stopped.
@@ -147,31 +164,44 @@ impl Guard {
     }
 
     /// Returns what the guard needs to know of the tent with the list. `git` is empty when the machine has none.
-    pub fn describe(&self, list: &List, bwrap: PathBuf, git: PathBuf) -> Result<Tent, Vec<u8>> {
-        let mut programs = list.programs.iter();
-        let holds_git = programs.any(|program| program.name.as_bytes() == GIT_NAME);
+    pub fn describe(
+        &self,
+        name: &[u8],
+        list: &List,
+        bwrap: PathBuf,
+        git: PathBuf,
+    ) -> Result<Tent, Vec<u8>> {
+        let holds_git = list.holds_git();
         let written = holds_git.then(|| serde_json::to_vec(list)).transpose();
         let written =
             written.map_err(|error| format!("the finished list cannot be written: {error}"))?;
         Ok(Tent {
+            name: name.to_vec(),
             list: written.unwrap_or_default(),
             git,
             bwrap,
         })
     }
 
+    /// Learns what the running tent with the name holds in place, until its maker has ended.
+    /// No command of another tent takes that away before, also when the tent is not served.
+    pub fn know(&self, name: &[u8], list: &List, maker: &Arc<HeldProcess>) {
+        let one = Holding {
+            places: Arc::new(list.places.clone()),
+            maker: Arc::clone(maker),
+        };
+        let mut tents = self.lock_tents();
+        tents.forget_ended();
+        tents.held.insert(name.to_vec(), one);
+    }
+
     fn lock_tents(&self) -> MutexGuard<'_, Tents> {
         self.tents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Serves the tent with the name until it is forgotten or the guard is stopped. A tent without git gets no socket.
-    /// The tent must not be served already.
-    pub fn serve(
-        self: &Arc<Self>,
-        name: &[u8],
-        tent: Tent,
-        socket_folder: &Path,
-    ) -> Result<(), Vec<u8>> {
+    /// Serves the tent until it is forgotten or the guard is stopped. A tent without git gets no socket.
+    /// The tent must be known and not served already.
+    pub fn serve(self: &Arc<Self>, tent: Tent, socket_folder: &Path) -> Result<(), Vec<u8>> {
         if tent.list.is_empty() {
             return Ok(());
         }
@@ -183,13 +213,12 @@ impl Guard {
             return Err(b"the git guard is stopped".to_vec());
         }
         let guard = Arc::clone(self);
+        let name = tent.name.clone();
         let thread = self
             .faults
             .spawn(move || guard.take_connections(&tent, listener, &ended))
             .map_err(failed)?;
-        tents
-            .served
-            .insert(name.to_vec(), Served { ends_it, thread });
+        tents.served.insert(name, Served { ends_it, thread });
         Ok(())
     }
 
@@ -326,8 +355,15 @@ impl Guard {
             deadline: Some(deadline),
             ..*asked
         };
+        let others: Vec<TentPlaces> = {
+            let mut tents = self.lock_tents();
+            tents.forget_ended();
+            let others = tents.held.iter().filter(|(name, _)| **name != tent.name);
+            others.map(|(_, one)| Arc::clone(&one.places)).collect()
+        };
         let with = commands::Tent {
             list: &tent.list,
+            others: &others,
             git: &tent.git,
             bwrap: &tent.bwrap,
             maker: &self.maker,

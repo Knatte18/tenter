@@ -17,6 +17,7 @@ mod camp_path;
 pub mod cli;
 pub mod daemon;
 pub mod decide;
+mod door;
 mod ending;
 mod escape;
 mod faults;

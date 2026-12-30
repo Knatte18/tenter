@@ -21,12 +21,14 @@ type GuardRequest struct {
 	Version int `json:"version"`
 	// Folder is the full path of the working folder.
 	Folder []byte `json:"folder"`
-	// Command is add or commit.
+	// Command is git's own name of the command, such as commit.
 	Command string `json:"command"`
-	// Options holds the options without a text of their own, each in its long form.
+	// Options holds the options without a text of their own, each in its long form when it has one.
 	Options []string `json:"options"`
 	// Message is the message of a commit, and nil when none is given.
 	Message []byte `json:"message"`
+	// Source names the commit that files get their content from, and is nil when none is named.
+	Source []byte `json:"source"`
 	// Paths holds what the command is about, as git takes it on its command line, seen from Folder.
 	Paths [][]byte `json:"paths"`
 }

@@ -2,6 +2,7 @@
 
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
@@ -9,7 +10,8 @@ use std::process::{Command, ExitStatus};
 use rustix::fs::{Access, access};
 
 use super::REAL_GIT;
-use super::words::GuardCommand;
+use crate::door;
+use crate::list::GIT_COMMANDS_FILE;
 
 /// What a name of git begins with when the rest of it is the command.
 pub const COMMAND_PREFIX: &[u8] = b"git-";
@@ -54,15 +56,6 @@ const ASKING_WORDS: [&str; 21] = [
 
 /// The variables that lead git to other folders or files than those it finds itself.
 const FOLDER_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
-
-/// What the agent reads when a command failed and the git folder is locked.
-const LOCKED: &str = ".git is locked in the tent, so what changes it fails there. \
-    Undo a change with git show HEAD:<file> > <file>, use rm or mv in place of git rm or git mv, \
-    and ask for anything else to be run outside the tent.";
-
-/// What the agent also reads when git does not know the command.
-const PERHAPS_ALIAS: &str =
-    " Git has no command of this name: if it is an alias, write add or commit out.";
 
 /// What git was asked for.
 pub struct Asked<'a> {
@@ -122,13 +115,9 @@ impl<'a> Asked<'a> {
         is_among(self.word, &ASKING_WORDS)
     }
 
-    /// Returns the command as the guard knows it, when it is one of those that a commit is made with.
-    pub fn for_guard(&self) -> Option<GuardCommand> {
-        match self.word {
-            b"add" | b"stage" => Some(GuardCommand::Add),
-            b"commit" => Some(GuardCommand::Commit),
-            _ => None,
-        }
+    /// Returns the command as the guard knows it, when one of the words `taken` lets it in.
+    pub fn for_guard(&self, taken: &[&str]) -> Option<&'static door::Command> {
+        door::Command::named(self.word).filter(|command| command.is_let_in_by(taken))
     }
 
     /// Reports whether the command is there to show how it is used.
@@ -154,16 +143,50 @@ impl<'a> Asked<'a> {
         access(folder, Access::WRITE_OK).is_err()
     }
 
-    /// Returns the line about why the command failed and what to do instead. The command makes no commit.
-    pub fn advice(&self) -> String {
+    /// Returns the line about why the command failed and what to do instead, in a tent whose door takes
+    /// what the words `taken` stand for.
+    pub fn advice(&self, taken: &[&str]) -> String {
+        let works = match taken {
+            [] => "nothing that changes it works there".to_owned(),
+            _ => format!(
+                "of what changes it only git {} works there",
+                door::joined(taken, "and")
+            ),
+        };
+        let ways = door::ways_round(taken).join(", ");
         let is_known = ask([OsStr::new("--list-cmds=main,others")]).is_none_or(|known| {
             known
                 .split(u8::is_ascii_whitespace)
                 .any(|name| name == self.word)
         });
-        let more = if is_known { "" } else { PERHAPS_ALIAS };
-        format!("{LOCKED}{more}")
+        let more = if is_known || taken.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Git has no command of this name: if it is an alias, write {} out.",
+                door::joined(taken, "or")
+            )
+        };
+        format!(
+            ".git is locked in the tent, and {works}: {ways}, \
+             and ask for anything else to be run outside the tent.{more}"
+        )
     }
+}
+
+/// Returns the words of the policy for what the git door takes from this tent.
+pub fn taken_words() -> Vec<&'static str> {
+    // Without the file, git says itself that the folder is locked.
+    let content = fs::read(GIT_COMMANDS_FILE).unwrap_or_default();
+    let lines: Vec<&[u8]> = content.split(|&byte| byte == b'\n').collect();
+    door::in_order(&lines)
+}
+
+/// Reports whether git takes the text for the name of a commit or of another object.
+pub fn names_commit(text: &[u8]) -> bool {
+    let question = ["rev-parse", "--verify", "--quiet", "--end-of-options"].map(OsStr::new);
+    let words = question.into_iter().chain([OsStr::from_bytes(text)]);
+    ask(words).is_some()
 }
 
 /// Returns those of the variables that are set.

@@ -45,6 +45,7 @@ impl Room {
             .unwrap_or_else(|panicked| resume_panic(panicked));
         let done = answer?;
         self.known.clear();
+        self.submodules.clear();
         self.covers.clear();
         for entry in split_zero(&done.output) {
             let file = entry
@@ -52,13 +53,16 @@ impl Room {
                 .position(|&byte| byte == b'\t')
                 .map_or(&b""[..], |at| &entry[at + 1..]);
             self.known.push(file.to_vec());
+            if !entry.starts_with(SUBMODULE) {
+                continue;
+            }
             let path = join(&top, file);
-            if entry.starts_with(SUBMODULE)
-                && is_real_folder(&path)
+            if is_real_folder(&path)
                 && nearest(&self.places, &path).is_some_and(|place| place.kind.is_readable())
             {
                 self.add_cover(plain(&path, Kind::EmptyFolder));
             }
+            self.submodules.push(path);
         }
         // A folder sorts before what lies in it, so the outermost repository is covered first.
         git_files.sort_by(|a, b| {

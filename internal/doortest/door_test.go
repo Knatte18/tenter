@@ -129,9 +129,11 @@ func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	}
 
 	// The list of this tent does not hold the repository, so the guard would refuse it.
-	made := project.InTent(t, ".", `git init --quiet made && cd made && touch file && git add file && git commit --quiet -m x &&
-		git log --format='%an %ae'`)
-	if made.Output != "You private@example.com\n" || made.Code != 0 {
+	made := project.InTent(t, ".", `cd tree && git init --quiet made && cd made && git config a.b c && touch file && git add file &&
+		git commit --quiet -m x && git worktree add --quiet -b side ../side && git -C ../side commit --quiet --allow-empty -m y &&
+		git merge --quiet side && git clone --quiet . ../copy && git rm --quiet file && git commit --quiet -m z &&
+		git -C ../copy fetch --quiet && git -C ../copy log --format='%an %ae %s' origin/HEAD`)
+	if made.Output != "You private@example.com z\nYou private@example.com y\nYou private@example.com x\n" || made.Code != 0 {
 		t.Errorf("in a repository made in the tent, git wrote %q and ended with %d\n%s", made.Output, made.Code, made.Errors)
 	}
 
@@ -269,6 +271,10 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 			script: send(request(func(asked *tenttest.GuardRequest) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
 		{name: "another command", folder: "open",
 			script: send(request(func(asked *tenttest.GuardRequest) { asked.Command = "push" }), 0), want: "no command push"},
+		{name: "a command that the policy does not list", folder: "open",
+			script: send(request(func(asked *tenttest.GuardRequest) {
+				asked.Command, asked.Options, asked.Message, asked.Paths = "rm", nil, nil, [][]byte{[]byte("kept")}
+			}), 0), want: "does not have git rm"},
 		{name: "cut off", folder: "open", script: send(good[:len(good)-5], 0), want: "cut off"},
 		{name: "too large", folder: "open", script: send(good, largest), want: "more than 4194304 bytes"},
 		{name: "changes set aside", folder: "open", script: commit, want: "conclude it outside",

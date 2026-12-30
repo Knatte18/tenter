@@ -11,6 +11,7 @@ mod columns;
 pub mod commands;
 mod completion;
 mod down;
+mod explaining;
 mod help;
 mod init;
 mod list;

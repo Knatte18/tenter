@@ -10,17 +10,19 @@ use super::failure;
 use super::rooms::Room;
 use super::settings::{HookSettings, Purpose};
 use super::waiting::Ends;
+use crate::door::{Command, Work};
 use crate::look_up::{as_path, clean, join, look_up};
 use crate::shim::request::Request;
 
 /// The setting that names the folder with the hooks, as git writes it.
 const HOOKS_SETTING: &[u8] = b"core.hookspath";
 
-/// The events that git has hooks for, as far as an add or a commit leads to them.
+/// The events that git has hooks for, as far as a command of the door leads to them.
 const PRE_COMMIT: &str = "pre-commit";
 const PREPARE_MESSAGE: &str = "prepare-commit-msg";
 const COMMIT_MESSAGE: &str = "commit-msg";
 const POST_COMMIT: &str = "post-commit";
+const POST_CHECKOUT: &str = "post-checkout";
 const POST_INDEX_CHANGE: &str = "post-index-change";
 const REFERENCE_TRANSACTION: &str = "reference-transaction";
 
@@ -56,9 +58,11 @@ impl NamedHook {
 }
 
 /// Returns the events that the request leads to when git does all that it asks for.
-fn events_of(request: &Request) -> Vec<&'static str> {
-    if request.command == "add" || request.has("--dry-run") {
-        return vec![POST_INDEX_CHANGE];
+fn events_of(command: &Command, request: &Request) -> Vec<&'static str> {
+    match command.work {
+        Work::Restore | Work::CheckOut => return vec![POST_INDEX_CHANGE, POST_CHECKOUT],
+        Work::Commit if !request.has("--dry-run") => {}
+        _ => return vec![POST_INDEX_CHANGE],
     }
     let mut events = vec![
         PREPARE_MESSAGE,
@@ -76,10 +80,11 @@ impl Room {
     /// Returns those of the events of the request that the repository has a hook for.
     pub(super) fn hooked_events(
         &mut self,
+        command: &Command,
         request: &Request,
         ends: &Ends,
     ) -> Result<Vec<&'static str>, Vec<u8>> {
-        let mut events = events_of(request);
+        let mut events = events_of(command, request);
         let named: Vec<NamedHook> = self.own.hooks.values().map(NamedHook::of).collect();
         let has_named = |event: &str| {
             named.iter().any(|hook| {

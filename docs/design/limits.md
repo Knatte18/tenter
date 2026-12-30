@@ -10,7 +10,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - It connects only to the addresses they open.
 - It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
 - It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
-  [a cache of a pack](packs.md#caches). Commits go through the git door.
+  [a cache of a pack](packs.md#caches). Commits, and the other commands that the policy lists, go through the git door.
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
 - It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
   In a cache this holds only for the camp's own,
@@ -104,6 +104,11 @@ These hold with the limits listed under [Not promised](#not-promised).
   or when the camp daemon was killed.
   It is a lock that another git made while the command ran and still holds:
   one of your own git in the same worktree, or one in the folder that the worktrees share.
+- **`git rm`, `git mv` or `git restore` can remove a lock in a tent that starts while the command runs**,
+  when that tent locks or closes a file that the older one can write in, as after a change of the policy.
+  The same holds for a live tent whose record or list the camp daemon cannot read, such as one of another version.
+- **`git rm`, `git mv` or `git restore` can stop halfway** when the agent changes files while git works,
+  when the command is stopped, and when git itself fails, as on a full disk.
 - **You must remove a lock yourself** when the machine stops during a commit,
   or when `/run/user` is emptied, as after a logout without `enable-linger`.
   The same holds after `tenter down` when a killed git [could not be ended](git.md#a-command-that-is-stopped),

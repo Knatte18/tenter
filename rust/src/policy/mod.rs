@@ -19,6 +19,11 @@ pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutI
 pub use values::{Address, Variable};
 use yaml::Node;
 
+use crate::door;
+
+/// The pack that a policy must name to list commands of git.
+const GIT_PACK: &str = "git";
+
 /// A place in a policy or a pack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
@@ -51,6 +56,8 @@ pub struct LineError {
 pub struct Policy {
     pub path: PathLine,
     pub packs: Vec<Name>,
+    /// The commands that the git door takes, when the policy lists them.
+    pub git: Option<Vec<Name>>,
     pub lines: Lines,
 }
 
@@ -73,7 +80,7 @@ pub struct Lines {
     pub files: Vec<PutInFile>,
 }
 
-/// The name of a pack or a program.
+/// The name of a pack, a program or a command of git.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Name {
     pub position: Position,
@@ -86,11 +93,13 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
     let reader = Reader::new(file, false);
     let mut path = None;
     let mut packs = Vec::new();
+    let mut git = None;
     let mut lines = Lines::default();
     for (key, value) in &reader.pairs(content)? {
         match key.text() {
             "path" => path = Some(reader.path_line(Key::Path, value)?),
             "packs" => packs = reader.pack_names(value)?,
+            "git" => git = Some((reader.at(key), reader.git_commands(value)?)),
             "cache" => {
                 let reason = "only a pack can have a cache line: a policy opens a folder for writing under write";
                 return Err(reader.refuse(key, reason));
@@ -102,7 +111,20 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
         let start = reader.position(1);
         start.refuse("the policy has no path line, such as path: ..")
     })?;
-    Ok(Policy { path, packs, lines })
+    if let Some((position, _)) = &git
+        && packs.iter().all(|pack| pack.text != GIT_PACK)
+    {
+        let reason = format!(
+            "the line git counts only with the pack {GIT_PACK}: add {GIT_PACK} to the line packs"
+        );
+        return Err(position.refuse(reason));
+    }
+    Ok(Policy {
+        path,
+        packs,
+        git: git.map(|(_, commands)| commands),
+        lines,
+    })
 }
 
 /// Returns the lines of the pack in `content`. `file` is the name that the pack has in positions and errors.
@@ -111,7 +133,7 @@ pub fn read_pack(file: &[u8], content: &[u8]) -> Result<Lines, LineError> {
     let reader = Reader::new(file, true);
     let mut lines = Lines::default();
     for (key, value) in &reader.pairs(content)? {
-        if let word @ ("path" | "packs") = key.text() {
+        if let word @ ("path" | "packs" | "git") = key.text() {
             let reason = format!("only the policy can have a {word} line, not a pack");
             return Err(reader.refuse(key, reason));
         }
@@ -182,6 +204,11 @@ impl Reader {
                 )
             })
         })
+    }
+
+    /// Returns the commands of git that a list names.
+    fn git_commands(&self, value: &Node) -> Result<Vec<Name>, LineError> {
+        self.names("git", value, door::fault_of)
     }
 
     /// Returns the programs that a list names.

@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use super::attributes::read_ordinary_file;
 use super::covers::split_zero;
 use super::failure;
-use super::rooms::{IGNORE_FILE, Room, Run};
+use super::rooms::{Changes, IGNORE_FILE, Room, Run};
 use super::waiting::Ends;
 use super::your_settings::Reader;
 use crate::look_up::{as_path, look_up};
@@ -25,7 +25,7 @@ const ASKED_SETTINGS: &str =
     r"^((hook|filter)\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$";
 
 /// The settings that win over those of every repository, so that git starts no program.
-const FIXED_SETTINGS: [(&str, &str); 9] = [
+const FIXED_SETTINGS: [(&str, &str); 11] = [
     ("core.fsmonitor", "false"),
     ("core.hooksPath", "/dev/null"),
     ("commit.gpgSign", "false"),
@@ -35,6 +35,8 @@ const FIXED_SETTINGS: [(&str, &str); 9] = [
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
     ("status.submoduleSummary", "false"),
+    ("submodule.recurse", "false"),
+    ("checkout.workers", "1"),
 ];
 
 /// The settings that turn a filter off, by what follows its name.
@@ -67,6 +69,15 @@ pub enum Purpose {
     QuestionAboutAttributes,
     /// Does the agent's command, and may change the git folder.
     TheCommand,
+    /// Does the agent's command, and may change the project's files.
+    TheCommandOnFiles,
+}
+
+impl Purpose {
+    /// Reports whether the git only asks something.
+    fn is_question(self) -> bool {
+        matches!(self, Self::Question | Self::QuestionAboutAttributes)
+    }
 }
 
 impl Room {
@@ -79,7 +90,11 @@ impl Room {
         Run {
             arguments: arguments.into_iter().map(Into::into).collect(),
             environment: self.environment(purpose),
-            changes: purpose == Purpose::TheCommand,
+            changes: match purpose {
+                Purpose::Question | Purpose::QuestionAboutAttributes => Changes::Nothing,
+                Purpose::TheCommand => Changes::GitFolder,
+                Purpose::TheCommandOnFiles => Changes::ProjectFiles,
+            },
             ..Run::default()
         }
     }
@@ -204,7 +219,11 @@ impl Room {
         if purpose != Purpose::QuestionAboutAttributes {
             settings.push(("core.attributesFile".into(), b"/dev/null"));
         }
-        if purpose != Purpose::TheCommand {
+        if purpose == Purpose::TheCommandOnFiles {
+            // Git keeps the larger part of a split index in the git folder, where it cannot write.
+            settings.push(("core.splitIndex".into(), b"false"));
+        }
+        if purpose.is_question() {
             // The real info/attributes lies in the room for questions, so the filters are turned off by their names.
             for filter in &self.own.filters {
                 for (key, value) in FILTER_OFF {
@@ -237,7 +256,7 @@ impl Room {
             ("GIT_EDITOR", b":"),
             ("GIT_CONFIG_COUNT", count.as_bytes()),
         ];
-        if purpose != Purpose::TheCommand {
+        if purpose.is_question() {
             variables.push(("GIT_OPTIONAL_LOCKS", b"0"));
         }
         let mut variables: Variables = variables

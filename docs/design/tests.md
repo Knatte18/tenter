@@ -200,7 +200,10 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Have git read a closed settings file that the repository includes | Commit with an included settings file that is open, and with objects that another repository lends |
 | Swap files for links or pipes while the guard works, to make it hang or read a closed file | Two agents commit at once, in one worktree and in two |
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
-| Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp` |
+| Remove, move or restore a file that is closed or locked, also only in another running tent, that needs a filter or that lies in another repository | `git rm`, `git mv`, `git restore`, and the same with `git reset` and `git checkout`, on other files |
+| Change something outside the checkout, a hook or a setting: by a path, through a link, or with a folder swapped for a link while git works | Restore the same files right after |
+| Use a command that the policy does not list, also with a request sent without the shim | Use one that it lists, on a file with the name of an option, such as `--cached` |
+| Hold `tenter run` up with a pipe in a git folder | Commit with your own name in a new repository in `/tmp`. Make a clone, a worktree and a merge of one's own beside a locked `.git` |
 | Have tenter start a `git` from a folder open for writing | Start a tent on a machine without git |
 | Have the guard start a program that makes its rooms from a folder open for writing | Commit when no line opens that folder, also when the file that made the tent is gone |
 | Leave a lock, a note or a room behind when a command is stopped | Commit again right after |
@@ -209,7 +212,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | From the room for questions: start a program, write, use the network or a socket outside, read a closed file, or spy on the program that starts git or on the room's first process | The same attacks outside the room |
 | Have a question end without an answer, or never end | Commit again right after |
 
-For the last two rows an attacking program takes the place of git.
+For the last two rows, and for the locks of the room that changes files, an attacking program takes the place of git.
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
 by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.

@@ -13,8 +13,8 @@ Part of [the design](README.md).
 | **Protected name** | A name in tenter's own list, such as `.git` or `.vscode`, that is locked by itself | [paths.md](paths.md#names-tenter-protects) |
 | **Camp daemon** | The program that runs outside the tents for as long as the camp, starts the proxy and holds the git guard | [camp.md](camp.md#the-camp-daemon) |
 | **Proxy** | The program `tenter-proxy`, which the camp daemon starts, and which lets network traffic through or stops it | [network.md](network.md) |
-| **Git door** | The whole way for `git add` and `git commit` out of the tent: the git shim, the git guard and the git rooms | [git.md](git.md#the-git-door) |
-| **Git shim** | The part in the tent, which stands where `git` is and sends `add` and `commit` out | [git.md](git.md#what-happens-to-a-command) |
+| **Git door** | The whole way for `git add`, `git commit` and the other commands that the policy lists out of the tent: the git shim, the git guard and the git rooms | [git.md](git.md#the-git-door) |
+| **Git shim** | The part in the tent, which stands where `git` is and sends the commands of the door out | [git.md](git.md#what-happens-to-a-command) |
 | **Git guard** | The part outside, in the camp daemon, which judges a command and carries it out | [git.md](git.md#the-git-door) |
 | **Git room** | A small tent that the guard runs git in. Each command has two, gone when it is over | [git.md](git.md#the-git-door) |
 | **False login** | What the agent has in place of a real login, such as Claude's | [network.md](network.md#logins-the-agent-never-sees) |

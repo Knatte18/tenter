@@ -1,4 +1,4 @@
-//! Sends an add or a commit in a locked repository to the git guard, with the text of the files that it names.
+//! Sends a command in a locked repository to the git guard, with the text of the files that its options name.
 
 use std::env;
 use std::ffi::OsString;
@@ -8,8 +8,9 @@ use std::process::ExitCode;
 
 use super::command::{Asked, set_among};
 use super::request::{self, Request};
-use super::words::{GuardCommand, Words};
+use super::words::Words;
 use super::{GIVEN_UP, paths, say};
+use crate::door::{Command, Work};
 use crate::escape;
 use crate::list::Bytes;
 use crate::refusal::Refusal;
@@ -33,7 +34,7 @@ const NAME_VARIABLES: [&str; 6] = [
 ];
 
 /// Has the git guard do the command, writes what git wrote, and returns the exit code.
-pub fn send(command: GuardCommand, asked: &Asked) -> ExitCode {
+pub fn send(command: &'static Command, asked: &Asked) -> ExitCode {
     match request_of(command, asked).and_then(|request| request::ask(&request)) {
         Ok(answer) => {
             // This fails only when nobody reads it.
@@ -56,7 +57,7 @@ fn write_all(mut to: impl Write, bytes: Option<&Bytes>) -> io::Result<()> {
 }
 
 /// Returns the command as a request to the guard. It moves this process to the folder that the command works in.
-fn request_of(command: GuardCommand, asked: &Asked) -> Result<Request, Refusal> {
+fn request_of(command: &'static Command, asked: &Asked) -> Result<Request, Refusal> {
     let set = set_among(&PATH_VARIABLES);
     if !set.is_empty() {
         return Err(Refusal::new(format!(
@@ -79,7 +80,7 @@ fn request_of(command: GuardCommand, asked: &Asked) -> Result<Request, Refusal> 
         None => read.paths.iter().map(|path| path.to_vec()).collect(),
     };
     let set = set_among(&NAME_VARIABLES);
-    if !set.is_empty() && matches!(command, GuardCommand::Commit) {
+    if !set.is_empty() && command.work == Work::Commit {
         say(&format!(
             "warning: the git door does not use {}: a commit has the name in the git settings outside the tent",
             set.join(", ")
@@ -87,9 +88,10 @@ fn request_of(command: GuardCommand, asked: &Asked) -> Result<Request, Refusal> 
     }
     Ok(Request {
         folder: folder.into_os_string().into_vec().into(),
-        command: read.command.name().to_owned(),
+        command: read.command.name.to_owned(),
         options: read.options,
         message: message.map(Bytes::from),
+        source: read.source.map(|source| source.to_vec().into()),
         paths: paths.into_iter().map(Bytes::from).collect(),
     })
 }

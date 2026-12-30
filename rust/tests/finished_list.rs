@@ -60,12 +60,24 @@ fn takes_the_finished_list_in_its_one_form() {
         list[field] = value;
         list
     };
+    // This is how the release before the line `git` wrote it.
+    let mut older = with("version", json!(8));
+    older.as_object_mut().unwrap().remove("git_commands");
+    let older: List = serde_json::from_value(older).unwrap();
+    let words: Vec<&[u8]> = older
+        .git_commands
+        .iter()
+        .map(|one| one.as_bytes())
+        .collect();
+    assert_eq!(words, [b"add".as_slice(), b"commit"]);
+
     let mut missing = right.clone();
     missing.as_object_mut().unwrap().remove("false_key");
     let cases = [
         ("missing field", missing),
         ("unknown field", with("new", json!(1))),
-        ("another version", with("version", json!(6))),
+        ("older version", with("version", json!(7))),
+        ("newer version", with("version", json!(10))),
         ("unknown kind", with("places", json!([place("/p", "new")]))),
         ("relative path", with("places", json!([place("p", "read")]))),
         (
