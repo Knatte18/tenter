@@ -59,11 +59,6 @@ type writtenLoginForm struct {
 	Environment []form.Bytes `json:"environment"`
 }
 
-// Encode returns the logins in their form in a file.
-func (logins WrittenLogins) Encode() ([]byte, error) {
-	return json.Marshal(formOfLogins(logins))
-}
-
 // DecodeLogins returns the logins that content holds in their form in a file.
 // It returns none when content is empty.
 func DecodeLogins(content []byte) (WrittenLogins, error) {

@@ -86,7 +86,7 @@ Tenter knows the checksum of every pack it has shipped, a number that shows whet
 [`tenter-tent`](rust.md#what-go-asks-for) works out what a tent holds from the policy and these packs.
 A pack and the folder beside it, such as `claude.yaml` and `claude/`, count as one:
 a change in either is a change of the pack.
-`tenter up` compares each copy with the packs this tenter has shipped, and [`tenter-tent`](rust.md#what-go-asks-for) does the work:
+`tenter up` compares each copy with the packs this tenter has shipped:
 
 - A copy of an earlier version, which nobody has changed, is replaced.
 - Any other copy is kept: you have changed it, or it comes from a newer tenter.

@@ -2,7 +2,8 @@
 //! and a renewal of a login that a test can play. It is in no release.
 //!
 //! A project of such a test has a folder with a machine of its own, where the runtime folder is `run/tenter`,
-//! and where `tent-mark` exists when the machine is a tent.
+//! where `linger` holds a file for each user whose processes live on, and where `tent-mark` exists
+//! when the machine is a tent.
 //! What the test sets lies in files in that folder.
 //!
 //! The arguments are those of the released program.
@@ -19,7 +20,7 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use tenter_tent::camp::StopWaits;
-use tenter_tent::cli::Machine;
+use tenter_tent::cli::{Machine, OwnPrograms};
 use tenter_tent::guard::serve;
 use tenter_tent::helper::Waits;
 use tenter_tent::login::{self, Limits};
@@ -43,7 +44,7 @@ const GIT_WAIT_FILE: &str = "git-wait";
 /// What a command of git gets when the test has set nothing.
 const USUAL_GIT_WAIT: Duration = Duration::from_mins(10);
 
-/// The file that holds the path of the program that makes the git rooms.
+/// The file that holds the path of the program that makes the tents and the git rooms.
 const MAKER_FILE: &str = "tent-maker";
 
 /// The file that holds the path of the program that the camp daemon starts as its proxy.
@@ -103,13 +104,19 @@ fn take_machine(arguments: &mut Vec<OsString>) -> Option<Machine> {
     }
     let user_number = user_number.to_str().and_then(|number| number.parse().ok());
     let folder = Path::new(folder);
-    let others = [MAKER_FILE, PROXY_FILE].map(|file| set_in(folder, file).map(PathBuf::from));
+    let set = |file| PathBuf::from(set_in(folder, file).unwrap_or_default());
     let own = env::current_exe().expect("the path of this program is known");
     let machine = Machine {
         user_number: user_number.expect("the test gives a whole number"),
         runtime_folder: folder.join("run/tenter"),
         tent_mark: folder.join("tent-mark"),
-        own_programs: [Some(own)].into_iter().chain(others).flatten().collect(),
+        linger_folder: folder.join("linger"),
+        programs: OwnPrograms {
+            tenter: own.clone(),
+            maker: set(MAKER_FILE),
+            proxy: set(PROXY_FILE),
+            daemon: own,
+        },
         stop_waits: StopWaits {
             asked: STOP_WAIT,
             killed: STOP_WAIT,

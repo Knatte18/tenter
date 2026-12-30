@@ -58,40 +58,34 @@ func readAskedExample(t *testing.T, name string) askedExample {
 
 // The arguments that ask the program in Rust, each for its own thing.
 const (
-	pathWord  = "path-of-the-camp"
-	packsWord = "bring-packs-up-to-date"
+	packsWord = "copy-missing-packs"
 	listWord  = "finished-list"
 )
 
 // inExample is the folder of the project in the examples.
 const inExample = "/home/me/Code/webshop"
 
-// policyInExample is the content of the policy that the path is settled from in the examples.
-const policyInExample = "read: [.]\npath: ..\npacks: [git, default, git]"
-
-// standInCase is an answer that a stand-in for the program in Rust gives, and what tenter makes of it.
+// standInCase is an answer that a stand-in for the program in Rust gives, with which tenter run starts no program.
 type standInCase struct {
 	name, word string
-	// command is the command of tenter that asks.
-	command string
-	example askedExample
+	example    askedExample
 	// answer is a failure of the stand-in when it starts as an error of tenter does.
 	answer string
-	// said is part of what tenter says, where PROJECT stands for the folder of the project.
+	// said is part of what tenter says.
 	said string
-	code int
 }
 
-// check runs the command with the stand-in, and compares what is asked with the example.
+// check runs tenter run with the stand-in, and compares what is asked with the example.
 func (tt standInCase) check(t *testing.T) {
 	t.Helper()
-	project := tenttest.NewProject(t)
 	policy := "path: ..\nwrite: [.]"
-	if tt.word == packsWord {
-		policy += "\npacks: [go, claude, own]"
-		project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
-	}
+	project := tenttest.NewCamp(t, "write: [.]")
 	project.Write(t, "_tenter/policy.yaml", policy)
+	if tt.word == packsWord {
+		project.Write(t, "_tenter/policy.yaml", policy+"\npacks: [go, claude, own]")
+		project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
+		removeDefaultPack(t, project)
+	}
 	at := func(name string) string { return filepath.Join(project.Machine, name) }
 	maker, standIn := tenttest.CopyTentMaker(t, at("maker")), at("stand-in")
 	writeProgram(t, standIn, `test "$1" = `+tt.word+` || exec `+maker+` "$@"
@@ -100,7 +94,6 @@ func (tt standInCase) check(t *testing.T) {
 		if grep -q "^tenter: error: " answer; then cat answer >&2; exit 125; fi
 		cat answer`)
 	answer := strings.ReplaceAll(tt.answer, `"`+inBase64(inExample)+`"`, `"`+inBase64(project.Folder)+`"`)
-	answer = strings.ReplaceAll(answer, `"`+inBase64(policyInExample)+`"`, `"`+inBase64(policy)+`"`)
 	// An answer about a list holds the policy as it is, and one with no list has a line added to it.
 	for _, added := range []string{"", "exclude: [/proc]\n"} {
 		answer = strings.ReplaceAll(answer, `"`+inBase64(tt.example.Policy+added)+`"`, `"`+inBase64(policy)+`"`)
@@ -108,15 +101,10 @@ func (tt standInCase) check(t *testing.T) {
 	if err := os.WriteFile(at("answer"), []byte(answer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Only tenter up needs no camp that is already started.
-	if tt.word == listWord && !strings.HasPrefix(tt.command, "up") {
-		project.MustRun(t, "up")
-	}
 	project.MakeTentsWith(t, standIn)
 
-	said, code := project.Tenter(t, strings.Fields(tt.command)...)
-	if want := strings.ReplaceAll(tt.said, "PROJECT", project.Folder); code != tt.code || !strings.Contains(said, want) {
-		t.Errorf("%s: tenter %s ended with %d and said %q; want %d and %q", tt.name, tt.command, code, said, tt.code, want)
+	if said, code := project.Tenter(t, "run", "true"); code != 125 || !strings.Contains(said, tt.said) {
+		t.Errorf("%s: tenter run ended with %d and said %q; want 125 and %q", tt.name, code, said, tt.said)
 	}
 	question := readFile(t, at("question"))
 	if got, want := readFile(t, at("lock")), filepath.Join(project.Folder, ".tenter")+"\n"; got != want {
@@ -139,7 +127,15 @@ func (tt standInCase) check(t *testing.T) {
 	}
 }
 
-// checkListQuestion compares a question for the finished list with the example and with what the command gives.
+// removeDefaultPack removes the project's copy of the default pack, so that the next tent needs a new one.
+func removeDefaultPack(t *testing.T, project *tenttest.Project) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(project.Folder, "_tenter", "packs", "default.yaml")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkListQuestion compares a question for the finished list with the example and with what tenter run gives.
 // The user, the runtime folder and the false key differ from run to run, and are not compared.
 func (tt standInCase) checkListQuestion(t *testing.T, project *tenttest.Project, question string) {
 	t.Helper()
@@ -150,13 +146,12 @@ func (tt standInCase) checkListQuestion(t *testing.T, project *tenttest.Project,
 	if got, want := slices.Sorted(maps.Keys(asked)), slices.Sorted(maps.Keys(example)); !slices.Equal(got, want) {
 		t.Errorf("%s: the question has the fields %q; want %q", tt.name, got, want)
 	}
-	isRun := strings.HasPrefix(tt.command, "run")
 	for field, want := range map[string]string{
 		"tenter_folder":  `"` + inBase64(project.Folder+"/_tenter") + `"`,
 		"project_folder": `"` + inBase64(project.Folder) + `"`,
 		"start_folder":   `"` + inBase64(project.Folder) + `"`,
 		"only_write":     "null",
-		"with_uncopied":  strconv.FormatBool(!isRun),
+		"with_uncopied":  "false",
 	} {
 		if got := string(asked[field]); got != want {
 			t.Errorf("%s: the question has %s as %s; want %s", tt.name, field, got, want)
@@ -175,21 +170,18 @@ func (tt standInCase) checkListQuestion(t *testing.T, project *tenttest.Project,
 	if want := []string{own, "bwrap", "git", "stand-in", own}; !slices.Equal(names, want) {
 		t.Errorf("%s: the question names the programs %q; want %q", tt.name, names, want)
 	}
-	if hasKey := string(asked["false_key"]) != "null"; hasKey != isRun {
-		t.Errorf("%s: the question has a false key: %t; want %t", tt.name, hasKey, isRun)
+	if string(asked["false_key"]) == "null" {
+		t.Errorf("%s: the question has no false key", tt.name)
 	}
 }
 
 func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 	t.Parallel()
-	path, packs := readAskedExample(t, "path-of-the-camp.json"), readAskedExample(t, "packs-of-the-camp.json")
-	list := readAskedExample(t, "list-of-the-camp.json")
-	const up, run = "up --yes", "run true"
+	packs, list := readAskedExample(t, "packs-of-the-camp.json"), readAskedExample(t, "list-of-the-camp.json")
 	const unknownKey = "tenter: error: " + inExample + "/_tenter/policy.yaml:23: unknown key colour\n"
 	const noList = inExample + "/_tenter/policy.yaml:23: /proc is a place that tenter makes for every tent"
 	const packsChanged = "tenter: error: the packs were changed while tenter copied them, so run the command again\n"
-	refusedLine, refusedList := string(list.Answers["refused at a line"]), string(list.Answers["no list"])
-	cutOff := string(list.Answers["cut off"])
+	const unreadable = "gave an answer that cannot be read"
 	var unknownWord struct {
 		Error string `json:"error"`
 	}
@@ -201,32 +193,18 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 	const installAll = "/stand-in, which must be from the same version as tenter, does not know what tenter asks it for: " +
 		"install all of tenter's files from the same version\n"
 	for _, tt := range []standInCase{
-		{"refused line in run", listWord, run, list, refusedLine, unknownKey, 125},
-		{"refused line in up", listWord, up, list, refusedLine, unknownKey, 125},
-		{"no list for run", listWord, run, list, refusedList, "tenter: error: " + noList, 125},
-		{"no list for up", listWord, up, list, refusedList, "tenter: warning: tenter has not tried whether " +
-			"this machine can make tents, since this policy gives none here: " + noList, 0},
-		{"cut off in run", listWord, run, list, cutOff, packsChanged, 125},
-		{"not copied", listWord, run, list, string(list.Answers["not copied"]), packsChanged, 125},
-		{"older program in up", pathWord, up, path, usageOfOlder, installAll, 125},
-		{"path", pathWord, up, path, string(path.Answers["settled"]), "is started, and covers PROJECT\n", 0},
-		{"another policy", pathWord, up, path,
-			strings.ReplaceAll(string(path.Answers["settled"]), `"`+inBase64(policyInExample)+`"`, `"`+inBase64("path: /usr")+`"`),
-			"tenter: error: " + inExample + "/_tenter/policy.yaml:2: the policy was changed while tenter up read it", 125},
-		{"refused line", pathWord, up, path, string(path.Answers["refused at a line"]),
-			"tenter: error: " + inExample + `/_tenter/policy.yaml:2: the variable SHOP must hold a full path, and holds web\xffshop` + "\n", 125},
-		{"refused file", pathWord, up, path, string(path.Answers["refused as a whole"]),
-			"tenter: error: " + inExample + "/_tenter/policy.yaml must be an ordinary file\n", 125},
-		{"unknown field", pathWord, up, path, `{"settled": null, "refusal": null, "new": 1}`,
-			"gave an answer that cannot be read", 125},
-		{"nothing", pathWord, up, path, `{"settled": null, "refusal": null}`, "settled no path", 125},
-		{"packs", packsWord, up, packs, string(packs.Answers["done"]),
-			"tenter: copied the pack default to " + inExample + "/_tenter/packs/default.yaml\n" +
-				"tenter: replaced the pack claude in PROJECT/_tenter/packs, which nobody had changed, with the one of this tenter\n" +
-				"tenter: warning: kept the pack go, which differs from the one of this tenter: " +
-				"compare " + inExample + "/_tenter/packs/go.yaml with " + inExample + "/.tenter/packs/go.yaml\n", 0},
-		{"packs that fail", packsWord, up, packs, string(packs.Answers["failed"]),
-			"tenter: error: " + inExample + "/_tenter/packs/default is there without its default.yaml", 125},
+		{"refused line", listWord, list, string(list.Answers["refused at a line"]), unknownKey},
+		{"no list", listWord, list, string(list.Answers["no list"]), "tenter: error: " + noList},
+		{"cut off", listWord, list, string(list.Answers["cut off"]), packsChanged},
+		{"not copied", listWord, list, string(list.Answers["not copied"]), packsChanged},
+		{"older program", listWord, list, usageOfOlder, installAll},
+		{"unknown field", listWord, list, `{"read": null, "refusal": null, "unready": null, "new": 1}`, unreadable},
+		{"nothing", listWord, list, `{"read": null, "refusal": null, "unready": null}`, unreadable},
+		// The stand-in copies nothing, so the pack is still missing when the list is asked for again.
+		{"packs", packsWord, packs, string(packs.Answers["done"]),
+			"tenter: copied the pack default to " + inExample + "/_tenter/packs/default.yaml\n" + packsChanged},
+		{"packs that fail", packsWord, packs, string(packs.Answers["failed"]),
+			"tenter: error: " + inExample + "/_tenter/packs/default is there without its default.yaml"},
 	} {
 		tt.check(t)
 	}
@@ -275,50 +253,46 @@ func neverAnswer(t *testing.T, project *tenttest.Project, word string) (waitForC
 
 func TestTenterAndTheProgramInRustStopAndEndTogether(t *testing.T) {
 	t.Parallel()
-	checkEndingDuringUp(t, packsWord)
-	checkEndingDuringUp(t, listWord)
-}
+	project := tenttest.NewCamp(t, "")
+	removeDefaultPack(t, project)
+	waitForChild := neverAnswer(t, project, packsWord)
 
-// checkEndingDuringUp ends tenter up or the program in Rust while the program does not answer the question with word.
-func checkEndingDuringUp(t *testing.T, word string) {
-	t.Helper()
-	project := tenttest.NewProject(t)
-	project.Write(t, "_tenter/policy.yaml", "path: ..")
-	waitForChild := neverAnswer(t, project, word)
-
+	const refused, cameFirst = "exit status 125", "tenter: error: the program was not started, since a signal came first: "
 	for _, tt := range []struct {
 		name    string
 		signal  syscall.Signal
 		toChild bool
+		// end is how tenter run ends, and said is part of what it says.
+		end, said string
 	}{
-		{"TERM", syscall.SIGTERM, false},
-		{"KILL", syscall.SIGKILL, false},
+		{"TERM", syscall.SIGTERM, false, refused, cameFirst + "terminated\n"},
+		{"KILL", syscall.SIGKILL, false, "signal: killed", ""},
 		// Ctrl-C comes to both, and can end the program first.
-		{"INT that has come only to the program", syscall.SIGINT, true},
+		{"INT that has come only to the program", syscall.SIGINT, true, refused, cameFirst + "interrupt\n"},
 	} {
-		up := project.Command("up")
+		run := project.Command("run", "true")
 		var said bytes.Buffer
-		up.Stdout, up.Stderr = &said, &said
-		if err := up.Start(); err != nil {
+		run.Stdout, run.Stderr = &said, &said
+		if err := run.Start(); err != nil {
 			t.Fatal(err)
 		}
 		child := waitForChild()
-		// Nobody else may bring the packs up to date, or ask for a list, while the question is open.
-		other := project.Command("up")
+		// Nobody else may copy packs, or ask for a list, while the question is open.
+		other := project.Command("run", "true")
 		if err := other.Start(); err != nil {
 			t.Fatal(err)
 		}
 		waitForBlockedProcess(t, other.Process.Pid)
-		target := up.Process.Pid
+		target := run.Process.Pid
 		if tt.toChild {
 			target = child
 		}
 		if err := syscall.Kill(target, tt.signal); err != nil {
 			t.Error(err)
 		}
-		_ = up.Wait()
-		if status := up.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != tt.signal || strings.Contains(said.String(), "error") {
-			t.Errorf("%s: tenter up ended with %v and said %q; want it ended by the signal, without an error", tt.name, up.ProcessState, said.String())
+		_ = run.Wait()
+		if got := run.ProcessState.String(); got != tt.end || !strings.Contains(said.String(), tt.said) {
+			t.Errorf("%s: tenter run ended with %q and said %q; want %q and %q", tt.name, got, said.String(), tt.end, tt.said)
 		}
 		waitForState(t, child, "Z")
 
@@ -331,7 +305,7 @@ func checkEndingDuringUp(t *testing.T, word string) {
 	}
 
 	terminal := tenttest.NewTerminal(t, 40, 100)
-	command := project.Command("up")
+	command := project.Command("run", "true")
 	shell := exec.Command("sh", "-c", "exec "+plainBash)
 	shell.Dir, shell.Env = command.Dir, append(command.Env, "TENTER="+strings.Join(command.Args, " "))
 	terminal.Start(t, shell)
@@ -347,5 +321,5 @@ func checkEndingDuringUp(t *testing.T, word string) {
 	waitForState(t, child, "Z")
 	terminal.WaitFor(t, "$ ")
 	terminal.Type(t, "echo code $?\r")
-	terminal.WaitFor(t, "code 130")
+	terminal.WaitFor(t, "code 125")
 }

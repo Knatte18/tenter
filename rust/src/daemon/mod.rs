@@ -8,6 +8,7 @@
 mod asking;
 mod renewals;
 mod serving;
+mod starting;
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -19,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
@@ -35,6 +36,7 @@ use crate::refusal::Refusal;
 use crate::{kernel, limit};
 use renewals::Renewals;
 use serving::Serving;
+pub(crate) use starting::start;
 
 /// The first argument that asks to be the daemon of a camp.
 /// The full path of the camp's folder follows it, and then that of `.tenter`.
@@ -64,7 +66,7 @@ pub struct Settings {
 }
 
 /// The variables as the one who starts the daemon hands them over.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Handed {
     /// Each as `NAME=value`.

@@ -51,6 +51,31 @@ pub struct Yours {
     pub unread: Option<Vec<u8>>,
 }
 
+impl Yours {
+    /// Returns the content of a file of settings, from which git reads the same names and values.
+    /// Each setting must be one of a user, an author or a committer.
+    pub fn as_file(&self) -> Vec<u8> {
+        let mut content = Vec::new();
+        for (name, value) in &self.settings {
+            let at = name.iter().position(|&byte| byte == b'.');
+            let (section, key) = name.split_at(at.unwrap_or(name.len()));
+            content.extend([b"[", section, b"]\n\t", &key[1..], b" = \""].concat());
+            for &byte in value {
+                match byte {
+                    b'\\' => content.extend(b"\\\\"),
+                    b'"' => content.extend(b"\\\""),
+                    b'\n' => content.extend(b"\\n"),
+                    b'\t' => content.extend(b"\\t"),
+                    0x08 => content.extend(b"\\b"),
+                    _ => content.push(byte),
+                }
+            }
+            content.extend(b"\"\n");
+        }
+        content
+    }
+}
+
 impl Reader<'_> {
     /// Returns those of your settings for user, author and committer that are set, as they count in `folder`,
     /// which must be looked up. What the repository there sets itself is not among them.

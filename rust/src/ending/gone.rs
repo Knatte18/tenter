@@ -12,7 +12,7 @@ use std::thread;
 use rustix::io::Errno;
 use signal_hook::low_level::signal_name;
 
-use super::{Outcome, read_outcome, warn_of_lost_output};
+use super::{Outcome, advice_for_machine, read_outcome, warn_of_lost_output};
 use crate::camp::Camps;
 use crate::finished::List;
 use crate::list::Object;
@@ -161,7 +161,7 @@ fn advice(
         Refusal::NotStarted { number, .. } if *number == Errno::NOENT.raw_os_error() => {
             "the tent does not open it, or lacks the program that its first line names"
         }
-        Refusal::Bwrap { said } => advice_about_bwrap(said),
+        Refusal::Bwrap { said } => advice_for_machine(said).unwrap_or(ADVICE_WHEN_CHANGED),
         Refusal::Misplaced { .. } => ADVICE_WHEN_CHANGED,
         _ => return None,
     };
@@ -172,20 +172,6 @@ fn advice(
 const ADVICE_WHEN_CHANGED: &str = "something may have changed a folder while the tent was made, \
     so run the command again. An empty file or folder, or a link, can then have been left on the real disk, \
     in any place you can write";
-
-/// Returns what the user can do about a `bwrap` that could not make a tent, and said this.
-fn advice_about_bwrap(said: &[u8]) -> &'static str {
-    let said = String::from_utf8_lossy(said);
-    let says = |text: &str| said.contains(text);
-    if says("Unknown option") {
-        "this bwrap lacks an option that version 0.10 and newer have, so install a newer one"
-    } else if says("new namespace") || says("uid map") || says("RTM_NEWADDR") {
-        "this machine does not let bwrap make tents without sudo, \
-         and on Ubuntu 24.04 an administrator allows it by turning on Ubuntu's own profile for bwrap"
-    } else {
-        ADVICE_WHEN_CHANGED
-    }
-}
 
 /// Why a search has no result.
 enum Unfinished {

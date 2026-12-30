@@ -10,7 +10,7 @@ What is not tried is gathered here.
 
 [`tenter-tent`](rust.md), the program in Rust, makes the tent, and does it with `bwrap`.
 It also works out what the tent holds, when `tenter`, the program in Go that you run,
-[asks it for that](rust.md#what-go-asks-for), and does what else it is asked, such as bringing the packs up to date.
+[asks it for that](rust.md#what-go-asks-for), and does most of the commands.
 The reasons for `bwrap`, and what was tried, stand in
 [the study of what covers each requirement](../research/tent-coverage-study.md).
 Tenter itself adds:
@@ -92,15 +92,15 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
 makes the finished list and brings the shipped packs up to date.
 It is also the camp daemon, which guards git and renews logins,
-does `init`, `show`, `list`, `camps`, `log`, `down` and `completion`,
+does every command but `run`,
 and does what is left when a tent is gone.
-In Go there are two programs: `tenter`, which does `up` and `run`,
+In Go there are two programs: `tenter`, which does `run` and hands on the other commands,
 and `tenter-proxy`, which the daemon starts.
 For a tent or a git room, Go hands it the finished list and the facts of the start,
 and Rust adds all that follows from them.
 In `v1.0.0` all of it is one program in Go.
 All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
-Parts 1, 2 and 3 are done, and some commands of part 4.
+Parts 1, 2 and 3 are done, and all of part 4 but `run`.
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).
@@ -163,7 +163,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 **Other:**
 
 - `strace` in the tent of `tenter learn`.
-- Ubuntu 24.04 with Ubuntu's profile for `bwrap`.
+- Ubuntu 24.04 with Ubuntu's profile for `bwrap`, turned on with the commands that `tenter up` prints.
 
 ## Not settled
 

@@ -9,16 +9,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use rustix::fs::OFlags;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::list::{Bytes, FullPath};
 use crate::look_up::{explain, way_in};
 use crate::packs::DEFAULT_PACK;
 use crate::policy::{self, Environment, LineError, Name, PathForm, PathLine, Position};
-
-/// The first argument that asks for the folder that a policy settles for its camp.
-/// The number of the open lock on `.tenter` follows it.
-pub const WORD: &str = "path-of-the-camp";
 
 /// The name of the policy in its folder.
 pub(crate) const POLICY_NAME: &[u8] = b"policy.yaml";
@@ -26,32 +22,16 @@ pub(crate) const POLICY_NAME: &[u8] = b"policy.yaml";
 /// The most bytes that a policy or a pack can hold.
 const MAX_FILE_SIZE: u64 = 1 << 20;
 
-/// Which policy is asked about.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Question {
-    /// The folder that holds the policy, looked up.
-    tenter_folder: FullPath,
-}
-
-/// What the policy settles, or why it settles nothing. Exactly one of the two is there.
-#[derive(Serialize)]
-pub struct Answer {
-    settled: Option<Settled>,
-    refusal: Option<Reason>,
-}
-
 /// The folder that the camp covers.
-#[derive(Serialize)]
-struct Settled {
+pub(crate) struct Settled {
     /// The path, looked up.
-    path: Bytes,
+    pub path: Vec<u8>,
     /// Where the policy names it.
-    position: WrittenPosition,
+    pub position: WrittenPosition,
     /// The names of the packs in use, the default pack first and each once.
-    packs: Vec<Bytes>,
+    pub packs: Vec<String>,
     /// The content of the policy that the rest was read from.
-    policy: Bytes,
+    pub policy: Vec<u8>,
 }
 
 /// Why a policy settles nothing.
@@ -115,17 +95,9 @@ pub(crate) fn words_at(position: Option<&WrittenPosition>, text: &Bytes) -> Vec<
     words.concat()
 }
 
-/// Returns the folder that the policy settles in the environment of this process.
-pub fn answer(question: Question) -> Answer {
-    let (settled, refusal) = match settle(&question.tenter_folder) {
-        Ok(settled) => (Some(settled), None),
-        Err(reason) => (None, Some(reason)),
-    };
-    Answer { settled, refusal }
-}
-
-/// Reads the policy in the folder, and looks up the path that it names.
-fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
+/// Reads the policy in the folder, and looks up the path that it names in the environment of this process.
+/// The folder must be looked up.
+pub(crate) fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
     let file = [tenter_folder.as_bytes(), POLICY_NAME].join(&b'/');
     let content = read_ordinary_file(&file)?;
     let policy = policy::read_policy(&file, &content)?;
@@ -139,25 +111,22 @@ fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
     }
     let path = look_up(&line, &home, tenter_folder)?;
     Ok(Settled {
-        path: path.into(),
+        path,
         position: line.position.into(),
         packs: packs_in_use(&policy.packs),
-        policy: content.into(),
+        policy: content,
     })
 }
 
 /// Returns the default pack and then those in `named`, each once.
-fn packs_in_use(named: &[Name]) -> Vec<Bytes> {
+fn packs_in_use(named: &[Name]) -> Vec<String> {
     let mut names = vec![DEFAULT_PACK];
     for name in named {
         if !names.contains(&name.text.as_str()) {
             names.push(&name.text);
         }
     }
-    names
-        .into_iter()
-        .map(|name| name.as_bytes().to_vec().into())
-        .collect()
+    names.into_iter().map(str::to_owned).collect()
 }
 
 /// Returns the looked-up path of the folder that the line names. A relative one is seen from `start`.

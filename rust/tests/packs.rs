@@ -11,7 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use questions::{ask, in_project};
 use tenter_tent::packs::{Collection, Failure, Folders, Pack, Scope, Updated};
@@ -20,6 +20,9 @@ use tents::{Project, reason_of};
 
 /// The question and its answers as both sides know them.
 const EXAMPLE: &str = include_str!("../../examples/packs-of-the-camp.json");
+
+/// A word that the program does not know, and the start of the error it gives, as both sides know them.
+const UNKNOWN_WORD: &str = include_str!("../../examples/unknown-word.json");
 
 /// The folder with the shipped packs in the repository.
 const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/packs/shipped");
@@ -339,7 +342,7 @@ fn finishes_a_move_that_was_cut_off() {
 }
 
 #[test]
-fn brings_the_shipped_packs_up_to_date_in_the_agreed_form() {
+fn copies_the_missing_packs_in_the_agreed_form() {
     let project = Project::new("packs-asked");
     let packs = project.folder.join("_tenter/packs");
     fs::create_dir_all(&packs).unwrap();
@@ -354,7 +357,7 @@ fn brings_the_shipped_packs_up_to_date_in_the_agreed_form() {
     write(&before, &packs).unwrap();
     let example: Value = serde_json::from_str(EXAMPLE).unwrap();
     let mut question = in_project(&example["question"], &project);
-    let word = "bring-packs-up-to-date";
+    let word = "copy-missing-packs";
     let answer = |question: &Value| -> Value {
         let ended = ask(&project, &[word, "9"], question);
         assert!(ended.status.success(), "{ended:?}");
@@ -363,6 +366,10 @@ fn brings_the_shipped_packs_up_to_date_in_the_agreed_form() {
     let expected = |name: &str| in_project(&example["answers"][name], &project);
 
     assert_eq!(answer(&question), expected("done"));
+    // Those that were there stay, also the one that nobody has changed.
+    let mut after = read_tree(&packs).unwrap();
+    after.remove(b"default.yaml".as_slice()).unwrap();
+    assert_eq!(after, before);
     fs::remove_file(packs.join("default.yaml")).unwrap();
     fs::create_dir(packs.join("default")).unwrap();
     assert_eq!(answer(&question), expected("failed"));
@@ -383,10 +390,24 @@ fn brings_the_shipped_packs_up_to_date_in_the_agreed_form() {
         .collect();
     assert_eq!(copied, question["packs"]);
     assert_eq!(read_tree(&packs).unwrap(), shipped);
-    let nothing: Value =
-        serde_json::json!({"copied": [], "replaced": [], "kept": [], "error": null});
-    assert_eq!(answer(&question), nothing);
+    assert_eq!(answer(&question), json!({"copied": [], "error": null}));
 
     let without_lock = reason_of(&ask(&project, &[word, "8"], &question));
     assert!(without_lock.contains("the lock"), "{without_lock}");
+    let mut with_more = question.clone();
+    with_more["new"] = json!(1);
+    for wrong in [json!({}), with_more] {
+        let reason = reason_of(&ask(&project, &[word, "9"], &wrong));
+        assert!(reason.contains("wrong form"), "{wrong}: {reason}");
+    }
+
+    let unknown: Value = serde_json::from_str(UNKNOWN_WORD).unwrap();
+    let error = unknown["error"].as_str().unwrap();
+    let start = error.strip_prefix("tenter: error: ").unwrap();
+    let reason = reason_of(&ask(
+        &project,
+        &[unknown["word"].as_str().unwrap()],
+        &json!({}),
+    ));
+    assert!(reason.starts_with(start), "{reason}");
 }

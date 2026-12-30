@@ -1,7 +1,7 @@
 //! The settled logins of a camp, in the one form that their file has, which `docs/design/rust.md` describes.
 
-use serde::Deserialize;
 use serde::de::Error;
+use serde::{Deserialize, Serialize};
 
 use super::WrittenLogin;
 use crate::list::{Object, objects};
@@ -16,6 +16,21 @@ struct Form {
     version: u64,
     #[serde(deserialize_with = "objects")]
     logins: Vec<WrittenLogin>,
+}
+
+/// Settled logins that are to be written.
+#[derive(Serialize)]
+pub(crate) struct ToSettle<'a> {
+    version: u64,
+    logins: &'a [WrittenLogin],
+}
+
+/// Returns the logins in the form that their file has.
+pub(crate) fn settled_form(logins: &[WrittenLogin]) -> ToSettle<'_> {
+    ToSettle {
+        version: VERSION,
+        logins,
+    }
 }
 
 /// Returns the settled logins that the content of their file holds. An empty file holds none.

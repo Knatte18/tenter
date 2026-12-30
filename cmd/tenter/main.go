@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
 	"github.com/Knatte18/tenter/internal/place"
@@ -34,11 +33,8 @@ func main() {
 		UserNumber:    userNumber,
 		RuntimeFolder: filepath.Join("/run/user", strconv.Itoa(userNumber), "tenter"),
 		TentMark:      place.ExplanationFile,
-		LingerFolder:  "/var/lib/systemd/linger",
-		AskedWait:     10 * time.Second,
-		KilledWait:    10 * time.Second,
 		TentMaker:     maker,
 		Proxy:         filepath.Join(filepath.Dir(own), proxyName),
 		CommandLine:   []string{maker},
-	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}, os.Args[1:], os.Stdout, os.Stderr))
 }

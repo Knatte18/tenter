@@ -44,11 +44,12 @@ struct Request {
 }
 
 /// What the daemon says once to the one who started it, and to each request.
-#[derive(Serialize)]
-struct Answer {
-    serves: bool,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Answer {
+    pub serves: bool,
     /// Why the daemon does not serve, and empty when it does.
-    reason: String,
+    pub reason: String,
 }
 
 /// Writes that the daemon serves, or the reason why it does not.

@@ -1,16 +1,15 @@
-// tent.go gathers what every tent is made with, and says what the user can do when one cannot be made.
+// tent.go gathers what every tent is made with.
 
 package cli
 
 import (
 	"cmp"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -20,28 +19,16 @@ import (
 	"github.com/Knatte18/tenter/internal/safepath"
 )
 
+// policyName is the name of the policy in the _tenter folder.
+const policyName = "policy.yaml"
+
 // gitName is the name that git is listed and found by.
 const gitName = "git"
 
 // explanation is what an agent can read about its tent. It has room for the path of the policy.
-const explanation = `You are in a tent: you see and reach only what a policy opens.
-
-- "Permission denied", or a file or program that is missing: it may be closed on purpose. Do not look for a way round.
-- "Read-only file system": you can read it, not change it.
-- A socket of a program outside refuses you unless a line under sockets opens the folder it lies in.
-- A .git that was here at the start is locked, but git add and git commit -m work, and name each file they leave out.
-  What else changes it fails, such as git switch and stash. Ask for it to be run outside.
-  Undo a change with git show HEAD:<file> > <file>, and use rm and mv, not git rm and git mv.
-  In a repository you make yourself, all of git works.
-- The network goes only through the proxy in HTTPS_PROXY and HTTP_PROXY.
-  403: refused, and the answer says why. 503: try again, or do what the answer says.
-- Logins here are false and work only here. 401 from the proxy: if the answer says so, someone must log in outside the tent.
-- /tmp, and the home folder outside the opened folders, are gone when the tent ends.
-
-The policy is %s. Read it to see what is open.
-Need more? Say which line is missing and why.
-Only someone outside can change the policy, and a change holds from the next tent.
-`
+//
+//go:embed explanation.txt
+var explanation string
 
 // startedPrograms holds the full paths of the programs that tenter starts outside the tents.
 type startedPrograms struct {
@@ -58,14 +45,13 @@ type startedPrograms struct {
 // When one of them other than git cannot be found, the others come beside the error.
 func (p program) findStartedPrograms() (startedPrograms, error) {
 	var found startedPrograms
-	found.git, _, _ = safepath.FindProgram(safepath.FullFolders(os.Getenv("PATH")), gitName)
-	bwrap, bwrapErr := exec.LookPath("bwrap")
-	if bwrapErr == nil {
-		found.bwrap = bwrap
-	} else if errors.Is(bwrapErr, exec.ErrNotFound) {
+	searchPath := safepath.FullFolders(os.Getenv("PATH"))
+	found.git, _, _ = safepath.FindProgram(searchPath, gitName)
+	var bwrapErr, makerErr, proxyErr error
+	var hasBwrap bool
+	if found.bwrap, _, hasBwrap = safepath.FindProgram(searchPath, "bwrap"); !hasBwrap {
 		bwrapErr = errors.New("tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap")
 	}
-	var makerErr, proxyErr error
 	found.maker, makerErr = p.findMaker()
 	found.proxy, proxyErr = findOwnProgram(p.settings.Proxy, "carries the network traffic of tents")
 	return found, cmp.Or(bwrapErr, makerErr, proxyErr)
@@ -143,42 +129,4 @@ func repositoryAround(list place.List, folder string) place.Repository {
 		}
 	}
 	return around
-}
-
-// tryTent makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
-// When the lines in read give no tent, it tells the user and starts no program.
-// started holds the paths that the list was checked with, and pathLine is the line that names the camp's folder.
-func (p program) tryTent(read readList, started startedPrograms, found camp.Camp, pathLine place.Position) error {
-	// The finished list is made only for its checks: no program may be started from where an agent can write.
-	if read.Refused != nil {
-		p.warn("tenter has not tried whether this machine can make tents, since this policy gives none here: %v",
-			read.Refused.asError())
-		return nil
-	}
-	// Such a line stops every program, but says nothing about where bwrap lies, so the machine is still tried.
-	if err := place.CheckOwnPlaces(read.list); err != nil {
-		p.warn("%v", err)
-	}
-	empty, err := p.tentFrom(place.List{StartFolder: found.Path}, started, found)
-	if err != nil {
-		return err
-	}
-	return p.explain(explainBwrap(p.tryWithMaker(empty)), pathLine)
-}
-
-// explainBwrap adds what is missing on the machine to an error from bwrap, when the error shows it.
-func explainBwrap(err error) error {
-	var failed *handover.BwrapError
-	if !errors.As(err, &failed) {
-		return err
-	}
-	says := func(text string) bool { return strings.Contains(failed.Said, text) }
-	switch {
-	case says("Unknown option"):
-		return fmt.Errorf("%w: this bwrap lacks an option that version 0.10 and newer have, so install a newer one", err)
-	case says("new namespace"), says("uid map"), says("RTM_NEWADDR"):
-		return fmt.Errorf("%w: this machine does not let bwrap make tents without sudo, "+
-			"and on Ubuntu 24.04 an administrator allows it by turning on Ubuntu's own profile for bwrap", err)
-	}
-	return err
 }

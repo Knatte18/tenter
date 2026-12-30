@@ -195,8 +195,27 @@ pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<C
 
 /// Starts the command in a session of its own, with `files` open there under the numbers from 3 on, in their order.
 /// The kernel kills it when the thread that calls this has ended.
-pub fn start_with_numbered_files(mut command: Command, files: &[BorrowedFd]) -> io::Result<Child> {
+pub fn start_with_numbered_files(command: Command, files: &[BorrowedFd]) -> io::Result<Child> {
     let parent = getpid();
+    start_numbered(command, files, move || end_with(parent))
+}
+
+/// Starts the command in a session of its own, where it lives on when this process ends,
+/// with `files` open there under the numbers from 3 on, in their order.
+pub fn start_to_live_on_with_numbered_files(
+    command: Command,
+    files: &[BorrowedFd],
+) -> io::Result<Child> {
+    start_numbered(command, files, || Ok(setsid().map(drop)?))
+}
+
+/// Starts the command with `files` open there under the numbers from 3 on, in their order.
+/// `begin` is called in the new process first. It must make only system calls, and take no lock and no memory.
+fn start_numbered(
+    mut command: Command,
+    files: &[BorrowedFd],
+    begin: impl Fn() -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<Child> {
     let first = LAST_STANDARD + 1;
     let after = first + files.len() as RawFd;
     // The library opens a file of its own for the start, which must get none of the numbers.
@@ -213,7 +232,7 @@ pub fn start_with_numbered_files(mut command: Command, files: &[BorrowedFd]) -> 
         .collect::<Result<_, _>>()?;
     let numbers: Vec<RawFd> = copies.iter().map(AsRawFd::as_raw_fd).collect();
     let prepare = move || {
-        end_with(parent)?;
+        begin()?;
         for (number, &copy) in (first..).zip(&numbers) {
             // SAFETY: the copy is open until the command is started, and this process has a copy of it.
             let copy = unsafe { BorrowedFd::borrow_raw(copy) };

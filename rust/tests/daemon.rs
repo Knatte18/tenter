@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tenter_tent::camp::process::start_time;
 
 use daemons::{
-    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, messages, request_example, start_example,
+    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, messages, request_example, some_variables,
     start_program,
 };
 use lists::{raw, right_list};
@@ -48,10 +48,10 @@ fn faults(project: &Project) -> String {
 fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     let project = Project::new("daemon-forms");
     let camp = project.around.join("camp");
-    let (example, start, request) = (messages(), start_example(), request_example());
+    let (example, request) = (messages(), request_example());
     let tent = LiveTent::new(&project, "shop", &example_list(), Path::new(GIT));
 
-    let mut daemon = Daemon::begin(&project, &start["variables"], RELAY);
+    let mut daemon = Daemon::begin(&project, &some_variables(), RELAY);
     assert_eq!(
         daemon.proxy().hear(),
         Some(example["proxy"]["first"].clone())
@@ -62,7 +62,7 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     assert_eq!(daemon.proxy().hear(), Some(serve));
     daemon.proxy().say(&example["helper"]["report"]);
     daemon.proxy().say(&example["helper"]["serves"]);
-    assert_eq!(daemon.answer(), start["answers"]["serves"]);
+    assert_eq!(daemon.answer(), json!({"serves": true, "reason": ""}));
     let told = faults(&project);
     assert!(
         told.ends_with(" a command of git was not cleared up after\n"),
@@ -78,14 +78,14 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     record["process_start"] = json!(start_time(daemon.number()).unwrap());
     let written = fs::read_to_string(camp.join("program.json")).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), record);
-    let second = start_program(Path::new(TENTER_TENT), &project, &start["variables"]);
+    let second = start_program(Path::new(TENTER_TENT), &project, &some_variables());
     let second = second.wait_with_output().unwrap();
     assert_eq!(second.status.code(), Some(1));
     let refused: Value = serde_json::from_slice(&second.stdout).unwrap();
     assert_eq!(refused["serves"], false);
-    let want = start["answers"]["refused"]["reason"].as_str().unwrap();
+    let reason = refused["reason"].as_str().unwrap();
     assert!(
-        refused["reason"].as_str().unwrap().ends_with(want),
+        reason.ends_with("the camp has another daemon already"),
         "{refused}"
     );
 

@@ -1,8 +1,8 @@
-//! Writes the list that a git room is made from, in the one exact form that the reader takes.
+//! Writes the list that a tent or a git room is made from, in the one exact form that the reader takes.
 
 use serde::Serialize;
 
-use super::{Bytes, FullPath, Program, Text, User, VERSION, Variable};
+use super::{Bytes, FullPath, Program, User, VERSION, Variable};
 use crate::filter::Made;
 use crate::finished;
 
@@ -22,7 +22,26 @@ pub(crate) struct ForRoom {
     pub orders: Option<u32>,
 }
 
-/// A list as it is written. What is always absent in a room has the type that is written as `null` or an empty list.
+/// What every tent is made from, but for its program and its way out.
+pub(crate) struct ForTent {
+    pub finished: finished::List,
+    pub bwrap: FullPath,
+    pub user: User,
+    /// What the agent can read about its tent.
+    pub explanation: Vec<u8>,
+    /// What the tent has of git, when it has a program of that name.
+    pub git: Option<GitOfTent>,
+}
+
+/// What a tent has of git.
+pub(crate) struct GitOfTent {
+    /// The looked-up path of the file that the name `git` leads to in the tent, and that the git shim is laid over.
+    pub path: FullPath,
+    /// The settings that hold for the whole tent, as the content of a file of settings. It can be empty.
+    pub settings: Vec<u8>,
+}
+
+/// A list as it is written. What is always absent has the type that is written as `null` or an empty list.
 #[derive(Serialize)]
 struct Form<'a> {
     version: u64,
@@ -32,13 +51,13 @@ struct Form<'a> {
     user: &'a User,
     explanation: Bytes,
     certificates: Option<()>,
-    git: Option<()>,
-    git_settings: Option<()>,
+    git: Option<&'a FullPath>,
+    git_settings: Option<Bytes>,
     program: Option<&'a Program>,
     socket_folder: Option<()>,
     relays: [(); 0],
     outcome_file: &'a FullPath,
-    first_process_file: &'a FullPath,
+    first_process_file: Option<&'a FullPath>,
     at_end: Option<()>,
     orders: Option<u32>,
 }
@@ -46,34 +65,12 @@ struct Form<'a> {
 impl ForRoom {
     /// Returns the list, with the files where it is written how the room went and which its first process is.
     pub fn written(self, outcome_file: &FullPath, first_process_file: &FullPath) -> Vec<u8> {
-        let empty = || Text::new(Vec::new()).expect("an empty text holds no zero byte");
         let finished = finished::List {
-            version: finished::VERSION,
             places: self.places,
-            skipped: Vec::new(),
-            folders_to_make: Vec::new(),
-            repositories: Vec::new(),
-            warnings: Vec::new(),
-            notes: Vec::new(),
             environment: self.environment,
-            search_path: Vec::new(),
-            programs: Vec::new(),
-            start_folder: self.start_folder,
-            project_folder: empty(),
-            protected_names: Vec::new(),
-            policy_folders: Vec::new(),
-            caches: Vec::new(),
-            opened_in_caches: Vec::new(),
-            network: Vec::new(),
-            every_address: false,
-            entries: Vec::new(),
-            logins: Vec::new(),
-            false_key: None,
-            home: empty(),
-            outside_path: empty(),
-            widest: Vec::new(),
+            ..finished::List::that_opens_nothing(self.start_folder)
         };
-        let form = Form {
+        encode(&Form {
             version: VERSION,
             kind: self.kind,
             finished,
@@ -87,10 +84,46 @@ impl ForRoom {
             socket_folder: None,
             relays: [],
             outcome_file,
-            first_process_file,
+            first_process_file: Some(first_process_file),
             at_end: None,
             orders: self.orders,
-        };
-        serde_json::to_vec(&form).expect("a list holds nothing that JSON cannot")
+        })
     }
+}
+
+impl ForTent {
+    /// Returns the list of a tent without a program, which is made, checked and ended.
+    /// How that went is written in the file given.
+    pub fn written_to_try(self, outcome_file: &FullPath) -> Vec<u8> {
+        let (git, git_settings) = match self.git {
+            // Without settings, the tent has no file for them.
+            Some(GitOfTent { path, settings }) => {
+                (Some(path), (!settings.is_empty()).then(|| settings.into()))
+            }
+            None => (None, None),
+        };
+        encode(&Form {
+            version: VERSION,
+            kind: Made::Tent,
+            finished: self.finished,
+            bwrap: &self.bwrap,
+            user: &self.user,
+            explanation: self.explanation.into(),
+            certificates: None,
+            git: git.as_ref(),
+            git_settings,
+            program: None,
+            socket_folder: None,
+            relays: [],
+            outcome_file,
+            first_process_file: None,
+            at_end: None,
+            orders: None,
+        })
+    }
+}
+
+/// Returns the list as the reader takes it.
+fn encode(form: &Form) -> Vec<u8> {
+    serde_json::to_vec(form).expect("a list holds nothing that JSON cannot")
 }

@@ -1,11 +1,10 @@
-// sources.go has the copies of the shipped packs brought up to date, and those that are missing copied.
+// sources.go reads the policy and the packs, and has the shipped packs that are missing copied first.
 // Whoever reads or writes them holds the lock on .tenter, so that nobody sees a part of a pack.
 
 package cli
 
 import (
 	"errors"
-	"path/filepath"
 	"slices"
 
 	"github.com/Knatte18/tenter/internal/camp"
@@ -15,16 +14,14 @@ import (
 // packsName is the folder in _tenter that holds the packs.
 const packsName = "packs"
 
-// packsWord is the argument that has the packs of a camp brought up to date.
-const packsWord = "bring-packs-up-to-date"
+// packsWord is the argument that has the missing packs of a camp copied.
+const packsWord = "copy-missing-packs"
 
-// packsQuestion asks for a move that was cut off to be finished, and then for packs to be brought up to date.
+// packsQuestion asks for a move that was cut off to be finished, and then for the missing packs to be copied.
 type packsQuestion struct {
 	TenterFolder form.Bytes `json:"tenter_folder"`
-	// Packs holds each name once. Those that are not shipped are passed over.
+	// Packs holds each name once. Those that are not shipped, or are there, are passed over.
 	Packs []form.Bytes `json:"packs"`
-	// OnlyMissing is true when a copy that is there stays as it is.
-	OnlyMissing bool `json:"only_missing"`
 }
 
 // copiedPack is a pack that was copied, and the full path of the copy's file.
@@ -33,21 +30,10 @@ type copiedPack struct {
 	File form.Bytes `json:"file"`
 }
 
-// keptPack is a pack whose copy stays as it is.
-type keptPack struct {
-	Name form.Bytes `json:"name"`
-	File form.Bytes `json:"file"`
-	// Shipped is the full path of the file of the pack as this tenter ships it.
-	Shipped form.Bytes `json:"shipped"`
-}
-
-// packsAnswer says what was done with each pack. A pack that was up to date is in none of the lists.
+// packsAnswer says what was done.
 type packsAnswer struct {
-	Copied   []copiedPack `json:"copied"`
-	Replaced []form.Bytes `json:"replaced"`
-	// Kept holds the packs whose copy is none that was ever shipped.
-	Kept []keptPack `json:"kept"`
-	// Error says why the packs could not all be brought up to date, and is nil when they were.
+	Copied []copiedPack `json:"copied"`
+	// Error says why the packs could not all be copied, and is nil when they were.
 	Error *form.Bytes `json:"error"`
 }
 
@@ -98,33 +84,13 @@ func (p program) completePacks(names []form.Bytes, tenterFolder string) error {
 	defer records.Release()
 	// The list of names is never null in the question.
 	wanted := append([]form.Bytes{}, names...)
-	question := packsQuestion{TenterFolder: form.Bytes(tenterFolder), Packs: wanted, OnlyMissing: true}
-	return p.changePacks(question, records)
-}
-
-// updatePacks finishes a move that was cut off, and brings the shipped ones among names up to date.
-// names holds each name once, and the records must be locked for one writer.
-func (p program) updatePacks(names []form.Bytes, tenterFolder string, records camp.Records) error {
-	return p.changePacks(packsQuestion{TenterFolder: form.Bytes(tenterFolder), Packs: names}, records)
-}
-
-// changePacks has the program in Rust do what question asks for, and tells the user what it did with the packs.
-// The records must be locked for one writer.
-func (p program) changePacks(question packsQuestion, records camp.Records) error {
+	question := packsQuestion{TenterFolder: form.Bytes(tenterFolder), Packs: wanted}
 	var done packsAnswer
 	if err := p.askRust(packsWord, records.Lock, question, &done); err != nil {
 		return err
 	}
 	for _, pack := range done.Copied {
 		p.tell("copied the pack %s to %s", pack.Name, pack.File)
-	}
-	folder := filepath.Join(string(question.TenterFolder), packsName)
-	for _, name := range done.Replaced {
-		p.tell("replaced the pack %s in %s, which nobody had changed, with the one of this tenter", name, folder)
-	}
-	for _, pack := range done.Kept {
-		p.warn("kept the pack %s, which differs from the one of this tenter: compare %s with %s",
-			pack.Name, pack.File, pack.Shipped)
 	}
 	if done.Error != nil {
 		return errors.New(string(*done.Error))

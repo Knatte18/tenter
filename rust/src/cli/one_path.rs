@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use super::show::{decider_text, opens_socket};
+use super::show::opens_socket;
+use super::starting::decider_text;
 use crate::finished::{Kind, List, Place};
 use crate::list::SYSTEM_LINKS;
 use crate::look_up::{as_path, look_up};

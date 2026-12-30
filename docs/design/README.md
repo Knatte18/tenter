@@ -59,7 +59,7 @@ tenter down                         # stops every tent, and the camp
 Tenter is three programs: `tenter`, which you run,
 [`tenter-tent`](rust.md), which decides what a tent holds and makes it,
 and `tenter-proxy`, which carries the network traffic of the tents.
-`tenter-tent` is also the camp daemon, which runs in the background for each camp, and does some of the commands for `tenter`.
+`tenter-tent` is also the camp daemon, which runs in the background for each camp, and does every command for `tenter` but `run`.
 It makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
@@ -80,6 +80,7 @@ The agent has two ways out of the tent:
   Ubuntu gives it from version 25.04.
   On 2026-12-26, a tent of `bwrap` alone started without `sudo` on Ubuntu 26.04, with Ubuntu's limit on such tents turned on.
   On 24.04 an administrator turns on Ubuntu's own profile for `bwrap`, once per machine.
+  The package `apparmor-profiles` holds it, from its updated version on, and `tenter up` prints the commands.
 
 `tenter up` makes a small tent first, and says what is missing when that fails.
 There is no weaker mode for a machine that cannot make tents.

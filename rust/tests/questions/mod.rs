@@ -1,6 +1,5 @@
 //! Asks the program the questions that `tenter` asks it, with the examples that both sides read.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -48,7 +47,6 @@ pub fn ask(project: &Project, arguments: &[&str], question: &Value) -> Output {
         .with_an_open_file()
         .arg(TENTER_TENT)
         .args(arguments)
-        .env("SHOP", OsStr::from_bytes(b"web\xffshop"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

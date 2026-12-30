@@ -1,5 +1,6 @@
 //! Reads what is written about the camps of one user and their live tents, and takes the locks that go with it.
-//! It stops a camp with its tents and its daemon, and removes the record of a tent that is gone.
+//! It starts a camp and marks it while it gets a new daemon, stops a camp with its tents and its daemon,
+//! and removes the record of a tent that is gone.
 //!
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number.
@@ -8,7 +9,9 @@ mod held;
 mod listed;
 mod lock;
 pub mod process;
+mod project;
 mod records;
+mod replace;
 mod stop;
 mod taken;
 
@@ -25,8 +28,10 @@ pub use listed::{Camp, CampTent, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;
 pub(crate) use lock::wait_until_free;
+pub use project::{lock_records, records_folder};
 pub(crate) use records::read_first_process;
 use records::{CAMP_FILE, CampRecord, Tent, read_camp, read_object};
+pub use replace::{NotStarted, Replacement, TriedTent};
 pub use stop::StopWaits;
 pub use taken::OwnTent;
 
@@ -35,6 +40,9 @@ const LOCK_FILE: &str = "lock";
 
 /// The name of the folder in a camp's folder that holds a folder for each tent.
 const TENTS_FOLDER: &str = "tents";
+
+/// The file in a camp's folder with the logins that the user has settled.
+const LOGINS_FILE: &str = "logins";
 
 /// The runtime folder, where the camps of one user are marked.
 pub struct Camps {
@@ -51,6 +59,8 @@ pub struct LiveTent {
     pub first_process_start: u64,
     /// There is none when another version of tenter made the tent, and when the record or the list cannot be read.
     pub list: Option<List>,
+    /// The words that tell the user which tent of its camp is meant.
+    pub name: Vec<u8>,
     /// The words that tell the user which tent of which camp is meant.
     pub description: Vec<u8>,
 }
@@ -151,7 +161,7 @@ fn record_of(camp_folder: &Path) -> Result<Option<CampRecord>, Failure> {
 
 /// Returns the settled logins of the camp with the folder given. A camp where nothing was settled has none.
 pub fn settled_logins(camp_folder: &Path) -> Result<Vec<WrittenLogin>, Failure> {
-    let path = camp_folder.join("logins");
+    let path = camp_folder.join(LOGINS_FILE);
     let content = match fs::read(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         read => read.map_err(Failure::at(&path))?,
@@ -188,6 +198,7 @@ fn add_live_tents(camp_folder: &Path, live: &mut Vec<LiveTent>) -> Result<(), Fa
             first_process_start: tent.as_ref().map_or(0, |tent| tent.first_process_start),
             list: list.flatten().and_then(|content| read_object(&content)),
             description: [&named, b", in the camp of ".as_slice(), camp].concat(),
+            name: named,
         });
     }
     Ok(())

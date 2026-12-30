@@ -1,4 +1,4 @@
-// commands.go gathers the commands that are done here in one tree.
+// commands.go holds the tree with the command that is done here.
 // It says what is wrong with such a command that is not written right.
 
 package cli
@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// newRoot returns the command tenter, with every command that is done here below it.
-// Each gives refusal before it does anything but print its help, unless refusal is nil.
+// newRoot returns the command tenter, with the one command that is done here below it.
+// That gives refusal before it does anything but print its help, unless refusal is nil.
 // The help is written to printed.
 func newRoot(p program, refusal error, printed io.Writer) *cobra.Command {
 	root := &cobra.Command{
@@ -31,11 +31,9 @@ func newRoot(p program, refusal error, printed io.Writer) *cobra.Command {
 	root.SetOut(printed)
 	root.SetErr(io.Discard)
 	root.SetFlagErrorFunc(explainOption)
-	own := []*cobra.Command{p.newUp(), p.newRun()}
-	for _, one := range own {
-		one.PreRunE = func(*cobra.Command, []string) error { return refusal }
-	}
-	root.AddCommand(own...)
+	run := p.newRun()
+	run.PreRunE = func(*cobra.Command, []string) error { return refusal }
+	root.AddCommand(run)
 	root.InitDefaultHelpFlag()
 	return root
 }
@@ -133,15 +131,4 @@ func explainOption(command *cobra.Command, err error) error {
 		return fmt.Errorf("the option --%s takes true or false, and got %s", invalid.GetFlag().Name, invalid.GetValue())
 	}
 	return err
-}
-
-// takeOnePath refuses more than one argument, and an empty one.
-func takeOnePath(command *cobra.Command, arguments []string) error {
-	if len(arguments) > 1 {
-		return fmt.Errorf("%s takes one path, and got %d arguments", command.CommandPath(), len(arguments))
-	}
-	if len(arguments) == 1 && arguments[0] == "" {
-		return fmt.Errorf("%s got an empty path", command.CommandPath())
-	}
-	return nil
 }

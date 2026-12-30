@@ -234,9 +234,10 @@ pub(super) fn write_camp(camp_folder: &Path, record: CampRecord) -> Result<(), F
     replace_file(&file, &form).map_err(Failure::at(&file))
 }
 
-/// Puts the content in the file with the ending `json`. A reader finds the old content or the new, and nothing between.
+/// Puts the content in the file as JSON. A reader finds the old content or the new, and nothing between.
 pub(super) fn replace_file(file: &Path, content: &impl Serialize) -> io::Result<()> {
-    let unfinished = file.with_extension("json.new");
+    let mut unfinished = file.as_os_str().to_owned();
+    unfinished.push(".new");
     File::options()
         .create(true)
         .truncate(true)

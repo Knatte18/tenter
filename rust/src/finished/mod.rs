@@ -16,6 +16,7 @@ pub use crate::list::KindWord as Kind;
 use crate::list::{Bytes, FullPath, Text, Variable, kind_word, nullable, nullable_object, objects};
 pub(crate) use network::Network;
 pub use settled::read_settled;
+pub(crate) use settled::settled_form;
 
 /// The only version of the form that is taken.
 pub(crate) const VERSION: u64 = 8;
@@ -233,7 +234,7 @@ pub struct AddedHeader {
 }
 
 /// An entry with a login as one file writes it, with the variables of that file.
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WrittenLogin {
     pub file: Text,
@@ -246,6 +247,37 @@ pub struct WrittenLogin {
 }
 
 impl List {
+    /// Returns a list that opens nothing, for a program that starts in the folder.
+    pub(crate) fn that_opens_nothing(start_folder: FullPath) -> Self {
+        let empty = || Text::new(Vec::new()).expect("an empty text holds no zero byte");
+        Self {
+            version: VERSION,
+            places: Vec::new(),
+            skipped: Vec::new(),
+            folders_to_make: Vec::new(),
+            repositories: Vec::new(),
+            warnings: Vec::new(),
+            notes: Vec::new(),
+            environment: Vec::new(),
+            search_path: Vec::new(),
+            programs: Vec::new(),
+            start_folder,
+            project_folder: empty(),
+            protected_names: Vec::new(),
+            policy_folders: Vec::new(),
+            caches: Vec::new(),
+            opened_in_caches: Vec::new(),
+            network: Vec::new(),
+            every_address: false,
+            entries: Vec::new(),
+            logins: Vec::new(),
+            false_key: None,
+            home: empty(),
+            outside_path: empty(),
+            widest: Vec::new(),
+        }
+    }
+
     /// Returns the place that decides for the path, when something opens or closes it.
     /// The path must be full and looked up, as in every look-up here.
     pub fn decide(&self, path: &[u8]) -> Option<&Place> {

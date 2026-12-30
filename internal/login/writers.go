@@ -23,18 +23,18 @@ type Writer struct {
 }
 
 // WritersOf returns a writer for each of tents.
-// A tent of another version of tenter is in unknown instead.
-// So is one whose list does not say everywhere that an agent can write.
-func WritersOf(tents []camp.CampTent) (writers []Writer, unknown []camp.CampTent) {
+// It leaves out a tent of another version of tenter.
+// It also leaves out one whose list does not say everywhere that an agent can write.
+func WritersOf(tents []camp.CampTent) []Writer {
+	var writers []Writer
 	for _, tent := range tents {
 		list, err := place.Decode(tent.List)
 		if tent.HasOtherForm || err != nil || len(list.Widest) == 0 {
-			unknown = append(unknown, tent)
 			continue
 		}
 		writers = append(writers, Writer{Tent: &tent, List: list})
 	}
-	return writers, unknown
+	return writers
 }
 
 // opening is a place that a tent opens for writing.

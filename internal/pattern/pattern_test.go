@@ -309,7 +309,6 @@ func TestDirectLibrariesAreTheListedOnes(t *testing.T) {
 			"github.com/spf13/cobra",
 			"github.com/spf13/pflag",
 			"golang.org/x/sys",
-			"golang.org/x/term",
 		}},
 		{"rust/Cargo.toml", rustLibraries, []string{
 			"base64",

@@ -110,7 +110,7 @@ func TestDownKillsNoProcessThatGotTheNumberOfAGoneOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = outside.Process.Kill() })
-			started, err := camp.StartTime(outside.Process.Pid)
+			started, err := tenttest.StartTime(outside.Process.Pid)
 			if err != nil {
 				t.Fatal(err)
 			}

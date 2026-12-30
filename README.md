@@ -13,7 +13,8 @@ The agent works in your real project, on your own machine, and the rest of the m
 - `bwrap`, the program that tenter makes the tents with. The package is often called `bubblewrap`.
   It must be version 0.10 or newer, or the updated 0.9.0 of Ubuntu 24.04.
 - Leave for `bwrap` to make tents without `sudo`.
-  Ubuntu gives it from version 25.04, and on 24.04 an administrator must turn it on once.
+  Ubuntu gives it from version 25.04, and on 24.04 an administrator must turn it on once,
+  with the commands that `tenter up` prints.
   [What the machine needs](docs/design/README.md#what-the-machine-needs) says more.
 - Go 1.26 or newer and Rust 1.100 or newer, to build tenter, and `git`.
 

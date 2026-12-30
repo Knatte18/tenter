@@ -1,5 +1,5 @@
-// Package cli does the commands up and run, and hands every other command line on to the program in Rust.
-// It holds the text of these commands to the user, and their exit codes.
+// Package cli does the command run, and hands every other command line on to the program in Rust.
+// It holds the text of that command to the user, and its exit codes.
 // Each message is a line of one of three kinds.
 // One that begins with "tenter: " says that all is as it should be.
 // One that begins with "tenter: warning: " says that it works, and that the user should look at something.
@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -40,19 +39,12 @@ type Settings struct {
 	RuntimeFolder string
 	// TentMark is a path that exists in every tent, and not outside.
 	TentMark string
-	// LingerFolder holds a file for each user whose programs may outlive the last login.
-	LingerFolder string
-	// AskedWait is how long tenter up waits for a camp daemon that it has asked to end, before it kills it.
-	AskedWait time.Duration
-	// KilledWait is how long a camp daemon that was killed has to be gone, and its lock to be free.
-	KilledWait time.Duration
 	// TentMaker is the full path of the program that makes the tents.
 	TentMaker string
 	// Proxy is the full path of the program that carries the network traffic of the tents.
 	Proxy string
 	// CommandLine begins the command that does what is not done here: most command lines, and the end of a tent.
 	// It holds the full path of the program, and the arguments that go before all others.
-	// The camp daemons are started from the same program, without those arguments.
 	CommandLine []string
 }
 
@@ -60,7 +52,6 @@ type Settings struct {
 type program struct {
 	settings Settings
 	camps    camp.Camps
-	input    io.Reader
 	output   io.Writer
 	errors   io.Writer
 }
@@ -70,11 +61,10 @@ type program struct {
 // It does not return when this process becomes the program that makes a tent, or the one that does the command.
 // Such a program has the standard input, output and errors of this process.
 // arguments does not hold the name of the program itself.
-func Run(settings Settings, arguments []string, input io.Reader, output, errors io.Writer) int {
+func Run(settings Settings, arguments []string, output, errors io.Writer) int {
 	p := program{
 		settings: settings,
 		camps:    camp.Camps{Folder: settings.RuntimeFolder},
-		input:    input,
 		output:   output,
 		errors:   errors,
 	}
@@ -163,14 +153,6 @@ func refuseAt(position place.Position, reason string) error {
 		return fmt.Errorf("%s: %s", position.File, reason)
 	}
 	return fmt.Errorf("%s:%d: %s", position.File, position.Line, reason)
-}
-
-// pathArgument returns the full path that the first argument names, or that of the current folder when there is none.
-func pathArgument(arguments []string) (string, error) {
-	if len(arguments) == 0 {
-		return filepath.Abs(".")
-	}
-	return filepath.Abs(arguments[0])
 }
 
 // fullPath returns path as seen from the current folder, with every .. left in it.

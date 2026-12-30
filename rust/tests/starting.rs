@@ -1,0 +1,202 @@
+//! Tests how a camp is started and marked while it gets a daemon, where tents are tried,
+//! and who may write in the `.tenter` folder of a project.
+
+mod lists;
+mod tents;
+
+use std::fs::{self, File};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use serde_json::{Value, json};
+use tenter_tent::camp::{Camps, NotStarted, Replacement, State, lock_records, settled_logins};
+
+use tents::Project;
+
+const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
+const SETTLED: &str = include_str!("../../examples/settled-logins.json");
+
+/// The path that the camp of the example covers, and its `_tenter` folder.
+const COVERED: &str = "/home/me/Code/webshop";
+const TENTER_FOLDER: &str = "/home/me/Code/webshop/_tenter";
+
+/// The name of the folder of the camp of the example, which both sides work out from its `_tenter` folder.
+const FOLDER_NAME: &str = "0469a0824539";
+
+/// When the camp of the example was started, in seconds since 1970.
+const STARTED: i64 = 1_798_189_860;
+
+/// Returns a runtime folder that does not exist yet.
+fn no_camps(project: &Project) -> Camps {
+    Camps {
+        folder: project.around.join("run"),
+    }
+}
+
+/// Starts the camp of the example, or gives it a new daemon.
+fn replace(camps: &Camps, now: i64) -> Replacement {
+    match camps.replace(Path::new(TENTER_FOLDER), COVERED.as_bytes(), now) {
+        Ok(begun) => begun,
+        Err(_) => panic!("the camp can be started"),
+    }
+}
+
+/// Returns the word for the state of the camp of the example.
+fn state(camps: &Camps) -> &'static str {
+    let found = camps.find(Path::new(COVERED)).unwrap();
+    found.expect("the camp is there").state.word()
+}
+
+/// Returns the JSON value that the file holds.
+fn read(file: &Path) -> Value {
+    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+}
+
+#[test]
+fn a_camp_is_started_once_and_has_crashed_until_it_has_a_daemon() {
+    let project = Project::new("starting");
+    let camps = no_camps(&project);
+    let example: Value = serde_json::from_str(CAMP_RECORD).unwrap();
+
+    let new = replace(&camps, STARTED);
+    assert!(new.before.is_none());
+    assert_eq!(new.folder, camps.folder.join(FOLDER_NAME));
+    let record = new.folder.join("camp.json");
+    assert_eq!(read(&record), example);
+    assert_eq!(state(&camps), "running");
+    drop(new);
+    assert_eq!(state(&camps), "crashed");
+
+    let crashed = replace(&camps, STARTED + 1);
+    assert!(crashed.before == Some(State::Crashed));
+    // Every later start leaves the time as the first one set it.
+    assert_eq!(read(&record), example);
+    let logins = crashed.folder.join("logins");
+    fs::write(&logins, SETTLED).unwrap();
+    let settled = settled_logins(&crashed.folder).unwrap();
+    for (content, want) in [
+        (&settled[..0], json!([])),
+        (&settled[..], read(&logins)["logins"].clone()),
+    ] {
+        crashed.settle(content).unwrap();
+        assert_eq!(read(&logins)["logins"], want);
+    }
+    assert_eq!(
+        read(&logins),
+        serde_json::from_str::<Value>(SETTLED).unwrap()
+    );
+
+    let daemon = File::create(crashed.folder.join("program.lock")).unwrap();
+    let before = thread::scope(|scope| {
+        // It can begin only once the mark is gone, and then the camp has its daemon.
+        let waiting = scope.spawn(|| replace(&camps, STARTED).before);
+        daemon.lock().unwrap();
+        drop(crashed);
+        waiting.join().unwrap()
+    });
+    assert!(before == Some(State::Running));
+
+    let start = |tenter_folder: &str, path: &str| {
+        camps.replace(Path::new(tenter_folder), path.as_bytes(), STARTED)
+    };
+    let moved = start(TENTER_FOLDER, "/home/me/Code");
+    assert!(matches!(moved, Err(NotStarted::Moved { before, .. }) if before == COVERED.as_bytes()));
+    let mut stopping = example;
+    stopping["state"] = json!("stopping");
+    fs::write(&record, stopping.to_string()).unwrap();
+    let refused = start(TENTER_FOLDER, COVERED);
+    assert!(matches!(refused, Err(NotStarted::Stopping)));
+    let around = start("/home/me/_tenter", "/home/me");
+    assert!(
+        matches!(around, Err(NotStarted::Overlaps { other_path, .. }) if other_path == COVERED.as_bytes())
+    );
+    let no_session = Camps {
+        folder: project.around.join("missing/run"),
+    };
+    let refused = no_session.replace(Path::new(TENTER_FOLDER), COVERED.as_bytes(), STARTED);
+    assert!(matches!(refused, Err(NotStarted::NoSession)));
+}
+
+#[test]
+fn only_one_of_overlapping_camps_starts() {
+    let project = Project::new("overlapping");
+    let camps = no_camps(&project);
+    let paths = ["/", "/code", "/code/a", "/code/a/b", "/code/a/b/c"];
+    let started = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for path in paths {
+            let (camps, started) = (&camps, &started);
+            scope.spawn(move || {
+                match camps.replace(&Path::new(path).join("_tenter"), path.as_bytes(), STARTED) {
+                    Ok(_) => _ = started.fetch_add(1, Ordering::Relaxed),
+                    Err(NotStarted::Overlaps { .. }) => {}
+                    Err(_) => panic!("{path} is refused for another reason"),
+                }
+            });
+        }
+    });
+    assert_eq!(started.into_inner(), 1);
+}
+
+#[test]
+fn folders_of_tried_tents_are_removed_when_nobody_holds_them() {
+    let project = Project::new("tried");
+    let camps = no_camps(&project);
+    let add = |name| match camps.add_tried_tent(name) {
+        Ok(tried) => tried,
+        Err(_) => panic!("the folder can be made"),
+    };
+    let first = add("first");
+    let left = camps.folder.join("try-left");
+    fs::create_dir(&left).unwrap();
+    let second = add("second");
+    assert!(!left.exists());
+    for tried in [first, second] {
+        assert!(tried.folder.is_dir());
+        camps.remove_tried_tent(tried).unwrap();
+    }
+    let names = fs::read_dir(&camps.folder).unwrap();
+    let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["lock"]);
+}
+
+#[test]
+fn records_have_one_writer_and_follow_no_link() {
+    let project = Project::new("records");
+    let tenter_folder = project.folder.join("_tenter");
+    let inside = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..20 {
+            scope.spawn(|| {
+                let _lock = lock_records(&tenter_folder).unwrap();
+                assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                thread::yield_now();
+                inside.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    let records = project.folder.join(".tenter");
+    let rights = fs::metadata(&records).unwrap().permissions().mode();
+    assert_eq!(rights & 0o777, 0o700);
+    let ignored = records.join(".gitignore");
+    assert_eq!(fs::read(&ignored).unwrap(), b"*\n");
+    // What a writer left behind that was cut off is replaced, and what the user wrote stays.
+    fs::remove_file(&ignored).unwrap();
+    fs::write(records.join(".gitignore.new"), "").unwrap();
+    for (before, want) in [(None, "*\n"), (Some("mine\n"), "mine\n")] {
+        if let Some(content) = before {
+            fs::write(&ignored, content).unwrap();
+        }
+        lock_records(&tenter_folder).unwrap();
+        assert_eq!(fs::read_to_string(&ignored).unwrap(), want);
+    }
+
+    let (linked, target) = (project.around.join("linked"), project.around.join("target"));
+    fs::create_dir(&linked).unwrap();
+    fs::create_dir(&target).unwrap();
+    symlink(&target, linked.join(".tenter")).unwrap();
+    assert!(lock_records(&linked.join("_tenter")).is_err());
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}

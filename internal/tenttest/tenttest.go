@@ -21,7 +21,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/Knatte18/tenter/internal/cli"
 	_ "github.com/Knatte18/tenter/internal/static"
@@ -52,7 +51,7 @@ func Main(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdout, os.Stderr))
 	}
 	os.Exit(runTests(m))
 }
@@ -60,12 +59,9 @@ func Main(m *testing.M) {
 // settings returns the settings of a tenter whose machine lies in the folder machine.
 func settings(userNumber int, machine string) cli.Settings {
 	return cli.Settings{
-		AskedWait:     3 * time.Second,
-		KilledWait:    3 * time.Second,
 		UserNumber:    userNumber,
 		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
 		TentMark:      filepath.Join(machine, "tent-mark"),
-		LingerFolder:  filepath.Join(machine, "linger"),
 		TentMaker:     programPathIn(machine, makerFile),
 		Proxy:         programPathIn(machine, proxyFile),
 		CommandLine:   []string{programPathIn(machine, renewerFile), machineWord, strconv.Itoa(userNumber), machine},

@@ -845,6 +845,11 @@ fn reads_your_settings_as_git_would() {
         let yours = reader(&home, &variables);
         let folder = base.join(folder);
         let got = yours.read(&folder).unwrap();
+        let copy = base.join("copy");
+        fs::write(&copy, got.as_file()).unwrap();
+        let from_copy = variable("GIT_CONFIG_GLOBAL", copy.to_str().unwrap());
+        let read_back = reader(&home, &from_copy).read(&folder).unwrap();
+        assert_eq!(&read_back.settings, want, "{name}");
         assert_eq!((&got.settings, got.unread), (want, None), "{name}");
         assert_eq!(
             yours.ignore_file(&folder).unwrap(),

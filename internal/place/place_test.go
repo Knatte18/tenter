@@ -68,24 +68,30 @@ func TestListAndLoginsKeepTheirForms(t *testing.T) {
 		OutsidePath: "/bin\xff:",
 		Widest:      []place.Place{{Path: "/w\xff", Kind: place.Write, Decider: at}},
 	}
-	checkForms(t, "finished-list", list, place.List.Encode, place.Decode)
-	checkForms(t, "settled-logins", list.Logins, place.WrittenLogins.Encode, place.DecodeLogins)
+	checkReading(t, "finished-list", list, place.Decode)
+	checkReading(t, "settled-logins", list.Logins, place.DecodeLogins)
+	agreed := compactExample(t, "finished-list")
+	if got, err := list.Encode(); err != nil || string(got) != agreed {
+		t.Errorf("the finished list is written as %s, %v; want %s", got, err, agreed)
+	}
 }
 
-// checkForms checks that want is written as the example called name and that decode reads it from there.
-// It also checks that the example is refused when anything in it breaks the form, and that the one of v1.1.0 is.
-// want must hold the login that the example has.
-func checkForms[T any](t *testing.T, name string, want T, encode func(T) ([]byte, error), decode func([]byte) (T, error)) {
+// compactExample returns the example called name without the space between its values.
+func compactExample(t *testing.T, name string) string {
 	t.Helper()
-	example := readExample(t, name+".json")
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, example); err != nil {
+	if err := json.Compact(&compact, readExample(t, name+".json")); err != nil {
 		t.Fatal(err)
 	}
-	agreed := compact.String()
-	if got, err := encode(want); err != nil || string(got) != agreed {
-		t.Errorf("%s is written as %s, %v; want %s", name, got, err, agreed)
-	}
+	return compact.String()
+}
+
+// checkReading checks that decode reads want from the example called name.
+// It also checks that the example is refused when anything in it breaks the form, and that the one of v1.1.0 is.
+// want must hold the login that the example has.
+func checkReading[T any](t *testing.T, name string, want T, decode func([]byte) (T, error)) {
+	t.Helper()
+	example, agreed := readExample(t, name+".json"), compactExample(t, name)
 	if got, err := decode(example); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%s is read as %+v, %v; want %+v", name, got, err, want)
 	}

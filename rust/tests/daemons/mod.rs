@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use crate::lists::raw;
 use crate::tents::{Project, TENTER_TENT};
 
-const START: &str = include_str!("../../../examples/start-of-the-daemon.json");
 const REQUEST: &str = include_str!("../../../examples/request-to-serve-a-tent.json");
 const MESSAGES: &str = include_str!("../../../examples/messages-of-the-helpers.json");
 const TENT_RECORD: &str = include_str!("../../../examples/record-of-a-tent.json");
@@ -47,9 +46,9 @@ pub fn messages() -> Value {
     serde_json::from_str(MESSAGES).unwrap()
 }
 
-/// Returns how the daemon is started, and what it answers then, as both sides know it.
-pub fn start_example() -> Value {
-    serde_json::from_str(START).unwrap()
+/// Returns variables that the daemon can be handed for git.
+pub fn some_variables() -> Value {
+    json!({"environment": [raw("HOME=/home/me"), raw(b"A=\xff")]})
 }
 
 /// Returns a request to serve a tent and its answers as both sides know them.
@@ -64,7 +63,7 @@ pub fn start_program(program: &Path, project: &Project, variables: &Value) -> Ch
     let mut process = Command::new("sh")
         .args(["-c", script, "sh"])
         .arg(program)
-        .arg(start_example()["arguments"][0].as_str().unwrap())
+        .arg(tenter_tent::daemon::WORD)
         .arg(project.around.join("camp"))
         .arg(project.around.join(".tenter"))
         .stdin(Stdio::piped())
@@ -177,7 +176,7 @@ impl<'a> Daemon<'a> {
         let mut daemon = Self::begin(project, variables, RELAY);
         daemon.proxy().hear();
         daemon.proxy().say(&messages()["helper"]["ready"]);
-        assert_eq!(daemon.answer(), start_example()["answers"]["serves"]);
+        assert_eq!(daemon.answer(), json!({"serves": true, "reason": ""}));
         daemon
     }
 

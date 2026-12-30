@@ -23,7 +23,11 @@ pub struct Lock {
 impl Lock {
     /// Waits until nobody else has a lock on the file at the path, and takes it. A missing file is made.
     pub fn wait_for(path: &Path) -> io::Result<Self> {
-        let file = open_to_lock(path)?;
+        Self::wait_on(open_to_lock(path)?)
+    }
+
+    /// Waits until nobody else has a lock on the open file or folder, and takes it.
+    pub(super) fn wait_on(file: File) -> io::Result<Self> {
         retry_on_intr(|| flock(&file, FlockOperation::LockExclusive))?;
         Ok(Self { file })
     }

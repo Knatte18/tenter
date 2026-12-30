@@ -46,6 +46,16 @@ impl Folders {
     fn own_copies(&self) -> PathBuf {
         self.records.join("packs")
     }
+
+    /// Returns the path that the file of the pack with the name has among the copies in use.
+    pub(crate) fn copy_of(&self, name: &str) -> PathBuf {
+        self.packs.join(files::name_of_file(name))
+    }
+
+    /// Returns the path of the file of a kept pack as this tenter ships it.
+    pub(crate) fn shipped_copy_of(&self, name: &str) -> PathBuf {
+        self.own_copies().join(files::name_of_file(name))
+    }
 }
 
 /// Which copies are brought up to date.

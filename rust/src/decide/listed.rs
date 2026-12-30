@@ -78,10 +78,20 @@ pub struct Read {
     /// In the order they count.
     pub packs: Vec<Pack>,
     files: Vec<ReadFile>,
-    logins: Vec<WrittenLogin>,
+    /// Every login of the policy and the packs.
+    pub logins: Vec<WrittenLogin>,
     /// Exactly one of this and `refused` is there.
     pub list: Option<List>,
     pub refused: Option<Refused>,
+}
+
+impl Read {
+    /// Returns what was read from the file with the path in the `_tenter` folder, when it was read.
+    pub(crate) fn content_of(&self, path: &[u8]) -> Option<&[u8]> {
+        let mut files = self.files.iter();
+        let file = files.find(|file| file.path.as_bytes() == path)?;
+        Some(file.content.as_bytes())
+    }
 }
 
 /// A pack in use.

@@ -1,16 +1,5 @@
 [
   {
-    "name": "up",
-    "line": "start the camp of the project in the folder",
-    "options": [
-      {
-        "name": "yes",
-        "line": "agree to the logins it shows, without asking",
-        "takes_folder": false
-      }
-    ]
-  },
-  {
     "name": "run",
     "line": "run the program in a new tent",
     "options": [

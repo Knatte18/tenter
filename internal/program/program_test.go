@@ -1,11 +1,10 @@
-// program_test.go tests how the camp daemon is started and asked, with a stand-in for the daemon.
+// program_test.go tests how the camp daemon is asked, with a stand-in for the daemon.
 // It also tests which files in .tenter are opened. The tests of the daemon read the same examples.
 
 package program_test
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,60 +40,6 @@ func mustBeSameJSON(t *testing.T, what string, got, want []byte) {
 	}
 	if !reflect.DeepEqual(gotValue, wantValue) {
 		t.Errorf("%s is %s; want %s", what, got, want)
-	}
-}
-
-func TestTheDaemonIsStartedInTheAgreedForm(t *testing.T) {
-	t.Parallel()
-	var example struct {
-		Arguments []string        `json:"arguments"`
-		Variables json.RawMessage `json:"variables"`
-		Answers   struct {
-			Serves, Refused json.RawMessage
-		} `json:"answers"`
-	}
-	readExample(t, "start-of-the-daemon", &example)
-	var refused struct{ Reason string }
-	var told struct{ Environment []string }
-	if err := errors.Join(json.Unmarshal(example.Answers.Refused, &refused), json.Unmarshal(example.Variables, &told)); err != nil {
-		t.Fatal(err)
-	}
-	var environment []string
-	for _, one := range told.Environment {
-		variable, err := base64.StdEncoding.DecodeString(one)
-		if err != nil {
-			t.Fatal(err)
-		}
-		environment = append(environment, string(variable))
-	}
-	place := program.Place{CampFolder: example.Arguments[1], Records: example.Arguments[2]}
-	for name, tt := range map[string]struct{ end, want string }{
-		"serves":  {"echo '" + string(example.Answers.Serves) + "' >&3", ""},
-		"refused": {"echo '" + string(example.Answers.Refused) + "' >&3; exit 1", refused.Reason},
-		"ended":   {"exit 7", "it ended without a reason: exit status 7"},
-	} {
-		folder := t.TempDir()
-		file := filepath.Join(folder, "daemon")
-		script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%[1]s/arguments'\n/bin/cat <&4 > '%[1]s/variables'\n%s\n", folder, tt.end)
-		// A process that another test starts would keep the file open for writing, and the kernel then refuses to run it.
-		syscall.ForkLock.RLock()
-		err := os.WriteFile(file, []byte(script), 0o700)
-		syscall.ForkLock.RUnlock()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := program.Start(file, place, environment); (err != nil || tt.want != "") && (err == nil || err.Error() != tt.want) {
-			t.Errorf("%s: Start gave %v; want %q", name, err, tt.want)
-		}
-		arguments, argumentsErr := os.ReadFile(filepath.Join(folder, "arguments"))
-		variables, variablesErr := os.ReadFile(filepath.Join(folder, "variables"))
-		if err := errors.Join(argumentsErr, variablesErr); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Split(strings.TrimSpace(string(arguments)), "\n"); !slices.Equal(got, example.Arguments) {
-			t.Errorf("%s: the daemon got the arguments %q; want %q", name, got, example.Arguments)
-		}
-		mustBeSameJSON(t, name+": what the daemon was told", variables, example.Variables)
 	}
 }
 

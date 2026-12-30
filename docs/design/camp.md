@@ -29,10 +29,10 @@ So does `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in one table, in [`tenter-tent`](rust.md#the-commands-that-go-hands-on), the program in Rust.
-That program does `init`, `show`, `list`, `camps`, `log`, `down` and `completion`, and prints the list of commands:
+That program does every command but `run`, and prints the list of commands:
 `tenter`, the program in Go, hands it the whole command line.
-`tenter` itself does `up` and `run`,
-with [Cobra](https://github.com/spf13/cobra), which reads their options and prints their help.
+`tenter` itself does `run`,
+with [Cobra](https://github.com/spf13/cobra), which reads its options and prints its help.
 What `tenter` is started for at the end of a tent runs before Cobra and never through it.
 The camp daemon, and what runs in a tent, such as the git shim, are `tenter-tent` too.
 
@@ -73,7 +73,7 @@ The camp runs the proxy and the git guard, one of each, however many tents there
   A folder has at most one camp:
   `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
 - `path` is settled by `tenter up` and stays the same until `tenter down`.
-  [`tenter-tent` settles it](rust.md#what-go-asks-for), and every policy that it refuses stops `tenter up`.
+  Every policy that cannot be read stops `tenter up`.
   The refusal names the file, and the line when one is to blame.
   Nobody else can start the camp or update its packs until `tenter up` is done.
   When the policy leads to another `path` later, `tenter up` refuses, and says to run `tenter down` first.

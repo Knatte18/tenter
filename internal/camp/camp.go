@@ -1,4 +1,4 @@
-// Package camp keeps track of the camps of one user and their tents, and stops the daemon of a camp that gets a new one.
+// Package camp finds the camps of one user, and keeps track of their tents.
 // It holds the locks that guard what is written about them.
 // It also keeps a copy of the policy and packs of a project's last tent.
 // Each camp has a folder in the user's runtime folder.
@@ -28,12 +28,8 @@ const (
 	recordVersion = 1
 )
 
-var (
-	// ErrNoCamp means that no camp covers the folder.
-	ErrNoCamp = errors.New("there is no camp here")
-	// ErrNoSession means that the folder that is to hold the runtime folder does not exist.
-	ErrNoSession = errors.New("the user has no runtime folder")
-)
+// ErrNoCamp means that no camp covers the folder.
+var ErrNoCamp = errors.New("there is no camp here")
 
 // State says whether a camp takes new tents.
 type State string
@@ -59,17 +55,6 @@ type Camp struct {
 	Started int64
 }
 
-// OverlapError means that a path lies inside the path of another camp, or around it.
-type OverlapError struct {
-	Path  string
-	Other Camp
-}
-
-// Error implements error.
-func (e *OverlapError) Error() string {
-	return fmt.Sprintf("%s overlaps %s, which the camp of %s covers", e.Path, e.Other.Path, e.Other.TenterFolder)
-}
-
 // StoppingError means that the camp is stopping.
 type StoppingError struct {
 	Camp Camp
@@ -80,21 +65,10 @@ func (e *StoppingError) Error() string {
 	return fmt.Sprintf("the camp of %s is stopping", e.Camp.TenterFolder)
 }
 
-// MovedError means that the camp was started with another path.
-type MovedError struct {
-	Camp Camp
-	Path string
-}
-
-// Error implements error.
-func (e *MovedError) Error() string {
-	return fmt.Sprintf("the camp was started for %s, and the policy now leads to %s", e.Camp.Path, e.Path)
-}
-
 // Camps is the runtime folder, where the camps of one user are marked.
 // It is safe for use by several goroutines and processes at once.
 type Camps struct {
-	// Folder is made when the first camp starts, and the folder around it must exist.
+	// Folder is missing until the first camp starts.
 	Folder string
 }
 
@@ -203,25 +177,6 @@ func readRecord(folder string) (Camp, error) {
 		return read, fmt.Errorf("%s was written by another version of tenter: stop that camp with that version", file)
 	}
 	return read, nil
-}
-
-// write puts camp in its file.
-func (camps Camps) write(camp Camp) error {
-	folder := camps.folderOf(camp.TenterFolder)
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return err
-	}
-	content, err := json.Marshal(record{
-		Version:      recordVersion,
-		TenterFolder: []byte(camp.TenterFolder),
-		Path:         []byte(camp.Path),
-		State:        camp.State,
-		Started:      camp.Started,
-	})
-	if err != nil {
-		return err
-	}
-	return replaceFile(filepath.Join(folder, recordFile), content)
 }
 
 // replaceFile puts content in file, so that a reader finds the old content or the new, and nothing between.

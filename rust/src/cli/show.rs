@@ -1,20 +1,20 @@
 //! Does `tenter show`, which prints the finished list of a tent that starts in the current folder.
 
 use std::collections::BTreeSet;
-use std::env;
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::Path;
 
 use super::init::current_folder;
 use super::output::{Output, readable};
-use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten, user};
+use super::starting::{Outside, check_own_places, decider_text, list_question};
+use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten};
 use crate::camp::{Camp, Camps};
-use crate::decide::{ListAnswer, ListQuestion, PackState, ReadList, answer_list};
+use crate::decide::{ListAnswer, PackState, ReadList, answer_list};
 use crate::finished::{Entry, Kind, List, Position, Repository};
-use crate::list::{FullPath, Text, hides_own_place};
-use crate::look_up::{clean, find_program, full_folders, parent};
+use crate::list::{FullPath, Text};
+use crate::look_up::{clean, parent};
 use crate::places::sockets_outside;
 use crate::refusal::Refusal;
 
@@ -28,7 +28,7 @@ pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<()
     let found = current_camp(camps, ": tenter up starts one")?;
     // Without a .tenter, nothing holds back another tenter.
     let _lock = found.share_records().map_err(|failure| unread(&failure))?;
-    let read = read_list(machine, &found, folder)?;
+    let read = read_list(machine, &found, &folder)?;
     if let Some(refused) = &read.refused {
         return Err(Refusal::new(readable(&refused.words())));
     }
@@ -36,7 +36,7 @@ pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<()
         .list
         .as_ref()
         .expect("a list that is not refused is there");
-    check_own_places(list)?;
+    check_own_places(list).map_err(|words| Refusal::new(readable(&words)))?;
     let covered = sockets_outside(|path| {
         let around = list.decide(path).map(|place| place.kind);
         matches!(around, Some(Kind::Read | Kind::Write | Kind::Locked)) && !list.opens_sockets(path)
@@ -81,26 +81,15 @@ fn named_path(argument: &OsStr) -> io::Result<Vec<u8>> {
 
 /// Returns what the policy of the camp and its packs give for a tent that starts in the folder.
 /// It changes nothing on the disk.
-fn read_list(machine: &Machine, found: &Camp, folder: PathBuf) -> Result<ReadList, Refusal> {
-    let search_path = full_folders(env::var_os("PATH").unwrap_or_default().as_bytes());
-    let outside = ["bwrap", "git"].map(|name| find_program(&search_path, OsStr::new(name)));
-    // Without one of them the list is the same, and tenter up says which is missing.
-    let own = machine.own_programs.iter().filter(|path| path.exists());
-    let own_programs = own.cloned().chain(outside.into_iter().flatten());
-    let answer = answer_list(ListQuestion {
-        tenter_folder: full_path(found.tenter_folder.clone())?,
-        project_folder: full_path(found.path.clone())?,
-        start_folder: full_path(folder.into_os_string().into_vec())?,
-        runtime_folder: full_path(machine.runtime_folder.as_os_str().as_bytes().to_vec())?,
-        user: user::name_of(machine.user_number)?,
-        only_write: None,
-        own_programs: own_programs
-            .map(|path| full_path(path.into_os_string().into_vec()))
-            .collect::<Result<_, _>>()?,
-        false_key: None,
-        with_uncopied: true,
-    });
-    match answer {
+fn read_list(machine: &Machine, found: &Camp, folder: &Path) -> Result<ReadList, Refusal> {
+    let question = list_question(
+        machine,
+        &Outside::find(),
+        &found.tenter_folder,
+        &found.path,
+        folder.as_os_str().as_bytes(),
+    )?;
+    match answer_list(question) {
         ListAnswer {
             refusal: Some(reason),
             ..
@@ -111,41 +100,6 @@ fn read_list(machine: &Machine, found: &Camp, folder: PathBuf) -> Result<ReadLis
         _ => Err(Refusal::new(
             "the copying of a pack was cut off: run tenter up to finish it",
         )),
-    }
-}
-
-/// Returns the bytes as a path from the top folder, and refuses others.
-fn full_path(bytes: Vec<u8>) -> Result<FullPath, Refusal> {
-    let shown = readable(&bytes);
-    FullPath::new(bytes).ok_or_else(|| Refusal::new(format!("{shown} is not a full path")))
-}
-
-/// Refuses a list that opens what each tent has of its own.
-fn check_own_places(list: &List) -> Result<(), Refusal> {
-    let hiding = list
-        .places
-        .iter()
-        .find(|place| place.kind.is_readable() && hides_own_place(&place.path));
-    let Some(place) = hiding else {
-        return Ok(());
-    };
-    let words = [
-        &decider_text(place.decider.as_ref()),
-        b": the line opens ".as_slice(),
-        place.path.as_bytes(),
-        b", where each tent has files of its own: open only what you need in it",
-    ];
-    Err(Refusal::new(readable(&words.concat())))
-}
-
-/// Returns the line at the position, or tenter itself for a rule of its own.
-pub fn decider_text(position: Option<&Position>) -> Vec<u8> {
-    match position {
-        Some(position) => {
-            let line = format!(":{}", position.line);
-            [position.file.as_bytes(), line.as_bytes()].concat()
-        }
-        None => b"tenter's own rule".to_vec(),
     }
 }
 

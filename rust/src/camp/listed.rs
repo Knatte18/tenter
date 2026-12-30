@@ -1,26 +1,19 @@
 //! Finds the camp of a folder, its live tents, and every camp of the user, each in the state that it has now.
 
 use std::ffi::OsStr;
-use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-
-use rustix::fs::OFlags;
-use rustix::io::Errno;
 
 use super::held::{DAEMON_LOCK_FILE, read_tent};
 use super::lock::is_locked;
+use super::project::{records_folder, share_records};
 use super::records::{CampRecord, read_camp};
 use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
 use crate::list::is_covered;
 
 /// The file in a camp's folder that is locked while the camp gets a new daemon.
 pub(super) const REPLACING_FILE: &str = "replacing";
-
-/// The files in a camp's folder that are locked while the camp has a daemon, or is getting a new one.
-const LOCKS_OF_A_RUNNING_CAMP: [&str; 2] = [REPLACING_FILE, DAEMON_LOCK_FILE];
 
 /// The state of a camp.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,36 +51,14 @@ pub struct Camp {
 impl Camp {
     /// Returns the path of the `.tenter` folder beside `_tenter`, which need not exist.
     pub fn records_folder(&self) -> PathBuf {
-        Path::new(OsStr::from_bytes(&self.tenter_folder)).with_file_name(".tenter")
+        records_folder(Path::new(OsStr::from_bytes(&self.tenter_folder)))
     }
 
     /// Waits until nobody writes in the `.tenter` folder, or in the policy and the packs beside it,
     /// and keeps others from it until the lock is dropped. Several can have the lock at once.
     /// It changes nothing on the disk, and there is no lock without a `.tenter`.
     pub fn share_records(&self) -> Result<Option<Lock>, Failure> {
-        let folder = self.records_folder();
-        // An agent can have made a link of this name.
-        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW;
-        let opened = File::options()
-            .read(true)
-            .custom_flags(flags.bits().cast_signed())
-            .open(&folder);
-        match opened {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error)
-                if matches!(
-                    Errno::from_io_error(&error),
-                    Some(Errno::NOTDIR | Errno::LOOP)
-                ) =>
-            {
-                let words = " must be a folder, and not a link or a file: remove it";
-                Err(Failure::about(&folder, words))
-            }
-            opened => opened
-                .and_then(Lock::share)
-                .map(Some)
-                .map_err(Failure::at(&folder)),
-        }
+        share_records(Path::new(OsStr::from_bytes(&self.tenter_folder)))
     }
 }
 
@@ -100,6 +71,8 @@ pub struct CampTent {
     pub started: i64,
     /// The process that made the tent, and ends with it.
     pub process_id: i64,
+    /// Whether another version of tenter wrote the record of the tent in a form of its own.
+    pub has_other_form: bool,
     /// The words that tell the user which tent of the camp is meant.
     pub description: Vec<u8>,
 }
@@ -186,6 +159,7 @@ pub(super) fn tents_in(camp_folder: &Path) -> Result<Vec<CampTent>, Failure> {
             start_folder: tent.start_folder().to_vec(),
             started: tent.started(),
             process_id: tent.process_id,
+            has_other_form: tent.has_other_form,
             description: tent.describe(),
         });
     }
@@ -200,13 +174,22 @@ fn state_of(folder: &Path, record: &CampRecord) -> Result<State, Failure> {
     if record.is_stopping {
         return Ok(State::Stopping);
     }
-    for name in LOCKS_OF_A_RUNNING_CAMP {
-        let path = folder.join(name);
-        if is_locked(&path).map_err(Failure::at(&path))? {
-            return Ok(State::Running);
-        }
+    let replacing = folder.join(REPLACING_FILE);
+    if is_locked(&replacing).map_err(Failure::at(&replacing))? {
+        return Ok(State::Running);
     }
-    Ok(State::Crashed)
+    state_without_mark(folder)
+}
+
+/// Returns the state that the camp in the folder has by its daemon alone, when it is not stopping.
+pub(super) fn state_without_mark(folder: &Path) -> Result<State, Failure> {
+    let path = folder.join(DAEMON_LOCK_FILE);
+    let has_daemon = is_locked(&path).map_err(Failure::at(&path))?;
+    Ok(if has_daemon {
+        State::Running
+    } else {
+        State::Crashed
+    })
 }
 
 /// Returns what is known about the camp in the folder. The caller must hold the lock on all camps.

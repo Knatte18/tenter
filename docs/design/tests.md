@@ -237,10 +237,13 @@ From step 2:
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
-- `tenter up` and the `tenter-tent` that it asks to bring the packs up to date, or for the finished list, end together,
+- `tenter run` and the `tenter-tent` that it asks to copy a missing pack end together,
   whichever of them a signal reaches.
   `Ctrl-Z` and `fg` in a terminal stop and continue both.
-  Another `tenter up` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
+  Another `tenter run` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
+- `tenter up` names what the machine lacks when `bwrap` is missing or too old,
+  and prints the commands for Ubuntu 24.04 when the kernel lets `bwrap` make no tent.
+  A `bwrap` that only says so stands in for the last two, so the commands themselves are run by no test.
 - A signal before or during the search for new protected names cuts it off.
   `tenter run` says so, removes the record of the tent, and ends with the exit code of the program.
 - The record of a tent is removed only by a process that has the tent's own lock.

@@ -4,14 +4,12 @@
 package camp
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 )
 
 const (
@@ -23,9 +21,6 @@ const (
 	// tentVersion is the form of a tent's record, and the only one whose tents can be served.
 	tentVersion = 4
 )
-
-// startTimeField is where the start time of a process stands in /proc/<pid>/stat, counted from 1.
-const startTimeField = 22
 
 // Tent describes a tent that is live, or about to be made.
 type Tent struct {
@@ -309,23 +304,6 @@ func readTent(folder string) (Tent, error) {
 		Maker:        string(shown.Maker),
 		HasOtherForm: hasOtherForm,
 	}, nil
-}
-
-// StartTime returns when the process with the number given started, in the kernel's clock ticks since the machine did.
-// The number and the time together stand for one process, also when another gets the number later.
-func StartTime(process int) (uint64, error) {
-	file := filepath.Join("/proc", strconv.Itoa(process), "stat")
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return 0, err
-	}
-	// The second field is the program's name in parentheses, and can itself hold spaces and parentheses.
-	fields := bytes.Fields(content[bytes.LastIndexByte(content, ')')+1:])
-	const fieldsBefore = 2
-	if len(fields) < startTimeField-fieldsBefore {
-		return 0, fmt.Errorf("%s has only %d fields", file, len(fields)+fieldsBefore)
-	}
-	return strconv.ParseUint(string(fields[startTimeField-fieldsBefore-1]), 10, 64)
 }
 
 // Describe returns the words that tell the user which live tent is meant.

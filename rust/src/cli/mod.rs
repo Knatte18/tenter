@@ -2,6 +2,7 @@
 //! the scripts for completion, and those commands that are done here.
 
 mod arguments;
+mod ask;
 mod camps;
 mod columns;
 pub mod commands;
@@ -14,7 +15,11 @@ mod one_path;
 mod output;
 mod refused;
 mod requests;
+mod settling;
 mod show;
+mod starting;
+mod trial;
+mod up;
 mod user;
 
 use std::env;
@@ -47,8 +52,32 @@ const NO_VALUE: &str = "-";
 /// What a cell shows when its value is not known.
 const UNKNOWN: &str = "unknown";
 
-/// The programs of a release, which lie side by side.
-const OWN_PROGRAMS: [&str; 3] = ["tenter", "tenter-tent", "tenter-proxy"];
+/// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
+pub struct OwnPrograms {
+    /// The program that a user starts.
+    pub tenter: PathBuf,
+    /// The program that makes the tents.
+    pub maker: PathBuf,
+    /// The program that carries the network traffic of the tents.
+    pub proxy: PathBuf,
+    /// The program that is the camp daemon.
+    pub daemon: PathBuf,
+}
+
+impl OwnPrograms {
+    /// Returns the paths of those that are there.
+    fn found(&self) -> Vec<&PathBuf> {
+        let Self {
+            tenter,
+            maker,
+            proxy,
+            daemon,
+        } = self;
+        let all = [tenter, maker, proxy, daemon].into_iter();
+        all.filter(|path| path.is_absolute() && path.exists())
+            .collect()
+    }
+}
 
 /// What the commands know of the machine and the user. No option, variable or file changes it.
 pub struct Machine {
@@ -58,8 +87,9 @@ pub struct Machine {
     pub runtime_folder: PathBuf,
     /// A path that exists in every tent, and not outside.
     pub tent_mark: PathBuf,
-    /// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
-    pub own_programs: Vec<PathBuf>,
+    /// Holds a file with the name of each user whose processes live on when they log out.
+    pub linger_folder: PathBuf,
+    pub programs: OwnPrograms,
     /// How long the tents and the daemon of a camp get to end.
     pub stop_waits: StopWaits,
 }
@@ -73,11 +103,13 @@ impl Machine {
             user_number,
             runtime_folder: format!("/run/user/{user_number}/tenter").into(),
             tent_mark: TENT_MARK.into(),
-            own_programs: OWN_PROGRAMS
-                .map(|name| own.with_file_name(name))
-                .into_iter()
-                .filter(|path| path.is_absolute())
-                .collect(),
+            linger_folder: "/var/lib/systemd/linger".into(),
+            programs: OwnPrograms {
+                tenter: own.with_file_name("tenter"),
+                maker: own.with_file_name("tenter-tent"),
+                proxy: own.with_file_name("tenter-proxy"),
+                daemon: own.with_file_name("tenter-tent"),
+            },
             stop_waits: StopWaits {
                 asked: Duration::from_secs(10),
                 killed: Duration::from_secs(10),
@@ -139,6 +171,11 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Does::Init => {
             checked?;
             init::init(asked.arguments.first().map(Path::new))?;
+        }
+        Does::Up => {
+            checked?;
+            let folder = asked.arguments.first().map(OsString::as_os_str);
+            up::up(&camps, machine, folder, asked.is_on("yes"))?;
         }
         Does::List => {
             checked?;

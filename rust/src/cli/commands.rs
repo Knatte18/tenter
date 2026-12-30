@@ -43,6 +43,7 @@ pub enum Takes {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Does {
     Init,
+    Up,
     Show,
     List,
     Camps,
@@ -101,8 +102,13 @@ A folder that already has a _tenter is left as it is.",
     Command {
         name: "up",
         line: "start the camp of the project in the folder",
-        about: "",
-        examples: &[],
+        about: "Starts the camp of the project in the folder.
+The folder is a _tenter folder, or one that holds a _tenter folder.
+Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
+A camp that is already started gets a new camp daemon, and its tents live on.
+It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
+tenter up asks before it lets the tents use a login that is new or changed.",
+        examples: &["tenter up", "tenter up ./shop"],
         takes: Takes::Folder,
         options: &[Choice {
             name: "yes",
@@ -110,7 +116,7 @@ A folder that already has a _tenter is left as it is.",
             line: "agree to the logins it shows, without asking",
         }],
         below: &[],
-        does: Does::Elsewhere,
+        does: Does::Up,
     },
     Command {
         name: "run",

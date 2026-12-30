@@ -1,0 +1,17 @@
+You are in a tent: you see and reach only what a policy opens.
+
+- "Permission denied", or a file or program that is missing: it may be closed on purpose. Do not look for a way round.
+- "Read-only file system": you can read it, not change it.
+- A socket of a program outside refuses you unless a line under sockets opens the folder it lies in.
+- A .git that was here at the start is locked, but git add and git commit -m work, and name each file they leave out.
+  What else changes it fails, such as git switch and stash. Ask for it to be run outside.
+  Undo a change with git show HEAD:<file> > <file>, and use rm and mv, not git rm and git mv.
+  In a repository you make yourself, all of git works.
+- The network goes only through the proxy in HTTPS_PROXY and HTTP_PROXY.
+  403: refused, and the answer says why. 503: try again, or do what the answer says.
+- Logins here are false and work only here. 401 from the proxy: if the answer says so, someone must log in outside the tent.
+- /tmp, and the home folder outside the opened folders, are gone when the tent ends.
+
+The policy is %s. Read it to see what is open.
+Need more? Say which line is missing and why.
+Only someone outside can change the policy, and a change holds from the next tent.

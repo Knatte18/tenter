@@ -1,6 +1,6 @@
-//! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
+//! Makes the finished list of a tent and the tent itself, and answers what `tenter run` asks about policy and packs.
 //! It is also the camp daemon, which guards git for the tents of a camp and has their logins renewed.
-//! It renews a login, does what is left when a tent is gone, and does all of tenter's commands but `up` and `run`.
+//! It renews a login, does what is left when a tent is gone, and does all of tenter's commands but `run`.
 //!
 //! The list says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -113,9 +113,6 @@ fn run_outside(
     }
     match asked {
         [word, list] if word == "make" => make::make(Path::new(list)),
-        [word, lock] if word == camp_path::WORD => {
-            asked::answer_under_lock(lock, camp_path::answer)
-        }
         [word, lock] if word == packs::WORD => asked::answer_under_lock(lock, packs::answer),
         [word, folder, lock, code] if word == ending::WORD => {
             end_tent(Path::new(folder), lock, code, &settings.machine)
@@ -130,12 +127,11 @@ fn run_outside(
             login::renew(camp_folder, file, expires, &settings.renewal)
         }
         _ => Err(Refusal::new(format!(
-            "usage: tenter-tent make <list>, tenter-tent {}, {} or {} <number of the lock>, \
+            "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, \
              tenter-tent {} <folder of the tent> <number of the lock> <exit code>, \
              tenter-tent {} <folder of the camp> <.tenter>, \
              tenter-tent {} <folder of the camp> <login file> <name in the file>..., \
              or tenter-tent {} <command of tenter>",
-            camp_path::WORD,
             packs::WORD,
             decide::LIST_WORD,
             ending::WORD,

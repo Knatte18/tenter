@@ -226,7 +226,7 @@ fn left_after(
 
 /// What there is of a camp's daemon at one moment.
 #[derive(Default)]
-struct DaemonNow {
+pub(super) struct DaemonNow {
     /// Nothing when no process is written down, and when that one has ended.
     process: Option<HeldProcess>,
     /// Whether somebody holds the daemon's lock, which can also be a program that the daemon has started.
@@ -234,7 +234,7 @@ struct DaemonNow {
 }
 
 /// Returns what there is of the daemon of the camp with the folder given.
-fn look_at_daemon(camp_folder: &Path) -> Result<DaemonNow, Failure> {
+pub(super) fn look_at_daemon(camp_folder: &Path) -> Result<DaemonNow, Failure> {
     let process = match read_daemon(camp_folder)? {
         Some(record) => HeldProcess::hold_started(record.process_id.into(), record.process_start)
             .map_err(Failure::at(camp_folder))?,
@@ -247,7 +247,7 @@ fn look_at_daemon(camp_folder: &Path) -> Result<DaemonNow, Failure> {
 
 /// Ends the daemon that `look` finds, and returns when neither its process nor its lock is left.
 /// It is asked to end, and killed after the first wait. An error names the camp when something is left after the second.
-fn end_daemon(
+pub(super) fn end_daemon(
     camp: &Path,
     waits: StopWaits,
     look: impl Fn() -> Result<DaemonNow, Failure>,

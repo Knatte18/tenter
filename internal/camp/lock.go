@@ -29,15 +29,6 @@ func (lock *Lock) File() *os.File {
 	return lock.file
 }
 
-// LockFolder takes the lock of a folder that holds one tent, and which nobody else has locked.
-func LockFolder(folder string) (*Lock, error) {
-	lock, err := takeLock(filepath.Join(folder, lockFile))
-	if err == nil && lock == nil {
-		err = fmt.Errorf("another process has locked %s", folder)
-	}
-	return lock, err
-}
-
 // Records is the .tenter folder beside a _tenter folder, locked for one writer or for readers.
 // The lock also guards the policy and the packs in _tenter.
 type Records struct {
@@ -118,20 +109,6 @@ func ignoreInGit(folder string) error {
 	return os.Rename(unfinished, ignore)
 }
 
-// takeLock locks the file at path, which it makes when it is missing, and returns nil when someone else has a lock on it.
-func takeLock(path string) (*Lock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	isTaken, err := tryLock(file, syscall.LOCK_EX)
-	if err != nil || !isTaken {
-		file.Close()
-		return nil, err
-	}
-	return &Lock{file: file}, nil
-}
-
 // isLocked reports whether someone holds the file at path locked for one. A missing file is not locked.
 func isLocked(path string) (bool, error) {
 	file, err := os.Open(path)
@@ -141,20 +118,14 @@ func isLocked(path string) (bool, error) {
 		return false, err
 	}
 	defer file.Close()
-	// Two that ask at once must not take each other for the holder, so neither asks for a lock of its own.
-	isTaken, err := tryLock(file, syscall.LOCK_SH)
-	return !isTaken && err == nil, err
-}
-
-// tryLock locks file in the way given, LOCK_EX or LOCK_SH, and reports whether it could without waiting.
-func tryLock(file *os.File, way int) (bool, error) {
 	for {
-		err := syscall.Flock(int(file.Fd()), way|syscall.LOCK_NB)
+		// Two that ask at once must not take each other for the holder, so neither asks for a lock of its own.
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 		switch {
 		case err == nil:
-			return true, nil
-		case errors.Is(err, syscall.EWOULDBLOCK):
 			return false, nil
+		case errors.Is(err, syscall.EWOULDBLOCK):
+			return true, nil
 		case !errors.Is(err, syscall.EINTR):
 			return false, fmt.Errorf("try the lock on %s: %w", file.Name(), err)
 		}

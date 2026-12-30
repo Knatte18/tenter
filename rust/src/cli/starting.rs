@@ -1,0 +1,228 @@
+//! Gathers what a tent is started with: the question for its finished list, the programs outside that make it,
+//! the user, the settings of git and what an agent can read about its tent.
+
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rustix::process::getgid;
+
+use super::output::{readable, warn};
+use super::{Machine, user};
+use crate::decide::ListQuestion;
+use crate::finished::{List, Position};
+use crate::guard::your_settings::Reader;
+use crate::list::{ForTent, FullPath, GitOfTent, Text, User, hides_own_place};
+use crate::look_up::{find_program, full_folders, look_up};
+use crate::refusal::Refusal;
+
+/// The name that git is listed and found by.
+const GIT_NAME: &str = "git";
+
+/// How long git may take to read the user's settings.
+const LONGEST_READING: Duration = Duration::from_secs(5);
+
+/// What an agent can read about its tent. It has `%s` where the path of the policy goes.
+const EXPLANATION: &str = include_str!("../../../internal/cli/explanation.txt");
+
+/// The programs in `PATH` that tenter starts outside the tents. One is missing when no folder there has it.
+pub struct Outside {
+    bwrap: Option<PathBuf>,
+    git: Option<PathBuf>,
+}
+
+/// The programs that make a tent, all of which were found.
+pub struct Makers {
+    bwrap: FullPath,
+    /// The real git, which a machine can lack.
+    git: Option<PathBuf>,
+}
+
+impl Outside {
+    /// Looks the programs up.
+    pub fn find() -> Self {
+        let search_path = full_folders(env::var_os("PATH").unwrap_or_default().as_bytes());
+        let find = |name| find_program(&search_path, OsStr::new(name));
+        Self {
+            bwrap: find("bwrap"),
+            git: find(GIT_NAME),
+        }
+    }
+
+    /// Returns what makes a tent, and refuses when `bwrap` or a program of tenter's own is missing.
+    pub fn check(self, machine: &Machine) -> Result<Makers, Refusal> {
+        let bwrap = self.bwrap.ok_or_else(|| {
+            Refusal::new(
+                "tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap",
+            )
+        })?;
+        check_own_program(&machine.programs.maker, "makes tents")?;
+        check_own_program(
+            &machine.programs.proxy,
+            "carries the network traffic of tents",
+        )?;
+        Ok(Makers {
+            bwrap: full_path(bwrap.into_os_string().into_vec())?,
+            git: self.git,
+        })
+    }
+}
+
+/// Refuses when a program of tenter's own does not lie at the path. `does` says what tenter does with it.
+fn check_own_program(path: &Path, does: &str) -> Result<(), Refusal> {
+    let shown = readable(path.as_os_str().as_bytes());
+    match fs::metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Err(Refusal::new(format!(
+            "tenter {does} with {shown}, and there is no such file: install it from the same version as tenter"
+        ))),
+        found => found
+            .map(drop)
+            .map_err(|error| Refusal::because(&shown, error)),
+    }
+}
+
+/// Returns the question for the finished list of a tent that starts in the folder, and that no `--write` narrows.
+/// The three folders must be looked up. The question changes nothing on the disk.
+pub fn list_question(
+    machine: &Machine,
+    outside: &Outside,
+    tenter_folder: &[u8],
+    project_folder: &[u8],
+    start_folder: &[u8],
+) -> Result<ListQuestion, Refusal> {
+    // Without one of them the list is the same, and tenter up says which is missing.
+    let own = machine.programs.found();
+    let own_programs = own
+        .into_iter()
+        .chain([&outside.bwrap, &outside.git].into_iter().flatten());
+    Ok(ListQuestion {
+        tenter_folder: full_path(tenter_folder.to_vec())?,
+        project_folder: full_path(project_folder.to_vec())?,
+        start_folder: full_path(start_folder.to_vec())?,
+        runtime_folder: full_path(machine.runtime_folder.as_os_str().as_bytes().to_vec())?,
+        user: user::name_of(machine.user_number)?,
+        only_write: None,
+        own_programs: own_programs
+            .map(|path| full_path(path.as_os_str().as_bytes().to_vec()))
+            .collect::<Result<_, _>>()?,
+        false_key: None,
+        with_uncopied: true,
+    })
+}
+
+/// Returns what a tent with the finished list is made from, but for its program and its way out.
+/// The list must have been checked with the programs that make the tent. `policy` is the full path of the policy.
+pub fn tent_from(
+    machine: &Machine,
+    makers: &Makers,
+    finished: List,
+    policy: &Path,
+) -> Result<ForTent, Refusal> {
+    let home = env::var_os("HOME").unwrap_or_default().into_vec();
+    let home = Text::new(home)
+        .filter(|home| home.as_bytes().starts_with(b"/"))
+        .ok_or_else(|| Refusal::new("HOME must hold a full path"))?;
+    let git = git_of(makers, &finished, &home)?;
+    let (before, after) = EXPLANATION
+        .split_once("%s")
+        .expect("the text built into the program has room for the path of the policy");
+    let explanation = [
+        before.as_bytes(),
+        policy.as_os_str().as_bytes(),
+        after.as_bytes(),
+    ];
+    Ok(ForTent {
+        bwrap: makers.bwrap.clone(),
+        user: User {
+            name: user::name_of(machine.user_number)?,
+            number: machine.user_number,
+            group: getgid().as_raw(),
+            home,
+        },
+        explanation: explanation.concat(),
+        git,
+        finished,
+    })
+}
+
+/// Returns what a tent with the finished list has of git, and nothing when the list has no program of that name.
+fn git_of(makers: &Makers, finished: &List, home: &Text) -> Result<Option<GitOfTent>, Refusal> {
+    let mut programs = finished.programs.iter();
+    let Some(listed) = programs.find(|one| one.name.as_bytes() == GIT_NAME.as_bytes()) else {
+        return Ok(None);
+    };
+    let path = listed.path.as_path();
+    let found = look_up(path).map_err(|error| {
+        let path = readable(path.as_os_str().as_bytes());
+        Refusal::because(&path, error)
+    })?;
+    let start_folder = finished.start_folder.as_path();
+    let git = makers.git.as_deref();
+    Ok(Some(GitOfTent {
+        path: full_path(found.path)?,
+        settings: git.map_or_else(Vec::new, |git| your_name(git, home, start_folder)),
+    }))
+}
+
+/// Returns the content of a file of settings with the user's own name and address for commits,
+/// as they count in the folder. It is empty when there are none.
+/// When not all can be read, the user is told, and those that can be read are returned.
+fn your_name(git: &Path, home: &Text, folder: &Path) -> Vec<u8> {
+    let variables: Vec<(Vec<u8>, Vec<u8>)> = env::vars_os()
+        .map(|(name, value)| (name.into_vec(), value.into_vec()))
+        .collect();
+    let reader = Reader {
+        git,
+        home: Path::new(OsStr::from_bytes(home.as_bytes())),
+        variables: &variables,
+        limit: LONGEST_READING,
+    };
+    let (content, unread) = match reader.read(folder) {
+        Ok(yours) => (yours.as_file(), yours.unread),
+        Err(reason) => (Vec::new(), Some(reason)),
+    };
+    if let Some(reason) = unread {
+        let start = b"the tent's /etc/gitconfig may lack your name and address: ";
+        warn(&[start.as_slice(), &reason].concat());
+    }
+    content
+}
+
+/// Returns the bytes as a path from the top folder, and refuses others.
+pub fn full_path(bytes: Vec<u8>) -> Result<FullPath, Refusal> {
+    let shown = readable(&bytes);
+    FullPath::new(bytes).ok_or_else(|| Refusal::new(format!("{shown} is not a full path")))
+}
+
+/// Refuses a list that opens what each tent has of its own, with words that are not yet safe to print.
+pub fn check_own_places(list: &List) -> Result<(), Vec<u8>> {
+    let hiding = list
+        .places
+        .iter()
+        .find(|place| place.kind.is_readable() && hides_own_place(&place.path));
+    let Some(place) = hiding else {
+        return Ok(());
+    };
+    let words = [
+        &decider_text(place.decider.as_ref()),
+        b": the line opens ".as_slice(),
+        place.path.as_bytes(),
+        b", where each tent has files of its own: open only what you need in it",
+    ];
+    Err(words.concat())
+}
+
+/// Returns the line at the position, or tenter itself for a rule of its own.
+pub fn decider_text(position: Option<&Position>) -> Vec<u8> {
+    match position {
+        Some(position) => {
+            let line = format!(":{}", position.line);
+            [position.file.as_bytes(), line.as_bytes()].concat()
+        }
+        None => b"tenter's own rule".to_vec(),
+    }
+}

@@ -20,36 +20,11 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-// campPathWord is the argument that asks for the folder that a policy settles for its camp.
-const campPathWord = "path-of-the-camp"
-
 // usageStart begins what the program in Rust says when it does not know the word it is asked with.
 const usageStart = "usage: "
 
 // endingSignals holds the signals that a terminal or a user ends a command with.
 var endingSignals = []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
-
-// campPathQuestion asks for the folder that a policy settles for its camp.
-type campPathQuestion struct {
-	TenterFolder form.Bytes `json:"tenter_folder"`
-}
-
-// campPathAnswer says what the policy settles, or why it settles nothing. Exactly one of the two is there.
-type campPathAnswer struct {
-	Settled *settledPath    `json:"settled"`
-	Refusal *writtenRefusal `json:"refusal"`
-}
-
-// settledPath is what a policy settles for its camp.
-type settledPath struct {
-	// Path is the looked-up path of the folder that the camp covers, and Position the line that names it.
-	Path     form.Bytes      `json:"path"`
-	Position writtenPosition `json:"position"`
-	// Packs holds the names of the packs in use, the default pack first and each once.
-	Packs []form.Bytes `json:"packs"`
-	// Policy is the content of the policy that the rest was read from.
-	Policy form.Bytes `json:"policy"`
-}
 
 // writtenRefusal says why a question has no other answer. Position is nil when no line is to blame.
 type writtenRefusal struct {
@@ -98,7 +73,7 @@ func (p program) askRust(word string, lock *camp.Lock, question, answer any) err
 			endWith(signal)
 			return fmt.Errorf("a signal came first: %v", signal)
 		}
-		reason := whyNothingTold(said.String(), err)
+		reason := whyItFailed(said.String(), err)
 		if strings.HasPrefix(reason.Error(), usageStart) {
 			return doesNotFit(path, errors.New("does not know what tenter asks it for"))
 		}
@@ -117,6 +92,14 @@ func (p program) askRust(word string, lock *camp.Lock, question, answer any) err
 		return doesNotFit(path, fmt.Errorf("gave an answer that cannot be read: %w", err))
 	}
 	return nil
+}
+
+// whyItFailed returns what a program wrote about its failure as an error, or how it ended when it wrote nothing.
+func whyItFailed(said string, ended error) error {
+	if reason := strings.TrimPrefix(strings.TrimSpace(said), "tenter: error: "); reason != "" {
+		return errors.New(reason)
+	}
+	return ended
 }
 
 // doesNotFit returns an error that says what the program at path did wrong, and what the user can do.

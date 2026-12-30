@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,16 +20,38 @@ func TestUpSaysWhatTheMachineLacksToMakeTents(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	project.Write(t, "_tenter/policy.yaml", "path: ..")
-	old := filepath.Join(project.Machine, "old")
-	writeProgram(t, filepath.Join(old, "bwrap"), "echo 'bwrap: Unknown option --ro-bind-fd' >&2; exit 1")
-	project.Variables = []string{"PATH=" + old + ":" + tenttest.SearchPath()}
-	const bwrapSaid = "bwrap could not make the tent: bwrap: Unknown option --ro-bind-fd: this bwrap lacks an option"
-	mustRefuse(t, project, bwrapSaid, "up")
-	if left, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "try-*")); err != nil || len(left) > 0 {
-		t.Errorf("tenter up left %v, %v of the tent that it tried; want nothing", left, err)
+	// The commands are for a machine that no test has, so only their text is tested.
+	const forUbuntu = "this machine does not let bwrap make tents without sudo. On Ubuntu 24.04, an administrator allows it " +
+		"once by turning on Ubuntu's own profile for bwrap, which the package apparmor-profiles holds: " +
+		"sudo apt install apparmor-profiles && " +
+		"sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && " +
+		"sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict"
+	for number, tt := range []struct{ said, advice string }{
+		{"bwrap: Unknown option --ro-bind-fd", "this bwrap lacks an option"},
+		{"bwrap: setting up uid map: Permission denied", forUbuntu},
+		{"bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted", forUbuntu},
+		{"bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)",
+			"this machine has no namespace left for bwrap"},
+	} {
+		folder := filepath.Join(project.Machine, "bwrap-"+strconv.Itoa(number))
+		writeProgram(t, filepath.Join(folder, "bwrap"), "echo '"+tt.said+"' >&2; exit 1")
+		project.Variables = []string{"PATH=" + folder + ":" + tenttest.SearchPath()}
+		mustRefuse(t, project, "bwrap could not make the tent: "+tt.said+": "+tt.advice, "up")
+		if left, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "try-*")); err != nil || len(left) > 0 {
+			t.Errorf("tenter up left %v, %v of the tent that it tried; want nothing", left, err)
+		}
 	}
+	project.Variables = []string{"PATH=" + t.TempDir()}
+	mustRefuse(t, project, "tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap", "up")
 
 	project.Variables = nil
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nread: [/proc]")
+	const notTried = "tenter: warning: tenter has not tried whether this machine can make tents, since this policy gives none here: "
+	if said := project.MustRun(t, "up"); !strings.Contains(said, notTried+project.Folder+"/_tenter/policy.yaml:2: /proc is a place") {
+		t.Errorf("tenter up with a policy that gives no list said %q; want a warning with the line", said)
+	}
+	project.MustRun(t, "down")
+	project.Write(t, "_tenter/policy.yaml", "path: ..")
 	missingProxy := filepath.Join(project.Machine, "tenter-proxy")
 	project.CarryTrafficWith(t, missingProxy)
 	mustRefuse(t, project, "tenter carries the network traffic of tents with "+missingProxy+", and there is no such file", "up")

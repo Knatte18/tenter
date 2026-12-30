@@ -23,7 +23,7 @@ use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
 pub use files::CERTIFICATES_FILE;
-pub(crate) use give::ForRoom;
+pub(crate) use give::{ForRoom, ForTent, GitOfTent};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.

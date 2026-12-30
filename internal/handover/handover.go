@@ -1,7 +1,6 @@
 // Package handover holds the list that the Rust program makes a tent from, and writes it in the form that program reads.
 // The list says what is to be made, and what tenter knows about the tent, its user and the machine.
-// It also reads what that program tells about how the tent went.
-// All these forms are described in docs/design/rust.md, and both sides must be of the same version.
+// The form is described in docs/design/rust.md, and both sides must be of the same version.
 package handover
 
 import (

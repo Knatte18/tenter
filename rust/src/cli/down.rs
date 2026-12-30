@@ -1,10 +1,8 @@
 //! Does `tenter down`, which stops the tents and the camp of the current folder.
 
 use std::collections::HashSet;
-use std::io::{self, BufRead, Write};
 
-use rustix::termios::isatty;
-
+use super::ask::{ask, can_ask};
 use super::output::{readable, tell, warn};
 use super::{current_camp, unread};
 use crate::camp::{Camp, CampTent, Camps, Failure, StopWaits};
@@ -70,28 +68,17 @@ fn ask_to_stop(live: &[CampTent]) -> Result<(), Refusal> {
         .collect();
     let start = b"the camp has live tents: ".as_slice();
     let text = [start, &named.join(b"; ".as_slice())].concat();
-    if !isatty(io::stdin()) || !isatty(io::stderr()) {
+    if !can_ask() {
         let text = readable(&text);
         return Err(Refusal::new(format!(
             "{text}. There is no terminal to ask in, so run tenter down --yes to stop them"
         )));
     }
     tell(&text);
-    let is_yes =
-        ask("stop them?").map_err(|error| Refusal::because("the answer cannot be read", error))?;
-    if is_yes {
+    if ask("stop them?")? {
         return Ok(());
     }
     Err(Refusal::new(
         "nothing was stopped, since the answer was not y",
     ))
-}
-
-/// Asks the question in the terminal, and reports whether the answer is a yes. The end of the input is a no.
-fn ask(question: &str) -> io::Result<bool> {
-    write!(io::stderr(), "tenter: {question} [y/N] ")?;
-    let mut answer = Vec::new();
-    io::stdin().lock().read_until(b'\n', &mut answer)?;
-    let answer = answer.trim_ascii().to_ascii_lowercase();
-    Ok(answer == b"y" || answer == b"yes")
 }

@@ -98,9 +98,13 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nread: [., "+strconv.Quote(tenttest.Attacker(t))+"]")
-	project.Write(t, "../other/_tenter/policy.yaml", "path: ../inner")
-	project.Write(t, "../other/inner/file", "")
+	// The .. after the link leads to the folder around what the link names.
+	project.Write(t, "../other/_tenter/policy.yaml", "path: ../way/..")
+	project.Write(t, "../other/inner/deep/file", "")
 	other := filepath.Join(filepath.Dir(project.Folder), "other")
+	if err := os.Symlink(filepath.Join("inner", "deep"), filepath.Join(other, "way")); err != nil {
+		t.Fatal(err)
+	}
 	// listed returns what tenter camps prints in a folder that no camp covers, and what it says.
 	listed := func(options ...string) tenttest.Finished {
 		t.Helper()
@@ -447,6 +451,21 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			policy:    "write: [.]\npath: ${env:WEBSHOP:-..}",
 			arguments: []string{"up"},
 			reason:    "PROJECT/_tenter/policy.yaml:2: the path cannot be used",
+		},
+		{
+			name: "variable that holds no full path",
+			prepare: func(_ *testing.T, project *tenttest.Project) {
+				project.Variables = []string{"SHOP=web\xffshop"}
+			},
+			policy:    "read: [.]\npath: ${env:SHOP}",
+			arguments: []string{"up"},
+			reason:    `PROJECT/_tenter/policy.yaml:2: the variable SHOP must hold a full path, and holds web\xffshop`,
+		},
+		{
+			name:      "path that is a file",
+			policy:    "path: ./policy.yaml",
+			arguments: []string{"up"},
+			reason:    "PROJECT/_tenter/policy.yaml:1: PROJECT/_tenter/policy.yaml is not a folder",
 		},
 		{
 			name:      "unknown pack",
