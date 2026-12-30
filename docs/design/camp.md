@@ -16,6 +16,7 @@ Part of [the design](README.md).
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
 | `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
 | `tenter completion <shell>` | Prints a script that completes tenter's commands in bash, zsh or fish |
+| `tenter --version` | Prints [the version of tenter](rust.md#the-version-of-a-build) in one line |
 | `tenter ask` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
 | `tenter approve` | Shows [a change an agent asks for](packs.md#when-an-agent-needs-more), and makes it when you say yes |
 | `tenter approve <number>` | Says yes to that one change, without asking |
@@ -25,7 +26,7 @@ Everything after the program's name belongs to the program, as in `tenter run do
 
 `tenter --help` lists the commands that are built, and `tenter <command> --help` explains one of them.
 Both work everywhere, also as root and in a tent, since they change nothing and start nothing.
-So does `tenter completion`.
+So do `tenter --version` and `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in [one table](rust.md#the-commands) in `tenter`, which does every one of them.

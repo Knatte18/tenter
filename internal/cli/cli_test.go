@@ -315,7 +315,7 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project.Machine, "tent-mark"), nil, 0o444); err != nil {
 		t.Fatal(err)
 	}
-	// sameHelp returns the help that each of asked prints, which must be the same.
+	// sameHelp returns the help, or another fixed text, that each of asked prints, which must be the same.
 	sameHelp := func(asked ...[]string) string {
 		t.Helper()
 		var first string
@@ -351,6 +351,10 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 		if script := sameHelp([]string{"completion", shell}); !strings.Contains(script, "complet") {
 			t.Errorf("tenter completion %s printed\n%s; want a script for the shell", shell, script)
 		}
+	}
+	version := sameHelp([]string{"--version"}, []string{"--version", "up"})
+	if !strings.HasPrefix(version, "tenter ") || strings.Index(version, "\n") != len(version)-1 {
+		t.Errorf("tenter --version printed %q; want one line that begins with tenter", version)
 	}
 }
 

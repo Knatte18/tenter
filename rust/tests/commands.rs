@@ -1,5 +1,8 @@
-//! Tests the one table of the commands of tenter, and the scripts for completion that are made from it.
+//! Tests the one table of the commands of tenter, the scripts for completion that are made from it,
+//! and the version that a build of tenter gets.
 
+use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::process::Command as Process;
@@ -68,6 +71,7 @@ fn bash_completes_commands_options_folders_and_files() {
         (&[""], all),
         (&["d"], "down"),
         (&["--h"], "--help"),
+        (&["--v"], "--version"),
         (&["up", ""], "docs"),
         (&["up", "--y"], "--yes"),
         (&["up", "docs", "--y"], "--yes"),
@@ -103,5 +107,93 @@ fn bash_completes_commands_options_folders_and_files() {
         want.sort_unstable();
         assert_eq!(offered, want, "{words:?}");
     }
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Runs the program to its end, which must be a good one, and returns what it printed.
+fn printed_by(program: &mut Process) -> String {
+    let ended = program.output().unwrap();
+    assert!(ended.status.success(), "{program:?}: {ended:?}");
+    String::from_utf8(ended.stdout).unwrap().trim().to_owned()
+}
+
+/// Returns a run of the program that gets `PATH` from the environment, and git settings that are empty.
+fn shielded(program: impl AsRef<OsStr>) -> Process {
+    let mut run = Process::new(program);
+    run.env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    run
+}
+
+#[test]
+fn a_build_gets_the_release_tag_or_what_else_tells_it_apart() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("version");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    let (source, unpacked) = (folder.join("source"), folder.join("unpacked"));
+    fs::create_dir_all(source.join("rust")).unwrap();
+    fs::create_dir_all(&unpacked).unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in [".gitattributes", "rust/archived-version"] {
+        fs::copy(repository.join(file), source.join(file)).unwrap();
+    }
+    let script = folder.join("build-script");
+    printed_by(
+        Process::new("rustc")
+            .args(["--edition=2024", "-o"])
+            .arg(&script)
+            .arg(repository.join("rust/build.rs")),
+    );
+    let version_of = |top: &Path| {
+        let told = printed_by(shielded(&script).env("CARGO_MANIFEST_DIR", top.join("rust")));
+        let mut lines = told.lines();
+        let version = lines.find_map(|line| line.strip_prefix("cargo::rustc-env=TENTER_VERSION="));
+        version.unwrap().to_owned()
+    };
+    let git = |arguments: &[&str]| {
+        printed_by(
+            shielded("git")
+                .args(["-c", "user.name=You", "-c", "user.email=you@example.com"])
+                .args(arguments)
+                .current_dir(&source),
+        )
+    };
+    let version_of_archive = || {
+        git(&["archive", "--output=../source.tar", "HEAD"]);
+        printed_by(
+            Process::new("tar")
+                .arg("-xf")
+                .arg(folder.join("source.tar"))
+                .arg("-C")
+                .arg(&unpacked),
+        );
+        version_of(&unpacked)
+    };
+
+    assert_eq!(
+        version_of(&source),
+        "of an unknown version, built without git"
+    );
+
+    git(&["init", "--quiet"]);
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "--message=first"]);
+    let first = git(&["rev-parse", "--short", "HEAD"]);
+    assert_eq!(version_of(&source), first);
+    assert_eq!(version_of_archive(), first);
+
+    git(&["tag", "--annotate", "--message=release", "v1.3.0"]);
+    assert_eq!(version_of(&source), "v1.3.0");
+    assert_eq!(version_of_archive(), "v1.3.0");
+
+    fs::write(source.join(".gitattributes"), "").unwrap();
+    assert_eq!(version_of(&source), "v1.3.0-dirty");
+
+    git(&["commit", "--quiet", "--all", "--message=second"]);
+    let commit = git(&["rev-parse", "--short", "HEAD"]);
+    assert_eq!(version_of(&source), format!("v1.3.0-1-g{commit}"));
     fs::remove_dir_all(&folder).unwrap();
 }

@@ -16,7 +16,7 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 | `git` | [The git shim](#the-git-shim) in a tent |
 
 - **In a tent, nothing but the last two does anything.**
-  The help and the completion scripts are printed there, and every other word is refused.
+  The help, the version and the completion scripts are printed there, and every other word is refused.
   `tenter` knows a tent by `/etc/tenter`.
 - **The words of its own run before the table of commands is read**, and `tenter --help` does not list them.
   They are for tenter itself, so their arguments can change in any version, but for those of the end of a tent,
@@ -40,6 +40,25 @@ A release holds the two files, from the same commit and side by side in one fold
 
 `tenter` is static, since it is mounted in tents that hold no shared library.
 `.cargo/config.toml` says how.
+
+### The version of a build
+
+`tenter --version` prints the version that `rust/build.rs` found when `tenter` was built:
+
+| Built from | What it prints |
+| --- | --- |
+| A release tag | `tenter v1.3.0` |
+| A commit after it | `tenter v1.3.0-4-g58f9cf7`: the last release, how many commits came after it, and the commit |
+| A clone without a release tag | `tenter 58f9cf7`, the commit |
+| Any of these, with a change in a file that git tracks | The same with `-dirty` at the end |
+| An archive that `git archive` made | What a clone of that commit prints without `-dirty`: the first, the second or the third, which git wrote in `rust/archived-version` |
+| Any other folder without git | `tenter of an unknown version, built without git` |
+
+A release tag begins with `v` and a digit. The `version` in `rust/Cargo.toml` is not used.
+Cargo looks for the version again only after a change of the commit, of a tag, or of a file that `tenter` is built from.
+So after a change elsewhere, such as in a doc, or after its undoing,
+`-dirty` can be wrong until the next such change;
+a build in a fresh clone is always right.
 
 ## Which module does what
 
@@ -332,7 +351,7 @@ The names lead to the end of the key in the file, one for each level.
   It has every command, with its options and a line of help for each.
   The help and the completion scripts are made from it.
 - **A completion script is fixed text.** It offers commands, options, and folders and files, and starts no program of tenter's.
-- **No command runs as root or in a tent.** Only the help and the completion scripts are printed there.
+- **No command runs as root or in a tent.** Only the help, the version and the completion scripts are printed there.
 - **`tenter up` does all of its work under one lock on `.tenter`**, from the first reading of the policy
   until the new daemon serves, so no other `tenter` changes the policy or the packs meanwhile.
   It lets go only while it waits for an answer about a login, and then reads and checks everything again.
@@ -702,7 +721,7 @@ These do the commands:
 
 | Piece | What it does |
 | --- | --- |
-| `cli` | Holds the table of commands, reads the command line, prints the help and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, the text in `/etc/tenter`, and where `bwrap` and git lie |
+| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, the text in `/etc/tenter`, and where `bwrap` and git lie |
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
 

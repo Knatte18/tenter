@@ -200,6 +200,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
 | `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
 | `tenter down` | Stops the camp and its tents. `--yes` skips the question about running tents |
+| `tenter --version` | Prints the version of tenter |
 
 Without a folder, `init` and `up` use the one you stand in.
 `tenter --help` lists the commands, and `tenter <command> --help` says more about one, with its options.

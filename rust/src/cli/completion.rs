@@ -43,7 +43,7 @@ const BASH_END: &str = r#"    esac
 complete -F _tenter tenter
 "#;
 
-/// The start of the script for zsh, up to the names of the commands.
+/// The start of the script for zsh, up to the options of tenter itself.
 const ZSH_START: &str = r#"#compdef tenter
 compdef _tenter tenter
 
@@ -51,7 +51,10 @@ _tenter() {
     local curcontext="$curcontext" state line
     local -a commands
     typeset -A opt_args
-    _arguments -C '(- *)'{-h,--help} '1: :->command' '*:: :->rest'
+    _arguments -C '(- *)'{-h,--help}"#;
+
+/// What follows the options of tenter itself in the script for zsh, up to the names of the commands.
+const ZSH_MIDDLE: &str = r#" '1: :->command' '*:: :->rest'
     case $state in
         command)
             commands=(
@@ -131,6 +134,15 @@ fn options_after(command: &Command) -> Vec<&'static Choice> {
     options
 }
 
+/// Returns the options as a user writes them, and those for the help after them, with spaces between them.
+fn option_words(options: impl IntoIterator<Item = &'static Choice>) -> String {
+    let options = options.into_iter();
+    let words: String = options
+        .map(|option| format!("--{} ", option.name))
+        .collect();
+    words + "-h --help"
+}
+
 /// Returns the text as one word of a shell. It must hold no backslash.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
@@ -150,18 +162,15 @@ fn bash() -> String {
     }
     script.push_str(BASH_MIDDLE);
     let all = names_below(&TENTER);
+    let options = option_words(TENTER.options);
     script.push_str(&format!(
-        "        '') words='{all}' options='-h --help' ;;\n"
+        "        '') words='{all}' options='{options}' ;;\n"
     ));
     for command in TENTER.below {
-        let options: Vec<String> = options_after(command)
-            .iter()
-            .map(|option| format!("--{} ", option.name))
-            .collect();
+        let options = option_words(options_after(command));
         let name = command.name;
         script.push_str(&format!(
-            "        {name})\n            options='{}-h --help'\n",
-            options.concat()
+            "        {name})\n            options='{options}'\n"
         ));
         for line in bash_arguments(command) {
             script.push_str(&format!("            {line}\n"));
@@ -211,6 +220,19 @@ fn bash_arguments(command: &Command) -> Vec<String> {
 /// Returns the script for zsh.
 fn zsh(is_described: bool) -> String {
     let mut script = String::from(ZSH_START);
+    let described = |option: &Choice| {
+        if is_described {
+            format!("--{}[{}]", option.name, option.line)
+        } else {
+            format!("--{}", option.name)
+        }
+    };
+    for option in TENTER.options {
+        // Nothing goes together with an option of tenter itself.
+        let spec = quoted(&format!("(- *){}", described(option)));
+        script.push_str(&format!(" {spec}"));
+    }
+    script.push_str(ZSH_MIDDLE);
     for command in TENTER.below {
         let shown = if is_described {
             quoted(&format!("{}:{}", command.name, command.line))
@@ -226,16 +248,11 @@ fn zsh(is_described: bool) -> String {
     for command in TENTER.below {
         let mut specs = vec!["'(- *)'{-h,--help}".to_owned()];
         for option in options_after(command) {
-            let line = if is_described {
-                format!("[{}]", option.line)
-            } else {
-                String::new()
-            };
-            let name = option.name;
+            let option_spec = described(option);
             specs.push(if option.takes_folder {
-                quoted(&format!("*--{name}{line}:folder:_files -/"))
+                quoted(&format!("*{option_spec}:folder:_files -/"))
             } else {
-                quoted(&format!("--{name}{line}"))
+                quoted(&option_spec)
             });
         }
         specs.extend(zsh_arguments(command));
@@ -307,6 +324,9 @@ fn fish(is_described: bool) -> String {
         ));
     };
     const FOLDERS: &str = "-a '(__fish_complete_directories)'";
+    for option in TENTER.options {
+        add("\"\"", &format!("-l {}", option.name), option.line);
+    }
     for command in TENTER.below {
         add("\"\"", &format!("-a {}", command.name), command.line);
     }

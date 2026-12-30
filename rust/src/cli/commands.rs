@@ -78,7 +78,11 @@ pub const TENTER: Command = Command {
     about: "tenter runs a program on Linux in a tent, where it sees only what a policy opens.",
     examples: &[],
     takes: Takes::Nothing,
-    options: &[],
+    options: &[Choice {
+        name: "version",
+        takes_folder: false,
+        line: "print the version of tenter",
+    }],
     below: COMMANDS,
     does: Does::Group,
 };

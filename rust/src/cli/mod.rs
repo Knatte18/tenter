@@ -54,6 +54,9 @@ const NO_VALUE: &str = "-";
 /// What a cell shows when its value is not known.
 const UNKNOWN: &str = "unknown";
 
+/// The line that says which version this is.
+const VERSION_LINE: &str = concat!("tenter ", env!("TENTER_VERSION"), "\n");
+
 /// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
 pub struct OwnPrograms {
     /// The program that a user starts, and that is the camp daemon too.
@@ -150,7 +153,7 @@ impl Machine {
 /// Does what the command line asks for, and gives the exit code of the process.
 /// It does not return when this process becomes the program that makes a tent.
 /// The command line does not hold the name of the program.
-/// Where tenter may not run, only a help or a script is printed, and all else is refused for that reason.
+/// Where tenter may not run, only a help, the version or a script is printed, and all else is refused for that reason.
 pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     // A reader that has seen enough, such as head, then ends this process without a message.
     kernel::set_action(Signal::PIPE, &Action::DEFAULT)
@@ -165,6 +168,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     };
     match asked.command().does {
         _ if asked.wants_help => print(&help::text(&asked.path))?,
+        _ if asked.wants_version() => print(VERSION_LINE)?,
         Does::Help => match help::asked_for(&asked.arguments) {
             Ok(text) => print(&text)?,
             Err(wrong) => return Err(checked.err().unwrap_or(wrong)),

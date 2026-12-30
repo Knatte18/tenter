@@ -21,7 +21,7 @@ pub struct Asked {
     on: Vec<&'static str>,
     /// Each folder that came with an option, after the name of that option. None is empty.
     folders: Vec<(&'static str, OsString)>,
-    /// What the command got beside its options. It is right for the command, unless a help is wanted.
+    /// What the command got beside its options. It is right for the command, unless a help or the version is wanted.
     pub arguments: Vec<OsString>,
 }
 
@@ -55,10 +55,15 @@ impl Asked {
                 break;
             }
         }
-        if !asked.wants_help {
+        if !asked.wants_help && !asked.wants_version() {
             asked.check_arguments()?;
         }
         Ok(asked)
+    }
+
+    /// Reports whether the version of tenter is wanted, and not that a command is done.
+    pub fn wants_version(&self) -> bool {
+        self.is_on("version")
     }
 
     /// Returns the command that was named last.
