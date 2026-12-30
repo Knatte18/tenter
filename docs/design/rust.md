@@ -429,10 +429,10 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader takes the versions 8, 9 and 10 and refuses any other.
+The reader takes the versions 8 to 11 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
 So a live tent from before an update keeps its network.
-The git shim of a tent with version 8 or 9 asks the git guard in an older form.
+The git shim of a tent with version 8, 9 or 10 asks the git guard in an older form.
 The guard does not listen for such a tent, and `tenter up` names it as one to start again.
 A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`.
 One without `outside`, as every one of version 8 or 9, has no commands that run outside.
@@ -445,7 +445,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 10 |
+| `version` | The number 11 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent |

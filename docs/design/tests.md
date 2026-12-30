@@ -307,8 +307,9 @@ From step 3:
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
-- A live tent with a finished list like that of `v1.5.0` keeps its network after `tenter up`, which names it for its git.
-  Its commit fails with what to do.
+- A live tent with a finished list like that of `v1.5.0` or `v1.6.0` keeps its network after `tenter up`,
+  which names it for its git. Its commit fails with what to do.
+  With the list of `v1.6.0`, a command that runs outside still works.
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about every login again, also one that was settled.
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
   `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.

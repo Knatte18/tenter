@@ -27,7 +27,7 @@ pub fn right_list() -> Value {
         "version": 3,
         "kind": "tent",
         "finished": {
-            "version": 10,
+            "version": 11,
             "places": [
                 link("/bin", "usr/bin"),
                 place("/p", "write"),

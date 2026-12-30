@@ -200,9 +200,9 @@ and then renews no login while that tent lives.
 When a live tent was made by a version that does not fit together with the new one, it goes on without network and commits.
 A tent of `v1.1.0` or an older version is such a tent.
 `tenter up` names it, says that it has neither, and says to start it again.
-A tent of a later version up to `v1.5.0` keeps its network, but the commands of its git door fail.
+A tent of a later version up to `v1.6.0` keeps its network, but the commands of its git door fail.
 `tenter up` names each of these that holds `git`, and says to start it again.
-A tent of `v1.6.0` loses the git door in the same way, but `tenter up` does not name it.
+In a tent of `v1.6.0` the commands that run outside still work.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.

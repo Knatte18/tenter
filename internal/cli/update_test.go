@@ -72,14 +72,17 @@ func answerInPlaceOfDaemon(t *testing.T, socket string, refuse func(version int,
 	return listener
 }
 
-// startOfLastRelease starts a tent and gives it the finished list that v1.5.0 would have written for it.
-// ask has the tent get an address, or commit in the repository main, and returns what came of it.
-func startOfLastRelease(t *testing.T, project *tenttest.Project) (ask func(line string) string) {
+// startWithListOf starts a tent and gives it the finished list that a release would have written for it.
+// The version is that of the list: 9 for v1.5.0, or 10 for v1.6.0.
+// ask has the tent get an address, commit in the repository main, or run greet outside, and returns what came of it.
+func startWithListOf(t *testing.T, project *tenttest.Project, version int) (ask func(line string) string) {
 	t.Helper()
 	tent, ask := startAsker(t, project, `while read -r asked; do
 	if [ "$asked" = commit ]; then
 		git -C main commit --quiet --allow-empty -m x 2> /tmp/said
 		echo "$? $(cat /tmp/said)"
+	elif [ "$asked" = greet ]; then
+		echo "$(tenter outside greet < /dev/null 2>&1)"
 	else
 		"$@" "$asked"
 	fi
@@ -93,8 +96,10 @@ done`, "fetch")
 	if err := json.Unmarshal([]byte(readFile(t, file)), &list); err != nil {
 		t.Fatal(err)
 	}
-	list["version"] = 9
-	delete(list, "outside")
+	list["version"] = version
+	if version == 9 {
+		delete(list, "outside")
+	}
 	content, err := json.Marshal(list)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +114,8 @@ func TestCampOfTheVersionBeforeGoesOnAfterUp(t *testing.T) {
 	project := tenttest.NewCamp(t, `write: [.]
 packs: [git]
 env: [MODE=a]
+outside:
+  greet: echo hello there
 network:
   - open.example.com
   - open.example.com:80
@@ -120,7 +127,14 @@ network:
 	routeToServer(t, project, "open.example.com", "23.1.2.4")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	project.MakeRepository(t, "main")
-	askLast := startOfLastRelease(t, project)
+	askWithOutside := startWithListOf(t, project, 10)
+	keepNetwork := []struct {
+		release string
+		ask     func(line string) string
+	}{
+		{"v1.5.0", startWithListOf(t, project, 9)},
+		{"v1.6.0", askWithOutside},
+	}
 	tent, fetch := startFetcher(t, project)
 	if got := fetch(address); !strings.Contains(got, refused) {
 		t.Errorf("by its own list, the tent got %s; want %q in it", got, refused)
@@ -158,7 +172,7 @@ network:
 	}
 
 	// The daemon of v1.3.0 takes the request, but not the list of the new tent.
-	const unread = "/list cannot be read: the finished list has version 10 and not 8 at line 1 column 13"
+	const unread = "/list cannot be read: the finished list has version 11 and not 8 at line 1 column 13"
 	daemon := answerInPlaceOfDaemon(t, socket, func(_ int, tent string) string {
 		return filepath.Join(filepath.Dir(socket), "tents", tent) + unread
 	})
@@ -178,24 +192,32 @@ network:
 	const ofOtherVersion = " was written by another version of tenter, or is damaged"
 	mustRefuse(t, project, "what is settled cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
 		"run", "true")
-	mustEndWith(t, project, 3, "the logins above are not settled, and there is no terminal to ask in", "up")
+	mustEndWith(t, project, 3, "the logins and commands above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
 		settledFile + ofOtherVersion + ", so each login and each command under outside counts as new",
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network and no commits until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",
-		"was made by an older version of tenter, so the commands of its git door fail until you start it again",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("tenter up said %q; want %q about the old tents", said, want)
 		}
 	}
-	if got := askLast("commit"); !strings.HasPrefix(got, "128 ") || !strings.Contains(got, "must run tenter up") {
-		t.Errorf("a commit in the tent of v1.5.0 gave %q; want 128 and what to do", got)
+	const lostGit = "was made by an older version of tenter, so the commands of its git door fail until you start it again"
+	if got := strings.Count(said, lostGit); got != len(keepNetwork) {
+		t.Errorf("tenter up said %q; want %q about %d tents, not %d", said, lostGit, len(keepNetwork), got)
 	}
-	if got := askLast("http://open.example.com/"); !strings.Contains(got, "served") {
-		t.Errorf("the tent of v1.5.0 got %q; want its network", got)
+	for _, tent := range keepNetwork {
+		if got := tent.ask("commit"); !strings.HasPrefix(got, "128 ") || !strings.Contains(got, "must run tenter up") {
+			t.Errorf("a commit in the tent of %s gave %q; want 128 and what to do", tent.release, got)
+		}
+		if got := tent.ask("http://open.example.com/"); !strings.Contains(got, "served") {
+			t.Errorf("the tent of %s got %q; want its network", tent.release, got)
+		}
+	}
+	if got := askWithOutside("greet"); got != "hello there\n" {
+		t.Errorf("the command outside the tent of v1.6.0 gave %q; want its output", got)
 	}
 	if after, err := os.ReadFile(settledFile); err != nil || !bytes.Equal(after, settled) {
 		t.Errorf("after tenter up the settled logins are %q, %v; want %q", after, err, settled)

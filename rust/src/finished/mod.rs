@@ -23,14 +23,14 @@ pub(crate) use settled::settled_form;
 pub use settled::{Agreement, read_settled};
 
 /// The version of the form that is written.
-pub(crate) const VERSION: u64 = 10;
+pub(crate) const VERSION: u64 = 11;
 
 /// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
 const OLDEST_VERSION: u64 = 8;
 
 /// The first version of a tent whose git asks the git guard in the form that the guard takes.
-const FIRST_THAT_CALLS_GUARD: u64 = 10;
+const FIRST_THAT_CALLS_GUARD: u64 = 11;
 
 /// The name that git is listed by, among the programs and among the commands that run outside.
 pub(crate) const GIT_NAME: &[u8] = b"git";

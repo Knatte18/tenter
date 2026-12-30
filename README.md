@@ -42,10 +42,8 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
 
 - `tenter up` names these running tents, which you must start again:
   - Tents of `v1.1.0` or older have no network and no commits after the update.
-  - Tents of `v1.2.0` to `v1.5.0` keep their network, but the commands of the git door fail in them, such as `git commit`.
+  - Tents of `v1.2.0` to `v1.6.0` keep their network, but the commands of the git door fail in them, such as `git commit`.
     One without `git` loses nothing, and is not named for this.
-- Tents of `v1.6.0` keep their network and lose the git door in the same way, but `tenter up` does not name them.
-  Start those that hold `git` again yourself.
 - `tenter outside` works in tents of `v1.6.0` or newer, and `tenter ask` in those of `v1.3.0` or newer.
 - `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
 

@@ -79,7 +79,7 @@ fn takes_the_finished_list_in_its_one_form() {
         ("missing field", missing),
         ("unknown field", with("new", json!(1))),
         ("older version", with("version", json!(7))),
-        ("newer version", with("version", json!(11))),
+        ("newer version", with("version", json!(12))),
         ("unknown kind", with("places", json!([place("/p", "new")]))),
         ("relative path", with("places", json!([place("p", "read")]))),
         (
