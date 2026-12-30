@@ -240,13 +240,19 @@ impl Tent {
 /// Returns what the record of the camp with the folder given says, and why not all of it could be read.
 pub(super) fn read_camp(camp_folder: &Path) -> (CampRecord, Option<Failure>) {
     let file = camp_folder.join(CAMP_FILE);
+    let unread = |error: String| {
+        let folder = camp_folder.display();
+        let advice = format!(
+            "end every tenter run of that camp, delete the folder {folder}, and run tenter up for that camp"
+        );
+        Failure::about(&file, format!(" cannot be read: {error}: {advice}"))
+    };
     let content = match fs::read(&file) {
-        Err(error) => return (CampRecord::default(), Some(Failure::at(&file)(error))),
+        Err(error) => return (CampRecord::default(), Some(unread(error.to_string()))),
         Ok(content) => content,
     };
-    let unread = |error| Failure::about(&file, format!(" cannot be read: {error}"));
     let mut fields: Map<String, Value> = match serde_json::from_slice(&content) {
-        Err(error) => return (CampRecord::default(), Some(unread(error))),
+        Err(error) => return (CampRecord::default(), Some(unread(error.to_string()))),
         Ok(fields) => fields,
     };
     let mut wrong = None;
@@ -262,14 +268,22 @@ pub(super) fn read_camp(camp_folder: &Path) -> (CampRecord, Option<Failure>) {
         is_stopping: state == STOPPING,
         started: take_field(&mut fields, "started", &mut wrong).unwrap_or_default(),
     };
-    let version: i64 = take_field(&mut fields, "version", &mut wrong).unwrap_or_default();
-    let failure = match wrong {
-        Some(error) => Some(unread(error)),
-        None if version != CAMP_VERSION => Some(Failure::about(
+    let version: Option<i64> = take_field(&mut fields, "version", &mut wrong);
+    let paths = [
+        ("tenter_folder", &record.tenter_folder),
+        ("path", &record.path),
+    ];
+    let failure = match (version, wrong) {
+        (None | Some(CAMP_VERSION), Some(error)) => Some(unread(error.to_string())),
+        // An empty path would count as one that every other lies in.
+        (Some(CAMP_VERSION), None) => paths
+            .iter()
+            .find(|(_, path)| path.is_empty())
+            .map(|(name, _)| unread(format!("missing field `{name}`"))),
+        _ => Some(Failure::about(
             &file,
             " was written by another version of tenter: stop that camp with that version",
         )),
-        None => None,
     };
     (record, failure)
 }

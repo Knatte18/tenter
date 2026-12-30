@@ -7,11 +7,12 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process;
+use std::process::{self, ExitCode};
 
 use jiff::Timestamp;
 use rustix::process::Signal;
 
+use super::ask::can_ask;
 use super::init::current_folder;
 use super::output::{readable, tell, warn};
 use super::sources::{pack_folders, tell_copied};
@@ -38,16 +39,20 @@ const TENTER_NAME: &str = "_tenter";
 /// The variable that names the `_tenter` folder, or the folder around it, when no argument does.
 const CONFIG_VARIABLE: &str = "TENTER_CONFIG_DIR";
 
+/// The exit code when a login needs a yes and there is no terminal to ask in.
+const LOGIN_NEEDS_YES: u8 = 3;
+
 /// Starts the camp of the `_tenter` folder given, or of the one in the folder given.
 /// Without either, the variable for it names the folder, and else the current one holds it.
 /// A camp that is already started gets a new daemon, and an error in a check leaves the old one running.
 /// It asks before it lets the tents use a login that is new or changed, unless `is_sure` is true.
+/// The exit code tells whether the camp is started, or waits for a yes that nobody could be asked for.
 pub fn up(
     camps: &Camps,
     machine: &Machine,
     folder: Option<&OsStr>,
     is_sure: bool,
-) -> Result<(), Refusal> {
+) -> Result<ExitCode, Refusal> {
     // A daemon that ends early must be told about, and not end this process.
     kernel::set_action(Signal::PIPE, &Action::IGNORE)
         .and_then(|_| kernel::keep_exit_statuses())
@@ -68,7 +73,12 @@ pub fn up(
             settling::note_old_tents(camps, &start.tenter_folder, &ready.logins)?;
         }
         if is_sure || is_agreed {
-            return start.start_camp(&ready);
+            start.start_camp(&ready)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if !can_ask() {
+            settling::refuse_unasked().print();
+            return Ok(ExitCode::from(LOGIN_NEEDS_YES));
         }
         // Every tenter run would otherwise wait for the answer too, so the files are read again after it.
         let changed = ready.changed;
@@ -353,6 +363,25 @@ impl Start<'_> {
                     b", which the camp of ",
                     &other_tenter_folder,
                     b" covers: a folder has at most one camp, so stop that one with tenter down first",
+                ];
+                refuse_at(found, words.concat())
+            }
+            NotStarted::MayOverlap {
+                path,
+                other_tenter_folder,
+                failure,
+            } => {
+                let other = if other_tenter_folder.is_empty() {
+                    b"another camp".to_vec()
+                } else {
+                    [b"the camp of ".as_slice(), &other_tenter_folder].concat()
+                };
+                let words: [&[u8]; 5] = [
+                    &path,
+                    b" may overlap what ",
+                    &other,
+                    b" covers: ",
+                    &failure.text(),
                 ];
                 refuse_at(found, words.concat())
             }

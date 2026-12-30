@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 
 use super::listed::{REPLACING_FILE, State, state_without_mark, tents_in};
 use super::lock::wait_while_locked;
-use super::records::{CampRecord, replace_file, write_camp};
+use super::records::{CampRecord, read_camp, replace_file, write_camp};
 use super::stop::{StopWaits, end_daemon, look_at_daemon};
-use super::{Camps, Failure, LOGINS_FILE, Lock, record_of};
+use super::{Camps, Failure, LOGINS_FILE, Lock};
 use crate::finished::{WrittenLogin, settled_form};
 use crate::list::is_covered;
 use crate::sha256;
@@ -29,6 +29,13 @@ pub enum NotStarted {
         path: Vec<u8>,
         other_path: Vec<u8>,
         other_tenter_folder: Vec<u8>,
+    },
+    /// A new camp may cover a part of the same files as another, whose record cannot be read.
+    MayOverlap {
+        path: Vec<u8>,
+        /// Empty when the record does not tell it.
+        other_tenter_folder: Vec<u8>,
+        failure: Failure,
     },
     /// The camp was started for another folder than the one that its policy names now.
     Moved {
@@ -145,13 +152,25 @@ impl Camps {
 
     /// Reports whether the camp of the `_tenter` folder would be a new one.
     /// It refuses a camp that cannot be started at the path beside the others.
+    /// The record of another camp must be whole only for a new camp.
     /// The caller must hold the lock on all camps.
     fn has_room_for(&self, tenter_folder: &Path, path: &[u8]) -> Result<bool, NotStarted> {
+        let own_folder = self.folder_of(tenter_folder);
         let mut is_new = true;
+        let mut unread = None;
         for folder in self.camp_folders()? {
-            let Some(other) = record_of(&folder)? else {
+            let (other, failure) = read_camp(&folder);
+            if let Some(failure) = failure {
+                if folder == own_folder {
+                    return Err(failure.into());
+                }
+                unread.get_or_insert(NotStarted::MayOverlap {
+                    path: path.to_vec(),
+                    other_tenter_folder: other.tenter_folder,
+                    failure,
+                });
                 continue;
-            };
+            }
             if other.tenter_folder != tenter_folder.as_os_str().as_bytes() {
                 if is_covered(&other.path, path) || is_covered(path, &other.path) {
                     return Err(NotStarted::Overlaps {
@@ -171,7 +190,11 @@ impl Camps {
                 is_new = false;
             }
         }
-        Ok(is_new)
+        // Two camps that are both started already were compared when the later one was new.
+        match unread {
+            Some(refused) if is_new => Err(refused),
+            _ => Ok(is_new),
+        }
     }
 }
 

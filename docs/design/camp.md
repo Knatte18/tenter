@@ -48,6 +48,9 @@ Each line is of one of three kinds:
 What a command is asked to print, such as the rows of `tenter list`, goes to standard output without such a beginning.
 
 A command that is refused, or that fails, ends with the exit code 125, and any other with 0.
+`tenter up` ends with 3 instead when [a login](network.md#settling-a-login) needs a yes and there is no terminal to ask in.
+Every check before that question has then passed, and nothing is settled or started.
+A no in the terminal ends with 125.
 `tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
 Its 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
 
@@ -70,6 +73,15 @@ The camp runs the proxy and the git guard, one of each, however many tents there
   None of them reads `TENTER_CONFIG_DIR`.
   A folder has at most one camp:
   `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
+- `tenter up` needs the record of another camp only to compare the paths, and only for a new camp:
+  - A camp that is started already, also one that has crashed, was compared with the others when the later of the two was new.
+    So it is started again whatever the record of another camp says.
+  - A new camp is refused while the record of any other cannot be read, since the two may overlap.
+    The refusal names that camp, by its folder in `/run/user` when the record does not tell more, and what to do.
+  - A camp whose own record cannot be read is refused too.
+  - What agents can write in is told by the records of the tents, and not by that of their camp.
+    So [no login is renewed](network.md#renewing-a-login) by a program that an agent of such a camp could replace.
+- The other commands need the record of another camp only when no camp with a whole record covers the folder you stand in.
 - `path` is settled by `tenter up` and stays the same until `tenter down`.
   Every policy that cannot be read stops `tenter up`.
   The refusal names the file, and the line when one is to blame.
@@ -237,8 +249,10 @@ A program that starts tents can use it to learn when to run `tenter up`:
 when the state of its camp is `crashed`, or when its camp is not in the list.
 On a camp that is `running`, `tenter up` would start the camp daemon again and cut off requests.
 `tenter up` refuses a camp that is `stopping`, and `tenter down` finishes the stopping.
-While the record of any camp cannot be read, `tenter up` refuses,
-so an entry with `fault` is one for a person to look at.
+An entry with `fault` is one for a person to look at.
+While there is one whose record cannot be read, `tenter up` refuses that camp and every new one,
+and still starts a crashed camp again when that camp's own record is whole.
+When `tenter up` ends with 3, a person must say yes to a login.
 A program cannot find a camp whose `path` is not UTF-8 by comparing paths,
 and must not take that camp as missing from the list.
 

@@ -119,7 +119,8 @@ The folder is a _tenter folder, or one that holds a _tenter folder.
 Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
 A camp that is already started gets a new camp daemon, and its tents live on.
 It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
-tenter up asks before it lets the tents use a login that is new or changed.",
+tenter up asks before it lets the tents use a login that is new or changed.
+The exit code is 3 when it must ask and there is no terminal to ask in, and 125 when it fails for another reason.",
         examples: &["tenter up", "tenter up ./shop"],
         takes: Takes::Folder,
         options: &[Choice {

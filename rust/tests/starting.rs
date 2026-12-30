@@ -120,6 +120,28 @@ fn a_camp_is_started_once_and_has_crashed_until_it_has_a_daemon() {
     assert!(
         matches!(around, Err(NotStarted::Overlaps { other_path, .. }) if other_path == COVERED.as_bytes())
     );
+
+    // A camp that is started already needs only its own record, and a new one needs that of every other.
+    let (docs, docs_folder) = ("/home/me/Code/docs", "/home/me/Code/docs/_tenter");
+    assert!(start(docs_folder, docs).is_ok());
+    let mut pathless = stopping.clone();
+    pathless.as_object_mut().unwrap().remove("path");
+    stopping["version"] = json!(99);
+    for unread in ["{", &stopping.to_string(), &pathless.to_string()] {
+        fs::write(&record, unread).unwrap();
+        assert!(matches!(start(docs_folder, docs), Ok(again) if again.before.is_some()));
+        let found = camps.find(Path::new(docs)).unwrap().unwrap();
+        assert_eq!(found.path, docs.as_bytes());
+        assert!(camps.find(Path::new(COVERED)).is_err());
+        let own = start(TENTER_FOLDER, COVERED);
+        assert!(matches!(own, Err(NotStarted::Failed(_))));
+        let inside = start(
+            "/home/me/Code/webshop/src/_tenter",
+            "/home/me/Code/webshop/src",
+        );
+        assert!(matches!(inside, Err(NotStarted::MayOverlap { .. })));
+    }
+
     let no_session = Camps {
         folder: project.around.join("missing/run"),
     };

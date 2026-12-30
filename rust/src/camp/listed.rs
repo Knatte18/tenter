@@ -97,22 +97,25 @@ pub struct ListedCamp {
 
 impl Camps {
     /// Returns the camp whose path covers the folder, in whatever state it is. The path of the folder must be looked up.
+    /// A camp whose record cannot be read counts only when no other covers the folder, since it may then be the one.
     pub fn find(&self, folder: &Path) -> Result<Option<Camp>, Failure> {
         let Some(_lock) = self.lock()? else {
             return Ok(None);
         };
         let mut found = None;
+        let mut unread = None;
         for camp_folder in self.camp_folders()? {
             let (record, failure) = read_camp(&camp_folder);
             if let Some(failure) = failure {
-                return Err(failure);
-            }
-            if found.is_none() && is_covered(folder.as_os_str().as_bytes(), &record.path) {
+                unread.get_or_insert(failure);
+            } else if is_covered(folder.as_os_str().as_bytes(), &record.path) {
+                // Camps never overlap, so no other covers the folder.
                 found = Some((camp_folder, record));
+                break;
             }
         }
         let Some((folder, record)) = found else {
-            return Ok(None);
+            return unread.map_or(Ok(None), Err);
         };
         Ok(Some(Camp {
             is_replaced: !record.is_stopping && is_replaced(&folder)?,

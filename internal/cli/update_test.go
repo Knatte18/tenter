@@ -123,7 +123,7 @@ network:
 	const ofOtherVersion = " was written by another version of tenter, or is damaged"
 	mustRefuse(t, project, "the settled logins cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
 		"run", "true")
-	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
+	mustEndWith(t, project, 3, "the logins above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
 		settledFile + ofOtherVersion + ", so each login counts as new",

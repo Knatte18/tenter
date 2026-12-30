@@ -108,6 +108,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   or when `/run/user` is emptied, as after a logout without `enable-linger`.
   The same holds after `tenter down` when a killed git [could not be ended](git.md#a-command-that-is-stopped),
   for the locks of every command that was cut off.
+  It also holds when you delete the folder of a camp whose record cannot be read, as tenter advises,
+  and its camp daemon was killed during a git command.
 - **Your own commit can be taken for the agent's**, when you make it with the same message while the agent's commit fails.
   The agent is then told that its commit was made.
 - **An agent can choose the name on its commits** in a repository that it made in an earlier tent,

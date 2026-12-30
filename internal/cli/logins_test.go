@@ -47,7 +47,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 		mustRefuse(t, project, notSettled, "run", "true")
 	}
 	first := project.ProgramID(t)
-	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
+	mustEndWith(t, project, 3, "the logins above are not settled, and there is no terminal to ask in", "up")
 	mustRefuse(t, project, notSettled, "run", "true")
 	if project.ProgramID(t) != first {
 		t.Error("a refused tenter up replaced the camp daemon")

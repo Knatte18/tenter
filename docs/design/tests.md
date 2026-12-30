@@ -229,6 +229,7 @@ The guard must take the next commit after each.
 From step 2:
 
 - Two camps cannot overlap, also when they start at once or while one is stopping.
+  While the record of one cannot be read, no new camp starts, and one with a whole record is started again.
 - `tenter down` leaves no process, mount or folder behind,
   also with a tent that ignores `TERM`, one that is stopped, and one whose output nobody reads.
   A `tenter run` started meanwhile is stopped or refused.

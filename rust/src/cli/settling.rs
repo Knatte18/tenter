@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::ask::{ask, can_ask};
+use super::ask::ask;
 use super::output::{tell, warn};
 use super::unread;
 use crate::camp::Camps;
@@ -51,14 +51,16 @@ fn lines_of(login: &WrittenLogin) -> Vec<Vec<u8>> {
     rules.chain(variables).collect()
 }
 
-/// Asks whether the logins that were shown are to be used. Every answer but a yes is a refusal.
+/// Returns the refusal for logins that were shown and need a yes, when there is no terminal to ask in.
+pub fn refuse_unasked() -> Refusal {
+    Refusal::new(
+        "the logins above are not settled, and there is no terminal to ask in: \
+         run tenter up --yes to settle them",
+    )
+}
+
+/// Asks in the terminal whether the logins that were shown are to be used. Every answer but a yes is a refusal.
 pub fn ask_to_settle() -> Result<(), Refusal> {
-    if !can_ask() {
-        return Err(Refusal::new(
-            "the logins above are not settled, and there is no terminal to ask in: \
-             run tenter up --yes to settle them",
-        ));
-    }
     if ask("tenter: let the tents use these logins?")? {
         return Ok(());
     }

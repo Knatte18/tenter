@@ -201,7 +201,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Does::Up => {
             checked?;
             let folder = asked.arguments.first().map(OsString::as_os_str);
-            up::up(&camps, machine, folder, asked.is_on("yes"))?;
+            return up::up(&camps, machine, folder, asked.is_on("yes"));
         }
         Does::Run => {
             checked?;

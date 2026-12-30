@@ -314,6 +314,7 @@ It also says when the empty folder of the command could not be removed, whether 
 A pack with a `login` line decides where your login goes, and `renew` runs a program outside the tents.
 An entry with a `login` is therefore settled by `tenter up`, together with the `env` lines of the file it stands in.
 `tenter up` shows each one that is new or changed, and asks. `tenter up --yes` shows it and goes on.
+Where there is no terminal to ask in, it ends with [an exit code of its own](camp.md#the-commands).
 
 - A new camp has settled nothing, so it asks once, also after a reboot.
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.

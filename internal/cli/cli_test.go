@@ -47,9 +47,15 @@ func commandsIn(overview string) []string {
 // mustRefuse runs a command that must be refused, and checks that its last line is an error that begins with reason.
 func mustRefuse(t *testing.T, project *tenttest.Project, reason string, arguments ...string) {
 	t.Helper()
+	mustEndWith(t, project, 125, reason, arguments...)
+}
+
+// mustEndWith is mustRefuse for a command that must end with the exit code want.
+func mustEndWith(t *testing.T, project *tenttest.Project, want int, reason string, arguments ...string) {
+	t.Helper()
 	output, code := project.Tenter(t, arguments...)
-	if code != 125 {
-		t.Errorf("tenter %v ended with %d; want 125", arguments, code)
+	if code != want {
+		t.Errorf("tenter %v ended with %d; want %d", arguments, code, want)
 	}
 	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
 	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "tenter: error: "+reason) {
@@ -219,6 +225,13 @@ func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
 	if fault, isThere := camps[1]["fault"]; isThere {
 		t.Errorf("the camp with a whole record has the fault %v; want none", fault)
 	}
+
+	whole, _ := camps[1]["policy"].(string)
+	project.MustRun(t, "up", whole)
+	project.Write(t, "../third/_tenter/policy.yaml", "path: ..")
+	third := filepath.Join(filepath.Dir(project.Folder), "third")
+	mustRefuse(t, project, third+"/_tenter/policy.yaml:1: "+third+" may overlap what another camp covers: "+records[0]+" cannot be read",
+		"up", third)
 }
 
 // filesBelow returns the path, rights, size and time of change of all that lies in folder.
