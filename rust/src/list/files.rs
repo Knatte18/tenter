@@ -10,6 +10,9 @@ pub const CERTIFICATES_FILE: &str = "/run/tenter/certificates.pem";
 /// Where a tent that holds git has the words for what the git door takes, one in each line.
 pub const GIT_COMMANDS_FILE: &str = "/run/tenter/git-commands";
 
+/// Where a tent that holds git has an empty file when a filter of the user's own takes what the git door does.
+pub const OWN_GIT_FILTER_FILE: &str = "/run/tenter/own-git-filter";
+
 /// The names that a tent knows without asking anyone.
 const HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 
@@ -53,7 +56,10 @@ impl List {
                 .collect();
             (GIT_COMMANDS_FILE, Cow::Owned(lines))
         });
-        let files = always.into_iter().chain(given).chain(git_commands);
+        let has_own_filter = self.git.is_some() && self.finished.has_own_git_filter;
+        let own_filter = has_own_filter.then_some((OWN_GIT_FILTER_FILE, Cow::Borrowed(&b""[..])));
+        let of_git = git_commands.into_iter().chain(own_filter);
+        let files = always.into_iter().chain(given).chain(of_git);
         files
             .map(|(path, content)| File { path, content })
             .collect()

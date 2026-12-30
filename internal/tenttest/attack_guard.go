@@ -4,8 +4,11 @@ package tenttest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,14 +36,19 @@ type GuardRequest struct {
 	Paths [][]byte `json:"paths"`
 }
 
-// guardAnswer is what came of a request to the git guard.
-type guardAnswer struct {
-	Version int `json:"version"`
-	// Output and Errors hold what the command wrote.
-	Output []byte `json:"output"`
-	Errors []byte `json:"errors"`
-	// Code is the exit code of the command.
-	Code int `json:"code"`
+// doorCall is a call through a door of a tent. The git guard takes one with a request as its only word.
+type doorCall struct {
+	Version int      `json:"version"`
+	Words   [][]byte `json:"words"`
+	Folder  []byte   `json:"folder"`
+}
+
+// doorOutcome is what came of a call.
+type doorOutcome struct {
+	// Code is the exit code of the work, and nil when the call was refused or the work stopped.
+	Code *int `json:"code"`
+	// Reason says why it was refused or stopped.
+	Reason string `json:"reason"`
 }
 
 // askGuard sends each request to the git guard on a connection of its own.
@@ -52,24 +60,73 @@ func askGuard(arguments []string) error {
 		if err != nil {
 			return err
 		}
+		request := []byte(arguments[0] + strings.Repeat(" ", spaces))
+		call, err := json.Marshal(doorCall{Version: 1, Words: [][]byte{request}, Folder: []byte("/")})
+		if err != nil {
+			return err
+		}
 		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: guardSocket, Net: "unix"})
 		if err != nil {
 			return err
 		}
 		// The guard can answer before it has read all.
-		if _, err := connection.Write([]byte(arguments[0] + strings.Repeat(" ", spaces))); err != nil && !isClosedByPeer(err) {
+		if _, err := connection.Write(call); err != nil && !isClosedByPeer(err) {
 			return err
 		}
 		_ = connection.CloseWrite()
-		var answer guardAnswer
-		err = json.NewDecoder(connection).Decode(&answer)
+		written, outcome, err := hearOutcome(connection)
 		connection.Close()
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%d %s\n", answer.Code, strings.TrimSpace(string(answer.Errors)))
+		if outcome.Code == nil {
+			return errors.New("the call was refused or cut off: " + outcome.Reason)
+		}
+		fmt.Printf("%d %s\n", *outcome.Code, strings.TrimSpace(written))
 	}
 	return nil
+}
+
+// hearOutcome returns what the work of the call on connection wrote as errors, and what came of the call.
+func hearOutcome(connection *net.UnixConn) (written string, outcome doorOutcome, err error) {
+	const streams, sizeOfNumber = 3, 4
+	first, beside := make([]byte, 1), make([]byte, syscall.CmsgSpace(streams*sizeOfNumber))
+	count, besideCount, _, _, err := connection.ReadMsgUnix(first, beside)
+	if err != nil {
+		return "", outcome, err
+	}
+	if besideCount == 0 {
+		// The outcome of a call that is refused comes without the streams.
+		err = json.NewDecoder(io.MultiReader(strings.NewReader(string(first[:count])), connection)).Decode(&outcome)
+		return "", outcome, err
+	}
+	messages, err := syscall.ParseSocketControlMessage(beside[:besideCount])
+	if err != nil {
+		return "", outcome, err
+	}
+	numbers, err := syscall.ParseUnixRights(&messages[0])
+	if err != nil {
+		return "", outcome, err
+	}
+	if len(numbers) != streams {
+		return "", outcome, fmt.Errorf("the call got %d streams; want %d", len(numbers), streams)
+	}
+	input := os.NewFile(uintptr(numbers[0]), "input")
+	output := os.NewFile(uintptr(numbers[1]), "output")
+	errorStream := os.NewFile(uintptr(numbers[2]), "errors")
+	input.Close()
+	defer output.Close()
+	defer errorStream.Close()
+	// The guard writes all of the output before the errors.
+	if _, err := io.Copy(io.Discard, output); err != nil {
+		return "", outcome, err
+	}
+	content, err := io.ReadAll(errorStream)
+	if err != nil {
+		return "", outcome, err
+	}
+	err = json.NewDecoder(connection).Decode(&outcome)
+	return string(content), outcome, err
 }
 
 // isClosedByPeer reports whether err means that the other side no longer takes what is written.

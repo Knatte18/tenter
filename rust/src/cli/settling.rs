@@ -1,5 +1,5 @@
 //! Shows the logins and the commands for outside that are new or changed, asks whether the tents may use them,
-//! and names the live tents that keep a login from being renewed.
+//! and names the live tents that keep a login from being renewed or whose git the git guard no longer answers.
 
 use std::path::Path;
 
@@ -78,6 +78,13 @@ fn lines_of_command(command: &OutsideCommand) -> Vec<Vec<u8>> {
         lines.push(b"arguments: any".to_vec());
     }
     lines.push([b"program: ", program].concat());
+    if command.is_git_filter() {
+        lines.push(
+            b"it takes the place of tenter's own filter for git: \
+              tenter then checks nothing of what a git command that goes out does"
+                .to_vec(),
+        );
+    }
     lines
 }
 
@@ -111,6 +118,7 @@ pub fn ask_to_settle(changed: &Agreement) -> Result<(), Refusal> {
 }
 
 /// Names each live tent of the camp of the `_tenter` folder that has a login which `agreement` does not hold as it is.
+/// It does the same for a command for outside, and for a tent whose git the git guard no longer answers.
 /// It also names each live tent of any camp that does not say where its agent can write.
 pub fn note_old_tents(
     camps: &Camps,
@@ -127,6 +135,11 @@ pub fn note_old_tents(
         };
         if tent.camp_folder != own {
             continue;
+        }
+        if list.has_lost_git_guard() && !list.git_commands.is_empty() {
+            let reason = b", was made by an older version of tenter, \
+                so the commands of its git door fail until you start it again";
+            warn(&[tent.name.as_slice(), reason].concat());
         }
         let mut logins = list.logins.iter();
         if let Some(old) = logins.find(|login| !agreement.logins.contains(login)) {

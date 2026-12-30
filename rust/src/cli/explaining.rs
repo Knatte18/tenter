@@ -31,7 +31,12 @@ const CHANGING_FILES: [&str; 10] = [
 /// Returns what the agent in a tent with the finished list can read. `policy` is the full path of the policy.
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
-    let about = about_git(&door::in_order(&words), list.holds_git());
+    let words = door::in_order(&words);
+    let about = if list.holds_git() && list.has_own_git_filter() && !words.is_empty() {
+        about_own_filter(&words)
+    } else {
+        about_git(&words, list.holds_git())
+    };
     let text = EXPLANATION
         .replace(GIT_PLACE, &about)
         .replace(OUTSIDE_PLACE, &about_outside(&list.outside));
@@ -65,6 +70,20 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
         "- These commands run outside the tent, and start in the folder you stand in:\n{names}\
          \x20 Exit code 125 and \"tenter: error:\" mean that tenter refused or stopped it, and why.\n\
          \x20 /tmp there is not /tmp here: send contents on standard input.\n"
+    )
+}
+
+/// Returns the lines about git for a tent where a program of the user's own takes what the words stand for.
+/// There is at least one word.
+fn about_own_filter(words: &[&str]) -> String {
+    let names: Vec<String> = words.iter().map(|word| format!("git {word}")).collect();
+    format!(
+        "- A .git that was here at the start is locked. A program of the user's outside the tent gets {},\n\
+         \x20 and does it or says why not. A command that goes to it reads your input:\n\
+         \x20 in a loop that reads a list, end it with < /dev/null.\n\
+         \x20 A git command that does not go to it cannot change that .git in the tent.\n\
+         \x20 In a repository you make yourself, all of git works.\n",
+        door::joined(&names, "and")
     )
 }
 

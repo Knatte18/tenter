@@ -22,7 +22,7 @@ use crate::filter::Made;
 use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
-pub use files::{CERTIFICATES_FILE, GIT_COMMANDS_FILE};
+pub use files::{CERTIFICATES_FILE, GIT_COMMANDS_FILE, OWN_GIT_FILTER_FILE};
 pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent, RoomPlaces};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
@@ -96,6 +96,8 @@ pub struct Finished {
     pub environment: Vec<Variable>,
     pub search_path: Vec<FullPath>,
     git_commands: Vec<Text>,
+    /// Whether a program of the user's own takes the commands of git that go out.
+    has_own_git_filter: bool,
     pub start_folder: FullPath,
 }
 
@@ -273,6 +275,7 @@ impl TryFrom<finished::List> for Finished {
     type Error = &'static str;
 
     fn try_from(list: finished::List) -> Result<Self, Self::Error> {
+        let has_own_git_filter = list.has_own_git_filter();
         let places = list.places.into_iter().map(Place::try_from);
         let places = places.collect::<Result<Vec<Place>, _>>()?;
         let mut finished = Self {
@@ -280,6 +283,7 @@ impl TryFrom<finished::List> for Finished {
             environment: list.environment,
             search_path: list.search_path,
             git_commands: list.git_commands,
+            has_own_git_filter,
             start_folder: list.start_folder,
         };
         finished.add(places.into_iter());

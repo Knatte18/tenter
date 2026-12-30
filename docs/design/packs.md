@@ -306,6 +306,8 @@ such as a script of yours that goes to the project and runs `tenter run make tes
 - The command can read what the policy closes to the agent,
   so list none that prints a file the agent names.
 - `/tmp` in the tent is not `/tmp` outside. The agent sends contents on standard input.
+- An entry named `git` [takes the place of tenter's own filter for git](git.md#a-filter-of-your-own),
+  and must say `arguments: any`.
 - An agent that shares files with another tent can have the agent there ask for a command that its own tent lacks.
 - `tenter up` finds the program in your `PATH` and keeps its full path.
   It refuses a program that lies where a tent of the policy can write, as for [`renew`](network.md#renewing-a-login).

@@ -1,15 +1,13 @@
-//! Serves the tents of one camp as a part of its daemon: it listens for the requests of each tent,
-//! and answers them until the tent has ended or the guard is stopped.
+//! Serves the tents of one camp as a part of its daemon: it is the filter behind a door of each tent,
+//! and does what the calls ask for until the tent has ended or the guard is stopped.
 
 use std::collections::HashMap;
-use std::io::{self, PipeReader, PipeWriter};
+use std::io::{self, PipeWriter};
 use std::os::fd::AsFd;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::commands::{self, carry_out};
@@ -19,26 +17,27 @@ use super::request::{Taken, read_request};
 use super::rooms::{Done, Report};
 use super::settings::Variables;
 use super::turns::Turns;
-use super::waiting::Ends;
+use super::waiting::{Ends, Input, wait};
 use super::{clear_killed_by, failure};
+use crate::calling::Call;
 use crate::camp::process::HeldProcess;
+use crate::doorway::serve::{Ended, Filter, Streams, Work, take_calls};
 use crate::escape;
-use crate::faults::{Faults, catch};
+use crate::faults::Faults;
 use crate::finished::List;
-use crate::listening::{Arriving, listen, next_connection, reply};
-use crate::shim::request::{Answer, FORM_VERSION};
+use crate::listening::listen;
 
-/// The name of the guard's socket in the socket folder of each tent that holds git.
+/// The name of the guard's socket in the socket folder of each tent whose git it guards.
 const SOCKET_NAME: &str = "door";
 
-/// How many requests a tent may have at once, those that wait for their turn included.
+/// How many commands a tent may have at once, those that wait for their turn included.
 const MOST_WAITING: usize = 16;
 
 /// How many commands run at once for the whole camp.
 const MOST_RUNNING: usize = 64;
 
 /// The exit code of a command that the guard refused. Git itself ends with it when it gives up.
-const EXIT_REFUSED: i32 = 128;
+const EXIT_REFUSED: u8 = 128;
 
 /// How long the clearing up after the last daemon may take, which the start of the camp waits for.
 const LONGEST_CLEARING: Duration = Duration::from_secs(15);
@@ -73,7 +72,7 @@ pub(crate) struct Guard {
 pub(crate) struct Tent {
     /// The name that the tent has in its camp.
     name: Vec<u8>,
-    /// The finished list of the tent, in its JSON form. It is empty when the tent holds no git.
+    /// The finished list of the tent, in its JSON form. It is empty when the guard takes no calls of the tent.
     list: Vec<u8>,
     /// Empty when the machine has no git.
     git: PathBuf,
@@ -171,8 +170,8 @@ impl Guard {
         bwrap: PathBuf,
         git: PathBuf,
     ) -> Result<Tent, Vec<u8>> {
-        let holds_git = list.holds_git();
-        let written = holds_git.then(|| serde_json::to_vec(list)).transpose();
+        let calls = list.calls_git_guard();
+        let written = calls.then(|| serde_json::to_vec(list)).transpose();
         let written =
             written.map_err(|error| format!("the finished list cannot be written: {error}"))?;
         Ok(Tent {
@@ -199,7 +198,8 @@ impl Guard {
         self.tents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Serves the tent until it is forgotten or the guard is stopped. A tent without git gets no socket.
+    /// Serves the tent until it is forgotten or the guard is stopped.
+    /// A tent whose git does not call the guard gets no socket.
     /// The tent must be known and not served already.
     pub fn serve(self: &Arc<Self>, tent: Tent, socket_folder: &Path) -> Result<(), Vec<u8>> {
         if tent.list.is_empty() {
@@ -212,12 +212,21 @@ impl Guard {
         if tents.is_stopped {
             return Err(b"the git guard is stopped".to_vec());
         }
-        let guard = Arc::clone(self);
         let name = tent.name.clone();
-        let thread = self
-            .faults
-            .spawn(move || guard.take_connections(&tent, listener, &ended))
-            .map_err(failed)?;
+        let calls = TentCalls {
+            guard: Arc::clone(self),
+            tent: Arc::new(tent),
+        };
+        let take = move || {
+            // The guard lets go of the tent in the same way when the tent has ended and when it is itself stopped.
+            let ended = Ended {
+                tent: ended.as_fd(),
+                door: ended.as_fd(),
+            };
+            let tell = |words: &str| (calls.guard.report)(words.as_bytes());
+            take_calls(listener, ended, &calls, MOST_WAITING, &tell);
+        };
+        let thread = self.faults.spawn(take).map_err(failed)?;
         tents.served.insert(name, Served { ends_it, thread });
         Ok(())
     }
@@ -250,94 +259,6 @@ impl Guard {
             drop(is_over);
         });
         Stopping(over)
-    }
-
-    /// Answers each connection to the tent's socket on a thread of its own, until the tent has ended.
-    /// It returns once all those threads have.
-    fn take_connections(&self, tent: &Tent, listener: UnixListener, ended: &PipeReader) {
-        let waiting = AtomicUsize::new(0);
-        let ends = Ends {
-            tent: Some(ended.as_fd()),
-            ..Ends::default()
-        };
-        thread::scope(|scope| {
-            while let Some(connection) = next_connection(&listener, &ends) {
-                // A thread that the system refuses drops the connection, and the place with it.
-                let _ = if waiting.load(Ordering::Acquire) < MOST_WAITING {
-                    let place = Counted::new(&waiting);
-                    thread::Builder::new().spawn_scoped(scope, move || {
-                        let _place = place;
-                        self.cut_off_on_fault(|| self.serve_one(tent, connection, &ends));
-                    })
-                } else {
-                    thread::Builder::new().spawn_scoped(scope, move || {
-                        let words = format!(
-                            "this tent has {MOST_WAITING} git commands under way already: try again"
-                        );
-                        self.cut_off_on_fault(|| {
-                            reply(connection, &refusal_of(words.as_bytes()), &ends);
-                        });
-                    })
-                };
-            }
-            // Nobody gets to the socket while the last commands end.
-            drop(listener);
-        });
-    }
-
-    /// Calls `work` for one request, and reports a panic in it.
-    fn cut_off_on_fault(&self, work: impl FnOnce()) {
-        if let Err(place) = catch(work) {
-            let words =
-                format!("the git guard cut off a command, since tenter has a fault: {place}");
-            (self.report)(words.as_bytes());
-        }
-    }
-
-    /// Answers the one request that comes on the connection, and closes it.
-    /// Once the tent has ended, or the guard is stopped, the connection is closed without an answer.
-    fn serve_one(&self, tent: &Tent, connection: UnixStream, ends: &Ends) {
-        let answer = match read_request(Arriving::on(&connection, ends)) {
-            Ok(request) => {
-                let asked = Ends {
-                    asker: Some(connection.as_fd()),
-                    ..*ends
-                };
-                let mut answer = None;
-                self.cut_off_on_fault(|| answer = Some(self.answer(tent, &request, &asked)));
-                answer.unwrap_or_else(|| {
-                    refusal_of(
-                        b"the git guard has a fault, which .tenter outside the tent tells about",
-                    )
-                })
-            }
-            Err(words) => refusal_of(&words),
-        };
-        // An answer from a command that was cut off here would blame the time limit.
-        if !ends.is_abandoned() {
-            reply(connection, &answer, ends);
-        }
-    }
-
-    /// Does what the request asks for in the name of the tent, and returns what the agent is told.
-    fn answer(&self, tent: &Tent, request: &Taken, asked: &Ends) -> Answer {
-        match self.carry_out_in_turn(tent, request, asked) {
-            Ok(done) => {
-                let mut errors = done.errors;
-                if done.is_cut {
-                    errors.extend_from_slice(
-                        b"\ntenter: git wrote more than the git guard passes on, and the rest is left out\n",
-                    );
-                }
-                Answer {
-                    version: FORM_VERSION,
-                    output: Some(done.output.into()),
-                    errors: Some(errors.into()),
-                    code: done.code.into(),
-                }
-            }
-            Err(words) => refusal_of(&words),
-        }
     }
 
     /// Runs the command once no other works in the same git folder and there is a place for it.
@@ -386,30 +307,62 @@ impl Guard {
     }
 }
 
-/// One of the places that are counted, which is free again when this is dropped.
-struct Counted<'a>(&'a AtomicUsize);
+/// Judges the calls of one tent, each of which holds a request for a command of git as its only word.
+struct TentCalls {
+    guard: Arc<Guard>,
+    tent: Arc<Tent>,
+}
 
-impl<'a> Counted<'a> {
-    fn new(count: &'a AtomicUsize) -> Self {
-        count.fetch_add(1, Ordering::AcqRel);
-        Self(count)
+impl Filter for TentCalls {
+    fn judge(&self, call: &Call) -> Result<Work, String> {
+        let [request] = call.words.as_slice() else {
+            return Err("the git guard takes one request in a call".to_owned());
+        };
+        let request = read_request(request.as_bytes());
+        let (guard, tent) = (Arc::clone(&self.guard), Arc::clone(&self.tent));
+        Ok(Work::Code(Box::new(move |streams, end| {
+            let ends = end.ends();
+            let done = request
+                .and_then(|request| guard.carry_out_in_turn(&tent, &request, &ends))
+                .unwrap_or_else(|words| refusal_of(&words));
+            let code = done.code;
+            // What is said of a command that was cut off here would blame the time limit.
+            if !end.has_come_within(Duration::ZERO).unwrap_or(false) {
+                pass_on(done, streams, &ends);
+            }
+            code
+        })))
     }
 }
 
-impl Drop for Counted<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Returns the answer that tells the agent why nothing came of its command.
-fn refusal_of(words: &[u8]) -> Answer {
-    let errors = format!("tenter: error: {}\n", escape::text(words));
-    Answer {
-        version: FORM_VERSION,
-        output: None,
-        errors: Some(errors.into_bytes().into()),
+/// Returns what tells the agent why nothing came of its command.
+fn refusal_of(words: &[u8]) -> Done {
+    Done {
+        errors: format!("tenter: error: {}\n", escape::text(words)).into_bytes(),
         code: EXIT_REFUSED,
+        ..Done::default()
+    }
+}
+
+/// Writes what git wrote to the streams of the call, for as long as somebody reads it and none of the ends comes.
+fn pass_on(done: Done, streams: Streams, ends: &Ends) {
+    let mut errors = done.errors;
+    if done.is_cut {
+        errors.extend_from_slice(
+            b"\ntenter: git wrote more than the git guard passes on, and the rest is left out\n",
+        );
+    }
+    for (stream, content) in [(streams.output, done.output), (streams.errors, errors)] {
+        let Ok(mut input) = Input::new(stream, content) else {
+            continue;
+        };
+        while !input.is_done() {
+            // An agent that is slow to read, as through a pager, holds up nobody but itself.
+            let woke = wait(Some(&mut input), &mut [], &[], ends, None);
+            if woke.map_or(true, |wake| wake.has_ended) {
+                return;
+            }
+        }
     }
 }
 

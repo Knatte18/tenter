@@ -1,18 +1,18 @@
-//! The form of a request to the git guard and of its answer, and the sending of the one and waiting for the other.
+//! The form of a request to the git guard, and the call that has the guard do it.
 
-use std::io::{BufReader, ErrorKind, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
+use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::list::Bytes;
+use crate::calling::{Call, Failed, Input};
+use crate::escape::readable;
+use crate::list::{Bytes, Text};
 use crate::refusal::Refusal;
 
 /// Where the guard's socket lies in a tent.
 const SOCKET: &str = "/run/tenter/sockets/door";
 
-/// The version of the form that requests and answers have.
+/// The version of the form that requests have.
 pub(crate) const FORM_VERSION: u64 = 1;
 
 /// The most bytes of a request.
@@ -49,19 +49,6 @@ struct Versioned<'a> {
     request: &'a Request,
 }
 
-/// What came of a request.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Answer {
-    pub(crate) version: u64,
-    /// What the command wrote.
-    pub output: Option<Bytes>,
-    /// What the command wrote as errors.
-    pub errors: Option<Bytes>,
-    /// The exit code of the command.
-    pub code: i32,
-}
-
 /// Reads a value that may be `null`, which is then empty.
 fn or_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -71,9 +58,10 @@ where
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// Sends the request from inside a tent to the guard of its camp, and returns the answer.
+/// Has the guard of the camp do what the request asks for, with the output and errors of this process,
+/// and returns the exit code. The input of this process is left as it is.
 /// A refusal says what the one in the tent can do about it.
-pub fn ask(request: &Request) -> Result<Answer, Refusal> {
+pub fn ask(request: &Request) -> Result<u8, Refusal> {
     let version = FORM_VERSION;
     let content = serde_json::to_vec(&Versioned { version, request })
         .map_err(|error| Refusal::because("the request cannot be written", error))?;
@@ -83,27 +71,38 @@ pub fn ask(request: &Request) -> Result<Answer, Refusal> {
              name fewer paths, or write a shorter message"
         )));
     }
-    let mut connection = UnixStream::connect(SOCKET).map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::ConnectionRefused => Refusal::new(
+    let text = |bytes: &[u8]| {
+        Text::new(bytes.to_vec()).expect("no path and no text in JSON holds a zero byte")
+    };
+    let call = Call::new(vec![text(&content)], text(request.folder.as_bytes()));
+    match call.make(Path::new(SOCKET), Input::Nothing) {
+        // What the command did stands, also when a part of what it said could not be written.
+        Err(Failed::NotCarried {
+            code: Some(code), ..
+        }) => Ok(code),
+        made => made.map_err(explain),
+    }
+}
+
+/// Returns the refusal for a call that did not end by itself.
+fn explain(failed: Failed) -> Refusal {
+    const WHAT_TO_DO: &str = "look with git status and git log at whether the command was done, \
+        and when it was not, try again";
+    match failed {
+        Failed::NoDoor | Failed::Closed => Refusal::new(
             "the git guard does not answer: someone outside the tent must run tenter up",
         ),
-        _ => Refusal::because("the git guard cannot be reached", error),
-    })?;
-    // The guard can refuse before it has read all, and what it says then tells more than these errors.
-    let _ = connection.write_all(&content);
-    let _ = connection.shutdown(Shutdown::Write);
-    let answers = serde_json::Deserializer::from_reader(BufReader::new(connection));
-    let Some(Ok(answer)) = answers.into_iter::<Answer>().next() else {
-        return Err(Refusal::new(
-            "the git guard gave no answer: look with git status and git log at whether the command was done, \
-             and when it was not, try again",
-        ));
-    };
-    if answer.version != FORM_VERSION {
-        return Err(Refusal::new(
-            "the git guard is of another version of tenter than this tent: \
-             someone outside must run tenter up and start a new tent",
-        ));
+        Failed::Refused(reason) => Refusal::new(readable(reason.as_bytes())),
+        Failed::Stopped(reason) => {
+            let reason = readable(reason.as_bytes());
+            Refusal::new(format!(
+                "the git guard cut off the command: {reason}: {WHAT_TO_DO}"
+            ))
+        }
+        Failed::Lost => Refusal::new(format!("the git guard gave no answer: {WHAT_TO_DO}")),
+        Failed::NotCarried { error, .. } => Refusal::new(format!(
+            "the git guard's answer cannot be carried on: {error}: {WHAT_TO_DO}"
+        )),
+        Failed::Error(error) => Refusal::because("the git guard cannot be reached", error),
     }
-    Ok(answer)
 }

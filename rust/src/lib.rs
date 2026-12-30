@@ -14,6 +14,7 @@
 //! The modules that work out the list start no program, and the modules that make a tent do not call them.
 
 pub mod ask;
+pub mod calling;
 pub mod camp;
 mod camp_path;
 pub mod cli;

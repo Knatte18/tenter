@@ -9,6 +9,9 @@ const QUOTES: [char; 3] = ['"', '\'', '\\'];
 /// The word that lets the agent add arguments of its own.
 const ANY: &str = "any";
 
+/// The name of the command that takes the place of tenter's own filter for git.
+const GIT_FILTER: &str = "git";
+
 /// A command that an agent can have run outside its tent.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutsideLine {
@@ -41,6 +44,12 @@ impl Reader {
                 return Err(self.refuse(key, reason));
             }
             let (words, takes_arguments) = self.outside_command(name, value)?;
+            if name == GIT_FILTER && !takes_arguments {
+                let reason = "a command with the name git takes the place of tenter's own filter for git, \
+                    and gets what the agent gives git: write it as {run: my-git-filter, arguments: any}, \
+                    or give it another name";
+                return Err(self.refuse(key, reason));
+            }
             Ok(OutsideLine {
                 position: self.at(key),
                 name: name.to_owned(),

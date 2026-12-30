@@ -8,9 +8,8 @@ mod tents;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, Permissions, TryLockError};
-use std::io::{self, Write};
-use std::net::Shutdown;
-use std::os::fd::AsFd;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
@@ -22,7 +21,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::Pid;
-use serde_json::{Value, json};
+use serde_json::{Value, from_value, json};
+use tenter::calling::{Call, Failed, Input};
 use tenter::camp::process::start_time;
 use tenter::guard::clear_killed;
 use tenter::guard::commands::{Tent, carry_out};
@@ -39,7 +39,7 @@ use tenter::repositories::repository;
 
 use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect, install_script};
 use lists::{place, raw, right_list};
-use tents::{Project, TENTER};
+use tents::{PART, Project, TENTER};
 
 /// Returns a request of the form that is taken, with these fields.
 fn request(fields: Value) -> Vec<u8> {
@@ -791,6 +791,11 @@ fn keeps_a_git_that_attacks_in_the_rooms_where_it_changes_files() {
 
 #[test]
 fn tells_why_a_room_was_not_made() {
+    if let Some(sockets) = env::var_os(PART) {
+        let made = call_for_commit(&env::current_dir().unwrap(), Path::new(&sockets));
+        assert!(matches!(made, Ok(128)));
+        return;
+    }
     let project = repository_beside_a_camp("guard-no-room");
     project.stand_in_for_bwrap("bwrap", "echo no room here >&2; exit 1");
     let reports = Reports::default();
@@ -809,9 +814,16 @@ fn tells_why_a_room_was_not_made() {
     let tent = add_tent(&project, "one", Path::new("/usr/bin/git"), &[]);
     daemon.serve("one");
     let refuses_with = |want: &str| {
-        let answer: Value = serde_json::from_reader(ask_for_commit(&project, &tent)).unwrap();
+        // A call writes to the errors of its process, so this test makes it in a process of its own.
+        let called = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "tells_why_a_room_was_not_made"])
+            .env(PART, tent.folder.join("sockets"))
+            .current_dir(&project.folder)
+            .output()
+            .unwrap();
+        assert!(called.status.success(), "{called:?}");
         let want = format!("tenter: error: the git guard could not run git: {want}\n");
-        assert_eq!(answer["errors"], raw(&want), "want {want}");
+        assert_eq!(String::from_utf8_lossy(&called.stderr), want);
     };
     let program = project.around.join("programs/tenter");
     fs::remove_file(&program).unwrap();
@@ -1488,24 +1500,29 @@ fn connect_to_guard(tent: &LiveTent) -> io::Result<UnixStream> {
     connect(&tent.folder.join("sockets"), "door")
 }
 
-/// Sends the tent's request for a commit, and returns the connection that the answer comes on.
-fn ask_for_commit(project: &Project, tent: &LiveTent) -> UnixStream {
-    let mut connection = connect_to_guard(tent).unwrap();
+/// Calls the guard through its socket in the folder for a commit in the repository, and returns what comes of it.
+fn call_for_commit(repository: &Path, sockets: &Path) -> Result<u8, Failed> {
+    let folder = raw(repository.as_os_str().as_bytes());
     let content = request(json!({
-        "folder": raw(project.folder.as_os_str().as_bytes()),
+        "folder": folder,
         "command": "commit",
         "options": ["--allow-empty"],
         "message": raw("message"),
     }));
-    connection.write_all(&content).unwrap();
-    connection.shutdown(Shutdown::Write).unwrap();
-    connection
+    let call = Call::new(
+        from_value(json!([raw(content)])).unwrap(),
+        from_value(folder).unwrap(),
+    );
+    // The path of a socket has a short limit, which the folder of the build can pass.
+    let sockets = File::open(sockets).unwrap();
+    let socket = format!("/proc/self/fd/{}/door", sockets.as_raw_fd());
+    call.make(Path::new(&socket), Input::Nothing)
 }
 
 /// Has the tent make a commit, and checks that it is made.
 fn commit_through(project: &Project, tent: &LiveTent) {
-    let answer: Value = serde_json::from_reader(ask_for_commit(project, tent)).unwrap();
-    assert_eq!(answer["code"], 0, "{answer}");
+    let made = call_for_commit(&project.folder, &tent.folder.join("sockets"));
+    assert!(matches!(made, Ok(0)));
 }
 
 #[test]
@@ -1580,7 +1597,8 @@ fn stops_git_and_clears_up_when_the_daemon_is_asked_to_end() {
     let tent = add_tent(&project, "one", &script, &[("tools", "read")]);
     daemon.serve("one");
 
-    let _asker = ask_for_commit(&project, &tent);
+    let (repository, sockets) = (project.folder.clone(), tent.folder.join("sockets"));
+    let asker = thread::spawn(move || call_for_commit(&repository, &sockets));
     let lock = project.folder.join(".git/index.lock");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !lock.exists() {
@@ -1603,6 +1621,8 @@ fn stops_git_and_clears_up_when_the_daemon_is_asked_to_end() {
     assert!(daemon.wait().success());
     // A request has ten seconds to come, and the silent connection is not waited for.
     assert!(asked.elapsed() < Duration::from_secs(9));
+    // The guard says nothing of a command that it stopped so, since it does not know what git got done.
+    assert!(matches!(asker.join().unwrap(), Err(Failed::Lost)));
     assert!(!lock.exists());
     for folder in ["commands", "rooms"] {
         assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());

@@ -6,15 +6,18 @@ mod tents;
 
 use std::env;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use serde_json::{Value, json};
+use tenter::calling::Call;
+use tenter::doorway::serve::{CallEnd, Ended, Filter, Streams, Work, take_calls};
 
 use lists::{link, raw};
 use tents::{PART, Project, USUAL_LIMITS, own_program, run_test_in_tent};
@@ -449,24 +452,39 @@ const LISTING: &[&str] = &[
     "tag -n1",
 ];
 
-/// Answers every request at the socket in the tent, once it has given it to the receiver that is returned.
-fn stand_in_for_the_guard() -> mpsc::Receiver<Value> {
+/// Gives the request of each call to the sender, and does nothing but answer it.
+struct StandIn(Sender<Value>);
+
+impl Filter for StandIn {
+    fn judge(&self, call: &Call) -> Result<Work, String> {
+        let [request] = call.words.as_slice() else {
+            return Err("a call has one request".to_owned());
+        };
+        let request = serde_json::from_slice(request.as_bytes()).unwrap();
+        self.0.send(request).unwrap();
+        Ok(Work::Code(Box::new(|streams: Streams, _: CallEnd| {
+            let (mut output, mut errors) = (streams.output, streams.errors);
+            output.write_all(b"out\xff").unwrap();
+            errors.write_all(b"err").unwrap();
+            7
+        })))
+    }
+}
+
+/// Answers every call at the socket in the tent, once it has given its request to the receiver that is returned.
+fn stand_in_for_the_guard() -> Receiver<Value> {
     fs::create_dir("/tmp/sockets").unwrap();
     let listener = UnixListener::bind("/tmp/sockets/door").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let (sender, requests) = mpsc::channel();
     thread::spawn(move || {
-        for connection in listener.incoming() {
-            let mut connection = connection.unwrap();
-            let mut request = Vec::new();
-            connection.read_to_end(&mut request).unwrap();
-            sender
-                .send(serde_json::from_slice(&request).unwrap())
-                .unwrap();
-            let answer =
-                json!({"version": 1, "output": raw(b"out\xff"), "errors": raw("err"), "code": 7});
-            // The one who asks may close as soon as it has the whole value, so it goes in one write.
-            connection.write_all(answer.to_string().as_bytes()).unwrap();
-        }
+        let (never, _held) = io::pipe().unwrap();
+        let ended = Ended {
+            tent: never.as_fd(),
+            door: never.as_fd(),
+        };
+        let faults = |words: &str| panic!("{words}");
+        take_calls(listener, ended, &StandIn(sender), 1, &faults);
     });
     requests
 }

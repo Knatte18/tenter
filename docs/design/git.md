@@ -40,6 +40,7 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
   With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used.
 - When nothing answers at the guard, the shim says that someone outside must run `tenter up`.
+- With [a filter of your own](#a-filter-of-your-own), the shim sends the command there and not to the guard.
 
 The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has, those that the policy can add,
 and what the agent can do itself where one is missing:
@@ -99,6 +100,8 @@ The git door is the whole way out of the tent for [these commands](#the-commands
 - **The git shim** stands where `git` is in the tent, and sends the commands out.
 - **The git guard** is the part outside, in [the camp daemon](camp.md#the-camp-daemon).
   It judges each command and carries it out.
+  It is the filter for git that tenter ships, and gets its calls through
+  [the same code](rust.md#the-door-process) as the commands under `outside`.
 - **A git room** is a small tent that the guard runs git in.
   The [`tenter`](rust.md#the-git-rooms) that the daemon was started from makes it.
 
@@ -180,6 +183,7 @@ The rest of its rules:
 - **A commit or tag gets your own name and address**, and your own ignore file counts. The guard reads both outside the tent.
   A name, an address or an ignore file that the repository itself sets goes before yours.
 - **It never signs a commit or a tag** with your key.
+- **It takes at most 16 commands of one tent at once**, those that wait included, and refuses one more.
 - **It takes one command at a time in each worktree**, and the next one waits. Different worktrees do not wait for each other.
   Your own git and other camps do not wait with them: when one of those holds a lock, the agent gets git's own message.
 - **It stops a command after 60 seconds**, and [leaves no lock behind](#a-command-that-is-stopped).
@@ -349,6 +353,35 @@ The answer says to have it done outside the tent.
   The agent makes a new commit instead.
 - `--author` is refused, since it puts another name on the commit.
 - The guard writes git's command line itself, and passes on no word of the agent's as an option.
+
+## A filter of your own
+
+A program of yours can take the place of the git guard, with an entry named `git` under [`outside`](packs.md#commands-that-run-outside):
+
+```yaml
+packs: [git]
+git:   [add, commit]
+outside:
+  git: {run: my-git, arguments: any}
+```
+
+- **Tenter then checks nothing of what a command does.** None of the rules of [the git door](#the-git-door) holds:
+  no git room, no closed file left out, no hook skipped. `tenter up` says so when it asks for your yes.
+  [doors.md](doors.md#a-filter-for-git) says what such a program must look out for.
+- The agent writes `git commit` as before.
+  The shim sends a command whose name [the line `git`](#the-commands-of-the-door) lets in, where `.git` is locked.
+  The agent can also reach the program with any words, as `tenter outside git`:
+  see [a filter for git](doors.md#a-filter-for-git).
+- The program gets the words as the agent wrote them, also those before the command, such as `-C <folder>`,
+  and the agent's input. The shim refuses none of them.
+  It reads the input at once, also when the program does not,
+  so a loop that reads a list needs `git add "$file" < /dev/null`.
+- The program gets none of the agent's variables.
+  The shim names in one line those that are set and change what a path means, such as `GIT_LITERAL_PATHSPECS`,
+  or give the name or time of a commit or tag, such as `GIT_AUTHOR_NAME`.
+- `.git` stays locked in the tent, and the git guard does not listen for it.
+- The entry must say `arguments: any`, and is refused without.
+- It holds for each tent that has the entry, so one in a pack is gone with `--without` that pack, and the guard is then back.
 
 ## New repositories
 

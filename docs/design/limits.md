@@ -10,7 +10,8 @@ These hold with the limits listed under [Not promised](#not-promised).
 - It connects only to the addresses they open.
 - It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
 - It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
-  [a cache of a pack](packs.md#caches). Commits, and the other commands that the policy lists, go through the git door.
+  [a cache of a pack](packs.md#caches). Commits, and the other commands that the policy lists, go through the git door,
+  or to [a filter of your own](#commits).
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
 - It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
   In a cache this holds only for the camp's own,
@@ -114,6 +115,12 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 ### Commits
 
+- **Tenter checks nothing of what [a git filter of your own](git.md#a-filter-of-your-own) does.**
+  With an entry named `git` under `outside`, the commands that change a locked `.git` go to that program,
+  and so does whatever the agent gives `tenter outside git`.
+  The program runs with all your rights.
+  It can commit a closed file, start a hook or a program that an agent has named in a repository,
+  and change files that are locked in another tent.
 - **A new file in an open folder inside a closed one can be missed** by `git add`.
   Git finds it only when the command names that file and no other.
 - **The git guard can remove a lock that is not its own**, after it has killed a git, when git itself crashes,

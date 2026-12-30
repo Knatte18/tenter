@@ -16,7 +16,7 @@ use rustix::net::{
 const BEGUN: u8 = b'+';
 
 /// The ends of a call's streams that the one who asks gets.
-pub(super) struct Theirs {
+pub(crate) struct Theirs {
     pub input: PipeWriter,
     pub output: PipeReader,
     pub errors: PipeReader,
@@ -32,7 +32,7 @@ pub(super) enum First {
 }
 
 /// Sends the pipes. The connection must have nothing on its way that was not taken.
-pub(super) fn send(connection: &UnixStream, pipes: &Theirs) -> io::Result<()> {
+pub(crate) fn send(connection: &UnixStream, pipes: &Theirs) -> io::Result<()> {
     let files = [
         pipes.input.as_fd(),
         pipes.output.as_fd(),

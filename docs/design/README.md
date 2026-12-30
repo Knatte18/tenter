@@ -68,7 +68,7 @@ The agent has two ways out of the tent, and a third when the policy lists comman
    It is `tenter-proxy`, which runs outside the tent. The camp daemon starts it.
 2. **The git door** takes `git add`, `git commit` and what else the policy lists to the git guard outside,
    which runs them, since the agent itself cannot write in `.git`.
-   The guard is a part of the camp daemon.
+   The guard is a part of the camp daemon. [A filter of your own](git.md#a-filter-of-your-own) can take its place.
 3. **The door process** runs [the listed commands](packs.md#commands-that-run-outside) outside, with all your rights,
    when the agent calls them with `tenter outside`.
 

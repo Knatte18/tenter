@@ -57,6 +57,34 @@ Everything the agent sends is made to trick you, so look out for these:
 `/tmp` in the tent is not `/tmp` outside. Have the agent send contents on standard input:
 `tenter outside note < /tmp/text`.
 
+## A filter for git
+
+An entry named `git` takes the place of [the git guard](git.md#the-git-door), the filter for git that tenter ships:
+
+```yaml
+outside:
+  git: {run: my-git, arguments: any}
+```
+
+The agent writes `git commit -m "Fix the cart"` as before, and `my-git` gets the words `commit`, `-m` and `Fix the cart`.
+The shim sends only a command that [the policy lists](git.md#the-commands-of-the-door),
+and only where `.git` is locked in the tent.
+It goes by the name of the command alone, so with `restore` listed, `git reset --hard` comes as well.
+The agent can also call the filter itself, as `tenter outside git push --force`,
+with any words and from any folder that the policy opens, so the filter must refuse every form that it does not know.
+
+**Tenter checks nothing of what such a filter does**, and `tenter up` says so when it asks you to agree.
+The agent still cannot write in `.git` itself, but whatever your filter lets through is done with all your rights.
+A filter that only passes the words on to `git` lets the agent run any program outside:
+
+- Git starts the hooks, the filters and the other programs that the settings of a repository name,
+  and an agent may have made that repository.
+- An option can start a program or write a file, also one before the command, such as `-c core.fsmonitor=<program>`.
+- `git add` takes a file that the policy closes, and the agent then reads it in the history.
+
+So let through a few exact forms, such as `commit -m <text>`, in the repositories that you know,
+and turn off what starts programs, as with `-c core.hooksPath=/dev/null`.
+
 ## What a command gets
 
 - **Its arguments**: the words of the line in the policy, and then those of the agent when the line has `arguments: any`.
@@ -98,6 +126,8 @@ that would do harm in the hands of an agent it can share files with.
 - **125 with a text that begins with `tenter: error: `** is from tenter.
   `the command was not run outside: ` follows when the call was refused,
   and `the command outside was cut off: ` when the command had begun.
+  A command that the agent writes as `git ...` for [a filter for git](#a-filter-for-git) ends with 128 in place of 125,
+  as git does when it gives up, with the same text.
 - When `tenter outside` or its tent ends first, the command and all in its process group get `TERM`,
   and `KILL` after five seconds.
   The same happens when the door process ends, as at `tenter up` and `tenter down`.
@@ -109,12 +139,15 @@ that would do harm in the hands of an agent it can share files with.
 
 The commands are started by a process of their own, `tenter door-process`, one for each camp.
 `tenter up` starts it after [the camp daemon](camp.md#the-camp-daemon), and only when the policy or a pack has a line under `outside`.
-What an agent does to it can therefore not reach the network, the logins or the commits of the camp.
+What an agent does to it can therefore not reach the network or the logins of the camp,
+nor, without an entry named `git`, its commits.
 
 - It listens in the socket folder of each tent, and knows the tent by the socket that a call came through.
   A tent has no such socket when it has no commands.
 - It starts only what the user [has settled](network.md#settling-a-login), with the program that `tenter up` found.
-- When it has ended, calls are refused until `tenter up` starts it again, and nothing else in the camp is touched.
+- When it has ended, calls are refused until `tenter up` starts it again.
+  Without an entry named `git`, nothing else in the camp is touched.
+  With one, the git commands that go to it go through this process, and are refused meanwhile.
   The tents that run reach the new one without being started anew.
   `tenter camps --json` [says whether it lives](camp.md#every-camp-at-once).
 - When it was killed, the next `tenter up` or `tenter down` stops the commands that it left.

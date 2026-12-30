@@ -22,9 +22,10 @@ use std::time::Duration;
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
+use crate::calling::outside::SOCKET_NAME;
 use crate::camp::{CampProcess, Camps, HeldCamp, HeldTent, read_agreement};
 use crate::daemon::{NotServed, answer, answer_requests, read_variables, take_handed};
-use crate::doorway::serve::{Ended, Rules, take_calls};
+use crate::doorway::serve::{Ended, Programs, take_calls};
 use crate::doorway::stop_left;
 use crate::faults::{EXIT_FAILED, Faults, note_panics};
 use crate::finished::OutsideCommand;
@@ -37,9 +38,6 @@ use filter::TentFilter;
 /// The first argument that asks to be the door process of a camp.
 /// The full path of the camp's folder follows it, and then that of `.tenter`.
 pub const WORD: &str = "door-process";
-
-/// The name of the socket in the socket folder of each tent, which is also where the tent sees it.
-pub(crate) const SOCKET_NAME: &str = "outside";
 
 /// The name of the socket in the camp's folder where the process is asked to serve a tent.
 pub(crate) const CAMP_SOCKET: &str = "door-socket";
@@ -106,7 +104,7 @@ struct Doors {
     settled: Vec<OutsideCommand>,
     /// The variables of the `tenter up` that started the camp.
     environment: Variables,
-    rules: Rules,
+    programs: Arc<Programs>,
     /// Hangs up when the process is to end.
     ended: PipeReader,
     /// The thread of each tent, by the name of the tent. There is no map once the process is ending.
@@ -153,13 +151,14 @@ impl Doors {
         let name = tent.name.clone();
         let doors = Arc::clone(self);
         let thread = self.faults.spawn(move || {
-            let filter = TentFilter::new(&tent, &doors.settled, &doors.environment);
+            let (settled, environment) = (&doors.settled, &doors.environment);
+            let filter = TentFilter::new(&tent, settled, environment, &doors.programs);
             let ended = Ended {
                 tent: tent.maker.as_open_file(),
                 door: doors.ended.as_fd(),
             };
             let tell = |words: &str| doors.faults.write(words.as_bytes());
-            take_calls(&listener, ended, &filter, &doors.rules, &tell);
+            take_calls(listener, ended, &filter, MOST_COMMANDS, &tell);
             if let Some(tents) = doors.lock_tents().as_mut() {
                 tents.remove(&tent.name);
             }
@@ -199,12 +198,11 @@ impl Running {
         let camp =
             HeldCamp::hold(camp_folder, CampProcess::Door).map_err(|failure| failure.text())?;
         let agreement = read_agreement(camp_folder).map_err(|failure| failure.text())?;
-        let rules = Rules {
-            most_calls: MOST_COMMANDS,
+        let programs = Programs {
             grace,
             marks: camp_folder.join(MARKS_FOLDER),
         };
-        rules
+        programs
             .begin(&|words| faults.write(words.as_bytes()))
             .map_err(failed("make the folder for the marks of commands"))?;
         let (ended, ends_calls) = io::pipe().map_err(failed("open a pipe"))?;
@@ -217,7 +215,7 @@ impl Running {
             faults: Arc::clone(faults),
             settled: agreement.outside,
             environment,
-            rules,
+            programs: Arc::new(programs),
             ended,
             tents: Mutex::new(Some(HashMap::new())),
         });

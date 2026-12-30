@@ -317,6 +317,9 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	if seen := tenttest.GitOutside(t, open, "log", "--format=%an %s"); seen != "You good\nme before\n" {
 		t.Errorf("the commits are %q; want the good one after the first", seen)
 	}
+	if got := project.InTent(t, "open", "git commit --allow-empty -m unheard >/dev/full"); got.Code != 0 || got.Errors != "" {
+		t.Errorf("a commit whose output cannot be written ended with %d and wrote %q; want 0 and nothing", got.Code, got.Errors)
+	}
 }
 
 func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {

@@ -1,12 +1,9 @@
 //! Reads a request to the git guard, and says which requests the guard takes.
 
-use std::io::{ErrorKind, Read};
-
 use serde::Deserialize;
 
 use crate::door::{Command, Work};
 use crate::list::Object;
-use crate::listening::LONGEST_SENDING;
 use crate::shim::request::{FORM_VERSION, LONGEST_REQUEST, Request};
 
 /// The most bytes of one path.
@@ -97,33 +94,20 @@ pub(super) fn argument_size(path: &[u8]) -> usize {
 
 /// Reads the one request that comes from a tent, and refuses one for a command, an option or a combination
 /// that the guard does not take. The words of a refusal hold text of the agent as it is, so it is not safe to print.
-pub fn read_request(from: impl Read) -> Result<Taken, Vec<u8>> {
-    let request = read_form(from)?;
+pub fn read_request(content: &[u8]) -> Result<Taken, Vec<u8>> {
+    let request = read_form(content)?;
     let command = check(&request)?;
     Ok(Taken { request, command })
 }
 
 /// Reads the request, whatever it asks for.
-fn read_form(from: impl Read) -> Result<Request, String> {
-    let mut content = Vec::new();
-    let read = from
-        .take(LONGEST_REQUEST as u64 + 1)
-        .read_to_end(&mut content);
-    if let Err(error) = read {
-        return Err(match error.kind() {
-            ErrorKind::WouldBlock | ErrorKind::TimedOut => format!(
-                "the request had not come after {}s",
-                LONGEST_SENDING.as_secs()
-            ),
-            _ => "the request was cut off".into(),
-        });
-    }
+fn read_form(content: &[u8]) -> Result<Request, String> {
     if content.len() > LONGEST_REQUEST {
         return Err(format!(
             "the request holds more than {LONGEST_REQUEST} bytes"
         ));
     }
-    let Ok(Object(Version { version })) = serde_json::from_slice(&content) else {
+    let Ok(Object(Version { version })) = serde_json::from_slice(content) else {
         return Err("the request is cut off or has no known form".into());
     };
     if version.and_then(|version| u64::try_from(version).ok()) != Some(FORM_VERSION) {
@@ -133,7 +117,7 @@ fn read_form(from: impl Read) -> Result<Request, String> {
                 .into(),
         );
     }
-    let Ok(Object(request)) = serde_json::from_slice(&content) else {
+    let Ok(Object(request)) = serde_json::from_slice(content) else {
         return Err("the request has no known form".into());
     };
     Ok(request)

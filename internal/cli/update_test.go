@@ -72,18 +72,55 @@ func answerInPlaceOfDaemon(t *testing.T, socket string, refuse func(version int,
 	return listener
 }
 
+// startOfLastRelease starts a tent and gives it the finished list that v1.5.0 would have written for it.
+// ask has the tent get an address, or commit in the repository main, and returns what came of it.
+func startOfLastRelease(t *testing.T, project *tenttest.Project) (ask func(line string) string) {
+	t.Helper()
+	tent, ask := startAsker(t, project, `while read -r asked; do
+	if [ "$asked" = commit ]; then
+		git -C main commit --quiet --allow-empty -m x 2> /tmp/said
+		echo "$? $(cat /tmp/said)"
+	else
+		"$@" "$asked"
+	fi
+done`, "fetch")
+	if got := ask("commit"); got != "0 \n" {
+		t.Errorf("a commit before the update gave %q; want 0", got)
+	}
+	record, _ := recordOf(t, project, tent)
+	file := filepath.Join(filepath.Dir(record), "list")
+	list := map[string]any{}
+	if err := json.Unmarshal([]byte(readFile(t, file)), &list); err != nil {
+		t.Fatal(err)
+	}
+	list["version"] = 9
+	delete(list, "outside")
+	content, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, file, content)
+	return ask
+}
+
 func TestCampOfTheVersionBeforeGoesOnAfterUp(t *testing.T) {
 	t.Parallel()
 	const address, refused = "http://old.example.com/", "network: [old.example.com:80]"
 	project := tenttest.NewCamp(t, `write: [.]
+packs: [git]
 env: [MODE=a]
 network:
   - open.example.com
+  - open.example.com:80
   - address: api.example.com
     via: EXAMPLE_URL
     allow: [GET /first]
     login: {file: ~/login.json, key: token}`)
 	routeToServer(t, project, "old.example.com", "23.1.2.3")
+	routeToServer(t, project, "open.example.com", "23.1.2.4")
+	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	project.MakeRepository(t, "main")
+	askLast := startOfLastRelease(t, project)
 	tent, fetch := startFetcher(t, project)
 	if got := fetch(address); !strings.Contains(got, refused) {
 		t.Errorf("by its own list, the tent got %s; want %q in it", got, refused)
@@ -148,10 +185,17 @@ network:
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network and no commits until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",
+		"was made by an older version of tenter, so the commands of its git door fail until you start it again",
 	} {
 		if !strings.Contains(said, want) {
-			t.Errorf("tenter up said %q; want %q about the tent of v1.1.0", said, want)
+			t.Errorf("tenter up said %q; want %q about the old tents", said, want)
 		}
+	}
+	if got := askLast("commit"); !strings.HasPrefix(got, "128 ") || !strings.Contains(got, "must run tenter up") {
+		t.Errorf("a commit in the tent of v1.5.0 gave %q; want 128 and what to do", got)
+	}
+	if got := askLast("http://open.example.com/"); !strings.Contains(got, "served") {
+		t.Errorf("the tent of v1.5.0 got %q; want its network", got)
 	}
 	if after, err := os.ReadFile(settledFile); err != nil || !bytes.Equal(after, settled) {
 		t.Errorf("after tenter up the settled logins are %q, %v; want %q", after, err, settled)
@@ -159,7 +203,9 @@ network:
 	if got := fetch(address); !strings.Contains(got, "must run tenter up") {
 		t.Errorf("the tent of v1.1.0 got %s; want no network", got)
 	}
-	project.MustRun(t, "run", "true")
+	if got := project.InTent(t, "main", "git commit --quiet --allow-empty -m y"); got.Code != 0 {
+		t.Errorf("a commit in a new tent ended with %d: %s", got.Code, got.Errors)
+	}
 	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]")
 	if said := project.MustRun(t, "up"); strings.Contains(said, settledFile) {

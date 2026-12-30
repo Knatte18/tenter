@@ -33,12 +33,15 @@ pub struct Ends<'a> {
     pub asker: Option<BorrowedFd<'a>>,
     /// An open file that can be read, or hangs up, when the tent that asked has ended.
     pub tent: Option<BorrowedFd<'a>>,
+    /// An open file that can be read, or hangs up, when the door that the request came through is to end.
+    pub door: Option<BorrowedFd<'a>>,
     /// When the time for the command is over.
     pub deadline: Option<Instant>,
 }
 
 impl Ends<'_> {
-    /// Reports whether the one who asked is gone, or the tent has ended. The time for the command does not count.
+    /// Reports whether the one who asked is gone, or the tent or the door has ended.
+    /// The time for the command does not count.
     pub(super) fn is_abandoned(&self) -> bool {
         let watched = Ends {
             deadline: None,
@@ -168,8 +171,8 @@ pub(crate) fn wait(
     if let Some(asker) = ends.asker {
         files.push(PollFd::from_borrowed_fd(asker, PollFlags::empty()));
     }
-    if let Some(tent) = ends.tent {
-        files.push(PollFd::from_borrowed_fd(tent, PollFlags::IN));
+    for end in [ends.tent, ends.door].into_iter().flatten() {
+        files.push(PollFd::from_borrowed_fd(end, PollFlags::IN));
     }
     let pipes_at = files.len();
     let to = input.as_ref().and_then(|input| input.to.as_ref());

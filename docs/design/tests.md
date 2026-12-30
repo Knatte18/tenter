@@ -250,6 +250,8 @@ The guard must take the next commit after each.
   The agent is told that it was cut off. A process in a session of its own lives on each time.
 - A live tent reaches a door process that was started again, and `tenter camps --json` tells whether there is one.
 - A command starts a tent of its own.
+- A git filter of the user's gets the words, the folder and the input of the agent's `git commit`, and its refusal reaches the agent.
+  `.git` stays locked in that tent, and the git guard has no socket there.
 
 ### The camp
 
@@ -301,6 +303,8 @@ From step 3:
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
+- A live tent with a finished list like that of `v1.5.0` keeps its network after `tenter up`, which names it for its git.
+  Its commit fails with what to do.
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about every login again, also one that was settled.
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
   `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.

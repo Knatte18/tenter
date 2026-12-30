@@ -1,8 +1,8 @@
-//! Sends a command in a locked repository to the git guard, with the text of the files that its options name.
+//! Sends a command in a locked repository out of the tent: to the git guard, with the text of the files that its options
+//! name, or to the user's own filter as the agent wrote it.
 
 use std::env;
-use std::ffi::OsString;
-use std::io::{self, Write};
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::ExitCode;
 
@@ -10,8 +10,10 @@ use super::command::{Asked, set_among};
 use super::request::{self, Request};
 use super::words::Words;
 use super::{GIVEN_UP, paths, say};
+use crate::calling::outside::run_outside_in_place;
 use crate::door::{Command, Work};
 use crate::escape;
+use crate::finished::GIT_NAME;
 use crate::list::Bytes;
 use crate::refusal::Refusal;
 
@@ -33,28 +35,39 @@ const NAME_VARIABLES: [&str; 6] = [
     "GIT_COMMITTER_DATE",
 ];
 
-/// Has the git guard do the command, writes what git wrote, and returns the exit code.
+/// Has the git guard do the command, and returns the exit code.
 /// `forms` are those of the command that the tent has.
 pub fn send(forms: &[&'static Command], asked: &Asked) -> ExitCode {
-    match request_of(forms, asked).and_then(|request| request::ask(&request)) {
-        Ok(answer) => {
-            // This fails only when nobody reads it.
-            let _ = write_all(io::stdout(), answer.output.as_ref());
-            let _ = write_all(io::stderr(), answer.errors.as_ref());
-            // The kernel, too, keeps only the last byte of an exit code.
-            ExitCode::from(answer.code as u8)
-        }
-        Err(refusal) => {
-            say(&format!("error: {refusal}"));
-            ExitCode::from(GIVEN_UP)
-        }
-    }
+    code_of(request_of(forms, asked).and_then(|request| request::ask(&request)))
 }
 
-/// Writes the bytes, if there are any.
-fn write_all(mut to: impl Write, bytes: Option<&Bytes>) -> io::Result<()> {
-    to.write_all(bytes.map_or(b"", Bytes::as_bytes))?;
-    to.flush()
+/// Has the user's own filter for git do the command, with every word as the agent wrote it, and returns the exit code.
+pub fn send_as_written(asked: &Asked) -> ExitCode {
+    let before = asked.options.iter().map(OsString::as_os_str);
+    let word = OsStr::from_bytes(asked.word);
+    let after = asked.words.iter().map(OsString::as_os_str);
+    let words = [OsStr::from_bytes(GIT_NAME)]
+        .into_iter()
+        .chain(before)
+        .chain([word])
+        .chain(after);
+    let mut set = set_among(&PATH_VARIABLES);
+    set.extend(set_among(&NAME_VARIABLES));
+    if !set.is_empty() {
+        say(&format!(
+            "warning: the program outside does not get {}",
+            set.join(", ")
+        ));
+    }
+    code_of(run_outside_in_place(words.map(OsStr::to_owned)))
+}
+
+/// Returns the exit code of a command that was sent, and says why when it was not done.
+fn code_of(sent: Result<u8, Refusal>) -> ExitCode {
+    ExitCode::from(sent.unwrap_or_else(|refusal| {
+        say(&format!("error: {refusal}"));
+        GIVEN_UP
+    }))
 }
 
 /// Returns the command as a request to the guard. It moves this process to the folder that the command works in.

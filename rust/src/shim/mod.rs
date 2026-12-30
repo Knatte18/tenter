@@ -1,8 +1,8 @@
 //! The program that stands where `git` is in the tent.
 //!
 //! It becomes the real git for a command that only asks.
-//! A command that the git door takes from this tent, such as an add or a commit, it sends to the git guard
-//! when the git folder is locked, and otherwise becomes the real git too.
+//! A command that the git door takes from this tent, such as an add or a commit, it sends to the git guard,
+//! or to a filter of the user's own, when the git folder is locked, and otherwise becomes the real git too.
 //! Any other command it starts and waits for, and so one of the door that only lists branches or tags.
 //! When such a one fails and the git folder is locked, it says so and what to do instead.
 //! It protects nothing: the lock and the guard do.
@@ -31,7 +31,7 @@ use command::{Asked, COMMAND_PREFIX};
 /// Where the real git lies in a tent that holds git.
 const REAL_GIT: &str = "/run/tenter/git";
 
-/// The exit code when the real git cannot be started, or a command is not sent to the guard.
+/// The exit code when the real git cannot be started, or a command is not sent out of the tent.
 /// Git itself ends with it when it gives up.
 const GIVEN_UP: u8 = 128;
 
@@ -82,7 +82,11 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
         return Err(real_git(arguments).exec());
     }
     if !for_guard.is_empty() && !asked.only_lists(&for_guard) {
-        return Ok(guard::send(&for_guard, &asked));
+        return Ok(if command::has_own_filter() {
+            guard::send_as_written(&asked)
+        } else {
+            guard::send(&for_guard, &asked)
+        });
     }
     let status = wait::run_git(arguments)?;
     if let Some(signal) = status.signal() {

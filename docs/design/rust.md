@@ -184,7 +184,8 @@ The list names the kind and never a filter, so git in a room cannot get the filt
 
 - **The small files**, each with the rights `0444`: `/etc/passwd`, `/etc/group` and `/etc/hosts`,
   which hold only the user, the group and `localhost`, and those with a text from the list.
-  A tent with `git` also has `/run/tenter/git-commands`, with each of the list's `git_commands` on a line of its own.
+  A tent with `git` also has `/run/tenter/git-commands`, with each of the list's `git_commands` on a line of its own,
+  and an empty `/run/tenter/own-git-filter` when `outside` in the finished list has an entry with the name `git`.
 - **A link to `tenter`** in `/run/tenter/bin`, a folder that comes last in the `PATH` of the program.
   Only a `tent` has it.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
@@ -427,8 +428,10 @@ The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-ten
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
 The reader takes the versions 8, 9 and 10 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
-A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`,
-so a live tent from before an update keeps its network and its git door.
+So a live tent from before an update keeps its network.
+The git shim of a tent with version 8 or 9 asks the git guard in an older form.
+The guard does not listen for such a tent, and `tenter up` names it as one to start again.
+A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`.
 One without `outside`, as every one of version 8 or 9, has no commands that run outside.
 Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
@@ -565,7 +568,7 @@ This follows from the change of program:
 - A `tenter run` whose list the tent maker refuses leaves its record until the next tent,
   since what to become at the end stands in that list.
 
-**A tent that `v1.0.0` made lives on after an update**, with its network and its git door, until its program ends.
+**A tent that `v1.0.0` made lives on after an update**, without network and commits, until its program ends.
 Its record names no program that made it.
 A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for its last process.
 
@@ -625,8 +628,21 @@ It knows such a reason by its words, also from an older daemon, so they stay the
 A daemon that is ending gives no answer, and `tenter run` then asks the next one.
 
 **The git guard is a part of it.**
-For each tent whose list has the program `git`, the guard listens on `door` in the socket folder,
-in the place of an earlier socket.
+It is a filter behind [the same code that carries the calls of the door process](#the-door-process),
+which hands it each call without starting a program.
+For each tent whose list has the program `git`, and no command `git` under `outside`,
+that code listens on `door` in the socket folder, in the place of an earlier socket.
+The only word of a call there is [a request in JSON](#the-git-shim).
+The guard judges by the folder in the request, and passes over that of the call.
+What git wrote goes to the agent when git is done, the output first and then the errors,
+and the agent may take as long as it likes to read it.
+
+The guard runs here and not in the door process for two reasons:
+
+- It must know the places of every live tent, which this daemon has read already for the network.
+- Every camp has this daemon.
+  A door process runs only in a camp with commands under `outside`, and the others would need one more process for git.
+
 Its limits and its texts to the agent are those of [the git door](git.md#the-git-door).
 It knows the places of every live tent whose list the daemon has read,
 also of those without `git` and those that it cannot serve,
@@ -675,7 +691,7 @@ in [the form that the camp daemon takes](#the-camp-daemon).
 
 It listens on `outside` in the socket folder of the tent. A connection is one call:
 
-1. `tenter outside` sends one JSON object, and closes its side for writing:
+1. The caller, `tenter outside` or [the git shim](#the-git-shim), sends one JSON object, and closes its side for writing:
    `version`, which is 1, `words`, the name and the arguments, and `folder`, where the caller stands, as bytes.
 2. When the command has started, the door process sends a `+` with three open files:
    the ends of three pipes, for the input, the output and the errors of the command.
@@ -697,9 +713,11 @@ A mark in `outside-commands` in the camp's folder names each command that runs,
 by its process id, its start time and the session of the door process.
 The next door process and `tenter down` end what is marked, when the one that made the marks was killed.
 
+The module `calling` holds the form of a call and the side of the caller.
+It lies apart from the rest, since the git shim uses it and is a part of [what makes a tent](#which-module-does-what).
 The module `doorway` knows neither the policy nor the list.
 It takes calls on a listener and hands each to a filter, which refuses it, names a program to start,
-or gives code of `tenter` itself to run with the three streams.
+or gives code of `tenter` itself to run with the three streams, as [the git guard](#the-camp-daemon) does.
 The module `outside` holds the process of a camp, and the filter that goes by the list.
 
 ## The proxy as a helper
@@ -759,9 +777,12 @@ and the real git lies at `/run/tenter/git`.
   `reset` and `checkout` have two rows, one for the form with paths and one for the form with a commit.
   The policy, the shim, the guard and the text for the agent all go by it.
 - It reads the words that its tent has in `/run/tenter/git-commands`.
-- It sends the git guard a request of options that it has read itself.
+- It sends the git guard a request of options that it has read itself, as the only word of [a call](#the-door-process).
   The guard refuses an option that is not in the table, and a command that the finished list does not let in,
   since an agent can send a request without the shim.
+- The command gets no input, since the shim has read what a `-F -` asks for, and leaves the rest to the next program.
+- In a tent with `/run/tenter/own-git-filter`, it calls the command `git` of [the door process](#the-door-process) instead,
+  with every word as the agent wrote it and with its own input.
 - `INT`, `QUIT`, `TERM` and `HUP` stay ignored for git when the shim was started to ignore them.
 - A path in quotes in a `--pathspec-from-file` file is read by git's own rules.
 - When nobody reads the output or the errors of the shim any longer,
@@ -814,7 +835,7 @@ for when it takes a tent, for the lock on `.tenter`, for the copy of the last po
 and for who may remove a tent's record,
 `guard`, for the rules of the git guard and the clearing up after it,
 `ask`, for what can be asked for, the numbers of the proposals and the change of the policy,
-`doorway`, for a call that is handed to code, which no command does yet,
+`calling` and `doorway`, for a call that is made and answered without a tent,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
 
 These pieces decide what a tent holds, and what git may do:
@@ -835,20 +856,21 @@ These are the camp daemon, and renew a login:
 | Piece | What it does |
 | --- | --- |
 | `daemon` | Decides which tents are served, takes the requests at the camp's socket, has logins renewed, and says when the daemon ends. It also starts the daemon for `tenter up` |
-| `guard` | Also [serves the git guard to the tents](#the-camp-daemon) |
+| `guard` | Also [answers the calls for git](#the-camp-daemon), which `doorway` hands it |
 | `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
 | `faults` | Writes the file of faults in `.tenter`, and catches panics |
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
-| `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, the guard and `ask` |
+| `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
 | `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it |
 
-These run commands outside for the tents:
+These carry the calls out of the tents, and run commands outside for them:
 
 | Piece | What it does |
 | --- | --- |
-| `doorway` | Takes the calls of one tent, has each judged by a filter, runs the program or the code that the filter names, and stops it when the caller is gone. It also holds the side of the caller, for `tenter outside` |
+| `calling` | Holds the form of a call, and makes one from a tent, for `tenter outside` and the git shim |
+| `doorway` | Takes the calls of one tent, has each judged by a filter, runs the program or the code that the filter names, and stops it when the caller is gone |
 | `outside` | [The door process](#the-door-process) of a camp: decides which tents are served, and judges each call by the list of its tent |
 
 These do the commands:

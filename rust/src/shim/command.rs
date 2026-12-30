@@ -12,7 +12,7 @@ use rustix::fs::{Access, access};
 use super::REAL_GIT;
 use super::words::{Unread, Words};
 use crate::door::{self, Operands};
-use crate::list::GIT_COMMANDS_FILE;
+use crate::list::{GIT_COMMANDS_FILE, OWN_GIT_FILTER_FILE};
 
 /// What a name of git begins with when the rest of it is the command.
 pub const COMMAND_PREFIX: &[u8] = b"git-";
@@ -205,6 +205,11 @@ pub fn taken_words() -> Vec<&'static str> {
     let content = fs::read(GIT_COMMANDS_FILE).unwrap_or_default();
     let lines: Vec<&[u8]> = content.split(|&byte| byte == b'\n').collect();
     door::in_order(&lines)
+}
+
+/// Reports whether a program of the user's own stands in the place of the git guard for this tent.
+pub fn has_own_filter() -> bool {
+    Path::new(OWN_GIT_FILTER_FILE).exists()
 }
 
 /// Reports whether git takes the text for the name of a commit or of another object.

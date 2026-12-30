@@ -13,8 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, from_value};
-use tenter::doorway::call::{Call, Failed};
-use tenter::doorway::serve::{CallEnd, Ended, Filter, Rules, Streams, Work, take_calls};
+use tenter::calling::{Call, Failed, Input};
+use tenter::doorway::serve::{CallEnd, Ended, Filter, Streams, Work, take_calls};
 
 use lists::raw;
 use tents::Project;
@@ -56,12 +56,6 @@ fn a_call_is_done_by_code_in_the_process() {
     let socket = PathBuf::from(format!("/proc/self/fd/{}/socket", folder.as_raw_fd()));
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let rules = Rules {
-        most_calls: 1,
-        grace: Duration::from_secs(1),
-        marks: project.around.join("marks"),
-    };
-    rules.begin(&|words| panic!("{words}")).unwrap();
     let (tent, _tent_lives) = io::pipe().unwrap();
     let (door, end_door) = io::pipe().unwrap();
     let call = |words: &[&str]| {
@@ -70,7 +64,7 @@ fn a_call_is_done_by_code_in_the_process() {
             from_value(words).unwrap(),
             from_value(raw("/work")).unwrap(),
         );
-        call.make(&socket)
+        call.make(&socket, Input::Nothing)
     };
     thread::scope(|scope| {
         let ended = Ended {
@@ -80,7 +74,7 @@ fn a_call_is_done_by_code_in_the_process() {
         let faults = |words: &str| panic!("{words}");
         let (waits, has_begun) = mpsc::channel();
         let filter = InProcess { waits };
-        let serving = scope.spawn(move || take_calls(&listener, ended, &filter, &rules, &faults));
+        let serving = scope.spawn(move || take_calls(listener, ended, &filter, 1, &faults));
 
         assert!(matches!(call(&["add", "2", "3"]), Ok(5)));
         let refused = call(&["remove"]);

@@ -237,7 +237,12 @@ impl Printed {
             parts.concat()
         });
         self.section("programs", programs);
-        self.section("commands of the git door", of_texts(&list.git_commands));
+        let git_title = if list.has_own_git_filter() {
+            "git commands that go to your own filter, which tenter does not check"
+        } else {
+            "commands of the git door"
+        };
+        self.section(git_title, of_texts(&list.git_commands));
         self.section(
             "commands that run outside, with all your rights",
             list.outside.iter().map(outside_line),

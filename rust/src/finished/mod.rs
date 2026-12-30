@@ -25,12 +25,15 @@ pub use settled::{Agreement, read_settled};
 /// The version of the form that is written.
 pub(crate) const VERSION: u64 = 10;
 
-/// The oldest version that is taken too, so that a live tent keeps its network and its git door over an update.
+/// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
 const OLDEST_VERSION: u64 = 8;
 
-/// The name that git is listed by.
-const GIT_NAME: &[u8] = b"git";
+/// The first version of a tent whose git asks the git guard in the form that the guard takes.
+const FIRST_THAT_CALLS_GUARD: u64 = 10;
+
+/// The name that git is listed by, among the programs and among the commands that run outside.
+pub(crate) const GIT_NAME: &[u8] = b"git";
 
 /// The finished list. A text is empty where a list of an older version of tenter did not have it.
 #[derive(Serialize, Deserialize)]
@@ -280,6 +283,11 @@ pub struct OutsideCommand {
 }
 
 impl OutsideCommand {
+    /// Reports whether the command is a filter for git, in the place of the one that tenter has.
+    pub fn is_git_filter(&self) -> bool {
+        self.name.as_bytes() == GIT_NAME
+    }
+
     /// Reports whether the other is written alike in the same file, whatever program each starts.
     pub fn has_line_of(&self, other: &Self) -> bool {
         self.file == other.file
@@ -334,6 +342,22 @@ impl List {
         self.programs
             .iter()
             .any(|program| program.name.as_bytes() == GIT_NAME)
+    }
+
+    /// Reports whether a program of the user's own takes the commands of git that go out of the tent.
+    pub fn has_own_git_filter(&self) -> bool {
+        self.outside.iter().any(OutsideCommand::is_git_filter)
+    }
+
+    /// Reports whether the tent holds git and asks the git guard in a form of an older tenter,
+    /// which the guard no longer takes.
+    pub fn has_lost_git_guard(&self) -> bool {
+        self.holds_git() && self.version < FIRST_THAT_CALLS_GUARD
+    }
+
+    /// Reports whether the git of the tent has the git guard do what changes a locked repository.
+    pub fn calls_git_guard(&self) -> bool {
+        self.holds_git() && !self.has_lost_git_guard() && !self.has_own_git_filter()
     }
 
     /// Returns the place that decides for the path, when something opens or closes it.

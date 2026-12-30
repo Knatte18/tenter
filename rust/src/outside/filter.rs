@@ -3,12 +3,13 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::Command;
+use std::sync::Arc;
 
 use rustix::fs::{CWD, OFlags};
 
+use crate::calling::Call;
 use crate::camp::HeldTent;
-use crate::doorway::call::Call;
-use crate::doorway::serve::{Filter, Work};
+use crate::doorway::serve::{Filter, Programs, Work};
 use crate::finished::{List, OutsideCommand};
 use crate::guard::settings::Variables;
 use crate::list::{FullPath, Text};
@@ -33,6 +34,7 @@ pub(super) struct TentFilter<'a> {
     settled: &'a [OutsideCommand],
     /// What every command gets.
     environment: &'a Variables,
+    programs: &'a Arc<Programs>,
     /// What says who asks, which goes before a variable of the same name.
     about_tent: [(&'static str, OsString); 3],
 }
@@ -43,6 +45,7 @@ impl<'a> TentFilter<'a> {
         tent: &'a HeldTent,
         settled: &'a [OutsideCommand],
         environment: &'a Variables,
+        programs: &'a Arc<Programs>,
     ) -> Self {
         let folder = tent.list.start_folder.as_path().as_os_str();
         let written: Vec<&[u8]> = tent
@@ -54,6 +57,7 @@ impl<'a> TentFilter<'a> {
             list: &tent.list,
             settled,
             environment,
+            programs,
             about_tent: [
                 (FOLDER_VARIABLE, folder.to_owned()),
                 (
@@ -123,7 +127,11 @@ impl Filter for TentFilter<'_> {
             )
             .env("PWD", as_text(&call.folder))
             .envs(self.about_tent.iter().map(|(name, value)| (name, value)));
-        Ok(Work::Program { command, folder })
+        Ok(Work::Program {
+            command,
+            folder,
+            programs: Arc::clone(self.programs),
+        })
     }
 }
 

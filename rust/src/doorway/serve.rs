@@ -6,6 +6,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,9 +14,9 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
-use super::call::{Call, Outcome};
 use super::group::{Group, NotStarted, begin_marks};
-use super::pass::{Theirs, send};
+use crate::calling::pass::{Theirs, send};
+use crate::calling::{Call, Outcome};
 use crate::faults::catch;
 use crate::guard::waiting::Ends;
 use crate::listening::{Arriving, next_connection, reply};
@@ -27,7 +28,11 @@ const DOOR_ENDED: &str = "tenter stopped it, since the door was started again or
 pub enum Work {
     /// A program is started in the open folder, which can be one that is open only as a path.
     /// It gets the input, output and errors of the call.
-    Program { command: Command, folder: OwnedFd },
+    Program {
+        command: Command,
+        folder: OwnedFd,
+        programs: Arc<Programs>,
+    },
     /// Code of this process is called, and returns the exit code.
     /// When the one who asked is gone, its input ends, and nobody reads what it writes.
     /// It is told when the call is over, and must return soon after that.
@@ -43,7 +48,16 @@ pub struct CallEnd<'a> {
     is_told: &'a AtomicBool,
 }
 
-impl CallEnd<'_> {
+impl<'a> CallEnd<'a> {
+    /// Returns the end of the call as what can end a wait of another sort.
+    /// Code that stops early because of it must ask `has_come_within` before it returns.
+    pub(crate) fn ends(&self) -> Ends<'a> {
+        Ends {
+            asker: Some(self.connection),
+            ..self.ended.ends()
+        }
+    }
+
     /// Waits until the call is over, for at most `longest`, and reports whether it is.
     pub fn has_come_within(&self, longest: Duration) -> io::Result<bool> {
         let is_over = wait_for_end(None, self.connection, self.ended, Some(longest))?.is_some();
@@ -68,17 +82,15 @@ pub trait Filter: Sync {
     fn judge(&self, call: &Call) -> Result<Work, String>;
 }
 
-/// What holds for every call through a door.
-pub struct Rules {
-    /// How many calls of one tent are answered at once.
-    pub most_calls: usize,
+/// What holds for every program that runs for a call through a door.
+pub struct Programs {
     /// What a program gets to end between the signal that asks and the one that kills.
     pub grace: Duration,
     /// The folder with a mark for each program that runs, which no other door may use.
     pub marks: PathBuf,
 }
 
-impl Rules {
+impl Programs {
     /// Makes the folder for the marks, and first ends each program that an earlier door left running.
     /// `tell` gets words about one that cannot be ended.
     pub fn begin(&self, tell: &dyn Fn(&str)) -> io::Result<()> {
@@ -95,35 +107,43 @@ pub struct Ended<'a> {
     pub door: BorrowedFd<'a>,
 }
 
+impl<'a> Ended<'a> {
+    /// Returns the two as what can end a wait of another sort.
+    fn ends(self) -> Ends<'a> {
+        Ends {
+            tent: Some(self.tent),
+            door: Some(self.door),
+            ..Ends::default()
+        }
+    }
+}
+
 /// Takes the calls that come on the listener, and has each judged and answered on a thread of its own.
-/// It returns once the tent or the door has ended, and every program that a call started is stopped.
+/// At most `most_calls` of them are answered at once.
+/// It returns once the tent or the door has ended, and the work of every call is over.
+/// The listener is closed as soon as no more calls are taken.
 /// `tell` gets words about a fault of tenter's own.
 pub fn take_calls(
-    listener: &UnixListener,
+    listener: UnixListener,
     ended: Ended,
     filter: &dyn Filter,
-    rules: &Rules,
+    most_calls: usize,
     tell: &(dyn Fn(&str) + Sync),
 ) {
-    let ends = Ends {
-        asker: Some(ended.door),
-        tent: Some(ended.tent),
-        ..Ends::default()
-    };
+    let ends = ended.ends();
     let taken = AtomicUsize::new(0);
     thread::scope(|scope| {
-        while let Some(connection) = next_connection(listener, &ends) {
-            let Some(place) = Place::take(&taken, rules.most_calls) else {
-                let most = rules.most_calls;
+        while let Some(connection) = next_connection(&listener, &ends) {
+            let Some(place) = Place::take(&taken, most_calls) else {
                 let reason = format!(
-                    "{most} commands of this tent run outside already, and that is the most at once: \
+                    "{most_calls} commands of this tent run outside already, and that is the most at once: \
                      try again when one has ended"
                 );
                 reply(connection, &refused(reason), &ends);
                 continue;
             };
             let answer = move || {
-                let answered = catch(|| answer(&connection, ended, filter, rules, place));
+                let answered = catch(|| answer(&connection, ended, filter, place));
                 let outcome = answered.unwrap_or_else(|fault| {
                     tell(&format!(
                         "a command outside was cut off, since tenter has a fault: {fault}"
@@ -138,6 +158,8 @@ pub fn take_calls(
             // A thread that the system refuses drops the connection, and the one who asked is told so.
             let _ = thread::Builder::new().spawn_scoped(scope, answer);
         }
+        // Nobody gets to the socket while the last calls end.
+        drop(listener);
     });
 }
 
@@ -176,20 +198,17 @@ fn answer(
     connection: &UnixStream,
     ended: Ended,
     filter: &dyn Filter,
-    rules: &Rules,
     place: Place,
 ) -> Option<Outcome> {
-    let ends = Ends {
-        asker: Some(ended.door),
-        tent: Some(ended.tent),
-        ..Ends::default()
-    };
-    let judged = Call::read(Arriving::on(connection, &ends)).and_then(|call| filter.judge(&call));
+    let arriving = Arriving::on(connection, &ended.ends());
+    let judged = Call::read(arriving).and_then(|call| filter.judge(&call));
     match judged {
         Err(reason) => Some(refused(reason)),
-        Ok(Work::Program { command, folder }) => {
-            run_program(connection, ended, rules, place, command, &folder)
-        }
+        Ok(Work::Program {
+            command,
+            folder,
+            programs,
+        }) => run_program(connection, ended, &programs, place, command, &folder),
         Ok(Work::Code(code)) => run_code(connection, ended, code),
     }
 }
@@ -251,7 +270,7 @@ fn run_code(
 fn run_program(
     connection: &UnixStream,
     ended: Ended,
-    rules: &Rules,
+    programs: &Programs,
     place: Place,
     mut command: Command,
     folder: &OwnedFd,
@@ -266,7 +285,7 @@ fn run_program(
         .stdin(streams.input)
         .stdout(streams.output)
         .stderr(streams.errors);
-    let started = Group::start(&mut command, &rules.marks, rules.grace);
+    let started = Group::start(&mut command, &programs.marks, programs.grace);
     // It holds the ends of the pipes that only the program is to have.
     drop(command);
     let group = match started {

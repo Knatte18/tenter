@@ -166,6 +166,7 @@ which `tenter up` and `tenter down` start and stop in the same way.
   When a link, a pipe or anything else than an ordinary file has the name, the daemon goes on, and writes nothing there.
 
 **When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
+The commands of a tent with [its own git filter](doors.md#a-filter-for-git) still go out.
 `tenter run` makes no tent meanwhile, and says to run `tenter up`.
 `tenter list` and `tenter log` work, and `tenter list` says that the daemon has crashed.
 Such a crash is a fault in tenter, to be fixed there, unless something outside ended the daemon or the proxy.
@@ -176,6 +177,7 @@ and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-
 **`tenter up` for a camp that has crashed or still runs** starts its daemon again, and the tents live on.
 It makes every check and asks about logins and commands first.
 Before it asks, it names the live tents with an old login or an old command,
+those of the camp whose git the guard no longer answers,
 and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
 A policy with a fault, a proxy that does not fit, or a no,
 leaves the old daemon running and what is settled as it was.
@@ -198,6 +200,8 @@ and then renews no login while that tent lives.
 When a live tent was made by a version that does not fit together with the new one, it goes on without network and commits.
 A tent of `v1.1.0` or an older version is such a tent.
 `tenter up` names it, says that it has neither, and says to start it again.
+A tent of a later version up to `v1.5.0` keeps its network, but the commands of its git door fail.
+`tenter up` names each of these that holds `git`, and says to start it again.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
@@ -403,7 +407,9 @@ No policy can turn these off:
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
   Errors go through a pipe of their own when they do not go to a terminal.
   [limits.md](limits.md#other) says what it means that `tenter run` reads its input at once.
-- **Sockets of its own** to the proxy, the git guard and the camp, so that each knows which tent asks.
+- **Sockets of its own** to the proxy, the camp and, when it holds `git`, the git guard,
+  so that each knows which tent asks.
+  A tent with [a git filter of your own](git.md#a-filter-of-your-own) has none to the git guard.
   The proxy has one more for each [address with a `via` line](network.md#logins-the-agent-never-sees),
   and a tent with commands that run outside has one to [the door process](doors.md#the-door-process).
   A socket is a file two programs talk through.
@@ -413,7 +419,8 @@ No policy can turn these off:
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
   A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
-  It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door).
+  It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door),
+  and an empty one that says when [a filter of your own](git.md#a-filter-of-your-own) gets them.
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.
