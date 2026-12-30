@@ -318,13 +318,14 @@ go test -tags realclaude -timeout 20m ./internal/realclaude
 | Switch to a new branch | Commit a new file and a removed one, and have a subagent commit |
 | | Start in a terminal without a question, and do what is typed |
 | | Take up a conversation in a new tent with `--resume` |
+| | Know the text about the tent without reading it, in a repository and in a worktree |
 
 - **Claude must try each step**, also one that it expects to be refused.
   Claude reads what the policy opens, and may otherwise answer without trying, which shows nothing about the lock.
   The prompt says that this is a check of the tent, and the test looks for the step among the tool calls
   in the stored conversation, and for an address in the network log too.
   A step that was not tried gets one more session. Then the test fails, and says "not tried".
-  The test in a terminal has one session only.
+  The test in a terminal and the one of the text about the tent have one session only.
 - **The result is judged from outside**, and never by what Claude says about it.
 - **The login is your ordinary one**, from the account folder in `CLAUDE_CONFIG_DIR`, or from `~/.claude` without it.
   It stays where it is. The test's copy of the pack names that file, since tenter refuses a login file that is a link.

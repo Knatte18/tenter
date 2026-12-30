@@ -51,6 +51,8 @@ type claudeCamp struct {
 	*tenttest.Project
 	// account is the folder where Claude keeps its conversations.
 	account string
+	// start is the folder that each session starts in.
+	start string
 	// written is all that the sessions have written so far.
 	written string
 }
@@ -108,7 +110,7 @@ func newClaudeCamp(t *testing.T) *claudeCamp {
 	loginFile := usableLogin(t)
 	project := tenttest.NewProject(t)
 	project.UseRealNetwork(t)
-	c := &claudeCamp{Project: project, account: filepath.Join(project.Home, "account")}
+	c := &claudeCamp{Project: project, account: filepath.Join(project.Home, "account"), start: project.Folder}
 	project.Variables = []string{"CLAUDE_CONFIG_DIR=" + c.account, "TERM=xterm-256color"}
 	if err := os.Mkdir(c.account, 0o700); err != nil {
 		t.Fatal(err)
@@ -175,7 +177,7 @@ func (c *claudeCamp) session(t *testing.T, prompt string, options ...string) {
 	defer cancel()
 	asked := c.Command(slices.Concat([]string{"run", "claude", "--dangerously-skip-permissions"}, options, []string{"-p", prompt})...)
 	command := exec.CommandContext(ctx, asked.Path, asked.Args[1:]...)
-	command.Dir, command.Env = asked.Dir, asked.Env
+	command.Dir, command.Env = c.start, asked.Env
 	command.WaitDelay = 10 * time.Second
 	output, err := command.CombinedOutput()
 	c.written += string(output)

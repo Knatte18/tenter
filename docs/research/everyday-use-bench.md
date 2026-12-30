@@ -13,7 +13,7 @@
 | Memory for the camp, which all the agents share | | 11 MB with no tent, and 18 MB with ten agents that have sent nothing. With one agent that has worked, 18 to 20 MB. Shared files count whole |
 
 **The programs an agent runs are not noticeably slower in a tent: the largest cost is 0.1 to 0.23 s for each commit.**
-What can be noticed is that Claude first reads the text about the tent.
+What could be noticed was that Claude first read the text about the tent.
 In five short sessions the tent went with about two more turns and 2.6 s more waiting for the model,
 but part of both came from the bench, whose list of allowed commands refused a call in four of the five tent sessions.
 Five sessions do not show how much is left for tenter.
@@ -127,9 +127,10 @@ Claude wrote a Go function and a table test, ran the test, and committed. There 
 - **All ten sessions ended well**, each with one commit that holds both files.
 - **The rest is half a second longer in a tent.**
   It holds the start of the tent, the commit through the git door, and the tools of the extra turns.
-- **Most of the difference is time with the model, and part of it comes from tenter.**
-  The pack [tells Claude to read `/etc/tenter`](../design/claude.md#the-files-the-pack-puts-in) before it starts,
-  and all five sessions did.
+- **Most of the difference is time with the model, and part of it came from tenter.**
+  The pack then told Claude to read `/etc/tenter` before it started, and all five sessions did.
+  [The pack now takes the text in from the start](../design/claude.md#the-files-the-pack-puts-in),
+  and these figures are from before that.
   Two of them also tried to read the policy, and that try seems to have been refused as well.
 - **In four of the five, the first try to read `/etc/tenter` was refused**,
   not by the tent but by the bench's own list of allowed commands.

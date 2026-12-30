@@ -2,7 +2,8 @@
   "hasCompletedOnboarding": true,
   "projects": {
     "${repository}": {
-      "hasTrustDialogAccepted": true
+      "hasTrustDialogAccepted": true,
+      "hasClaudeMdExternalIncludesApproved": true
     }
   }
 }

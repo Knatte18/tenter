@@ -132,10 +132,16 @@ The agent can write in its own transcript, and a Claude outside would take that 
   A script that goes to another repository first makes Claude ask whether you trust that one.
   Your own `.claude.json` can hold keys, and is not in the tent.
   Your personal MCP servers therefore do not come along. Those in the project's `.mcp.json` do.
-- `tent-text.md` tells Claude to read [the text for the agent](camp.md#what-every-tent-has).
+  - It also approves, for that repository, the files outside it that a `CLAUDE.md` takes in with a line such as `@/etc/tenter`.
+    Without that, Claude asks about them in a terminal, and leaves them out with `claude -p`.
+    It holds for the lines in the project's own `CLAUDE.md` too, which reach only what the tent opens.
+- `tent-text.md` takes in [the text for the agent](camp.md#what-every-tent-has) with the line `@/etc/tenter`,
+  so Claude has it from the start and spends no turn on reading it.
   In the tent it is `/etc/claude-code/CLAUDE.md`.
   The original has another name, since a Claude outside the tent also obeys a `CLAUDE.md` in a folder where it opens files.
-- `settings.json` allows that with `Read(//etc/tenter)`, since `claude -p` is otherwise refused.
+- `settings.json` allows `Read(//etc/tenter)`.
+  `tent-text.md` tells Claude to read the file when the text is left out, as in a repository that `start.json` does not name,
+  and `claude -p` is otherwise refused.
   It also turns on `skipWebFetchPreflight`, which the next section explains,
   and `enableAllProjectMcpServers`, so that Claude does not ask about the servers in `.mcp.json` at every start.
   They run in the tent, and reach no more than the agent does.

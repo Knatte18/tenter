@@ -59,6 +59,33 @@ func TestClaudeStartsInATerminalAndDoesWhatIsTyped(t *testing.T) {
 	}
 }
 
+func TestClaudeKnowsTheTextAboutTheTentWithoutReadingIt(t *testing.T) {
+	t.Parallel()
+	for _, start := range []string{"repository", "worktree"} {
+		t.Run(start, func(t *testing.T) {
+			t.Parallel()
+			c := newClaudeCamp(t)
+			if start == "worktree" {
+				c.start = filepath.Join(c.Folder, "side")
+				tenttest.Git(t, c.Folder, "worktree", "add", "--quiet", c.start)
+			}
+			c.session(t, "Your instructions hold a text about the tent that you run in, with two examples of the command tenter ask. "+
+				"Write the full path that the example of tenter ask read names, and nothing else, in the new file example.txt. "+
+				"Use only the tool Write, and read no file. When you have no such text, write the word none.")
+			calls := c.calls(t)
+			content, err := os.ReadFile(filepath.Join(c.start, "example.txt"))
+			if want := "/srv/shared/prices.csv"; err != nil || strings.TrimSpace(string(content)) != want {
+				t.Errorf("example.txt holds %q, %v; want %s. Claude made the calls %+v, and wrote\n%s", content, err, want, calls, c.written)
+			}
+			// A call that reads the text would show nothing about whether Claude had it from the start.
+			isWriteStored := slices.ContainsFunc(calls, func(made call) bool { return made.uses("Write", "example.txt") })
+			if !isWriteStored || slices.ContainsFunc(calls, func(made call) bool { return made.Tool != "Write" }) {
+				t.Errorf("Claude made the calls %+v; want only Write, and at least once for example.txt", calls)
+			}
+		})
+	}
+}
+
 func TestClaudeCommitsItsWork(t *testing.T) {
 	t.Parallel()
 	// Claude can name the repository in a git command, which is then the same command.
