@@ -186,6 +186,9 @@ The list names the kind and never a filter, so git in a room cannot get the filt
   which hold only the user, the group and `localhost`, and those with a text from the list.
   A tent with `git` also has `/run/tenter/git-commands`, with each of the list's `git_commands` on a line of its own,
   and an empty `/run/tenter/own-git-filter` when `outside` in the finished list has an entry with the name `git`.
+  A tent whose `outside` has any entry has an empty `/run/tenter/has-outside-commands`.
+  By it, a call that finds no socket tells a door process that was dead when the tent started
+  from a policy that lists no command.
 - **A link to `tenter`** in `/run/tenter/bin`, a folder that comes last in the `PATH` of the program.
   Only a `tent` has it.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.

@@ -37,13 +37,16 @@ When you update tenter, build both again, and run `tenter up` in each project wh
 `tenter up` says so when the two files are not from the same version.
 `go install` cannot install tenter, since `tenter` itself is written in Rust.
 
-**Coming from an earlier version** that had a file `tenter-tent`: `tenter camps` lists your camps.
-Once `tenter up` has been run for each of them, you can delete `tenter-tent`.
+**Coming from an earlier version**: `tenter camps` lists your camps.
+Once `tenter up` has been run for each of them, you can delete the file `tenter-tent`, which `v1.2.0` and `v1.1.0` had.
 
-- `tenter up` names the running tents that you must start again.
-  They are of `v1.1.0` or older, and have no network and no commits after the update.
-- Tents of `v1.2.0` keep both, and `tenter up` does not name them.
-  `tenter ask` works only in tents that are started after the update.
+- `tenter up` names these running tents, which you must start again:
+  - Tents of `v1.1.0` or older have no network and no commits after the update.
+  - Tents of `v1.2.0` to `v1.5.0` keep their network, but the commands of the git door fail in them, such as `git commit`.
+    One without `git` loses nothing, and is not named for this.
+- Tents of `v1.6.0` keep their network and lose the git door in the same way, but `tenter up` does not name them.
+  Start those that hold `git` again yourself.
+- `tenter outside` works in tents of `v1.6.0` or newer, and `tenter ask` in those of `v1.3.0` or newer.
 - `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
 
 The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.

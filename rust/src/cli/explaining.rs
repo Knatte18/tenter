@@ -69,7 +69,9 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
     format!(
         "- These commands run outside the tent, and start in the folder you stand in:\n{names}\
          \x20 Exit code 125 and \"tenter: error:\" mean that tenter refused or stopped it, and why.\n\
-         \x20 /tmp there is not /tmp here: send contents on standard input.\n"
+         \x20 /tmp there is not /tmp here: send contents on standard input.\n\
+         \x20 A call takes all your input, also when the command reads none:\n\
+         \x20 in a loop that reads a list, end it with < /dev/null.\n"
     )
 }
 

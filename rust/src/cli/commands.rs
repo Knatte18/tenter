@@ -95,6 +95,13 @@ pub enum Does {
     Group,
 }
 
+impl Does {
+    /// Reports whether it is done in a tent, for the agent there, and nowhere else.
+    pub fn is_for_tents(self) -> bool {
+        matches!(self, Self::Ask | Self::Outside)
+    }
+}
+
 /// A shell that tenter has a script for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
@@ -287,6 +294,7 @@ In the tent, /etc/tenter names the commands it has.
 Everything after the name goes to the command, which must be listed with arguments: any to take it.
 Input, output and errors pass as they come, and the exit code is the command's own.
 It is 125 when tenter did not run the command or cut it off.
+A call takes all input, also when the command reads none: in a loop that reads a list, end it with < /dev/null.
 The command starts in the folder you stand in, and is stopped when tenter outside is.",
         examples: &["tenter outside start-db", "tenter outside jobs add nightly"],
         takes: Takes::Listed,

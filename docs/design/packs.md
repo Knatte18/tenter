@@ -284,7 +284,15 @@ outside:
 ```
 
 In the tent, the agent runs `tenter outside start-db`.
-Input, output, errors and the exit code pass as if the command ran in the tent.
+Output, errors and the exit code pass as if the command ran in the tent, and so does input, with one difference:
+a call takes all the input it can get, also when the command reads none.
+In a loop that reads a list, the agent must therefore put `< /dev/null` after the call,
+or the loop ends after its first round:
+
+```sh
+while read -r word; do tenter outside start-db < /dev/null; echo "$word"; done < words
+```
+
 [doors.md](doors.md#what-a-command-gets) says what a command gets, and when it ends.
 
 **The command runs with all your rights.

@@ -26,10 +26,17 @@ pub struct Asked {
     pub arguments: Vec<OsString>,
 }
 
+/// A command line that is not written right.
+pub struct Wrong {
+    /// The command that was named last before the mistake.
+    pub command: &'static Command,
+    pub refusal: Refusal,
+}
+
 impl Asked {
     /// Reads the command line, which does not hold the name of the program.
     /// Everything after a program to run, or after the key of a proposal, is taken as it is.
-    pub fn read(line: &[OsString]) -> Result<Self, Refusal> {
+    pub fn read(line: &[OsString]) -> Result<Self, Wrong> {
         let mut asked = Self {
             path: vec![&TENTER],
             wants_help: false,
@@ -37,33 +44,44 @@ impl Asked {
             values: Vec::new(),
             arguments: Vec::new(),
         };
+        match asked.take_line(line) {
+            Ok(()) => Ok(asked),
+            Err(refusal) => Err(Wrong {
+                command: asked.command(),
+                refusal,
+            }),
+        }
+    }
+
+    /// Takes every word of the command line, and refuses a line that is not written right.
+    fn take_line(&mut self, line: &[OsString]) -> Result<(), Refusal> {
         let mut are_options_over = false;
         let mut words = line.iter();
         while let Some(word) = words.next() {
             let text = word.as_bytes();
             if are_options_over {
                 // What follows -- names no command.
-                asked.arguments.push(word.to_owned());
+                self.arguments.push(word.to_owned());
             } else if !text.starts_with(b"-") || text == b"-" {
-                asked.take_word(word);
+                self.take_word(word);
             } else if text == b"--" {
                 are_options_over = true;
             } else {
-                asked.take_option(text, &mut words)?;
+                self.take_option(text, &mut words)?;
             }
             let takes_all = matches!(
-                asked.command().takes,
+                self.command().takes,
                 Takes::Program | Takes::Proposal | Takes::Listed
             );
-            if takes_all && !asked.arguments.is_empty() {
-                asked.arguments.extend(words.cloned());
+            if takes_all && !self.arguments.is_empty() {
+                self.arguments.extend(words.cloned());
                 break;
             }
         }
-        if !asked.wants_help && !asked.wants_version() {
-            asked.check_arguments()?;
+        if !self.wants_help && !self.wants_version() {
+            self.check_arguments()?;
         }
-        Ok(asked)
+        Ok(())
     }
 
     /// Reports whether the version of tenter is wanted, and not that a command is done.

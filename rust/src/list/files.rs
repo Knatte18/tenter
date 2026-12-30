@@ -13,6 +13,9 @@ pub const GIT_COMMANDS_FILE: &str = "/run/tenter/git-commands";
 /// Where a tent that holds git has an empty file when a filter of the user's own takes what the git door does.
 pub const OWN_GIT_FILTER_FILE: &str = "/run/tenter/own-git-filter";
 
+/// Where a tent has an empty file when it has commands that run outside.
+pub const HAS_OUTSIDE_COMMANDS_FILE: &str = "/run/tenter/has-outside-commands";
+
 /// The names that a tent knows without asking anyone.
 const HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 
@@ -59,7 +62,14 @@ impl List {
         let has_own_filter = self.git.is_some() && self.finished.has_own_git_filter;
         let own_filter = has_own_filter.then_some((OWN_GIT_FILTER_FILE, Cow::Borrowed(&b""[..])));
         let of_git = git_commands.into_iter().chain(own_filter);
-        let files = always.into_iter().chain(given).chain(of_git);
+        let has_commands = self.finished.has_outside_commands;
+        let of_outside =
+            has_commands.then_some((HAS_OUTSIDE_COMMANDS_FILE, Cow::Borrowed(&b""[..])));
+        let files = always
+            .into_iter()
+            .chain(given)
+            .chain(of_git)
+            .chain(of_outside);
         files
             .map(|(path, content)| File { path, content })
             .collect()

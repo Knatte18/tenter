@@ -318,12 +318,19 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	if got := tenttest.Run(t, project.Command("run", "true")); got.Code != 0 || !strings.Contains(got.Errors, "run no command outside") {
 		t.Errorf("without a door process, a new tent ended with %d and said %q; want it to run, and a warning", got.Code, got.Errors)
 	}
+	_, askLate := startAsker(t, project, `while read -r name; do tenter outside "$name" 2>&1; done`, "wait")
+	if got := askLate("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, "must run tenter up") {
+		t.Errorf("in a tent started without a door process, a call gave %q; want a refusal that says what to do", got)
+	}
 	project.MustRun(t, "up")
 	endLeft("killed")
 	for _, child := range children {
 		waitUntilEnded(t, child)
 	}
 	mustGreet("after the kill")
+	if got := askLate("greet"); got != "hello\n" {
+		t.Errorf("after tenter up, a call from the tent started without a door process gave %q; want hello", got)
+	}
 
 	startWork("work", "down")
 	last := project.DoorID(t)

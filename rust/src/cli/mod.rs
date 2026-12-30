@@ -175,6 +175,7 @@ impl Machine {
 /// The command line does not hold the name of the program.
 /// Where tenter may not run, only a help, the version or a script is printed, and all else is refused for that reason.
 /// In a tent, its agent can also ask for a change of the policy and have a command run outside, and nowhere else.
+/// A mistake in the line of such a command is told there.
 pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     // A reader that has seen enough, such as head, then ends this process without a message.
     kernel::set_action(Signal::PIPE, &Action::DEFAULT)
@@ -182,7 +183,10 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     let checked = machine.check();
     let asked = match Asked::read(line) {
         Ok(asked) => asked,
-        Err(wrong) => return Err(checked.err().unwrap_or(wrong)),
+        Err(wrong) if wrong.command.does.is_for_tents() && machine.is_tent()? => {
+            return Err(wrong.refusal);
+        }
+        Err(wrong) => return Err(checked.err().unwrap_or(wrong.refusal)),
     };
     let camps = Camps {
         folder: machine.runtime_folder.clone(),

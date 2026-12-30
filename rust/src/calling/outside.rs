@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::{Call, Failed, Input};
 use crate::escape::readable;
-use crate::list::Text;
+use crate::list::{HAS_OUTSIDE_COMMANDS_FILE, Text};
 use crate::refusal::Refusal;
 
 /// The folder in a tent with the sockets that lead out of it.
@@ -53,8 +53,11 @@ fn call_outside(words: impl IntoIterator<Item = OsString>) -> Result<Result<u8, 
 fn explain(failed: Failed) -> Refusal {
     let not_run = |reason: String| Refusal::because(NOT_RUN, reason);
     match failed {
-        Failed::NoDoor => not_run("the policy of this tent lists none under outside".into()),
-        Failed::Closed => not_run(
+        Failed::NoDoor if !Path::new(HAS_OUTSIDE_COMMANDS_FILE).exists() => {
+            not_run("the policy of this tent lists none under outside".into())
+        }
+        // A tent that was started while the door process was dead gets its socket from the next one.
+        Failed::NoDoor | Failed::Closed => not_run(
             "the camp does not answer: someone outside the tent must run tenter up, \
              and start a new tent if that does not help"
                 .into(),

@@ -249,6 +249,8 @@ The guard must take the next commit after each.
   and by `tenter up` and `tenter down`. When the door process is killed, the next `tenter up` stops it.
   The agent is told that it was cut off. A process in a session of its own lives on each time.
 - A live tent reaches a door process that was started again, and `tenter camps --json` tells whether there is one.
+- A tent that was started while the door process was dead is told that someone outside must run `tenter up`,
+  and can call after that.
 - A command starts a tent of its own.
 - A git filter of the user's gets the words, the folder and the input of the agent's `git commit`, and its refusal reaches the agent.
   `.git` stays locked in that tent, and the git guard has no socket there.

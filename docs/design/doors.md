@@ -101,6 +101,8 @@ and turn off what starts programs, as with `-c core.hooksPath=/dev/null`.
 | `TENTER_LABEL` | The text given with `tenter run --label`. Empty without one |
 
 - **No terminal.** Input, output and errors are pipes.
+- **All the input that the call can get**, whether the command reads it or not.
+  So in a loop that reads a list, the agent must put `< /dev/null` after the call, or the rest of the list is gone.
 - **No time limit.** The command runs until it is done, or until the one who called it is gone.
 
 With a label, whoever starts the tents can tell a filter what each is for:

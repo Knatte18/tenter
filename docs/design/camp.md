@@ -202,6 +202,7 @@ A tent of `v1.1.0` or an older version is such a tent.
 `tenter up` names it, says that it has neither, and says to start it again.
 A tent of a later version up to `v1.5.0` keeps its network, but the commands of its git door fail.
 `tenter up` names each of these that holds `git`, and says to start it again.
+A tent of `v1.6.0` loses the git door in the same way, but `tenter up` does not name it.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.
@@ -421,6 +422,7 @@ No policy can turn these off:
   A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
   It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door),
   and an empty one that says when [a filter of your own](git.md#a-filter-of-your-own) gets them.
+  A tent with [commands that run outside](packs.md#commands-that-run-outside) has an empty file that says so.
   None of these files can be changed. There is no `/sys`.
   A tent with [a `trust` line](network.md#a-program-that-takes-only-https) also has a file with certificates.
 - **A short text for the agent**, `/etc/tenter`.

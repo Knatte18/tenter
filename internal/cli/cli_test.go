@@ -387,6 +387,11 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 
 func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
+	markAsTent := func(t *testing.T, project *tenttest.Project) {
+		if err := os.WriteFile(filepath.Join(project.Machine, "tent-mark"), nil, 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tests := []struct {
 		name string
 		// policy is left out when it is empty.
@@ -403,14 +408,22 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			reason:    "tenter does not run as root",
 		},
 		{
-			name: "in a tent",
-			prepare: func(t *testing.T, project *tenttest.Project) {
-				if err := os.WriteFile(filepath.Join(project.Machine, "tent-mark"), nil, 0o444); err != nil {
-					t.Fatal(err)
-				}
-			},
+			name:      "in a tent",
+			prepare:   markAsTent,
 			arguments: []string{"init"},
 			reason:    "this is a tent",
+		},
+		{
+			name:      "no name of a command outside, in a tent",
+			prepare:   markAsTent,
+			arguments: []string{"outside"},
+			reason:    "name a command, as in tenter outside start-db",
+		},
+		{
+			name:      "unknown option of a command for tents, in a tent",
+			prepare:   markAsTent,
+			arguments: []string{"ask", "--now"},
+			reason:    "tenter ask has no option --now",
 		},
 		{
 			name:   "no command",
