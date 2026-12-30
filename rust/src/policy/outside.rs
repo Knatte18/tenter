@@ -96,7 +96,7 @@ impl Reader {
         let words = self.command_words(name, node)?;
         if node.text().contains(QUOTES) {
             let reason = format!(
-                "{name} runs as it is written, without a shell, so quotes and \\ would be passed on: \
+                "{name} runs as it is written, without a shell, so quotes and backslashes would be passed on: \
                  write a script of your own for it, and name that here"
             );
             return Err(self.refuse(node, reason));

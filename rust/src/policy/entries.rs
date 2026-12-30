@@ -171,7 +171,7 @@ impl Reader {
         } else if !is_request_path(path) {
             format!(
                 "{text} must have a path after one space, as in GET /v1/items/*/content: \
-                 a * stands for one whole part, and none of %, ?, # and \\ can stand there"
+                 a * stands for one whole part, and no %, ?, # or backslash can stand there"
             )
         } else if path.contains("//") || has_ambiguous_part(path) {
             format!(
