@@ -601,7 +601,9 @@ For each tent whose list has the program `git`, the guard listens on `door` in t
 in the place of an earlier socket.
 Its limits and its texts to the agent are those of [the git door](git.md#the-git-door).
 Each request has a thread of its own, which starts the rooms and lives until they are over.
-A panic there cuts off that command alone, and a panic in any other thread ends the daemon.
+While git lists the files that it knows, a second thread looks for other repositories in the checkout.
+The first one waits for its end before the command goes on.
+A panic in either cuts off that command alone, and a panic in any other thread ends the daemon.
 The file of faults then names the place of the panic in the code, and never a value.
 
 **It takes what the agents ask for**, on the socket `ask` in the socket folder of each tent, and nothing else there.

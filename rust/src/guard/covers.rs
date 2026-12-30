@@ -1,14 +1,19 @@
 //! Finds the other repositories in a checkout, and decides what of each is covered in the room for the command.
 
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
+use std::thread;
 
 use rustix::fs::{CWD, FileType, fstat};
 
+use super::failure;
 use super::git_names::names_in;
 use super::rooms::{Room, nearest, plain, put_in};
 use super::settings::Purpose;
 use super::waiting::Ends;
+use crate::faults::{hold_panic, resume_panic};
 use crate::finished::{Kind, Place};
 use crate::list::is_covered;
 use crate::look_up::{as_path, join, parent};
@@ -25,7 +30,20 @@ impl Room {
         let top = self.top().to_vec();
         let mut question = self.git(Purpose::Question, ["ls-files", "-z", "--stage"]);
         question.folder = Some(as_path(&top).to_path_buf());
-        let done = self.ask(question, &[], ends)?;
+        let list = Arc::clone(&self.list);
+        // Both take longer the more files there are, and neither needs what the other finds.
+        let (answer, searched) = thread::scope(|scope| {
+            let search = thread::Builder::new()
+                .spawn_scoped(scope, || hold_panic(|| names_in(&list, &top)))?;
+            let answer = self.ask(question, &[], ends);
+            Ok((answer, search.join()))
+        })
+        .map_err(|error: io::Error| failure("search", as_path(&top), error))?;
+        // A panic of the search goes on before a failed question is returned, so that it is told too.
+        let mut git_files = searched
+            .expect("the search catches its own panics")
+            .unwrap_or_else(|panicked| resume_panic(panicked));
+        let done = answer?;
         self.known.clear();
         self.covers.clear();
         for entry in split_zero(&done.output) {
@@ -42,7 +60,6 @@ impl Room {
                 self.add_cover(plain(&path, Kind::EmptyFolder));
             }
         }
-        let mut git_files = names_in(&self.list, &top);
         // A folder sorts before what lies in it, so the outermost repository is covered first.
         git_files.sort_by(|a, b| {
             let folder = |path: &std::path::PathBuf| parent(path.as_os_str().as_bytes()).to_vec();

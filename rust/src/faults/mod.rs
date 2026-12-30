@@ -1,5 +1,6 @@
 //! Tells what goes wrong in the camp daemon, in the file of faults in `.tenter`, and catches panics.
 
+use std::any::Any;
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -91,6 +92,28 @@ pub(crate) fn note_panics() {
     panic::set_hook(Box::new(|about| {
         PANICKED_AT.set(about.location().map(ToString::to_string));
     }));
+}
+
+/// A panic that was caught on one thread, to go on with on another.
+pub(crate) struct Panicked {
+    value: Box<dyn Any + Send>,
+    /// Where in the code it was.
+    place: Option<String>,
+}
+
+/// Calls `work`, and returns a panic in it, so that another thread can go on with it.
+/// The process must note its panics.
+pub(crate) fn hold_panic<Done>(work: impl FnOnce() -> Done) -> Result<Done, Panicked> {
+    panic::catch_unwind(AssertUnwindSafe(work)).map_err(|value| Panicked {
+        value,
+        place: PANICKED_AT.take(),
+    })
+}
+
+/// Goes on with the panic on this thread.
+pub(crate) fn resume_panic(panicked: Panicked) -> ! {
+    PANICKED_AT.set(panicked.place);
+    panic::resume_unwind(panicked.value)
 }
 
 /// Calls `work`, and returns for a panic in it where that was, with nothing of its value.

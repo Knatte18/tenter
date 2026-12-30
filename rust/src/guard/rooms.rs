@@ -130,7 +130,7 @@ pub struct Room {
     /// The looked-up path of git.
     git: FullPath,
     /// The finished list of the asking tent.
-    pub(super) list: List,
+    pub(super) list: Arc<List>,
     pub(super) checkout: Checkout,
     /// The looked-up path of the working folder.
     pub(super) folder: FullPath,
@@ -175,7 +175,7 @@ impl Room {
             noting,
             bwrap: full(asking.bwrap.as_os_str().as_bytes()),
             git: full(&git.path),
-            list,
+            list: Arc::new(list),
             folder: full(asking.folder.as_os_str().as_bytes()),
             places,
             covers: Vec::new(),

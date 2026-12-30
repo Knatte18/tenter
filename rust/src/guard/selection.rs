@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::iter::once;
 use std::os::unix::ffi::OsStrExt;
 
 use super::covers::split_zero;
@@ -25,6 +26,9 @@ const PER_ARGUMENT: usize = 16;
 /// The text around the name of a folder in git's warning that it cannot search it.
 const UNSEARCHED_START: &[u8] = b"warning: could not open directory '";
 const UNSEARCHED_END: &[u8] = b"': Permission denied";
+
+/// The text after the name of a file in git's message that it may not look at it.
+const DENIED_END: &[u8] = b": Permission denied";
 
 /// What a command takes from the folder.
 #[derive(Default)]
@@ -134,6 +138,8 @@ impl Room {
     }
 
     /// Returns the files that git would take for the paths asked, another repository that git would add among them.
+    /// A known file whose time or size is not as git noted it counts, also when its content is the same,
+    /// and so does one that git may not look at.
     fn ask_taken(
         &mut self,
         request: &Request,
@@ -141,17 +147,34 @@ impl Room {
         excluding: &[Pathspec],
         ends: &Ends,
     ) -> Result<Taken, Unanswered> {
-        let mut question = vec!["ls-files", "-z", "--full-name", "--modified", "--deleted"];
-        if request.takes_new_files() {
-            question.push("--others");
-            if !request.has("--force") {
-                question.push("--exclude-standard");
-            }
+        // For a path in the top folder, git ls-files --modified looks at every file that git knows,
+        // and this only at those of the path.
+        let changed = [
+            "diff-files",
+            "-z",
+            "--name-only",
+            "--no-relative",
+            "--no-renames",
+            // Git would start another git to look for changes inside a submodule.
+            "--ignore-submodules=dirty",
+            "--",
+        ];
+        let mut new = vec!["ls-files", "-z", "--full-name", "--others"];
+        if !request.has("--force") {
+            new.push("--exclude-standard");
         }
-        question.push("--");
+        new.push("--");
         let mut taken = Taken::default();
         for group in in_groups(&written_of(asked)) {
-            let done = self.ask_about(&question, group, excluding, ends)?;
+            let done = self.ask_about(&changed, group, excluding, ends)?;
+            let files = split_zero(&done.output).into_iter().map(<[u8]>::to_vec);
+            taken.files.extend(files);
+            // Git leaves a file that it may not look at out of its answer, and names it in a message.
+            taken.files.extend(self.denied_files(&done.errors));
+            if !request.takes_new_files() {
+                continue;
+            }
+            let done = self.ask_about(&new, group, excluding, ends)?;
             let files = split_zero(&done.output).into_iter().map(<[u8]>::to_vec);
             taken.files.extend(files);
             let lines = done.errors.split_inclusive(|&byte| byte == b'\n');
@@ -433,6 +456,35 @@ impl Room {
             .strip_prefix(UNSEARCHED_START)?
             .strip_suffix(UNSEARCHED_END)?;
         Some(self.in_checkout(folder))
+    }
+
+    /// Returns the known files that git says in its messages it may not look at.
+    fn denied_files(&self, messages: &[u8]) -> Vec<Vec<u8>> {
+        let mut files = Vec::new();
+        let (mut start, mut end) = (0, 0);
+        for line in messages.split_inclusive(|&byte| byte == b'\n') {
+            end += line.len();
+            let message = &messages[start..end];
+            let message = message.strip_suffix(b"\n").unwrap_or(message);
+            let Some(text) = message.strip_suffix(DENIED_END) else {
+                continue;
+            };
+            // A name can hold line breaks, so it can begin at any line since the message before.
+            // Other messages of git end in the same words, and hold no known name.
+            let breaks = text.iter().enumerate().filter(|&(_, &byte)| byte == b'\n');
+            let mut names = once(0)
+                .chain(breaks.map(|(at, _)| at + 1))
+                .map(|from| &text[from..]);
+            let known = names.find(|name| {
+                let found = self
+                    .known
+                    .binary_search_by(|known| known.as_slice().cmp(name));
+                found.is_ok()
+            });
+            files.extend(known.map(<[u8]>::to_vec));
+            start = end;
+        }
+        files
     }
 
     /// Returns what git wrote without its warnings about the folders that are closed.

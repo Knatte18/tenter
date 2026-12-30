@@ -326,7 +326,7 @@ func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	}
 	main := project.MakeRepository(t, "main")
 	write("*.filtered filter=planted\n", ".gitattributes")
-	write("before\n", "gone", "closed.txt", "put", "mix/file", "part/known", "part/open/known")
+	write("before\n", "gone", "closed.txt", "put", "mix/file", "part/known", "part/open/known", "shut/known")
 	tenttest.Git(t, main, "add", "--all")
 	tenttest.Git(t, main, "submodule", "--quiet", "add", project.MakeRepository(t, "origin"), "library")
 	tenttest.Git(t, main, "commit", "--quiet", "--message", "first")
@@ -356,9 +356,9 @@ packs: [git]
 	policy := "closed in this tent by " + filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	const filtered = "in need of the filter planted, a program that the git guard does not start: b.filtered"
 	const known = "D\tgone\nM\tkept\nM\tmix/file\nM\tpart/open/known\n"
-	leftOfKnown := []string{policy + ":3: closed.txt, part/known", policy + ":4: put", "in another repository: library"}
+	leftOfKnown := []string{policy + ":3: closed.txt, part/known, shut/known", policy + ":4: put", "in another repository: library"}
 	const all = "D\tgone\nM\tkept\nM\tmix/file\nA\tmix/new\nA\tnew\nM\tpart/open/known\n"
-	leftOfAll := []string{policy + ":3: closed.txt, part/, part/known, shut/", policy + ":4: put", filtered,
+	leftOfAll := []string{policy + ":3: closed.txt, part/, part/known, shut/, shut/known", policy + ":4: put", filtered,
 		"in another repository: fresh, inner, library, linked"}
 	tests := []struct {
 		script string
@@ -535,7 +535,8 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	project.Write(t, "main/closed.txt", secret)
 	project.Write(t, "tree/file", secret)
 	project.Write(t, "main/.gitattributes", "*.filtered filter=a=b\n")
-	// Git compares the content of a file whose time has changed, and sends it through its filter for that.
+	// The guard leaves out a file with only a new time that needs a filter.
+	// Git still compares its content when it commits, and the planted filter must not start then.
 	past := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(main, "gone.filtered"), past, past); err != nil {
 		t.Fatal(err)
@@ -553,11 +554,13 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		code    int
 		want    []string
 	}{
-		{"git add .", 0, []string{"the filter a=b, a program that the git guard does not start: a.filtered\n", "another repository: inner\n"}},
+		{"git add .", 0, []string{"the filter a=b, a program that the git guard does not start: a.filtered, gone.filtered\n",
+			"another repository: inner\n"}},
 		{"git add -f closed.txt", 1, []string{"closed in this tent by ", "_tenter/policy.yaml:3: closed.txt\n"}},
 		{"git add -N a.filtered", 1, []string{"a.filtered"}},
 		{"mkdir -p deep && cd deep && git add ':!x'", 0, []string{"a.filtered", "another repository: inner\n"}},
 		{"git add ../tree/file", 128, []string{"outside repository"}},
+		{"git commit -qm compared", 0, nil},
 	}
 	for _, tt := range tests {
 		got := project.InTent(t, "main", tt.command)
@@ -587,7 +590,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		t.Error("an object holds what a closed file does")
 	}
 	// This git would itself start the planted monitor, which the last check of the test would take for the guard's work.
-	if seen := tenttest.GitOutside(t, main, "-c", "core.fsmonitor=false", "log", "--name-only", "--format=%s"); seen != "good\n\n.gitattributes\ngone.filtered\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
+	if seen := tenttest.GitOutside(t, main, "-c", "core.fsmonitor=false", "log", "--name-only", "--format=%s"); seen != "good\n\ngone.filtered\ncompared\n\n.gitattributes\nplain\nfiltered\n\ngone.filtered\nzsub\nbefore\n\nkept\n" {
 		t.Errorf("the commits are %q; want the good one after the first", seen)
 	}
 	refs := tenttest.GitOutside(t, main, "for-each-ref", "--format=%(refname) %(subject)")

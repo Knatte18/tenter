@@ -86,7 +86,7 @@ In a repository of 5 000 text files:
   Each of these four is the median of the two times added for each run,
   so they can differ from the sums of the medians in the table.
 - **The door costs more in a large repository:** 52 to 58 ms for each command with 200 files, and 79 to 140 ms with 5 000.
-  Where that time goes was not looked for.
+  [A later measurement](git-door-large-repository.md) shows where that time went, and what was cut.
 
 A small Go module of two packages:
 
