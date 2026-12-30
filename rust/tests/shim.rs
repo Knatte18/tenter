@@ -71,6 +71,12 @@ fn git_in_a_tent_answers_as_git_or_says_what_to_do_instead() {
         ("git -C . branch new", 128, "", "git show HEAD:<file>"),
         ("git rm -qf file", 128, "", "rm or mv in place of git rm"),
         (
+            "git mv file other",
+            128,
+            "",
+            "with the pack git and the line git: [add, commit, mv] in the policy",
+        ),
+        (
             "git -c alias.ci=commit ci -qam x",
             128,
             "",

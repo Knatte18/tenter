@@ -29,7 +29,8 @@ const CHANGING_FILES: [&str; 10] = [
 /// Returns what the agent in a tent with the finished list can read. `policy` is the full path of the policy.
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
-    let text = EXPLANATION.replace(GIT_PLACE, &about_git(&door::in_order(&words)));
+    let about = about_git(&door::in_order(&words), list.holds_git());
+    let text = EXPLANATION.replace(GIT_PLACE, &about);
     let (before, after) = text
         .split_once(POLICY_PLACE)
         .expect("the text built into the program has room for the path of the policy");
@@ -42,7 +43,8 @@ pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
 }
 
 /// Returns the lines about git for a tent whose git door takes what the words stand for.
-fn about_git(words: &[&str]) -> String {
+/// `holds_git` says whether the tent has git at all.
+fn about_git(words: &[&str], holds_git: bool) -> String {
     let named = |wanted: &[&str]| {
         let names = words.iter().filter(|word| wanted.contains(word));
         let names: Vec<String> = names.map(|word| format!("git {word}")).collect();
@@ -96,6 +98,13 @@ fn about_git(words: &[&str]) -> String {
         .iter()
         .map(|way| format!(" {}{}.", way[..1].to_uppercase(), &way[1..]));
     lines.push(format!(" {}", ways.collect::<String>()));
+    let others = door::words_beside(words);
+    if holds_git && !others.is_empty() {
+        lines.push(format!(
+            "  The policy can let in more. With the pack git, its line git names every command that works, and can also hold\n  {}.",
+            door::joined(&others, "and")
+        ));
+    }
     lines.push("  In a repository you make yourself, all of git works.\n".into());
     lines.join("\n")
 }

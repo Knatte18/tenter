@@ -652,6 +652,13 @@ pub fn in_order<Word: AsRef<[u8]>>(words: &[Word]) -> Vec<&'static str> {
     known
 }
 
+/// Returns the words that a policy can list beside those given, in the order of the table.
+pub fn words_beside(words: &[&str]) -> Vec<&'static str> {
+    let mut others = policy_words();
+    others.retain(|one| !words.contains(one));
+    others
+}
+
 /// Returns the names as they stand in a sentence, with `last` before the last one.
 pub fn joined(names: &[impl AsRef<str>], last: &str) -> String {
     let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();

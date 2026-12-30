@@ -1,6 +1,6 @@
 //! Decides which files a command takes from the folder, and leaves out those that the guard cannot add.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::iter::once;
@@ -108,7 +108,12 @@ impl Room {
             .chain(written_of(&excluding))
             .map(<[u8]>::to_vec)
             .collect();
-        paths.extend(self.excluded(&skipped, &asked));
+        let mut excluded = self.excluded(&skipped, &asked);
+        if request.takes_new_files() && !request.has("--force") {
+            excluded = self.without_ignored(excluded, ends)?;
+        }
+        let start: &[u8] = b":(exclude,top,literal)";
+        paths.extend(excluded.iter().map(|file| [start, file].concat()));
         Ok(Selection {
             paths,
             left,
@@ -399,7 +404,51 @@ impl Room {
         Ok(matched)
     }
 
-    /// Returns the paths that keep git from taking what is closed, covered or skipped when it gets the paths asked.
+    /// Returns those of the files and folders, each as seen from the top folder, that git does not ignore.
+    /// One that git knows, or that holds a file that git knows, is not ignored.
+    fn without_ignored(
+        &mut self,
+        mut files: Vec<Vec<u8>>,
+        ends: &Ends,
+    ) -> Result<Vec<Vec<u8>>, Unanswered> {
+        const NONE_IGNORED: u8 = 1;
+        // It keeps git from reading a colon at the start of a name as a sign.
+        const HERE: &[u8] = b"./";
+        let mut input = Vec::new();
+        for file in &files {
+            let path = self.in_checkout(file);
+            // Git gives no answer at all when one of the paths lies in a submodule.
+            if !self.submodules.iter().any(|one| is_covered(&path, one)) {
+                input.extend([HERE, file, b"\0"].concat());
+            }
+        }
+        if input.is_empty() {
+            return Ok(files);
+        }
+        // Neither question finds all. Against the index, git reads a name with wildcard signs as a pattern,
+        // which a known file can match. Without it, git misses an ignore file that only the index holds,
+        // as in a sparse checkout.
+        let mut ignored: HashSet<Vec<u8>> = HashSet::new();
+        for against in [None, Some("--no-index")] {
+            let words = ["check-ignore", "-z", "--stdin"].into_iter().chain(against);
+            let mut question = self.git(Purpose::Question, words);
+            question.folder = Some(as_path(self.top()).to_path_buf());
+            question.input.clone_from(&input);
+            let done = self.question(question, &[NONE_IGNORED], ends)?;
+            let names = split_zero(&done.output).into_iter();
+            let names = names.filter_map(|path| path.strip_prefix(HERE));
+            ignored.extend(names.map(<[u8]>::to_vec));
+        }
+        files.retain(|file| {
+            !ignored.contains(file)
+                || self.known.binary_search(file).is_ok()
+                || self.knows_file_in(&self.in_checkout(file))
+        });
+        Ok(files)
+    }
+
+    /// Returns what git must not take when it gets the paths asked, since it is closed, covered or skipped.
+    /// Each is as seen from the top folder.
     fn excluded(&self, skipped: &SkippedFiles, asked: &[Pathspec]) -> Vec<Vec<u8>> {
         let top = self.top();
         let mut paths = Vec::new();
@@ -414,8 +463,7 @@ impl Room {
             };
             // Beside any other path, git does not find a new file in an open folder that lies in a closed one.
             if asked.iter().any(is_reached) {
-                let start: &[u8] = b":(exclude,top,literal)";
-                paths.push([start, self.seen_from_top(path)].concat());
+                paths.push(self.seen_from_top(path).to_vec());
             }
         };
         for one in &self.places {

@@ -30,6 +30,8 @@ When a command that the shim waited for fails and `.git` is locked,
 the shim adds one line that says so, names the commands that this tent has, and says what to do instead.
 It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 
+- When the policy can let the command in, the line also names the pack `git` and gives the line `git`,
+  which together do so and keep what the tent has already.
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
 - An alias, such as one for `commit`, does not reach the guard. The line then says to write the command out.
 - `git branch` and `git tag` that only list something, such as `git branch --merged`, run in the tent too.
@@ -39,8 +41,8 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used.
 - When nothing answers at the guard, the shim says that someone outside must run `tenter up`.
 
-The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has,
-and what it can do itself where one is missing:
+The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has, those that the policy can add,
+and what the agent can do itself where one is missing:
 
 - Without `restore`, `git checkout -- <file>` undoes a change, and without `checkout` too, `git show HEAD:<file> > <file>`.
 - Without `rm` or `mv`, the plain `rm` or `mv`, and then `git add -A`, does the work of `git rm` or `git mv`.
@@ -223,6 +225,11 @@ The notes stay for a later `tenter up` to try again, but `tenter down` removes t
 The rest is taken, and the answer names what is left out, with the line that closes it or the name of the filter.
 
 - What tenter closes by a rule of its own, such as `.tenter`, is named only when the command names it.
+- A closed file that git ignores too, such as an `.env` in `.gitignore`, is named only when the command names it or has `-f`.
+- When a folder that git ignores holds something that git knows and the guard leaves out,
+  such as a closed file, a submodule or a file that needs a filter,
+  `git add -A` stages all the rest, but ends with 1.
+  Git then advises to use `-f`, which would also stage the other ignored files.
 - The answer names at most 50 files for each reason, and then how many more there are.
 - When all that the command names is left out, nothing is added or committed, and the exit code is 1.
   `git commit -i` then still commits what is staged.

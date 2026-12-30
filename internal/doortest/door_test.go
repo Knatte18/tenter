@@ -332,6 +332,7 @@ func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	}
 	main := project.MakeRepository(t, "main")
 	write("*.filtered filter=planted\n", ".gitattributes")
+	write("hidden.env\nhidden/\nvendored/\n", ".gitignore")
 	write("before\n", "gone", "closed.txt", "put", "mix/file", "part/known", "part/open/known", "shut/known")
 	tenttest.Git(t, main, "add", "--all")
 	tenttest.Git(t, main, "submodule", "--quiet", "add", project.MakeRepository(t, "origin"), "library")
@@ -339,8 +340,9 @@ func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	tenttest.Git(t, main, "tag", "first")
 
 	write("after\n", "kept", "new", "mix/file", "mix/new", "part/open/known", "part/open/new", "b.filtered", "linked/file")
-	write(secret, "closed.txt", "part/known", "shut/new")
+	write(secret, "closed.txt", "part/known", "shut/new", "hidden.env", "hidden/new")
 	write("gitdir: /nowhere\n", "linked/.git")
+	project.MakeRepository(t, "main/vendored")
 	tenttest.Git(t, filepath.Join(main, "mix"), "init", "--quiet")
 	tenttest.Git(t, filepath.Join(main, "library"), "commit", "--quiet", "--allow-empty", "--message", "later")
 	project.MakeRepository(t, "main/inner")
@@ -353,7 +355,7 @@ func TestTheGuardLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	project.Write(t, "_tenter/files/ready", "ready\n")
 	project.Write(t, "_tenter/policy.yaml", `path: ..
 write: [., ./main/part/open]
-exclude: ['./**/closed.txt', ./main/part, ./main/shut]
+exclude: ['./**/closed.txt', ./main/part, ./main/shut, ./main/hidden.env, ./main/hidden]
 files: {./main/put: ready}
 packs: [git]
 `)
@@ -377,6 +379,8 @@ packs: [git]
 	}{
 		{"git init --quiet fresh && touch fresh/file && git add fresh", 1, "", 0, []string{"in another repository: fresh"}},
 		{"mkdir deep && cd deep && git add -A", 0, all, 0, leftOfAll},
+		{"git add -Af", 0, all, 0, []string{policy + ":3: closed.txt, hidden.env, hidden/, part/, part/known, shut/, shut/known",
+			policy + ":4: put", filtered, "in another repository: fresh, inner, library, linked, vendored"}},
 		// The path leads through a link to the checkout.
 		{`git add "${PWD%/main}/alias"`, 0, all, 0, leftOfAll},
 		{"git add -u 2>/dev/null && git commit -qm x .", 0, known, 1, leftOfKnown},

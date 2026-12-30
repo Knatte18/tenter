@@ -75,7 +75,10 @@ done`
 	// The text and the line name what the tent has, and no way round it.
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\ngit: [mv, rm, restore]\n")
 	told := project.InTent(t, ".", "cat /etc/tenter; git branch new")
-	for _, want := range []string{"but git rm, git mv and git restore work there", "of what changes it only git rm, mv and restore works there"} {
+	for _, want := range []string{
+		"but git rm, git mv and git restore work there", "of what changes it only git rm, mv and restore work there",
+		"add, commit, reset, checkout, switch, branch, tag, revert, cherry-pick, clean and merge.\n",
+	} {
 		if !strings.Contains(told.Output+told.Errors, want) {
 			t.Errorf("with rm, mv and restore, the tent was told\n%s\n%s; want %q", told.Output, told.Errors, want)
 		}
@@ -89,7 +92,7 @@ done`
 	told = project.InTent(t, ".", "cat /etc/tenter; git stash")
 	for _, want := range []string{
 		"but git reset, git checkout, git switch and git merge work there", "With git reset --hard, work that is in no commit",
-		"takes only --ff-only", "such as git stash and rebase", "of what changes it only git reset, checkout, switch and merge works there",
+		"takes only --ff-only", "such as git stash and rebase", "of what changes it only git reset, checkout, switch and merge work there",
 		"git checkout -- <file>",
 	} {
 		if !strings.Contains(told.Output+told.Errors, want) {

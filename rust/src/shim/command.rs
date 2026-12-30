@@ -164,8 +164,9 @@ impl<'a> Asked<'a> {
     pub fn advice(&self, taken: &[&str]) -> String {
         let works = match taken {
             [] => "nothing that changes it works there".to_owned(),
+            [one] => format!("of what changes it only git {one} works there"),
             _ => format!(
-                "of what changes it only git {} works there",
+                "of what changes it only git {} work there",
                 door::joined(taken, "and")
             ),
         };
@@ -175,7 +176,15 @@ impl<'a> Asked<'a> {
                 .split(u8::is_ascii_whitespace)
                 .any(|name| name == self.word)
         });
-        let more = if is_known || taken.is_empty() {
+        let lacking = door::Command::named(self.word).find(|command| !command.is_let_in_by(taken));
+        let more = if let Some(command) = lacking {
+            let listed = door::in_order(&[taken, &[command.name]].concat());
+            format!(
+                " Someone outside can let git {} in for the next tent, with the pack git and the line git: [{}] in the policy.",
+                command.name,
+                listed.join(", ")
+            )
+        } else if is_known || taken.is_empty() {
             String::new()
         } else {
             format!(

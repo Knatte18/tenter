@@ -120,7 +120,7 @@ impl Room {
     }
 
     /// Reports whether git knows a file below the folder, which must lie in the checkout.
-    fn knows_file_in(&self, folder: &[u8]) -> bool {
+    pub(super) fn knows_file_in(&self, folder: &[u8]) -> bool {
         let below = [self.seen_from_top(folder), b"/"].concat();
         // Git gives the files sorted by their bytes.
         let at = self.known.partition_point(|file| *file < below);
