@@ -316,7 +316,18 @@ An entry with a `login` is therefore settled by `tenter up`, together with the `
 `tenter up` shows each one that is new or changed, and asks. `tenter up --yes` shows it and goes on.
 Where there is no terminal to ask in, it ends with [an exit code of its own](camp.md#the-commands).
 
-- A new camp has settled nothing, so it asks once, also after a reboot.
+- **A yes lasts over a reboot**, for the entry and the `env` lines beside it as they were when you said it.
+  `tenter up` then asks only about an entry that is new or changed.
+  - `tenter up` keeps [the lines you agreed to](rust.md#the-finished-list-in-its-file) in `.tenter`,
+    and a checksum of them in `~/.tenter`. It keeps no login and no key.
+  - What lies in `.tenter` counts only with that checksum.
+    An agent can make a `.tenter` in a new folder, and a repository from someone else can hold one,
+    but neither can say yes for you. [limits.md](limits.md#what-runs-outside-later) says what is left.
+  - A project that is moved or copied has another path, so `tenter up` asks there.
+- **`tenter down` takes every yes in the camp back**, and is the one way to do so.
+  When there is no camp, as after a reboot, run `tenter up` first. It starts no tent, so no login is used meanwhile.
+  When it asks about a new or changed entry, only a yes starts the camp,
+  and the `tenter down` after it takes that yes back together with the older ones.
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
   An entry that is gone stops nothing.
 - When the files change while `tenter up` waits for the answer, it shows what is new and asks again.

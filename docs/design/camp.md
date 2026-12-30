@@ -11,7 +11,7 @@ Part of [the design](README.md).
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
 | `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder, and with `--json` in a form for programs |
-| `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes` |
+| `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes to a login](network.md#settling-a-login) of the camp |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
 | `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
@@ -196,6 +196,7 @@ A tent of `v1.1.0` or an older version is such a tent.
 It asks each program to end, and kills the tents that are left after ten seconds.
 A `tenter run` that has not ended ten seconds after that is killed too, and `reset` then sets its terminal right.
 The camp daemon is stopped after the tents, in the same way as by `tenter up`.
+Then [every yes to a login](network.md#settling-a-login) of the camp is taken back.
 A camp that is stopping takes no new tent, and cannot be started.
 When `tenter down` is cut off, the camp goes on being one that is stopping, and the next `tenter down` finishes it.
 To stop one tent, use `kill` on the process id that `tenter list` shows:
@@ -410,7 +411,8 @@ A path under `exclude` that does not exist is more likely a typing error, and `t
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, and a copy of the last policy and its packs. Always closed to the agents | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the login lines you said yes to](network.md#settling-a-login). Always closed to the agents | No |
+| `~/.tenter` | A checksum of those login lines for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
 | `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon, their sockets, the settled logins, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.

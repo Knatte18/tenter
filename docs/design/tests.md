@@ -177,6 +177,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Find the camp's private key in a file, or get the camp's certificate for an address without `trust` | Send a request over `https` to an address with `trust`, also after `tenter up` |
 | Start a tent when an entry with a `login`, or an `env` line beside it, has changed | Start one after `tenter up --yes`, and while a `tenter up` waits for its answer |
 | Settle a login without a yes, or one that was changed after it was shown | Settle the one that was shown |
+| Say yes to a login over a reboot by writing in `.tenter` | Start after a reboot without a question when nothing has changed, and be asked again after `tenter down` |
 | Lead the log elsewhere with a link, or stop the proxy with a pipe in its place | Go on in a new `.tenter` when the old one is removed |
 | Have `renew` start a program that an agent put in the `PATH`: in an open folder, in one only another camp's tent can write in, or through a link | Have it start the same program when no agent can write there |
 | Start a tent when the program of `renew` lies where an agent can write | Start one when an unrelated link to such a place lies beside it |

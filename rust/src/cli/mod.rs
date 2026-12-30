@@ -44,7 +44,7 @@ use jiff::tz::TimeZone;
 use rustix::process::{Signal, geteuid};
 
 use crate::TENT_MARK;
-use crate::camp::{Camp, Camps, Failure, StopWaits};
+use crate::camp::{Camp, Camps, Failure, KeptLogins, StopWaits};
 use crate::helper::Waits;
 use crate::kernel::{self, Action};
 use crate::refusal::Refusal;
@@ -286,6 +286,15 @@ fn current_camp(camps: &Camps, advice: &str) -> Result<Camp, Refusal> {
 fn no_camp(folder: &Path, advice: &str) -> Refusal {
     let folder = output::readable(folder.as_os_str().as_bytes());
     Refusal::new(format!("no camp covers {folder}{advice}"))
+}
+
+/// Returns the logins that are kept over a reboot for the camp of the `_tenter` folder, which must be looked up.
+fn kept_logins(tenter_folder: &Path) -> Result<KeptLogins, Refusal> {
+    let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    if !home.is_absolute() {
+        return Err(Refusal::new("HOME must hold a full path"));
+    }
+    Ok(KeptLogins::of(tenter_folder, &home))
 }
 
 /// Returns the refusal for the camp of the `_tenter` folder, which is stopping.

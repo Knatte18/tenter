@@ -19,7 +19,7 @@ use super::sources::{pack_folders, tell_copied};
 use super::starting::{
     Makers, Outside, check_own_places, full_path, list_for, list_question, tent_from,
 };
-use super::{COMMIT, Machine, refuse_stopping, settling, trial, unread, user};
+use super::{COMMIT, Machine, kept_logins, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
     Camps, Lock, NotStarted, Replacement, State, TriedTent, lock_records, records_folder,
     settled_logins,
@@ -130,7 +130,7 @@ impl Start<'_> {
         let makers = outside.check(self.machine)?;
         self.try_tent(&read, &makers, &found)?;
         let other_proxy = self.try_proxy(&found)?;
-        let settled = self.settled_logins(&read.logins);
+        let settled = self.settled_logins(&read.logins)?;
         let changed = settling::not_in(&read.logins, &settled);
         Ok(Ready {
             other_proxy,
@@ -255,14 +255,34 @@ impl Start<'_> {
     }
 
     /// Returns the settled logins of the camp, where `logins` are those that the policy and the packs have now.
+    /// A camp that has none, such as a new one, has those that were kept when it last had some.
     /// Those that cannot be read count as none, so that the user is asked about all of them again.
-    fn settled_logins(&self, logins: &[WrittenLogin]) -> Vec<WrittenLogin> {
-        settled_logins(&self.camps.folder_of(&self.tenter_folder)).unwrap_or_else(|failure| {
+    fn settled_logins(&self, logins: &[WrittenLogin]) -> Result<Vec<WrittenLogin>, Refusal> {
+        let kept = kept_logins(&self.tenter_folder)?;
+        let camp_folder = self.camps.folder_of(&self.tenter_folder);
+        let settled = settled_logins(&camp_folder).and_then(|settled| {
+            if settled.is_empty() {
+                kept.read()
+            } else {
+                Ok(settled)
+            }
+        });
+        Ok(settled.unwrap_or_else(|failure| {
             if !logins.is_empty() {
                 warn(&[&failure.text(), b", so each login counts as new".as_slice()].concat());
             }
             Vec::new()
-        })
+        }))
+    }
+
+    /// Keeps the settled logins for the time after a reboot, and tells the user when that cannot be done.
+    fn keep_logins(&self, logins: &[WrittenLogin]) -> Result<(), Refusal> {
+        if let Err(failure) = kept_logins(&self.tenter_folder)?.replace(logins) {
+            let reason =
+                b", so after a reboot tenter up may ask again, or still count an earlier yes";
+            warn(&[&failure.text(), reason.as_slice()].concat());
+        }
+        Ok(())
     }
 
     /// Settles the logins of the camp, gives it a new daemon and tells the user about it.
@@ -296,7 +316,7 @@ impl Start<'_> {
         Ok(())
     }
 
-    /// Stops the old daemon of a camp when it has one, settles the logins, and starts a new daemon.
+    /// Stops the old daemon of a camp when it has one, keeps and settles the logins, and starts a new daemon.
     fn replace_daemon(
         &self,
         replacement: &Replacement,
@@ -310,6 +330,8 @@ impl Start<'_> {
                     "the old camp daemon cannot be stopped: {reason}: run tenter up again"
                 ))
             })?;
+        // An earlier yes that is replaced must not outlast a daemon that does not start.
+        self.keep_logins(logins)?;
         // They are written also when none has changed, since those from before can have an older form.
         replacement.settle(logins).map_err(|failure| {
             let reason = readable(&failure.text());

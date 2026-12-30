@@ -18,7 +18,7 @@ const UNFINISHED_IGNORE: &str = ".gitignore.program";
 /// What only the owner of a file may do with it.
 const OWN_FILE: Mode = Mode::RUSR.union(Mode::WUSR);
 
-/// The `.tenter` folder of a camp's project.
+/// The `.tenter` folder of a camp's project, or the one in the home folder.
 /// An agent may have replaced it or what lies in it, so nothing in it is reached through a link.
 pub(crate) struct RecordsFolder {
     /// Need not exist.

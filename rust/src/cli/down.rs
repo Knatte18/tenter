@@ -1,15 +1,19 @@
-//! Does `tenter down`, which stops the tents and the camp of the current folder.
+//! Does `tenter down`, which stops the tents and the camp of the current folder, and takes back the yes to its logins.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 use super::ask::{ask, can_ask};
 use super::output::{readable, tell, warn};
-use super::{current_camp, unread};
-use crate::camp::{Camp, CampTent, Camps, Failure, StopWaits};
+use super::{current_camp, kept_logins, unread};
+use crate::camp::{Camp, CampTent, Camps, Failure, StopWaits, lock_records};
 use crate::guard::clear_killed;
 use crate::refusal::Refusal;
 
 /// Stops the camp that covers the current folder, with its live tents and its daemon.
+/// Every login of the camp counts as new after that.
 /// It asks before it stops a tent, unless `is_sure` is true.
 pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusal> {
     let found = current_camp(camps, "")?;
@@ -18,6 +22,11 @@ pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusa
         .stop_tents(&found, waits)
         .and_then(|()| camps.stop_daemon(&found, waits))
         .map_err(|failure| unfinished(&failure))?;
+    // Without the lock, a tenter up that has read the settled logins could keep them again.
+    // The camp must be stopped also when there is no lock to take, as after the project was deleted.
+    let _lock = lock_records(Path::new(OsStr::from_bytes(&found.tenter_folder))).ok();
+    // The next tenter down finds the camp only while it is not removed, and must do this when it is cut off here.
+    forget_logins(&found);
     camps
         .remove_stopped(&found, |camp_folder| {
             if let Err(left) = clear_killed(camp_folder) {
@@ -35,6 +44,19 @@ pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusa
         .concat(),
     );
     Ok(())
+}
+
+/// Takes back what the user said yes to about the logins of the camp, and tells the user when that cannot be done.
+fn forget_logins(camp: &Camp) {
+    let tenter_folder = Path::new(OsStr::from_bytes(&camp.tenter_folder));
+    let forgotten = kept_logins(tenter_folder)
+        .map_err(|refusal| refusal.to_string().into_bytes())
+        .and_then(|kept| kept.forget().map_err(|failure| failure.text()));
+    if let Err(reason) = forgotten {
+        let end = b", so the next tenter up may not ask about the logins again: \
+            put that right, and run tenter up and then tenter down";
+        warn(&[&reason, end.as_slice()].concat());
+    }
 }
 
 /// Returns the refusal for a camp that is stopping, and that is not stopped yet.

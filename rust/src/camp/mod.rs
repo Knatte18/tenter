@@ -4,10 +4,12 @@
 //!
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number,
-//! and keeps a copy of what the last tent of a camp was made from.
+//! keeps a copy of what the last tent of a camp was made from,
+//! and keeps the logins that the user has settled while there is no camp.
 
 mod added;
 mod held;
+mod kept;
 mod last;
 mod listed;
 mod lock;
@@ -28,6 +30,7 @@ use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
 pub use added::NotAdded;
 pub(crate) use held::{HeldCamp, HeldTent, read_daemon};
+pub(crate) use kept::KeptLogins;
 pub use last::{Files, read_last, replace_last};
 pub use listed::{Camp, CampTent, ListedCamp, State};
 pub use lock::Lock;

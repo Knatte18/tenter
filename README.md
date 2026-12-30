@@ -173,6 +173,7 @@ tenter run claude
 ```
 
 - `tenter up` shows how the pack uses your Claude login, and asks whether the tents may use it. Answer `y`.
+  The yes lasts over a reboot, for those lines as they are, until you run `tenter down`.
 - Claude works in the tent with a false login, and tenter puts in the real one outside.
 - What follows the program's name goes to the program, as in `tenter run claude --resume`.
 - Claude can fetch web pages only from addresses under `network`. Its web search works without them.
@@ -214,7 +215,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
 | `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
-| `tenter down` | Stops the camp and its tents. `--yes` skips the question about running tents |
+| `tenter down` | Stops the camp and its tents, and takes back the yes to its logins. `--yes` skips the question about running tents |
 | `tenter --version` | Prints the version of tenter |
 
 Without a folder, `init` and `up` use the one you stand in.

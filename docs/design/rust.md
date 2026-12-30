@@ -467,6 +467,13 @@ They have `version`, which is the number 2, and `logins`, as in the finished lis
 `tenter up` writes them, and `rust/src/finished` reads them for it, for `tenter run` and for the renewal of a login.
 A camp with nothing settled has no such file, or an empty one.
 
+`tenter up` also writes the same content in `.tenter/agreed-logins`, where it lasts over a reboot,
+and its SHA-256 checksum in `~/.tenter/agreed-checksums`, in a file named by the checksum of the path of `_tenter`.
+It reads them only for a camp that has no settled logins of its own.
+When one of the two files is missing, nothing counts as settled.
+The same holds when they do not fit together or the form is another, and `tenter up` then says so.
+`tenter down` removes both files, and so does a `tenter up` whose policy has no login.
+
 `v1.1.0` and older versions wrote both with Go's `encoding/gob`, which nothing reads any longer.
 Such settled logins count as none, so `tenter up` asks about each login again, and says nothing when there is none.
 A tent's record has form 4 when its list is JSON.
@@ -776,10 +783,10 @@ These are the camp daemon, and renew a login:
 | `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
 | `faults` | Writes the file of faults in `.tenter`, and catches panics |
-| `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults and the proposals |
+| `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, the guard and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks, that of the daemon and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins, records a new tent, and stops a camp with its tents and its daemon. It takes the lock on `.tenter`, and keeps the copy of the last policy there. At the end of a tent it takes over the tent's record and removes it |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, that of the daemon and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins, records a new tent, and stops a camp with its tents and its daemon. It takes the lock on `.tenter`, and keeps the copy of the last policy and the settled logins there. At the end of a tent it takes over the tent's record and removes it |
 
 These do the commands:
 

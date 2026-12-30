@@ -44,7 +44,7 @@ tenter init ~/Code/webshop          # makes a first policy, which you then chang
 tenter up ~/Code/webshop/_tenter    # starts the camp: from now on, work here happens in tents
 cd ~/Code/webshop
 tenter run claude                   # makes a tent, and starts Claude in it
-tenter down                         # stops every tent, and the camp
+tenter down                         # stops every tent and the camp, and takes back the yes to logins
 ```
 
 - A **camp** is what the tents of one project share: the policy, the way to the network, and the way to commit.

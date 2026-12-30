@@ -119,7 +119,7 @@ The folder is a _tenter folder, or one that holds a _tenter folder.
 Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or else the one you stand in.
 A camp that is already started gets a new camp daemon, and its tents live on.
 It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
-tenter up asks before it lets the tents use a login that is new or changed.
+tenter up asks before it lets the tents use a login that is new or changed. A yes lasts until tenter down.
 The exit code is 3 when it must ask and there is no terminal to ask in, and 125 when it fails for another reason.",
         examples: &["tenter up", "tenter up ./shop"],
         takes: Takes::Folder,
@@ -241,7 +241,8 @@ Without a terminal to ask in, it prints the proposals and changes nothing.",
         line: "stop the camp and its tents",
         about: "Stops the camp and its tents.
 The camp is the one that covers the folder you stand in.
-tenter down asks before it stops running tents.",
+tenter down asks before it stops running tents.
+It takes back every yes to the camp's logins, so the next tenter up asks about them again.",
         examples: &["tenter down", "tenter down --yes"],
         takes: Takes::Nothing,
         options: &[Choice {

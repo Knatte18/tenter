@@ -1,8 +1,11 @@
-// logins_test.go tests that a tent uses only the logins that the user has settled.
+// logins_test.go tests that a tent uses only the logins that the user has settled, also after a reboot.
 
 package cli_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,4 +93,82 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	if said := project.MustRun(t, "up"); strings.Contains(said, "env: MODE=b") {
 		t.Errorf("tenter up said %q; want nothing about logins that are settled", said)
 	}
+}
+
+func TestAYesToALoginLastsOverARebootUntilDown(t *testing.T) {
+	t.Parallel()
+	const agreed, other = "allow: GET /agreed", "allow: GET /other"
+	project := tenttest.NewProject(t)
+	// allow writes a policy with a login that lets only this request through.
+	allow := func(request string) {
+		t.Helper()
+		project.Write(t, "_tenter/policy.yaml", `path: ..
+write: [.]
+network:
+  - address: api.example.com
+    via: EXAMPLE_URL
+    allow: [`+strings.TrimPrefix(request, "allow: ")+`]
+    login: {file: ~/login.json, key: token}
+`)
+	}
+	// reboot removes what the system does not keep. The daemon ends when its camp is gone.
+	reboot := func() {
+		t.Helper()
+		if err := os.RemoveAll(filepath.Join(project.Machine, "run", "tenter")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustAsk := func() {
+		t.Helper()
+		mustEndWith(t, project, 3, "the logins above are not settled, and there is no terminal to ask in", "up")
+	}
+	mustNotAsk := func() {
+		t.Helper()
+		if said := project.MustRun(t, "up"); strings.Contains(said, "the login for") {
+			t.Errorf("tenter up said %q; want nothing about a login that is settled", said)
+		}
+		project.MustRun(t, "run", "true")
+	}
+
+	allow(agreed)
+	mustAsk()
+	project.MustRun(t, "up", "--yes")
+	reboot()
+	mustNotAsk()
+	reboot()
+	allow(other)
+	mustAsk()
+
+	// An agent that can write in .tenter says yes to the changed line there.
+	keptFile := filepath.Join(project.Folder, ".tenter", "agreed-logins")
+	kept, err := os.ReadFile(keptFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := func(line string) []byte { return []byte(base64.StdEncoding.EncodeToString([]byte(line))) }
+	forged := bytes.Replace(kept, encoded(agreed), encoded(other), 1)
+	if bytes.Equal(forged, kept) {
+		t.Fatalf("the kept logins are %q; want %q in them", kept, encoded(agreed))
+	}
+	mustWrite(t, keptFile, forged)
+	mustAsk()
+	// The same succeeds with the checksum that lies out of its reach.
+	checksums, err := filepath.Glob(filepath.Join(project.Home, ".tenter", "agreed-checksums", "*"))
+	if err != nil || len(checksums) != 1 {
+		t.Fatalf("the checksums are %v, %v; want one", checksums, err)
+	}
+	checksum, err := os.ReadFile(checksums[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, checksums[0], fmt.Appendf(nil, "%x", sha256.Sum256(forged)))
+	mustNotAsk()
+	reboot()
+
+	mustWrite(t, keptFile, kept)
+	mustWrite(t, checksums[0], checksum)
+	allow(agreed)
+	mustNotAsk()
+	project.MustRun(t, "down")
+	mustAsk()
 }

@@ -82,6 +82,11 @@ These hold with the limits listed under [Not promised](#not-promised).
     or one that starts while the command runs.
   - It is a second name, a hard link, in such a folder for a file that an agent can write in.
   - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
+- **An agent that can write in `~/.tenter` can give itself [a yes to a login](network.md#settling-a-login)**
+  when it can also write in the project's `.tenter`, and `tenter up` after a reboot then does not ask.
+  This takes a line that opens your home folder for writing, and a `~/.tenter` that was made or replaced while the tent ran,
+  or your home folder in [a cache](packs.md#caches).
+  Such an agent can also change what your shell starts, so never open your whole home folder for writing.
 - **It can change a build script** that you run yourself.
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
 - **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as those package folders, is open to the agent.**
@@ -202,6 +207,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   With `_tenter`, the agent could then change the policy for the next tent,
   which prints the changed lines when it starts.
   When `.tenter` has lost its lock too, the agent can hide even that.
+  It still cannot say yes to a login for you, since [that takes a checksum in `~/.tenter`](network.md#settling-a-login),
+  except for a camp whose `_tenter` lies directly in your home folder, since its `.tenter` is `~/.tenter` and holds the checksum too.
   Stop the tents before you switch branches or run `git clean`.
 - **Claude cannot save a permission you give it in a tent**, since `.claude` is locked.
   Write it in `.claude/settings.local.json` outside the tent.
