@@ -14,7 +14,7 @@ use crate::camp::{Camp, Camps};
 use crate::decide::{PackState, ReadList, Refused, Unread};
 use crate::finished::{Entry, Kind, List, Position, Repository};
 use crate::list::{FullPath, Text};
-use crate::look_up::{clean, parent};
+use crate::look_up::{clean, explain, parent};
 use crate::places::sockets_outside;
 use crate::refusal::Refusal;
 
@@ -40,7 +40,7 @@ pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<()
     match path {
         Some(path) => {
             let answer = one_path::explain(list, &covered, &path)
-                .map_err(|error| Refusal::because(&readable(&path), error))?;
+                .map_err(|error| Refusal::new(readable(&explain(&error, &path))))?;
             printed.line(&[&answer]);
         }
         None => {

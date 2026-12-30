@@ -306,6 +306,19 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	if after := filesBelow(t, filepath.Dir(project.Folder)); !slices.Equal(after, before) {
 		t.Errorf("tenter show left\n%q; want\n%q", after, before)
 	}
+
+	project.Write(t, "listed/file", "")
+	listed := filepath.Join(project.Folder, "listed")
+	if err := os.Chmod(listed, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(listed, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	mustRefuse(t, project, listed+"/file: Permission denied (os error 13): the folder "+listed+
+		" cannot be entered: give the right back with chmod u+x "+listed, "show", "listed/file")
 }
 
 func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
