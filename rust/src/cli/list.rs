@@ -6,7 +6,9 @@ use std::path::Path;
 
 use super::columns::{Row, print_rows};
 use super::output::{tell, warn};
-use super::{current_camp, folder_in_camp, text_cell, time_cell, unread, unwritten};
+use super::{
+    NO_VALUE, UNKNOWN, current_camp, folder_in_camp, text_cell, time_cell, unread, unwritten,
+};
 use crate::camp::{Camps, State};
 use crate::refusal::Refusal;
 
@@ -27,7 +29,7 @@ pub fn list(camps: &Camps) -> Result<(), Refusal> {
         tell(b"the camp has no live tents");
     }
     let camp_path = Path::new(OsStr::from_bytes(&found.path));
-    let rows: Vec<Row<4>> = tents
+    let rows: Vec<Row<5>> = tents
         .iter()
         .map(|tent| {
             let mut folder = tent.start_folder.clone();
@@ -40,9 +42,22 @@ pub fn list(camps: &Camps) -> Result<(), Refusal> {
                 text_cell(&folder),
                 time_cell(tent.started),
                 tent.process_id.to_string().into_bytes(),
+                packs_cell(tent.without.as_deref()),
             ]
         })
         .collect();
-    print_rows(["PROGRAM", "FOLDER", "STARTED", "PROCESS"], &rows)
-        .map_err(|error| unwritten(&error))
+    print_rows(
+        ["PROGRAM", "FOLDER", "STARTED", "PROCESS", "WITHOUT"],
+        &rows,
+    )
+    .map_err(|error| unwritten(&error))
+}
+
+/// Returns the cell for the names of packs, which are not given when they are unknown.
+fn packs_cell(names: Option<&[Vec<u8>]>) -> Vec<u8> {
+    match names {
+        None => UNKNOWN.into(),
+        Some([]) => NO_VALUE.into(),
+        Some(names) => names.join(b", ".as_slice()),
+    }
 }

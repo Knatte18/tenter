@@ -64,6 +64,8 @@ git:   [add, commit, rm, mv, restore]
 
 - Without the line, a tent that holds `git` has `add` and `commit`.
 - The line counts only with the pack `git`, and is refused without it. A pack cannot have the line.
+  When [`--without git`](camp.md#fewer-packs-for-one-run) leaves the pack out of a tent that holds `git` all the same,
+  such as by the pack `claude`, the line still says what the door takes.
 - `tenter up` refuses a command that the door does not know, and names those that it takes.
 - `config`, `remote`, `submodule`, `worktree`, `bisect`, `filter-branch`, `gc` and others like them are refused,
   whatever the policy says, since such a command can change what runs outside the tent.

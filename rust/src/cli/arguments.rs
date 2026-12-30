@@ -19,8 +19,8 @@ pub struct Asked {
     pub wants_help: bool,
     /// The switches that are on.
     on: Vec<&'static str>,
-    /// Each folder that came with an option, after the name of that option. None is empty.
-    folders: Vec<(&'static str, OsString)>,
+    /// Each value that came with an option, after the name of that option. None is empty.
+    values: Vec<(&'static str, OsString)>,
     /// What the command got beside its options. It is right for the command, unless a help or the version is wanted.
     /// What a proposal or a number holds is not looked at.
     pub arguments: Vec<OsString>,
@@ -34,7 +34,7 @@ impl Asked {
             path: vec![&TENTER],
             wants_help: false,
             on: Vec::new(),
-            folders: Vec::new(),
+            values: Vec::new(),
             arguments: Vec::new(),
         };
         let mut are_options_over = false;
@@ -78,10 +78,10 @@ impl Asked {
         self.on.contains(&name)
     }
 
-    /// Returns the folders that came with the option, in the order they were given.
-    pub fn folders_for(&self, name: &str) -> Vec<&OsStr> {
-        let folders = self.folders.iter().filter(|(option, _)| *option == name);
-        folders.map(|(_, folder)| folder.as_os_str()).collect()
+    /// Returns the values that came with the option, in the order they were given.
+    pub fn values_for(&self, name: &str) -> Vec<&OsStr> {
+        let values = self.values.iter().filter(|(option, _)| *option == name);
+        values.map(|(_, value)| value.as_os_str()).collect()
     }
 
     /// Takes a word that is no option: the name of a command, or else an argument.
@@ -93,8 +93,8 @@ impl Asked {
         }
     }
 
-    /// Turns a switch on or off, or takes the folder of an option. The text begins with a dash.
-    /// A folder that does not stand in the text is taken from the words that follow.
+    /// Turns a switch on or off, or takes the value of an option. The text begins with a dash.
+    /// A value that does not stand in the text is taken from the words that follow.
     fn take_option(
         &mut self,
         text: &[u8],
@@ -130,19 +130,25 @@ impl Asked {
         let mut parts = long.splitn(2, |&byte| byte == b'=');
         let name = parts.next().unwrap_or_default();
         let options = self.command().options;
-        let mut with_folder = options.iter().filter(|option| option.takes_folder);
-        if let Some(option) = with_folder.find(|option| option.name.as_bytes() == name) {
+        let mut with_value = options
+            .iter()
+            .filter_map(|option| Some((option.name, option.value?)));
+        if let Some((name, kind)) = with_value.find(|(known, _)| known.as_bytes() == name) {
             let value = parts
                 .next()
                 .map(|value| OsStr::from_bytes(value).to_owned());
-            let folder = value.or_else(|| following.next().cloned());
-            let folder = folder.filter(|folder| !folder.is_empty()).ok_or_else(|| {
-                let name = option.name;
+            let value = value.or_else(|| following.next().cloned());
+            let value = value.filter(|value| !value.is_empty()).ok_or_else(|| {
+                let (word, example) = (kind.word(), kind.example());
+                let program = match self.command().takes {
+                    Takes::Program => " bash",
+                    _ => "",
+                };
                 Refusal::new(format!(
-                    "--{name} needs a folder, as in {command} --{name} ./docs claude"
+                    "--{name} needs a {word}, as in {command} --{name} {example}{program}"
                 ))
             })?;
-            self.folders.push((option.name, folder));
+            self.values.push((name, value));
             return Ok(());
         }
         let known = options

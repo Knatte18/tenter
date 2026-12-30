@@ -73,6 +73,8 @@ pub struct CampTent {
     pub started: i64,
     /// The process that made the tent, and ends with it.
     pub process_id: i64,
+    /// The packs of the policy that the tent was started without, when that is known.
+    pub without: Option<Vec<Vec<u8>>>,
     /// Whether another version of tenter wrote the record of the tent in a form of its own.
     pub has_other_form: bool,
     /// The words that tell the user which tent of the camp is meant.
@@ -177,6 +179,7 @@ pub(super) fn tents_in(camp_folder: &Path) -> Result<Vec<CampTent>, Failure> {
             start_folder: tent.start_folder().to_vec(),
             started: tent.started(),
             process_id: tent.process_id,
+            without: tent.without(),
             has_other_form: tent.has_other_form,
             description: tent.describe(),
         });

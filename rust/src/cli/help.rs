@@ -41,11 +41,17 @@ pub fn text(path: &[&'static Command]) -> String {
         Takes::Number => " [number]",
         Takes::Command => " [command]",
     };
-    let with_folder = command.options.iter().filter(|option| option.takes_folder);
-    let folders: String = with_folder
-        .map(|option| format!(" [--{} <folder>]...", option.name))
+    let options = command.options.iter();
+    let with_value: String = options
+        .filter_map(|option| {
+            Some(format!(
+                " [--{} <{}>]...",
+                option.name,
+                option.value?.word()
+            ))
+        })
         .collect();
-    let mut text = format!("{}\n\nUsage:\n  {name}{folders}{takes}\n", command.about);
+    let mut text = format!("{}\n\nUsage:\n  {name}{with_value}{takes}\n", command.about);
     if !command.examples.is_empty() {
         let examples = command.examples.join("\n  ");
         text.push_str(&format!("\nExamples:\n  {examples}\n"));
@@ -56,8 +62,9 @@ pub fn text(path: &[&'static Command]) -> String {
     }
     let options = command.options.iter();
     let options = options.map(|option| {
-        let folder = if option.takes_folder { " <folder>" } else { "" };
-        (format!("    --{}{folder}", option.name), option.line)
+        let value = option.value.map(|value| format!(" <{}>", value.word()));
+        let value = value.unwrap_or_default();
+        (format!("    --{}{value}", option.name), option.line)
     });
     let help = ("-h, --help".into(), "print this help");
     text.push_str(&format!("\nFlags:\n{}", lines(options.chain([help]))));

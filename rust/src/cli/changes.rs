@@ -9,6 +9,7 @@ use super::output::{readable, tell};
 use super::unread;
 use crate::camp::{Files, lock_records, read_last, records_folder, replace_last};
 use crate::camp_path::POLICY_NAME;
+use crate::list::Text;
 use crate::refusal::Refusal;
 
 /// The most bytes that a file put in a tent can hold for its changed lines to be printed.
@@ -19,20 +20,71 @@ const MAX_SHOWN_SIZE: usize = 1 << 20;
 const MOST_PAIRS: usize = 4 << 20;
 
 /// Prints the lines in which the files differ from those of the last tent, and keeps them as those of the last tent.
-/// The files are named by their paths in the `_tenter` folder.
-pub fn note_changes(tenter_folder: &Path, files: &Files) -> Result<(), Refusal> {
+/// The files are named by their paths in the `_tenter` folder, and hold none of the packs in `without`.
+/// What is kept of those packs stays as it is, and nothing is printed about them.
+/// When the first tent of all is made without a pack, the first tent that has the pack prints nothing about it.
+pub fn note_changes(
+    tenter_folder: &Path,
+    mut files: Files,
+    without: &[Text],
+) -> Result<(), Refusal> {
     let _lock = lock_records(tenter_folder).map_err(|failure| unread(&failure))?;
     let records = records_folder(tenter_folder);
     let before = read_last(&records).map_err(|failure| {
         let reason = readable(&failure.text());
         Refusal::because("the copy of the last policy cannot be read", reason)
     })?;
-    match before {
-        Some(before) if before == *files => return Ok(()),
-        Some(before) => print_changes(tenter_folder, &before, files),
-        None => {}
+    if let Some(mut before) = before {
+        for (name, content) in &before {
+            // A mark stays until a tent has files of its pack.
+            let is_kept = match name.strip_prefix(UNSEEN) {
+                Some(pack) => !files.keys().any(|file| is_of_pack(file, pack)),
+                None => without.iter().any(|pack| is_of_pack(name, pack.as_bytes())),
+            };
+            if is_kept {
+                files.insert(name.clone(), content.clone());
+            }
+        }
+        if before == files {
+            return Ok(());
+        }
+        take_first_seen(&mut before, &files);
+        print_changes(tenter_folder, &before, &files);
+    } else {
+        files.extend(without.iter().map(|pack| (unseen_mark(pack), Vec::new())));
     }
-    replace_last(&records, files).map_err(|failure| unread(&failure))
+    replace_last(&records, &files).map_err(|failure| unread(&failure))
+}
+
+/// What the path of a mark in the copy begins with. A mark is an empty file with the name of a pack
+/// that no tent has had.
+const UNSEEN: &[u8] = b"unseen/";
+
+/// Returns the path in the copy of the pack's mark.
+fn unseen_mark(pack: &Text) -> Vec<u8> {
+    [UNSEEN, pack.as_bytes()].concat()
+}
+
+/// Takes from `before` the marks that `after` no longer has,
+/// and gives it the files that `after` has of their packs.
+fn take_first_seen(before: &mut Files, after: &Files) {
+    let gone = before.keys().filter(|&name| !after.contains_key(name));
+    let seen: Vec<Vec<u8>> = gone
+        .filter_map(|name| name.strip_prefix(UNSEEN))
+        .map(<[u8]>::to_vec)
+        .collect();
+    for pack in seen {
+        before.remove(&[UNSEEN, &pack].concat());
+        let its_files = after.iter().filter(|(name, _)| is_of_pack(name, &pack));
+        before.extend(its_files.map(|(name, content)| (name.clone(), content.clone())));
+    }
+}
+
+/// Reports whether the path in the `_tenter` folder is that of the pack's file, or of a file in the pack's folder.
+fn is_of_pack(name: &[u8], pack: &[u8]) -> bool {
+    let inner = name.strip_prefix(b"packs/");
+    let rest = inner.and_then(|inner| inner.strip_prefix(pack));
+    rest.is_some_and(|rest| rest == b".yaml" || rest.starts_with(b"/"))
 }
 
 /// Names each file that differs between the two, with the lines that do.

@@ -161,6 +161,7 @@ fn a_running_camp_takes_a_tent_once_its_logins_are_settled() {
         bwrap: b"/usr/bin/bwrap",
         git: b"/usr/bin/git",
         maker: b"/usr/local/bin/tenter",
+        without: &[serde_json::from_value(lists::raw("dotnet")).unwrap()],
     };
     let begun = replace(&camps, STARTED);
     let folder = begun.folder.clone();

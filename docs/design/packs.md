@@ -24,6 +24,7 @@ and has three more: `path`, `packs` and `git`.
 - The policy names its packs, and nothing more. To add something, write the line in the policy.
   To close a file or folder a pack opens, list it under `exclude` in the policy.
   To change or remove anything else, edit the pack.
+  To leave a pack out of one tent, start it with [`--without`](camp.md#fewer-packs-for-one-run).
 - A pack cannot name another pack.
 - A key tenter does not know, a key given twice, and an anchor or alias, YAML's `&` and `*`, stop the start.
 - A policy is saved as UTF-8.
@@ -378,8 +379,9 @@ Such a line, and every other kind, is written straight into the policy from outs
 
 `tenter approve` checks all of this again, by the policy as it is then, and trusts nothing that lies in `.tenter`.
 A proposal that breaks a rule is not asked about: tenter names its file, says to remove it, and goes on with the next.
-The camp judges by the list of the tent that asks, which does not name a closed folder that lies in nothing open.
-Such a line is therefore refused only here.
+The camp judges by the list of the tent that asks, which does not name a closed folder that lies in nothing open,
+nor what a pack left out with `--without` closes, its login or its addresses with rules.
+Such lines are therefore refused only here.
 
 ## Making a pack with `tenter learn`
 

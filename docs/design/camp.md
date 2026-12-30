@@ -9,7 +9,7 @@ Part of [the design](README.md).
 | `tenter init <folder>` | Makes [a first policy](packs.md#the-first-policy) in the folder |
 | `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
-| `tenter list` | Shows the tents: the program, the folder, when it started and the process id of its `tenter run` |
+| `tenter list` | Shows the tents: the program, the folder, when it started, the process id of its `tenter run`, and the packs it was [started without](#fewer-packs-for-one-run) |
 | `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder, and with `--json` in a form for programs |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes to a login](network.md#settling-a-login) of the camp |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
@@ -202,9 +202,9 @@ When `tenter down` is cut off, the camp goes on being one that is stopping, and 
 To stop one tent, use `kill` on the process id that `tenter list` shows:
 
 ```text
-PROGRAM  FOLDER       STARTED              PROCESS
-claude   webshop      2026-12-26 19:04:04  2325184
-sh       webshop/src  2026-12-26 19:10:31  2325977
+PROGRAM  FOLDER       STARTED              PROCESS  WITHOUT
+claude   webshop      2026-12-26 19:04:04  2325184  -
+sh       webshop/src  2026-12-26 19:10:31  2325977  claude
 ```
 
 A folder is written from the name of the folder that the camp covers.
@@ -325,7 +325,7 @@ They have the same files, network and locks as the agent that started them, no m
 - An agent gets a tent of its own when a program outside starts it with `tenter run`.
   An agent can ask such a program for it, through [the program's socket](packs.md#a-program-outside-the-tent).
   That program must itself decide what an agent may ask for,
-  since a new tent opens all the policy opens unless `--write` narrows it.
+  since a new tent opens all the policy opens unless `--write` or `--without` narrows it.
 
 ### Fewer folders for one run
 
@@ -344,6 +344,31 @@ tenter run --write ./fix-cart claude
   and nowhere else.
 
 A running agent cannot get more folders. It must be started again.
+
+### Fewer packs for one run
+
+`--without` leaves a pack that the policy names out of one tent,
+such as for a test run that shall not reach the login of an agent:
+
+```sh
+tenter run --without claude dotnet test
+```
+
+- The tent is made as if the policy did not name the pack.
+  It has nothing that only that pack opens, no login of the pack, and none of the files that the pack puts in.
+  What the policy itself or another pack opens stays open.
+- **What only that pack closes is not closed either**, such as by its `exclude`.
+  The file of a login in the pack is then an ordinary file, which a line of the policy can open.
+  To keep a path closed in every tent, list it under `exclude` in the policy.
+- `--without` can be given several times. No option adds a pack.
+- A name that the policy does not hold is refused, so a spelling mistake makes no tent.
+  So is [`default`](packs.md#the-default-pack), which is in every tent.
+- Nothing changes for other tents. The next one has the pack again,
+  and names only the lines of it that have changed since the last tent that had it.
+  When the very first tent was made without the pack, the first tent with it names none of its lines.
+  A pack that was added to the policy later, and that no tent has had, is named whole.
+- `tenter show --without claude` shows what such a tent would open,
+  and `tenter list` shows which packs each live tent was started without.
 
 ## What every tent has
 

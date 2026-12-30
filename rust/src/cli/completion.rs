@@ -2,7 +2,7 @@
 //!
 //! A script offers commands, options, folders and files. It is always the same, and starts no program.
 
-use super::commands::{Choice, Command, Does, KEYS_TO_ASK_FOR, Shell, TENTER, Takes};
+use super::commands::{Choice, Command, Does, KEYS_TO_ASK_FOR, Shell, TENTER, Takes, Value};
 
 /// The start of the script for bash, up to what is known about each command.
 /// `command` is the first word that is no option, and `first` is the first such word after that.
@@ -21,7 +21,7 @@ _tenter() {
         case $command${COMP_WORDS[at]} in
 "#;
 
-/// What follows the options that take a folder, up to what is known about each command.
+/// What follows the options that take a value, up to what is known about each command.
 const BASH_MIDDLE: &str = r#"            "$command"-*) ;;
             *) first=${COMP_WORDS[at]}; break ;;
         esac
@@ -87,12 +87,12 @@ function __tenter_has_program --description 'Tell whether the program of the com
     set -l words (commandline -opc)
     set -e words[1]
     set -l command ''
-    set -l is_folder 0
+    set -l is_value 0
     for word in $words
-        if test $is_folder = 1
-            set is_folder 0
+        if test $is_value = 1
+            set is_value 0
         else if contains -- $word $argv[2..]
-            set is_folder 1
+            set is_value 1
         else if string match -q -- '-*' $word
             continue
         else if test -z "$command"
@@ -152,9 +152,13 @@ fn quoted(text: &str) -> String {
 fn bash() -> String {
     let mut script = String::from(BASH_START);
     for command in TENTER.below {
-        for option in command.options.iter().filter(|option| option.takes_folder) {
+        for option in command
+            .options
+            .iter()
+            .filter(|option| option.value.is_some())
+        {
             let (name, option) = (command.name, option.name);
-            // Bash makes a word of its own of the sign between an option and its folder.
+            // Bash makes a word of its own of the sign between an option and its value.
             script.push_str(&format!(
                 "            {name}--{option}) ((at++)); [[ ${{COMP_WORDS[at]}} == = ]] && ((at++)) ;;\n"
             ));
@@ -210,11 +214,17 @@ fn bash_arguments(command: &Command) -> Vec<String> {
             }
         }
     }
-    for option in command.options.iter().filter(|option| option.takes_folder) {
+    for option in command.options {
+        let kind = match option.value {
+            None => continue,
+            Some(Value::Folder) => "directory",
+            // Which packs there are stands in the policy, which no script reads.
+            Some(Value::Pack) => "''",
+        };
         let name = option.name;
         lines.push(format!(
             "[[ -z $first && ($before == --{name} || $before == = && ${{COMP_WORDS[COMP_CWORD-2]}} == --{name}) ]] \
-             && kind=directory"
+             && kind={kind}"
         ));
     }
     lines
@@ -252,10 +262,10 @@ fn zsh(is_described: bool) -> String {
         let mut specs = vec!["'(- *)'{-h,--help}".to_owned()];
         for option in options_after(command) {
             let option_spec = described(option);
-            specs.push(if option.takes_folder {
-                quoted(&format!("*{option_spec}:folder:_files -/"))
-            } else {
-                quoted(&option_spec)
+            specs.push(match option.value {
+                Some(Value::Folder) => quoted(&format!("*{option_spec}:folder:_files -/")),
+                Some(Value::Pack) => quoted(&format!("*{option_spec}:pack:")),
+                None => quoted(&option_spec),
             });
         }
         specs.extend(zsh_arguments(command));
@@ -303,7 +313,11 @@ fn zsh_arguments(command: &Command) -> Vec<String> {
 /// Returns the condition of fish that holds once the program that the command takes is written.
 fn fish_has_program(command: &Command) -> String {
     let mut condition = format!("__tenter_has_program {}", command.name);
-    for option in command.options.iter().filter(|option| option.takes_folder) {
+    for option in command
+        .options
+        .iter()
+        .filter(|option| option.value.is_some())
+    {
         condition.push_str(&format!(" --{}", option.name));
     }
     condition
@@ -347,10 +361,10 @@ fn fish(is_described: bool) -> String {
             _ => name.to_owned(),
         };
         for option in options_after(command) {
-            let what = if option.takes_folder {
-                format!("-l {} -x {FOLDERS}", option.name)
-            } else {
-                format!("-l {}", option.name)
+            let what = match option.value {
+                Some(Value::Folder) => format!("-l {} -x {FOLDERS}", option.name),
+                Some(Value::Pack) => format!("-l {} -x", option.name),
+                None => format!("-l {}", option.name),
             };
             add(&takes_options, &what, option.line);
         }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::Failure;
-use crate::list::{Bytes, Object};
+use crate::list::{Bytes, Object, Text};
 
 /// The only form of a camp's record that is read without a failure.
 const CAMP_VERSION: i64 = 1;
@@ -102,6 +102,8 @@ struct ShownForm {
     bwrap: Bytes,
     #[serde(default)]
     git: Bytes,
+    #[serde(default)]
+    without: Vec<Bytes>,
 }
 
 /// What is written down about a tent that is about to be made. The paths are full.
@@ -118,6 +120,8 @@ pub struct NewTent<'a> {
     pub git: &'a [u8],
     /// The program that makes the tent.
     pub maker: &'a [u8],
+    /// The packs of the policy that the tent is started without.
+    pub without: &'a [Text],
 }
 
 /// The form in which a tent's record is written.
@@ -133,6 +137,7 @@ struct TentForm {
     bwrap: Bytes,
     git: Bytes,
     maker: Bytes,
+    without: Vec<Bytes>,
 }
 
 /// Writes the record of a tent that this process makes in the tent's folder.
@@ -150,6 +155,11 @@ pub(super) fn write_tent(folder: &Path, tent: &NewTent) -> io::Result<()> {
         bwrap: bytes(tent.bwrap),
         git: bytes(tent.git),
         maker: bytes(tent.maker),
+        without: tent
+            .without
+            .iter()
+            .map(|name| bytes(name.as_bytes()))
+            .collect(),
     };
     replace_file(&folder.join(TENT_FILE), &form)
 }
@@ -218,6 +228,12 @@ impl Tent {
     pub fn git(&self) -> &[u8] {
         let shown = self.shown.as_ref();
         shown.map_or(b"", |shown| shown.git.as_bytes())
+    }
+
+    /// Returns the packs of the policy that the tent was started without, and nothing when that is unknown.
+    pub fn without(&self) -> Option<Vec<Vec<u8>>> {
+        let names = self.shown.as_ref()?.without.iter();
+        Some(names.map(|name| name.as_bytes().to_vec()).collect())
     }
 
     /// Returns the words that tell the user which tent is meant.

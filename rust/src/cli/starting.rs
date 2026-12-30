@@ -80,7 +80,7 @@ fn check_proxy(path: &Path) -> Result<(), Refusal> {
     }
 }
 
-/// Returns the question for the finished list of a tent that starts in the folder, and that no `--write` narrows.
+/// Returns the question for the finished list of a tent that starts in the folder, with no `--write` and no `--without`.
 /// The three folders must be looked up. The list has no false key, and a pack without a copy is read all the same.
 pub fn list_question(
     machine: &Machine,
@@ -101,6 +101,7 @@ pub fn list_question(
         runtime_folder: full_path(machine.runtime_folder.as_os_str().as_bytes().to_vec())?,
         user: user::name_of(machine.user_number)?,
         only_write: None,
+        without: Vec::new(),
         own_programs: own_programs
             .map(|path| full_path(path.as_os_str().as_bytes().to_vec()))
             .collect::<Result<_, _>>()?,

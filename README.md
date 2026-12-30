@@ -208,9 +208,9 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | --- | --- |
 | `tenter init [folder]` | Makes a first policy in the folder |
 | `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins it shows |
-| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project |
-| `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why |
-| `tenter list` | Lists the running tents of this camp |
+| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, and `--without <pack>` leaves a pack of the policy out of the tent |
+| `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
+| `tenter list` | Lists the running tents of this camp, with the packs each was started without |
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
 | `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |

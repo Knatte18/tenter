@@ -363,6 +363,7 @@ The names lead to the end of the key in the file, one for each level.
   It has every command, with its options and a line of help for each.
   The help and the completion scripts are made from it.
 - **A completion script is fixed text.** It offers commands, options, and folders and files, and starts no program of tenter's.
+  It offers no packs after `--without`, since it does not read the policy.
 - **No command runs as root, and only `tenter ask` in a tent.**
   The help, the version and the completion scripts are printed in both.
   `tenter ask` is refused outside the tents.
@@ -492,6 +493,7 @@ It is one object in JSON, with bytes in base64, and a reader passes over a field
 | `program`, `start_folder` | The program, and the folder that it starts in, as bytes |
 | `started` | When the tent was asked for, in seconds since 1970, and 0 when that is unknown |
 | `bwrap`, `git`, `maker` | The paths of `bwrap`, of the real git and of the program that makes the tent, as bytes |
+| `without` | The names of the packs [left out of the tent](camp.md#fewer-packs-for-one-run), as bytes. A record without the field counts as one with none |
 
 **The record of a camp** is the file `camp.json` in the camp's folder, under the same rules.
 `tenter up` writes it as `started`, and `tenter down` as `stopping`:

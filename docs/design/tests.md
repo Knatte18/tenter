@@ -261,6 +261,8 @@ From step 2:
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
+- A tent started `--without` a pack has none of what the pack opens or puts in, and starts also when the pack's login is not settled.
+  The next tent has the pack again, and names no change. A pack that the policy does not name is refused.
 - A signal while `tenter run` waits to read the policy refuses the start, and tenter names the signal.
   `Ctrl-Z` and `fg` in a terminal stop and continue it there. The test holds the lock on `.tenter` meanwhile.
 - `tenter up` names what the machine lacks when `bwrap` is missing or too old,

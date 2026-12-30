@@ -47,6 +47,7 @@ use crate::TENT_MARK;
 use crate::camp::{Camp, Camps, Failure, KeptLogins, StopWaits};
 use crate::helper::Waits;
 use crate::kernel::{self, Action};
+use crate::list::Text;
 use crate::refusal::Refusal;
 use arguments::Asked;
 use commands::Does;
@@ -212,7 +213,8 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
             let asked = run::Asked {
                 program,
                 arguments,
-                only_write: asked.folders_for("write"),
+                only_write: asked.values_for("write"),
+                without: left_out(&asked),
             };
             match run::run(&camps, machine, &asked)? {}
         }
@@ -227,7 +229,7 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Does::Show => {
             checked?;
             let path = asked.arguments.first().map(OsString::as_os_str);
-            show::show(&camps, machine, path)?;
+            show::show(&camps, machine, path, left_out(&asked))?;
         }
         Does::Log => {
             checked?;
@@ -251,6 +253,18 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Does::Group => unreachable!("a line that names no command of a group is refused"),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Returns the names given with `--without`, each once.
+fn left_out(asked: &Asked) -> Vec<Text> {
+    let mut names: Vec<Text> = Vec::new();
+    for name in asked.values_for("without") {
+        let name = Text::new(name.as_bytes().to_vec()).expect("no argument holds a zero byte");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// Prints the text.

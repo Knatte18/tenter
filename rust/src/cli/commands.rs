@@ -20,9 +20,35 @@ pub struct Command {
 pub struct Choice {
     /// The name without the two dashes.
     pub name: &'static str,
-    /// Whether a folder follows the option, which can then be given several times. Any other is a switch.
-    pub takes_folder: bool,
+    /// What follows the option, which can then be given several times. An option without a value is a switch.
+    pub value: Option<Value>,
     pub line: &'static str,
+}
+
+/// What the value of an option names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Value {
+    Folder,
+    /// A pack that the policy names.
+    Pack,
+}
+
+impl Value {
+    /// Returns the word that stands for the value in a help.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Pack => "pack",
+        }
+    }
+
+    /// Returns a value that a user could write.
+    pub fn example(self) -> &'static str {
+        match self {
+            Self::Folder => "./docs",
+            Self::Pack => "claude",
+        }
+    }
 }
 
 /// What a command takes beside its options.
@@ -76,9 +102,16 @@ pub const KEYS_TO_ASK_FOR: &str = "network commands read write";
 /// The option that keeps what is said about each command out of a script.
 const NO_DESCRIPTIONS: &[Choice] = &[Choice {
     name: "no-descriptions",
-    takes_folder: false,
+    value: None,
     line: "leave out what each command and option is for",
 }];
+
+/// The option that leaves a pack out of one tent.
+const WITHOUT: Choice = Choice {
+    name: "without",
+    value: Some(Value::Pack),
+    line: "leave this pack of the policy out of the tent; can be given several times",
+};
 
 /// The command `tenter` itself, with every other command below it.
 pub const TENTER: Command = Command {
@@ -89,7 +122,7 @@ pub const TENTER: Command = Command {
     takes: Takes::Nothing,
     options: &[Choice {
         name: "version",
-        takes_folder: false,
+        value: None,
         line: "print the version of tenter",
     }],
     below: COMMANDS,
@@ -125,7 +158,7 @@ The exit code is 3 when it must ask and there is no terminal to ask in, and 125 
         takes: Takes::Folder,
         options: &[Choice {
             name: "yes",
-            takes_folder: false,
+            value: None,
             line: "agree to the logins it shows, without asking",
         }],
         below: &[],
@@ -143,13 +176,17 @@ It is 125 when tenter could not start the program.",
         examples: &[
             "tenter run bash",
             "tenter run --write ./docs claude --resume",
+            "tenter run --without claude dotnet test",
         ],
         takes: Takes::Program,
-        options: &[Choice {
-            name: "write",
-            takes_folder: true,
-            line: "let the program change only this folder of the project; can be given several times",
-        }],
+        options: &[
+            Choice {
+                name: "write",
+                value: Some(Value::Folder),
+                line: "let the program change only this folder of the project; can be given several times",
+            },
+            WITHOUT,
+        ],
         below: &[],
         does: Does::Run,
     },
@@ -158,9 +195,13 @@ It is 125 when tenter could not start the program.",
         line: "show all that a tent started here would open, or whether one path is open and why",
         about: "Shows all that a tent started here would open, or whether one path is open and why.
 It makes no tent and changes nothing.",
-        examples: &["tenter show", "tenter show .env"],
+        examples: &[
+            "tenter show",
+            "tenter show .env",
+            "tenter show --without claude",
+        ],
         takes: Takes::Path,
-        options: &[],
+        options: &[WITHOUT],
         below: &[],
         does: Does::Show,
     },
@@ -169,7 +210,8 @@ It makes no tent and changes nothing.",
         line: "list the running tents of this camp",
         about: "Lists the running tents of this camp.
 The camp is the one that covers the folder you stand in.
-Each line has the program, its folder, when it started, and the process number of its tenter run.",
+Each line has the program, its folder, when it started, the process number of its tenter run,
+and the packs of the policy that the tent was started without.",
         examples: &["tenter list"],
         takes: Takes::Nothing,
         options: &[],
@@ -185,7 +227,7 @@ It lists the same camps from any folder.",
         takes: Takes::Nothing,
         options: &[Choice {
             name: "json",
-            takes_folder: false,
+            value: None,
             line: "print the camps as JSON, for a program to read",
         }],
         below: &[],
@@ -200,7 +242,7 @@ The tents are those of the camp that covers the folder you stand in.",
         takes: Takes::Nothing,
         options: &[Choice {
             name: "refused",
-            takes_folder: false,
+            value: None,
             line: "show only the refused addresses, each once",
         }],
         below: &[],
@@ -247,7 +289,7 @@ It takes back every yes to the camp's logins, so the next tenter up asks about t
         takes: Takes::Nothing,
         options: &[Choice {
             name: "yes",
-            takes_folder: false,
+            value: None,
             line: "stop running tents without asking",
         }],
         below: &[],

@@ -13,7 +13,8 @@ The reasons for `bwrap`, and what was tried, stand in
 [the study of what covers each requirement](../research/tent-coverage-study.md).
 Tenter itself adds:
 
-1. **One finished list** of what is open, made from the policy, its packs and `--write`, with every path looked up.
+1. **One finished list** of what is open, made from the policy, its packs, `--write` and `--without`,
+   with every path looked up.
    `bwrap` gets its mounts, the folders it puts into the tent, from it.
    The git guard judges by it and makes its rooms from it,
    and `tenter show` prints what it would be without `--write`.

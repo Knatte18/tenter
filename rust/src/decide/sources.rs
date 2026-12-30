@@ -6,8 +6,9 @@ use std::path::Path;
 
 use super::look_up::{as_path, join};
 use crate::camp_path::{POLICY_NAME, Reason, read_ordinary_file};
+use crate::list::Text;
 use crate::packs::{self, Collection, DEFAULT_PACK};
-use crate::policy::{self, LineError, Lines, Policy, Position};
+use crate::policy::{self, LineError, Lines, Name, Policy, Position};
 
 /// The folder in `_tenter` that holds the packs.
 const PACKS_NAME: &str = "packs";
@@ -70,10 +71,14 @@ impl From<packs::Failure> for Unread {
     }
 }
 
-/// Returns the policy in the folder with its packs. It changes nothing on the disk.
+/// Returns the policy in the folder with its packs, but for those in `without`. It changes nothing on the disk.
 /// With `with_uncopied`, a shipped pack without a copy is read from the program itself,
 /// and otherwise it leaves the packs unready.
-pub fn read(tenter_folder: &Path, with_uncopied: bool) -> Result<Sources, Unread> {
+pub fn read(
+    tenter_folder: &Path,
+    without: &[Text],
+    with_uncopied: bool,
+) -> Result<Sources, Unread> {
     if packs::has_move(&tenter_folder.with_file_name(".tenter"))? {
         return Err(Unread::Unready {
             is_cut_off: true,
@@ -83,7 +88,8 @@ pub fn read(tenter_folder: &Path, with_uncopied: bool) -> Result<Sources, Unread
     let folder = tenter_folder.as_os_str().as_encoded_bytes();
     let file = join(folder, POLICY_NAME);
     let content = read_ordinary_file(&file)?;
-    let policy = policy::read_policy(&file, &content)?;
+    let mut policy = policy::read_policy(&file, &content)?;
+    leave_out(&mut policy, &file, without)?;
     let mut sources = Sources {
         files: vec![(POLICY_NAME.to_vec(), content)],
         packs: Vec::new(),
@@ -103,6 +109,28 @@ pub fn read(tenter_folder: &Path, with_uncopied: bool) -> Result<Sources, Unread
         });
     }
     Ok(sources)
+}
+
+/// Takes the packs in `without` out of the policy in the file.
+/// It refuses one that the policy does not name, and the default pack, which is in every tent.
+fn leave_out(policy: &mut Policy, file: &[u8], without: &[Text]) -> Result<(), Reason> {
+    let is_named = |pack: &Name, name: &Text| pack.text.as_bytes() == name.as_bytes();
+    for name in without {
+        let refuse = |reason: &[u8]| {
+            let start = b"--without ";
+            Reason::without_line(&[start, name.as_bytes(), b" cannot be used: ", reason])
+        };
+        if name.as_bytes() == DEFAULT_PACK.as_bytes() {
+            return Err(refuse(b"that pack is in every tent"));
+        }
+        if !policy.packs.iter().any(|pack| is_named(pack, name)) {
+            return Err(refuse(&[file, b" names no such pack"].concat()));
+        }
+    }
+    policy
+        .packs
+        .retain(|pack| !without.iter().any(|name| is_named(pack, name)));
+    Ok(())
 }
 
 impl Sources {

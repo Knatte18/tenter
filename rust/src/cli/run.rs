@@ -54,6 +54,8 @@ pub struct Asked<'a> {
     pub arguments: &'a [OsString],
     /// The folders given with `--write`, none of which is empty. Without any, nothing is narrowed.
     pub only_write: Vec<&'a OsStr>,
+    /// The packs given with `--without`, each once.
+    pub without: Vec<Text>,
 }
 
 /// Runs the program in a tent of its own, by turning this process into the one that makes the tent.
@@ -148,6 +150,7 @@ impl Start<'_> {
             start_folder,
         )?;
         question.only_write = self.only_write()?;
+        question.without.clone_from(&self.asked.without);
         // Its capital letters and digits can stand in every form of a key, and it is no secret.
         let false_key = random::text(FALSE_KEY_LENGTH)
             .map_err(|error| Refusal::because("no key can be made up for the tent", error))?;
@@ -203,6 +206,7 @@ impl Start<'_> {
             bwrap: ready.makers.bwrap.as_bytes(),
             git: git.as_os_str().as_bytes(),
             maker: self.machine.programs.maker.as_os_str().as_bytes(),
+            without: &self.asked.without,
         };
         let added = self.camps.add_tent(&self.camp, &tent, &ready.list);
         added.map_err(|reason| self.explain(reason))
@@ -238,7 +242,7 @@ impl Start<'_> {
     fn make_tent(&self, ready: Ready, own: &OwnTent) -> Result<Infallible, Refusal> {
         self.have_served(own)?;
         let tenter_folder = as_path(&self.camp.tenter_folder);
-        note_changes(tenter_folder, &ready.files)?;
+        note_changes(tenter_folder, ready.files, &self.asked.without)?;
         let list = ready.list;
         for missing in &list.folders_to_make {
             make_folder(&missing.path).map_err(|error| {

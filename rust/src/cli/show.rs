@@ -18,8 +18,13 @@ use crate::look_up::{clean, explain, parent};
 use crate::places::sockets_outside;
 use crate::refusal::Refusal;
 
-/// Prints the finished list, or what it says about the one path given.
-pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<(), Refusal> {
+/// Prints the finished list of a tent without the packs in `without`, or what it says about the one path given.
+pub fn show(
+    camps: &Camps,
+    machine: &Machine,
+    path: Option<&OsStr>,
+    without: Vec<Text>,
+) -> Result<(), Refusal> {
     let path = path
         .map(named_path)
         .transpose()
@@ -28,7 +33,7 @@ pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<()
     let found = current_camp(camps, ": tenter up starts one")?;
     // Without a .tenter, nothing holds back another tenter.
     let _lock = found.share_records().map_err(|failure| unread(&failure))?;
-    let read = read_list(machine, &found, &folder)?;
+    let read = read_list(machine, &found, &folder, without)?;
     let refuse = |refused: &Refused| Refusal::new(readable(&refused.words()));
     let list = read.list.as_ref().map_err(refuse)?;
     check_own_places(list).map_err(|words| Refusal::new(readable(&words)))?;
@@ -74,16 +79,22 @@ fn named_path(argument: &OsStr) -> io::Result<Vec<u8>> {
     Ok(clean(&full).into_os_string().into_vec())
 }
 
-/// Returns what the policy of the camp and its packs give for a tent that starts in the folder.
-/// It changes nothing on the disk.
-pub fn read_list(machine: &Machine, found: &Camp, folder: &Path) -> Result<ReadList, Refusal> {
-    let question = list_question(
+/// Returns what the policy of the camp and its packs, but for those in `without`, give for a tent
+/// that starts in the folder. It changes nothing on the disk.
+pub fn read_list(
+    machine: &Machine,
+    found: &Camp,
+    folder: &Path,
+    without: Vec<Text>,
+) -> Result<ReadList, Refusal> {
+    let mut question = list_question(
         machine,
         &Outside::find(),
         &found.tenter_folder,
         &found.path,
         folder.as_os_str().as_bytes(),
     )?;
+    question.without = without;
     list_for(&question).map_err(|unread| match unread {
         Unread::Refused(reason) => Refusal::new(readable(&reason.words())),
         Unread::Unready { .. } => {

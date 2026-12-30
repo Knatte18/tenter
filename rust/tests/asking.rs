@@ -42,6 +42,7 @@ fn bounds_of(project: &Project, lines: &str) -> Bounds {
         runtime_folder: taken(full("runtime")),
         user: taken(raw("me")),
         only_write: None,
+        without: Vec::new(),
         own_programs: Vec::new(),
         false_key: None,
         with_uncopied: false,

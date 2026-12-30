@@ -1,4 +1,6 @@
 //! Keeps a copy of the policy, the packs and the ready-made files that the last tent was made from.
+//! A pack that was left out of that tent stays in the copy as it was,
+//! and the copy can hold a mark for a pack that no tent has had.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

@@ -21,6 +21,8 @@ pub struct Question {
     pub user: Text,
     /// The paths given with `--write`, when there are any: full ones, which may hold `.` and `..`.
     pub only_write: Option<Vec<Text>>,
+    /// The packs given with `--without`, which count as ones that the policy does not name.
+    pub without: Vec<Text>,
     /// The programs that tenter starts or is, as far as they were found.
     pub own_programs: Vec<FullPath>,
     /// What stands for a key, when a tent is made.
@@ -55,7 +57,7 @@ pub fn read_list(
     variable: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Read, Unread> {
     let folder = question.tenter_folder.as_path();
-    let sources = sources::read(folder, question.with_uncopied)?;
+    let sources = sources::read(folder, &question.without, question.with_uncopied)?;
     let (made, read_files) = made(question, &sources, variable);
     let (list, closing) = match made {
         Ok((list, closing)) => (Ok(list), closing),

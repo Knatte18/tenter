@@ -100,6 +100,67 @@ func TestCopiesOfPacksAreFinishedAndKept(t *testing.T) {
 	}
 }
 
+func TestPackIsLeftOutOfOneTent(t *testing.T) {
+	t.Parallel()
+	const pack = `env: [OWN=in]
+files: {~/.own: ready}
+network:
+  - address: api.example.com
+    via: OWN_URL
+    allow: [GET /]
+    login: {file: ~/login.json, key: token}
+`
+	project := tenttest.NewCamp(t, "write: [.]")
+	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	project.Write(t, "_tenter/packs/own.yaml", pack)
+	project.Write(t, "_tenter/packs/own/ready", "ready\n")
+	project.Write(t, "_tenter/policy.yaml", readFile(t, policyFile)+"packs: [own, go]\n")
+	project.MustRun(t, "up", "--yes")
+	// check runs a tent that shows what it has of the pack, and that must name no change since the last tent.
+	check := func(when, want string, options ...string) {
+		t.Helper()
+		const script = `echo "${OWN-no variable} ${OWN_URL+address}"; cat ~/.own 2> /dev/null || echo no file`
+		got := project.InTent(t, ".", script, options...)
+		if got.Code != 0 || got.Output != want || strings.Contains(got.Errors, "since the last tent") {
+			t.Errorf("%s, the tent ended with %d, wrote %q and said %q; want %q and no change named",
+				when, got.Code, got.Output, got.Errors, want)
+		}
+	}
+	const with, without = "in address\nready\n", "no variable \nno file\n"
+	check("without the pack in the first tent", without, "--without", "own")
+	check("with the pack", with)
+	check("without the pack", without, "--without", "own")
+	check("with the pack again", with)
+
+	const inPacks, inAddresses = "\n  own  (", "api.example.com:443"
+	for _, tt := range []struct {
+		arguments []string
+		want      bool
+	}{{[]string{"show"}, true}, {[]string{"show", "--without=own"}, false}} {
+		shown, code := project.Tenter(t, tt.arguments...)
+		if code != 0 || strings.Contains(shown, inPacks) != tt.want || strings.Contains(shown, inAddresses) != tt.want {
+			t.Errorf("tenter %v ended with %d and printed\n%s; want the pack and its address there: %v",
+				tt.arguments, code, shown, tt.want)
+		}
+	}
+	for name, reason := range map[string]string{"onw": policyFile + " names no such pack", "default": "that pack is in every tent"} {
+		for _, arguments := range [][]string{{"run", "--without", name, "true"}, {"show", "--without", name}} {
+			mustRefuse(t, project, "--without "+name+" cannot be used: "+reason, arguments...)
+		}
+	}
+
+	tent := project.Command(append([]string{"run", "--without", "own", "--without", "go", "--without", "own"},
+		tenttest.Attack(t, "wait")...)...)
+	tenttest.StartReady(t, tent)
+	if listed, code := project.Tenter(t, "list"); code != 0 || !strings.HasSuffix(listed, "  own, go\n") {
+		t.Errorf("tenter list ended with %d and printed\n%s; want the packs that the tent was started without", code, listed)
+	}
+
+	project.Write(t, "_tenter/packs/own.yaml", strings.Replace(pack, "key: token", "key: other", 1))
+	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter", "packs", "own.yaml")+": the login for api.example.com:443", "run", "true")
+	check("with a login in the pack that is not settled", without, "--without", "own")
+}
+
 // pageWith returns a PDF with one page, where text is written in a font that the file names and does not hold.
 // font is what the file says about it, and text is written as PDF has it.
 func pageWith(font, text string) string {

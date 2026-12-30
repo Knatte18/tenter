@@ -90,7 +90,7 @@ fn number_in(argument: &OsStr) -> Result<u64, Refusal> {
 impl Answering<'_> {
     /// Returns what the policy as it is now says about the lines that an agent can ask for.
     fn bounds(&self) -> Result<Bounds, Refusal> {
-        let read = read_list(self.machine, &self.camp, &self.folder)?;
+        let read = read_list(self.machine, &self.camp, &self.folder, Vec::new())?;
         if let Err(refused) = &read.list {
             return Err(Refusal::new(readable(&refused.words())));
         }
@@ -302,7 +302,7 @@ impl Answering<'_> {
     /// Returns why no tent can start by the policy at the path as it is now, in words that are not safe to print.
     /// They do not begin with a line of that policy. There is nothing when a tent can start.
     fn refusal_now(&self, policy: &[u8]) -> Option<Vec<u8>> {
-        match read_list(self.machine, &self.camp, &self.folder) {
+        match read_list(self.machine, &self.camp, &self.folder, Vec::new()) {
             Ok(read) => read.list.err().map(|refused| refused.words_beside(policy)),
             Err(refusal) => Some(refusal.to_string().into_bytes()),
         }

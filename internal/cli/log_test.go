@@ -100,9 +100,9 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	if got := fetchOther("http://open.test/"); got != "200 \"served\"\n" {
 		t.Errorf("another tent got %s; want the answer of the server", got)
 	}
-	wantList := "PROGRAM  FOLDER       STARTED              PROCESS\n" +
-		fmt.Sprintf("sh       project      %s  %d\n", sameTime, tent.Process.Pid) +
-		fmt.Sprintf("sh       project/src  %s  %d\n", sameTime, other.Process.Pid)
+	wantList := "PROGRAM  FOLDER       STARTED              PROCESS  WITHOUT\n" +
+		fmt.Sprintf("sh       project      %s  %-7d  -\n", sameTime, tent.Process.Pid) +
+		fmt.Sprintf("sh       project/src  %s  %-7d  -\n", sameTime, other.Process.Pid)
 	if printed := shows("with a camp daemon", []string{"list"}); printed != wantList {
 		t.Errorf("tenter list printed\n%s; want the oldest tent first, and no crash:\n%s", printed, wantList)
 	}
