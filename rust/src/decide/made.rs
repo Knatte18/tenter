@@ -21,6 +21,20 @@ pub struct Made {
     pub unsearched: Vec<PathBuf>,
 }
 
+/// Returns what the user must know about the protected names that were made since the list was, one text for each,
+/// and about each folder that could not be searched. A text can hold any bytes.
+pub fn describe_made_names(list: &List) -> Vec<Vec<u8>> {
+    const IS_MADE: &[u8] =
+        b" was not there when the tent started, and can start a program outside: look at it first";
+    const IS_UNSEARCHED: &[u8] =
+        b" cannot be searched, so tenter does not know whether a name it protects was made there";
+    let Made { names, unsearched } = find_made_names(list);
+    let about = |path: &PathBuf, words| [path.as_os_str().as_bytes(), words].concat();
+    let names = names.iter().map(|path| about(path, IS_MADE));
+    let unsearched = unsearched.iter().map(|path| about(path, IS_UNSEARCHED));
+    names.chain(unsearched).collect()
+}
+
 /// Goes through the folders that the list opens for writing, as they are now, but not through its caches.
 /// It returns the protected names there that were not there when the list was made, and does not look for more in those.
 /// A folder opened in a cache that now lies behind a link counts as one that could not be searched.

@@ -3,8 +3,6 @@
 
 mod daemons;
 mod lists;
-#[expect(dead_code, reason = "this file uses only a part of it")]
-mod questions;
 mod tents;
 
 use std::collections::BTreeMap;
@@ -26,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::process::Pid;
 use serde_json::{Value, json};
 use tenter_tent::camp::process::start_time;
+use tenter_tent::guard::clear_killed;
 use tenter_tent::guard::commands::{Tent, carry_out};
 use tenter_tent::guard::git_names::git_names;
 use tenter_tent::guard::judge::find_checkout;
@@ -40,7 +39,6 @@ use tenter_tent::repositories::repository;
 
 use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect, install_script};
 use lists::{place, raw, right_list};
-use questions::ask;
 use tents::{Project, TENTER_TENT};
 
 /// Returns a request of the form that is taken, with these fields.
@@ -1442,9 +1440,6 @@ fn stops_git_and_clears_up_when_the_daemon_is_asked_to_end() {
     }
 }
 
-/// The question and its answers as both sides know them.
-const EXAMPLE: &str = include_str!("../../examples/clearing-up-after-git.json");
-
 struct Case {
     name: &'static str,
     /// The form of the note of the command.
@@ -1562,7 +1557,8 @@ fn clears_up_after_a_killed_guard_and_nothing_else() {
             ..USUAL
         },
     ];
-    let example: Value = serde_json::from_str(EXAMPLE).unwrap();
+    let left = b"another version of tenter noted a git command: \
+        look for lock files that it left in your repositories";
     let project = Project::new("guard");
     for (number, case) in cases.iter().enumerate() {
         let name = case.name;
@@ -1580,13 +1576,12 @@ fn clears_up_after_a_killed_guard_and_nothing_else() {
         }
         let mut child = note_command(&around, case);
 
-        let mut question = example["question"].clone();
-        question["camp_folder"] = raw(around.join("camp").as_os_str().as_bytes());
-        let ended = ask(&project, &["clear-up-after-git"], &question);
-        assert!(ended.status.success(), "{name}: {ended:?}");
-        let answer: Value = serde_json::from_slice(&ended.stdout).unwrap();
-        let want = if case.has_unknown { "left" } else { "cleared" };
-        assert_eq!(answer, example["answers"][want], "{name}");
+        let want = if case.has_unknown {
+            Err(left.to_vec())
+        } else {
+            Ok(())
+        };
+        assert_eq!(clear_killed(&around.join("camp")), want, "{name}");
 
         let status = child.try_wait().unwrap();
         assert_eq!(status.and_then(|status| status.signal()), Some(9), "{name}");
@@ -1600,4 +1595,33 @@ fn clears_up_after_a_killed_guard_and_nothing_else() {
             assert!(!around.join(folder).exists(), "{name}: {folder}");
         }
     }
+}
+
+#[test]
+fn removes_no_lock_while_a_room_can_still_start_git() {
+    let project = Project::new("guard-room");
+    let mut child = note_command(&project.around, &USUAL);
+    let (camp, git) = (project.around.join("camp"), project.around.join("git"));
+    fs::create_dir_all(&git).unwrap();
+    fs::write(git.join("index.lock"), "").unwrap();
+    // The program that makes the room holds this lock until it ends.
+    let held = File::open(camp.join("rooms/one/lock")).unwrap();
+    held.lock().unwrap();
+    let paths = [
+        git.join("index.lock"),
+        camp.join("commands/one"),
+        camp.join("rooms/one"),
+    ];
+    assert!(clear_killed(&camp).is_err());
+    for path in &paths {
+        assert!(path.exists(), "{path:?}");
+    }
+
+    held.unlock().unwrap();
+    assert_eq!(clear_killed(&camp), Ok(()));
+    for path in &paths {
+        assert!(!path.exists(), "{path:?}");
+    }
+    assert!(!camp.join("rooms").exists());
+    child.wait().unwrap();
 }

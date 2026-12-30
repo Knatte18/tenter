@@ -10,6 +10,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use std::process::{self, Command, Stdio};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::geteuid;
 use serde_json::{Value, json};
 
@@ -28,8 +30,12 @@ const EXAMPLE: &str = include_str!("../../examples/list-of-the-camp.json");
 
 /// Asks the program for a finished list with only the variables given, and returns what it answers.
 fn answer_to(question: &Value, variables: &[(&str, &OsStr)]) -> Value {
+    // Any open file can stand for the lock, once the program that is started gets it.
+    let lock = fs::File::open("/dev/null").unwrap();
+    fcntl_setfd(&lock, FdFlags::empty()).unwrap();
     let mut program = Command::new(env!("CARGO_BIN_EXE_tenter-tent"))
         .arg("finished-list")
+        .arg(lock.as_raw_fd().to_string())
         .env_clear()
         .envs(variables.iter().copied())
         .stdin(Stdio::piped())

@@ -85,13 +85,16 @@ mod tests {
              {entry}     1 {long}/two\nlines\n\
              {entry} 12345 relative\n\
              {entry} 12345\n\
+             {entry} 12345 /nine\n0: 000000021 00000000 00000000 0000 00 1 /entry\n\
              {entry} 12345 /no\n0: 0000000a 00000000 00000000 0000 00 1 /entry\n\
-             {entry} 12345 /false\n0: 00000000 00000000 00000000 0000 00 1 /entry"
+             {entry} 12345 /false\n0: 00000000 00000000 00000000 0000 00 1 /entry\n\
+             0: 00000000 0000"
         );
         let want = [
-            "/entry".to_owned(),
+            "/entry\n0: 00000000 0000".to_owned(),
             "/false".to_owned(),
-            "/false\n0: 00000000 00000000 00000000 0000 00 1 /entry".to_owned(),
+            "/false\n0: 00000000 00000000 00000000 0000 00 1 /entry\n0: 00000000 0000".to_owned(),
+            "/nine\n0: 000000021 00000000 00000000 0000 00 1 /entry".to_owned(),
             "/no\n0: 0000000a 00000000 00000000 0000 00 1 /entry".to_owned(),
             long.clone(),
             format!("{long}/two\nlines"),

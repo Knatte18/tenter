@@ -1,4 +1,4 @@
-// Package camp keeps track of the camps of one user, and stops their tents and their daemons.
+// Package camp keeps track of the camps of one user and their tents, and stops the daemon of a camp that gets a new one.
 // It holds the locks that guard what is written about them.
 // It also keeps a copy of the policy and packs of a project's last tent.
 // Each camp has a folder in the user's runtime folder.
@@ -18,7 +18,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -131,81 +130,6 @@ func (camps Camps) Find(folder string) (Camp, error) {
 		}
 	}
 	return Camp{}, ErrNoCamp
-}
-
-// MarkStopping marks the camp of tenterFolder as stopping, after which it takes no new tent.
-// It waits while the camp is being replaced.
-// isAgreed is asked about each live tent, and says whether that tent may be stopped.
-// When it says no to any, the camp stays as it is, and the error is a LiveTentsError that names those.
-func (camps Camps) MarkStopping(tenterFolder string, isAgreed func(Tent) bool) error {
-	return camps.whenNotReplaced(tenterFolder, func() error { return camps.tryToMarkStopping(tenterFolder, isAgreed) })
-}
-
-// tryToMarkStopping is MarkStopping, but gives errReplacing when the camp is being replaced.
-func (camps Camps) tryToMarkStopping(tenterFolder string, isAgreed func(Tent) bool) error {
-	lock, err := camps.lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-
-	folder := camps.folderOf(tenterFolder)
-	camp, err := readRecord(folder)
-	if errors.Is(err, fs.ErrNotExist) {
-		return ErrNoCamp
-	} else if err != nil {
-		return err
-	}
-	if judged, err := judge(folder, camp); err != nil {
-		return err
-	} else if judged.State == Replacing {
-		return errReplacing
-	}
-	live, err := liveTents(folder)
-	if err != nil {
-		return err
-	}
-	if refused := slices.DeleteFunc(live, isAgreed); len(refused) > 0 {
-		return &LiveTentsError{Camp: camp, Tents: refused}
-	}
-	camp.State = Stopping
-	return camps.write(camp)
-}
-
-// RemoveStopped removes what is written about the camp of tenterFolder when it is stopping.
-// A camp that is started, or already gone, stays as it is.
-// So does one with live tents, which gives an error that names them.
-// clear gets the camp's folder right before it is removed. No camp can start or stop meanwhile, so it must not take long.
-// When clear returns an error, the camp stays as it is, and that error is returned.
-func (camps Camps) RemoveStopped(tenterFolder string, clear func(campFolder string) error) error {
-	lock, err := camps.lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-
-	folder := camps.folderOf(tenterFolder)
-	camp, err := readRecord(folder)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if camp.State != Stopping {
-		return nil
-	}
-	// Without its folder, no command would find a tent that is still live.
-	live, err := liveTents(folder)
-	if err != nil {
-		return err
-	}
-	if len(live) > 0 {
-		return &LiveTentsError{Camp: camp, Tents: live}
-	}
-	if err := clear(folder); err != nil {
-		return err
-	}
-	return os.RemoveAll(folder)
 }
 
 // lock waits for the one lock on what is written about all camps.

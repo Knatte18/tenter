@@ -64,14 +64,11 @@ func (logins WrittenLogins) Encode() ([]byte, error) {
 	return json.Marshal(formOfLogins(logins))
 }
 
-// DecodeLogins returns the logins that content holds in their form in a file, or in the one that v1.1.0 wrote.
+// DecodeLogins returns the logins that content holds in their form in a file.
 // It returns none when content is empty.
 func DecodeLogins(content []byte) (WrittenLogins, error) {
 	if len(content) == 0 {
 		return nil, nil
-	}
-	if !isJSON(content) {
-		return decodeOldLogins(content)
 	}
 	var written loginsForm
 	if err := readForm("the settled logins", content, loginsVersion, &written); err != nil {

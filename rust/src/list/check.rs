@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::{CERTIFICATES_FILE, List, Place, Relay, Variable};
+use super::{CERTIFICATES_FILE, FullPath, List, Place, Relay, Variable};
 use crate::escape;
 use crate::filter::Made;
 use crate::refusal::Refusal;
@@ -42,13 +42,18 @@ fn check_no_place_twice(places: &[Place]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Reports whether a readable place at the path would hide what each tent has of its own beside its small files,
+/// or open something in `/proc`.
+pub fn hides_own_place(path: &FullPath) -> bool {
+    OWN_PLACES.iter().any(|own| path.covers(own.as_bytes())) || path.lies_in(b"/proc")
+}
+
 /// Refuses a readable place that would hide what each tent has of its own, or that opens something in `/proc`.
 fn check_own_places(list: &List) -> Result<(), Refusal> {
-    let written = list.files().into_iter().map(|file| file.path);
-    let own: Vec<&str> = OWN_PLACES.into_iter().chain(written).collect();
+    let files = list.files();
     for Place { path, kind } in &list.finished.places {
-        let hides_own = own.iter().any(|own| path.covers(own.as_bytes()));
-        if kind.is_readable() && (hides_own || path.lies_in(b"/proc")) {
+        let hides_file = files.iter().any(|file| path.covers(file.path.as_bytes()));
+        if kind.is_readable() && (hides_file || hides_own_place(path)) {
             let path = escape::text(path.as_bytes());
             return Err(Refusal::new(format!(
                 "the place {path} opens what each tent has of its own"

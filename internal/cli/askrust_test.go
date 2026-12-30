@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -59,15 +58,10 @@ func readAskedExample(t *testing.T, name string) askedExample {
 
 // The arguments that ask the program in Rust, each for its own thing.
 const (
-	pathWord     = "path-of-the-camp"
-	packsWord    = "bring-packs-up-to-date"
-	goneTentWord = "about-a-gone-tent"
-	listWord     = "finished-list"
-	clearUpWord  = "clear-up-after-git"
+	pathWord  = "path-of-the-camp"
+	packsWord = "bring-packs-up-to-date"
+	listWord  = "finished-list"
 )
-
-// campInExample is the folder of the camp in the examples.
-const campInExample = "/run/user/1000/tenter/0123456789ab"
 
 // inExample is the folder of the project in the examples.
 const inExample = "/home/me/Code/webshop"
@@ -102,7 +96,7 @@ func (tt standInCase) check(t *testing.T) {
 	maker, standIn := tenttest.CopyTentMaker(t, at("maker")), at("stand-in")
 	writeProgram(t, standIn, `test "$1" = `+tt.word+` || exec `+maker+` "$@"
 		cd `+project.Machine+`
-		echo "$*" > arguments; test -z "$2" || readlink "/proc/$$/fd/$2" > lock; cat > question
+		echo "$*" > arguments; readlink "/proc/$$/fd/$2" > lock; cat > question
 		if grep -q "^tenter: error: " answer; then cat answer >&2; exit 125; fi
 		cat answer`)
 	answer := strings.ReplaceAll(tt.answer, `"`+inBase64(inExample)+`"`, `"`+inBase64(project.Folder)+`"`)
@@ -119,35 +113,17 @@ func (tt standInCase) check(t *testing.T) {
 		project.MustRun(t, "up")
 	}
 	project.MakeTentsWith(t, standIn)
-	if tt.word == goneTentWord || tt.word == clearUpWord {
-		project.MustRun(t, "up")
-	}
-	var campFolder string
-	if tt.word == clearUpWord {
-		campFolder = project.CampFolder(t)
-	}
 
 	said, code := project.Tenter(t, strings.Fields(tt.command)...)
 	if want := strings.ReplaceAll(tt.said, "PROJECT", project.Folder); code != tt.code || !strings.Contains(said, want) {
 		t.Errorf("%s: tenter %s ended with %d and said %q; want %d and %q", tt.name, tt.command, code, said, tt.code, want)
 	}
-	arguments, question := tt.word+" 3\n", readFile(t, at("question"))
-	switch tt.word {
-	case goneTentWord:
-		arguments, question = tt.word+"\n", withoutList(t, question)
-	case clearUpWord:
-		arguments = tt.word + "\n"
-		// The folder of the camp is removed only when the clearing up got an answer.
-		if _, err := os.Stat(campFolder); (err == nil) != (tt.code != 0) {
-			t.Errorf("%s: after tenter %s, the folder of the camp gives %v", tt.name, tt.command, err)
-		}
-	default:
-		if got, want := readFile(t, at("lock")), filepath.Join(project.Folder, ".tenter")+"\n"; got != want {
-			t.Errorf("%s: the open file that was handed over is %q; want %q", tt.name, got, want)
-		}
+	question := readFile(t, at("question"))
+	if got, want := readFile(t, at("lock")), filepath.Join(project.Folder, ".tenter")+"\n"; got != want {
+		t.Errorf("%s: the open file that was handed over is %q; want %q", tt.name, got, want)
 	}
-	if got := readFile(t, at("arguments")); got != arguments {
-		t.Errorf("%s: the arguments are %q; want %q", tt.name, got, arguments)
+	if got, want := readFile(t, at("arguments")), tt.word+" 3\n"; got != want {
+		t.Errorf("%s: the arguments are %q; want %q", tt.name, got, want)
 	}
 	if tt.word == listWord {
 		tt.checkListQuestion(t, project, question)
@@ -158,7 +134,6 @@ func (tt standInCase) check(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := strings.ReplaceAll(want.String(), inBase64(inExample+"/_tenter"), inBase64(project.Folder+"/_tenter"))
-	asked = strings.ReplaceAll(asked, inBase64(campInExample), inBase64(campFolder))
 	if question != asked {
 		t.Errorf("%s: the question is %s; want %s", tt.name, question, asked)
 	}
@@ -205,34 +180,11 @@ func (tt standInCase) checkListQuestion(t *testing.T, project *tenttest.Project,
 	}
 }
 
-// withoutList returns a question about a gone tent with an empty object in the place of its finished list.
-// The list must be whole.
-func withoutList(t *testing.T, question string) string {
-	t.Helper()
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(question), &fields); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := place.Decode(fields["list"]); err != nil {
-		t.Errorf("the finished list in the question: %v", err)
-	}
-	fields["list"] = json.RawMessage("{}")
-	content, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(content)
-}
-
 func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 	t.Parallel()
 	path, packs := readAskedExample(t, "path-of-the-camp.json"), readAskedExample(t, "packs-of-the-camp.json")
-	made, absent := readAskedExample(t, "names-made-in-a-tent.json"), readAskedExample(t, "absent-program.json")
-	list, clearUp := readAskedExample(t, "list-of-the-camp.json"), readAskedExample(t, "clearing-up-after-git.json")
-	const up, run, runAbsent, show, down = "up --yes", "run true", "run no-such-program", "show", "down --yes"
-	const leftBehind = "tenter: warning: a git command that was cut off left something behind: " +
-		"another version of tenter noted a git command"
-	const madeText = " was not there when the tent started, and can start a program outside: look at it first\n"
+	list := readAskedExample(t, "list-of-the-camp.json")
+	const up, run = "up --yes", "run true"
 	const unknownKey = "tenter: error: " + inExample + "/_tenter/policy.yaml:23: unknown key colour\n"
 	const noList = inExample + "/_tenter/policy.yaml:23: /proc is a place that tenter makes for every tent"
 	const packsChanged = "tenter: error: the packs were changed while tenter copied them, so run the command again\n"
@@ -250,17 +202,12 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 		"install all of tenter's files from the same version\n"
 	for _, tt := range []standInCase{
 		{"refused line in run", listWord, run, list, refusedLine, unknownKey, 125},
-		{"refused line in show", listWord, show, list, refusedLine, unknownKey, 125},
 		{"refused line in up", listWord, up, list, refusedLine, unknownKey, 125},
 		{"no list for run", listWord, run, list, refusedList, "tenter: error: " + noList, 125},
-		{"no list for show", listWord, show, list, refusedList, "tenter: error: " + noList, 125},
 		{"no list for up", listWord, up, list, refusedList, "tenter: warning: tenter has not tried whether " +
 			"this machine can make tents, since this policy gives none here: " + noList, 0},
 		{"cut off in run", listWord, run, list, cutOff, packsChanged, 125},
-		{"cut off in show", listWord, show, list, cutOff,
-			"tenter: error: the copying of a pack was cut off: run tenter up to finish it\n", 125},
 		{"not copied", listWord, run, list, string(list.Answers["not copied"]), packsChanged, 125},
-		{"older program in show", listWord, show, list, usageOfOlder, installAll, 125},
 		{"older program in up", pathWord, up, path, usageOfOlder, installAll, 125},
 		{"path", pathWord, up, path, string(path.Answers["settled"]), "is started, and covers PROJECT\n", 0},
 		{"another policy", pathWord, up, path,
@@ -280,19 +227,6 @@ func TestTenterDoesWhatTheProgramInRustAnswers(t *testing.T) {
 				"compare " + inExample + "/_tenter/packs/go.yaml with " + inExample + "/.tenter/packs/go.yaml\n", 0},
 		{"packs that fail", packsWord, up, packs, string(packs.Answers["failed"]),
 			"tenter: error: " + inExample + "/_tenter/packs/default is there without its default.yaml", 125},
-		{"made names", goneTentWord, run, made, string(made.Answers["made"]),
-			"tenter: warning: " + inExample + "/new/.git" + madeText +
-				"tenter: warning: " + inExample + `/new\xff/.git` + madeText +
-				"tenter: warning: " + inExample + "/closed cannot be searched", 0},
-		{"made names without an answer", goneTentWord, run, made, "", "tenter cannot look for new protected names: ", 0},
-		{"unknown program", goneTentWord, runAbsent, absent, string(absent.Answers["unknown"]),
-			"no-such-program: it is neither listed under commands nor found in PATH", 125},
-		{"program that is not listed", goneTentWord, runAbsent, absent, string(absent.Answers["not listed"]),
-			"no-such-program: it is on this machine, but no line under commands lists it", 125},
-		{"listed program", goneTentWord, runAbsent, absent, string(absent.Answers["listed but missing"]),
-			"no-such-program: a line under commands lists it, but it was skipped", 125},
-		{"left behind", clearUpWord, down, clearUp, string(clearUp.Answers["left"]), leftBehind, 0},
-		{"cleared up without an answer", clearUpWord, down, clearUp, `{}`, "run tenter down again to finish", 125},
 	} {
 		tt.check(t)
 	}
@@ -339,45 +273,8 @@ func neverAnswer(t *testing.T, project *tenttest.Project, word string) (waitForC
 	}
 }
 
-// checkCutOffSearch ends tenter run or the program in Rust during the search for new protected names.
-func checkCutOffSearch(t *testing.T) {
-	t.Helper()
-	project := tenttest.NewProject(t)
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]")
-	waitForChild := neverAnswer(t, project, goneTentWord)
-	project.MustRun(t, "up")
-	for _, tt := range []struct {
-		signal  syscall.Signal
-		toChild bool
-	}{{syscall.SIGTERM, false}, {syscall.SIGINT, true}} {
-		run := project.Command("run", "sh", "-c", "exit 7")
-		var said bytes.Buffer
-		run.Stdout, run.Stderr = &said, &said
-		if err := run.Start(); err != nil {
-			t.Fatal(err)
-		}
-		child := waitForChild()
-		target := run.Process.Pid
-		if tt.toChild {
-			target = child
-		}
-		if err := syscall.Kill(target, tt.signal); err != nil {
-			t.Error(err)
-		}
-		_ = run.Wait()
-		want := "tenter: warning: the search for new protected names was cut off by a signal: " + tt.signal.String() + "\n"
-		if run.ProcessState.ExitCode() != 7 || said.String() != want {
-			t.Errorf("tenter run ended with %v and said %q; want the program's own 7 and %q", run.ProcessState, said.String(), want)
-		}
-		if err := syscall.Kill(child, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Errorf("after tenter run, a signal to the program that searches gives %v; want it gone", err)
-		}
-	}
-}
-
 func TestTenterAndTheProgramInRustStopAndEndTogether(t *testing.T) {
 	t.Parallel()
-	checkCutOffSearch(t)
 	checkEndingDuringUp(t, packsWord)
 	checkEndingDuringUp(t, listWord)
 }

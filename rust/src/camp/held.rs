@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
 use rustix::process::getpid;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::process::{HeldProcess, start_time};
-use super::records::Tent;
+use super::records::{Tent, replace_file};
 use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
 use crate::finished::List;
 use crate::list::Object;
@@ -31,12 +31,12 @@ const DAEMON_VERSION: u32 = 1;
 const SOCKETS_FOLDER: &str = "sockets";
 
 /// The record of a camp daemon in its file.
-#[derive(Serialize)]
-struct DaemonRecord {
+#[derive(Serialize, Deserialize)]
+pub(super) struct DaemonRecord {
     version: u32,
-    process_id: i32,
+    pub process_id: i32,
     /// In the kernel's clock ticks since the machine started.
-    process_start: u64,
+    pub process_start: u64,
 }
 
 /// A camp that has this process as its daemon, until this is dropped.
@@ -98,15 +98,24 @@ fn write_record(file: &Path) -> io::Result<()> {
         process_id: own.as_raw_nonzero().get(),
         process_start: start_time(own)?,
     };
-    let unfinished = file.with_extension("json.new");
-    File::options()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
-        .open(&unfinished)?
-        .write_all(&serde_json::to_vec(&record)?)?;
-    fs::rename(unfinished, file)
+    replace_file(file, &record)
+}
+
+/// Returns which process was the last daemon of the camp with the folder given, and nothing when it has had none.
+/// The process may have ended.
+pub(super) fn read_daemon(camp_folder: &Path) -> Result<Option<DaemonRecord>, Failure> {
+    let file = camp_folder.join(DAEMON_FILE);
+    let content = match fs::read(&file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        read => read.map_err(Failure::at(&file))?,
+    };
+    let Object(record): Object<DaemonRecord> = serde_json::from_slice(&content)
+        .map_err(|error| Failure::about(&file, format!(" cannot be read: {error}")))?;
+    if record.version != DAEMON_VERSION {
+        let words = " was written by another version of tenter: stop that camp with that version";
+        return Err(Failure::about(&file, words));
+    }
+    Ok(Some(record))
 }
 
 /// A live tent, whose maker is held so that its end is noticed.
@@ -155,14 +164,14 @@ impl Camps {
     }
 
     /// Takes the lock on all camps, in a runtime folder that must be there.
-    fn lock_that_is_there(&self) -> Result<Lock, Failure> {
+    pub(super) fn lock_that_is_there(&self) -> Result<Lock, Failure> {
         self.lock()?
             .ok_or_else(|| Failure::about(&self.folder, " is gone"))
     }
 }
 
 /// Reads the record of the tent with the folder given.
-fn read_tent(folder: &Path) -> Result<Tent, Failure> {
+pub(super) fn read_tent(folder: &Path) -> Result<Tent, Failure> {
     let unread = " holds the record of a tent, which cannot be read";
     Tent::read(folder).ok_or_else(|| Failure::about(folder, unread))
 }

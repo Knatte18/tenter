@@ -62,13 +62,36 @@ impl Signals {
 
     /// Keeps every signal for the program from now on, and refuses when one that would end it has come already.
     pub fn keep_for_program(&mut self) -> Result<(), Refusal> {
-        if !self.ignores_stop {
-            self.caught
-                .handle()
-                .add_signal(SIGTSTP)
-                .map_err(|error| Refusal::because("the signals cannot be caught", error))?;
-        }
+        self.catch_stop()
+            .map_err(|error| Refusal::because("the signals cannot be caught", error))?;
         refuse_an_end(self.caught.pending())
+    }
+
+    /// Returns when `file` can be read, or with the number of a signal that would end a program when one comes first.
+    /// This process can be stopped meanwhile.
+    pub fn wait_or_end(&mut self, file: &impl AsFd) -> io::Result<Option<c_int>> {
+        self.catch_stop()?;
+        loop {
+            let (caught, is_readable) = self.wait_beside(file)?;
+            let is_stopped = caught.contains(&SIGTSTP);
+            if let Some(number) = find_an_end(caught) {
+                return Ok(Some(number));
+            }
+            if is_stopped {
+                stop(Stopping::ThisProcess)?;
+            }
+            if is_readable {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Catches `SIGTSTP` too from now on, unless this process was started to ignore it.
+    fn catch_stop(&self) -> io::Result<()> {
+        if self.ignores_stop {
+            return Ok(());
+        }
+        self.caught.handle().add_signal(SIGTSTP)
     }
 
     /// Passes signals on to the first program at the other side of the socket, and stops this process when the program
@@ -161,13 +184,17 @@ impl Signals {
 
 /// Refuses to start the program when one of the signals would have ended it.
 fn refuse_an_end(caught: impl IntoIterator<Item = c_int>) -> Result<(), Refusal> {
-    let ending = caught
-        .into_iter()
-        .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT | SIGWINCH));
-    match ending {
+    match find_an_end(caught) {
         Some(number) => Err(Refusal::Signal { number }),
         None => Ok(()),
     }
+}
+
+/// Returns the first of the signals that would end a program.
+fn find_an_end(caught: impl IntoIterator<Item = c_int>) -> Option<c_int> {
+    caught
+        .into_iter()
+        .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT | SIGWINCH))
 }
 
 /// Stops this process, without the terminal outside, and returns when it has been continued.

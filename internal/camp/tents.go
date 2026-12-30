@@ -42,25 +42,10 @@ type Tent struct {
 	Git string
 	// Maker is the full path of the program that makes the tent, which no line of the policy lets an agent change.
 	Maker string
-	// FirstProcess is the number that the tent's first process has outside, and 0 until the tent is made.
-	FirstProcess int
-	// FirstProcessStart is when the first process started, in the kernel's clock ticks since the machine did.
-	FirstProcessStart uint64
 	// HasOtherForm is true when another version of tenter made the tent, and wrote its record in a form of its own.
 	// The tent can then be stopped but not served, and Program, StartFolder, Started, Bwrap, Git and Maker may be empty.
 	// No login is renewed while it lives.
 	HasOtherForm bool
-}
-
-// LiveTentsError means that the camp has live tents.
-type LiveTentsError struct {
-	Camp  Camp
-	Tents []Tent
-}
-
-// Error implements error.
-func (e *LiveTentsError) Error() string {
-	return fmt.Sprintf("the camp of %s has %d live tents", e.Camp.TenterFolder, len(e.Tents))
 }
 
 // tentRecord is the form of a tent in its file.
@@ -93,7 +78,7 @@ type shownRecord struct {
 	Maker       []byte `json:"maker"`
 }
 
-// OwnTent is the record of a tent that this process makes, or that it cleans up after.
+// OwnTent is the record of a tent that this process makes.
 type OwnTent struct {
 	camps  Camps
 	folder string
@@ -217,11 +202,8 @@ func (own *OwnTent) Remove() error {
 // write puts what is known about the tent in its file.
 func (own *OwnTent) write() error {
 	content, err := json.Marshal(tentRecord{
-		keptRecord: keptRecord{
-			Version:            tentVersion,
-			ProcessID:          own.tent.ProcessID,
-			firstProcessRecord: firstProcessRecord{own.tent.FirstProcess, own.tent.FirstProcessStart},
-		},
+		// The first process is not known before the tent is made, so both of its fields are 0.
+		keptRecord: keptRecord{Version: tentVersion, ProcessID: own.tent.ProcessID},
 		shownRecord: shownRecord{
 			Program: []byte(own.tent.Program), StartFolder: []byte(own.tent.StartFolder), Started: own.tent.Started,
 			Bwrap: []byte(own.tent.Bwrap), Git: []byte(own.tent.Git), Maker: []byte(own.tent.Maker),
@@ -312,41 +294,21 @@ func readTent(folder string) (Tent, error) {
 	if err := json.Unmarshal(content, &kept); err != nil {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
-	if err := readFirstProcess(folder, &kept.firstProcessRecord); err != nil {
-		return Tent{}, err
-	}
 	hasOtherForm := kept.Version != tentVersion
 	var shown shownRecord
 	if err := json.Unmarshal(content, &shown); err != nil && !hasOtherForm {
 		return Tent{}, fmt.Errorf("%s cannot be read: %w", file, err)
 	}
 	return Tent{
-		ProcessID:         kept.ProcessID,
-		Program:           string(shown.Program),
-		StartFolder:       string(shown.StartFolder),
-		Started:           shown.Started,
-		Bwrap:             string(shown.Bwrap),
-		Git:               string(shown.Git),
-		Maker:             string(shown.Maker),
-		FirstProcess:      kept.FirstProcess,
-		FirstProcessStart: kept.FirstProcessStart,
-		HasOtherForm:      hasOtherForm,
+		ProcessID:    kept.ProcessID,
+		Program:      string(shown.Program),
+		StartFolder:  string(shown.StartFolder),
+		Started:      shown.Started,
+		Bwrap:        string(shown.Bwrap),
+		Git:          string(shown.Git),
+		Maker:        string(shown.Maker),
+		HasOtherForm: hasOtherForm,
 	}, nil
-}
-
-// readFirstProcess puts what the file for the first process in folder says in first, when there is such a file.
-func readFirstProcess(folder string, first *firstProcessRecord) error {
-	file := HandedFilesIn(folder).FirstProcess
-	content, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(content, first); err != nil {
-		return fmt.Errorf("%s cannot be read: %w", file, err)
-	}
-	return nil
 }
 
 // StartTime returns when the process with the number given started, in the kernel's clock ticks since the machine did.

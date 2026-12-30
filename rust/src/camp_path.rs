@@ -56,7 +56,7 @@ struct Settled {
 
 /// Why a policy settles nothing.
 #[derive(Serialize)]
-pub(crate) struct Reason {
+pub struct Reason {
     /// The line that is refused, when there is one.
     position: Option<WrittenPosition>,
     text: Bytes,
@@ -95,6 +95,24 @@ impl Reason {
             text: text.concat().into(),
         }
     }
+
+    /// Returns the reason in words, which begin with the line that is refused when there is one.
+    pub(crate) fn words(&self) -> Vec<u8> {
+        words_at(self.position.as_ref(), &self.text)
+    }
+}
+
+/// Returns the text after the position, when there is one. A position without a line gives the file alone.
+pub(crate) fn words_at(position: Option<&WrittenPosition>, text: &Bytes) -> Vec<u8> {
+    let Some(WrittenPosition { file, line }) = position else {
+        return text.as_bytes().to_vec();
+    };
+    let line = match line {
+        0 => String::new(),
+        line => format!(":{line}"),
+    };
+    let words: [&[u8]; 4] = [file.as_bytes(), line.as_bytes(), b": ", text.as_bytes()];
+    words.concat()
 }
 
 /// Returns the folder that the policy settles in the environment of this process.

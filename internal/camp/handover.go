@@ -1,4 +1,4 @@
-// handover.go lets the program that makes a tent hold its record, and lets a later process take the record back.
+// handover.go lets the program that makes a tent hold its record.
 // It also makes the folder for a tent that is only tried, and belongs to no camp.
 
 package camp
@@ -66,59 +66,10 @@ func (own *OwnTent) LockNumber() int {
 // KeepWhenReplaced makes the record last when this process becomes another program, which then holds its lock.
 // Until then no program may be started, since it would hold the lock too.
 func (own *OwnTent) KeepWhenReplaced() error {
-	return setCloseWhenStarting(own.LockNumber(), 0)
-}
-
-// setCloseWhenStarting sets whether a program that this process becomes or starts gets the open file with the number.
-// flag is FD_CLOEXEC when it does not, and 0 when it does.
-func setCloseWhenStarting(number int, flag uintptr) error {
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(number), syscall.F_SETFD, flag); errno != 0 {
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(own.LockNumber()), syscall.F_SETFD, 0); errno != 0 {
 		return fmt.Errorf("hand over the lock of the tent: %w", errno)
 	}
 	return nil
-}
-
-// TakeOver returns the record of the tent that has the folder given, for a process that became this one.
-// number is that of an open file, which must be the tent's own lock file and hold its lock.
-// It changes nothing when that is not so. The caller must be the only one who uses that open file.
-func (camps Camps) TakeOver(folder string, number int) (*OwnTent, error) {
-	tents := filepath.Dir(folder)
-	if filepath.Base(tents) != tentsFolder || filepath.Dir(filepath.Dir(tents)) != filepath.Clean(camps.Folder) {
-		return nil, fmt.Errorf("%s is no folder of a tent", folder)
-	}
-	path := filepath.Join(folder, lockFile)
-	named, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if number <= syscall.Stderr {
-		return nil, fmt.Errorf("the open file %d is not the lock of the tent in %s", number, folder)
-	}
-	file := os.NewFile(uintptr(number), path)
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(opened, named) {
-		return nil, fmt.Errorf("the open file %d is not the lock of the tent in %s", number, folder)
-	}
-	// Taking a lock again that this open file has changes nothing, and nobody else can have it then.
-	isHeld, err := isLocked(path)
-	if err == nil && isHeld {
-		isHeld, err = tryLock(file, syscall.LOCK_EX)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !isHeld {
-		return nil, fmt.Errorf("the open file %d does not hold the lock of the tent in %s", number, folder)
-	}
-	if err := setCloseWhenStarting(number, syscall.FD_CLOEXEC); err != nil {
-		return nil, err
-	}
-	return &OwnTent{camps: camps, folder: folder, lock: &Lock{file: file}}, nil
-}
-
-// List returns the tent's finished list, in the form it has in a file.
-func (own *OwnTent) List() ([]byte, error) {
-	return os.ReadFile(filepath.Join(own.folder, listFile))
 }
 
 // TriedTent is the folder of a tent that is only tried. It lasts until it is removed or this process ends.

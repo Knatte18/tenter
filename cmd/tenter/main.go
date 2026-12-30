@@ -15,7 +15,7 @@ import (
 // The names of the programs that lie beside this one.
 const (
 	// makerName is the program that makes the tents, is the camp daemon, renews logins,
-	// and does the commands that are not done here.
+	// and does the commands and the end of a tent, which are not done here.
 	makerName = "tenter-tent"
 	// proxyName is the program that carries the network traffic of the tents.
 	proxyName = "tenter-proxy"
@@ -37,7 +37,7 @@ func main() {
 		LingerFolder:  "/var/lib/systemd/linger",
 		AskedWait:     10 * time.Second,
 		KilledWait:    10 * time.Second,
-		TentMaker:     cli.TentMaker{Path: maker, Tenter: []string{own}},
+		TentMaker:     maker,
 		Proxy:         filepath.Join(filepath.Dir(own), proxyName),
 		CommandLine:   []string{maker},
 	}, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))

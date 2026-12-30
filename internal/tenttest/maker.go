@@ -1,7 +1,7 @@
 // maker.go builds the Rust programs, and says which programs a project has.
 // The released one makes the tents and git rooms.
 // One that takes its times and its machine from a test is the camp daemon, renews logins,
-// and does the commands that are done in Rust.
+// and does the commands that are done in Rust and the end of a tent.
 
 package tenttest
 
@@ -17,8 +17,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-
-	"github.com/Knatte18/tenter/internal/cli"
 )
 
 // The files in the folder Machine that each hold the path of a program.
@@ -115,15 +113,6 @@ func CheckTentMaker(t *testing.T, process int) {
 	if got, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", process)); err != nil || got != want {
 		t.Errorf("the process %d runs %s, %v; want %s", process, got, err, want)
 	}
-}
-
-// makerIn returns what makes the tents of the project that has the folder machine, for the user with the number given.
-func makerIn(userNumber, machine string) cli.TentMaker {
-	own, err := os.Executable()
-	if err != nil {
-		panic(err)
-	}
-	return cli.TentMaker{Path: programPathIn(machine, makerFile), Tenter: []string{own, tenterWord, userNumber, machine}}
 }
 
 // programPathIn returns the path of a program that the file name holds in machine, the folder of a project.

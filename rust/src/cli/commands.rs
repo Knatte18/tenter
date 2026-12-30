@@ -43,9 +43,11 @@ pub enum Takes {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Does {
     Init,
+    Show,
     List,
     Camps,
     Log,
+    Down,
     Help,
     Script(Shell),
     /// Nothing, since one of the commands below it must be named.
@@ -127,12 +129,13 @@ A folder that already has a _tenter is left as it is.",
     Command {
         name: "show",
         line: "show all that a tent started here would open, or whether one path is open and why",
-        about: "",
-        examples: &[],
+        about: "Shows all that a tent started here would open, or whether one path is open and why.
+It makes no tent and changes nothing.",
+        examples: &["tenter show", "tenter show .env"],
         takes: Takes::Path,
         options: &[],
         below: &[],
-        does: Does::Elsewhere,
+        does: Does::Show,
     },
     Command {
         name: "list",
@@ -179,8 +182,10 @@ The tents are those of the camp that covers the folder you stand in.",
     Command {
         name: "down",
         line: "stop the camp and its tents",
-        about: "",
-        examples: &[],
+        about: "Stops the camp and its tents.
+The camp is the one that covers the folder you stand in.
+tenter down asks before it stops running tents.",
+        examples: &["tenter down", "tenter down --yes"],
         takes: Takes::Nothing,
         options: &[Choice {
             name: "yes",
@@ -188,7 +193,7 @@ The tents are those of the camp that covers the folder you stand in.",
             line: "stop running tents without asking",
         }],
         below: &[],
-        does: Does::Elsewhere,
+        does: Does::Down,
     },
     Command {
         name: "completion",

@@ -28,10 +28,9 @@ func TestOutcomeIsReadInTheAgreedForm(t *testing.T) {
 		// isRefused is true when the file does not have the form.
 		isRefused bool
 	}{
-		{name: "ended", changes: []string{`"kind":""`, `"kind":"ended"`, `"exit_code":null`, `"exit_code":7`},
-			want: handover.Outcome{Code: 7}},
+		{name: "ended", changes: []string{`"kind":""`, `"kind":"ended"`, `"exit_code":null`, `"exit_code":7`}},
 		{name: "ended with lost output", changes: []string{`"kind":""`, `"kind":"ended"`, `"exit_code":null`, `"exit_code":0`,
-			`"number":null`, `"number":28`}, want: handover.Outcome{LostOutput: syscall.ENOSPC}},
+			`"number":null`, `"number":28`}},
 		{name: "made", changes: []string{`"kind":""`, `"kind":"made"`}},
 		{name: "not found", changes: []string{`"kind":""`, `"kind":"not-found"`, `"name":null`, `"name":"Yf8="`},
 			want: handover.Outcome{Refusal: &handover.NotFoundError{Name: "a\xff"}}},

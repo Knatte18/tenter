@@ -10,7 +10,7 @@ use super::lines::{Gathered, Rule, Source};
 use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
 use super::sources::Sources;
-use crate::camp_path::WrittenPosition;
+use crate::camp_path::{WrittenPosition, words_at};
 use crate::finished::{Kind, List, VERSION};
 use crate::list::{Bytes, FullPath, Text, is_covered};
 use crate::policy::{LineError, Position};
@@ -56,6 +56,11 @@ impl Refused {
             position: None,
             text: text.to_vec().into(),
         }
+    }
+
+    /// Returns the refusal in words, which begin with the line that is refused when there is one.
+    pub fn words(&self) -> Vec<u8> {
+        words_at(self.position.as_ref(), &self.text)
     }
 }
 

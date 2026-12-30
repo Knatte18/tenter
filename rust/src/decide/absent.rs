@@ -5,39 +5,25 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
 use rustix::fs::{Access, access};
-use serde::Serialize;
 
 use crate::finished::List;
-use crate::list::Text;
 
 /// The key that programs are listed under.
 const COMMANDS_KEY: &[u8] = b"commands";
 
-/// Why a program was not found.
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Absence {
-    /// It is neither listed nor on the machine.
-    Unknown,
-    /// It is on the machine, and no line lists it.
-    NotListed,
-    /// A line lists it, and the skipped lines of the list say why the tent does not hold it.
-    ListedButMissing,
-}
-
-/// Returns why the tent of the list does not hold the program. `outside_path` is the value of `PATH` outside.
-pub fn why_absent(list: &List, program: &Text, outside_path: &OsStr) -> Absence {
-    let name = program.as_bytes();
+/// Returns why the tent of the list did not have the program with the name, as the machine and the variable `PATH`
+/// of this process are now. The words can follow a colon.
+pub fn explain_absence(list: &List, name: &[u8]) -> &'static str {
     let is_skipped = list
         .skipped
         .iter()
         .any(|line| line.key.as_bytes() == COMMANDS_KEY && line.text.as_bytes() == name);
     if is_skipped {
-        Absence::ListedButMissing
-    } else if is_on_machine(name, outside_path) {
-        Absence::NotListed
+        "a line under commands lists it, but it was skipped, and tenter show says why"
+    } else if is_on_machine(name, &env::var_os("PATH").unwrap_or_default()) {
+        "it is on this machine, but no line under commands lists it"
     } else {
-        Absence::Unknown
+        "it is neither listed under commands nor found in PATH on this machine"
     }
 }
 

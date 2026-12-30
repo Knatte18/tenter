@@ -67,7 +67,7 @@ pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
 
 /// Returns the full path of the current folder. It is the one in the variable `PWD`, links included, when that
 /// names the current folder.
-fn current_folder() -> io::Result<PathBuf> {
+pub(super) fn current_folder() -> io::Result<PathBuf> {
     let here = fs::metadata(".")?;
     let named = env::var_os("PWD").map(PathBuf::from).filter(|named| {
         named.is_absolute()

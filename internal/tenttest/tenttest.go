@@ -66,7 +66,7 @@ func settings(userNumber int, machine string) cli.Settings {
 		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
 		TentMark:      filepath.Join(machine, "tent-mark"),
 		LingerFolder:  filepath.Join(machine, "linger"),
-		TentMaker:     makerIn(strconv.Itoa(userNumber), machine),
+		TentMaker:     programPathIn(machine, makerFile),
 		Proxy:         programPathIn(machine, proxyFile),
 		CommandLine:   []string{programPathIn(machine, renewerFile), machineWord, strconv.Itoa(userNumber), machine},
 	}

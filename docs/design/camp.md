@@ -29,9 +29,9 @@ So does `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in one table, in [`tenter-tent`](rust.md#the-commands-that-go-hands-on), the program in Rust.
-That program does `init`, `list`, `camps`, `log` and `completion`, and prints the list of commands:
+That program does `init`, `show`, `list`, `camps`, `log`, `down` and `completion`, and prints the list of commands:
 `tenter`, the program in Go, hands it the whole command line.
-`tenter` itself does `up`, `run`, `show` and `down`,
+`tenter` itself does `up` and `run`,
 with [Cobra](https://github.com/spf13/cobra), which reads their options and prints their help.
 What `tenter` is started for at the end of a tent runs before Cobra and never through it.
 The camp daemon, and what runs in a tent, such as the git shim, are `tenter-tent` too.
@@ -269,7 +269,7 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
   It names a new `_tenter` too, and each folder it cannot search,
   as when the agent took the right away or put a link in its place.
   It does not look in [the caches of the packs](packs.md#caches).
-  [`tenter-tent`](rust.md#what-go-asks-for) does the search.
+  [`tenter-tent`](rust.md#the-end-of-a-tent) does the search.
   A signal such as `Ctrl-C` cuts it off, and tenter says so.
 
 ### Agents that an agent starts

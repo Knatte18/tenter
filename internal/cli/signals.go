@@ -1,4 +1,4 @@
-// signals.go catches the signals that tenter run gets before and after its tent, and stops tenter run itself.
+// signals.go catches the signals that tenter run gets before its tent, and stops tenter run itself.
 
 package cli
 
@@ -50,15 +50,6 @@ func notifySignals() <-chan os.Signal {
 		}
 	}
 	return signals
-}
-
-// keepWhenPipesBreak lets this process go on when it writes to standard output or errors and nobody reads there.
-// The function it returns ends that.
-func keepWhenPipesBreak() (stop func()) {
-	// The signal is not ignored, since a program that this process starts would inherit that.
-	brokenPipes := make(chan os.Signal, 1)
-	signal.Notify(brokenPipes, syscall.SIGPIPE)
-	return func() { signal.Stop(brokenPipes) }
 }
 
 // signalAction is struct sigaction as the kernel has it.

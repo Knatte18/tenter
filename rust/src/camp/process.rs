@@ -50,9 +50,34 @@ impl HeldProcess {
         Ok(open(process)?.map(Self))
     }
 
+    /// Holds the process with the number that started at the time given.
+    /// It returns nothing when that has ended, also when another one has got its number, and nothing for the number 0.
+    pub fn hold_started(number: i64, started: u64) -> io::Result<Option<Self>> {
+        let Some(process) = process_with(number) else {
+            return Ok(None);
+        };
+        Ok(hold_started(process, started)?.map(Self))
+    }
+
+    /// Asks the process to end, also when it is stopped.
+    pub fn ask_to_end(&self) -> io::Result<()> {
+        // The signal to go on comes last, since a process that is stopped acts on no other.
+        send(&self.0, &[Signal::TERM, Signal::CONT])
+    }
+
+    /// Kills the process.
+    pub fn kill(&self) -> io::Result<()> {
+        send(&self.0, &[Signal::KILL])
+    }
+
     /// Reports whether the process has ended.
     pub fn has_ended(&self) -> io::Result<bool> {
-        has_ended_within(&self.0, Some(Duration::ZERO))
+        self.has_ended_within(Duration::ZERO)
+    }
+
+    /// Waits until the process has ended, for at most `longest`, and reports whether it has.
+    pub fn has_ended_within(&self, longest: Duration) -> io::Result<bool> {
+        has_ended_within(&self.0, Some(longest))
     }
 
     /// Returns when the process has ended.
@@ -71,14 +96,11 @@ fn process_with(number: i64) -> Option<Pid> {
 /// It waits for that for at most `longest`, and a process that is not gone by then is an error.
 /// It does nothing when that process has ended, also when another one has got its number, and nothing for the number 0.
 pub(crate) fn kill_started(number: i64, started: u64, longest: Duration) -> io::Result<()> {
-    let Some(process) = process_with(number) else {
+    let Some(held) = HeldProcess::hold_started(number, started)? else {
         return Ok(());
     };
-    let Some(held) = hold_started(process, started)? else {
-        return Ok(());
-    };
-    send(&held, &[Signal::KILL])?;
-    if has_ended_within(&held, Some(longest))? {
+    held.kill()?;
+    if held.has_ended_within(longest)? {
         return Ok(());
     }
     Err(io::Error::other(format!(

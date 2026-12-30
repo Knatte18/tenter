@@ -31,7 +31,7 @@ func newRoot(p program, refusal error, printed io.Writer) *cobra.Command {
 	root.SetOut(printed)
 	root.SetErr(io.Discard)
 	root.SetFlagErrorFunc(explainOption)
-	own := []*cobra.Command{p.newUp(), p.newRun(), p.newShow(), p.newDown()}
+	own := []*cobra.Command{p.newUp(), p.newRun()}
 	for _, one := range own {
 		one.PreRunE = func(*cobra.Command, []string) error { return refusal }
 	}
@@ -133,14 +133,6 @@ func explainOption(command *cobra.Command, err error) error {
 		return fmt.Errorf("the option --%s takes true or false, and got %s", invalid.GetFlag().Name, invalid.GetValue())
 	}
 	return err
-}
-
-// takeNothing refuses every argument that is not an option.
-func takeNothing(command *cobra.Command, arguments []string) error {
-	if len(arguments) > 0 {
-		return fmt.Errorf("%s takes no arguments, and got %s", command.CommandPath(), strings.Join(arguments, " "))
-	}
-	return nil
 }
 
 // takeOnePath refuses more than one argument, and an empty one.

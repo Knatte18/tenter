@@ -13,7 +13,7 @@ use crate::refusal::Refusal;
 /// Prints the live tents of the camp that covers the current folder, those that were started first before the others.
 /// It says so when the camp has crashed, since its tents then have no network.
 pub fn list(camps: &Camps) -> Result<(), Refusal> {
-    let found = current_camp(camps)?;
+    let found = current_camp(camps, ": tenter up starts one")?;
     if found.state == State::Crashed {
         let words: [&[u8]; 3] = [
             b"the camp of ",

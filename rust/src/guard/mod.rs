@@ -33,13 +33,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
-
 use crate::finished::List;
-use crate::list::{Bytes, FullPath};
-
-/// The first argument that asks to clear up after the git commands of a camp whose daemon was killed.
-pub(crate) const WORD: &str = "clear-up-after-git";
 
 /// The name of the folder in the camp's that holds the notes.
 const NOTES_FOLDER: &str = "commands";
@@ -49,28 +43,6 @@ const ROOMS_FOLDER: &str = "rooms";
 
 /// What the name of a note ends with while it is written.
 const UNFINISHED: &[u8] = b".new";
-
-/// Which camp is to be cleared up.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Question {
-    /// The folder of the camp, in the runtime folder.
-    camp_folder: FullPath,
-}
-
-/// What is left for the user to look at, or nothing.
-#[derive(Serialize)]
-pub(crate) struct Answer {
-    error: Option<Bytes>,
-}
-
-/// Clears up the camp that the question names.
-pub(crate) fn answer(question: Question) -> Answer {
-    let cleared = clear_killed(question.camp_folder.as_path());
-    Answer {
-        error: cleared.err().map(Bytes::from),
-    }
-}
 
 /// Ends the commands that are noted in the camp's folder, and removes their locks, their notes
 /// and the folder of every room. The camp must have no daemon meanwhile.

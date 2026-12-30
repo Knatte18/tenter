@@ -258,6 +258,15 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 			}
 		}
 	}
+	for _, tt := range []struct{ policy, reason string }{
+		{"path: ..\ncolour: red", policyFile + ":2: unknown key colour"},
+		{"path: ..\nread: [/proc]", policyFile + ":2: /proc is a place that tenter makes for every tent"},
+	} {
+		wrong := tenttest.NewCamp(t, "")
+		wrong.Write(t, "_tenter/policy.yaml", tt.policy)
+		reason := strings.ReplaceAll(tt.reason, project.Folder, wrong.Folder)
+		mustRefuse(t, wrong, reason, "show")
+	}
 	// The pack claude is not copied, so its files are read from tenter itself.
 	rest, _ := project.Tenter(t, "show")
 	for _, want := range []string{"claude  (not copied yet)", "  api.anthropic.com:443  through ANTHROPIC_BASE_URL  (", "    renew: claude ",

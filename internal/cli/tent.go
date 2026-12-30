@@ -73,7 +73,7 @@ func (p program) findStartedPrograms() (startedPrograms, error) {
 
 // findMaker returns the full path of the program that makes the tents, when it lies where it must.
 func (p program) findMaker() (string, error) {
-	return findOwnProgram(p.settings.TentMaker.Path, "makes tents")
+	return findOwnProgram(p.settings.TentMaker, "makes tents")
 }
 
 // findOwnProgram returns path when a program of tenter's own lies there. does says what tenter does with it.

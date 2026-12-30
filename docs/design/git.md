@@ -149,8 +149,6 @@ When the camp daemon is asked to end, the guard stops its commands in this way f
 The daemon can be killed too, and the kernel then kills each room.
 The guard therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
 The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
-`tenter down` has [`tenter-tent`](rust.md#what-go-asks-for) do this.
-When that gives no answer, `tenter down` ends with an error and keeps the camp's folder, so run it again.
 
 A process that was killed can still take long to end, as on a network disk that is gone.
 When it is not gone after five seconds, the guard removes no lock of its command, and tenter says so.

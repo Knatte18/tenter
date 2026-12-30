@@ -20,21 +20,5 @@
         "takes_folder": true
       }
     ]
-  },
-  {
-    "name": "show",
-    "line": "show all that a tent started here would open, or whether one path is open and why",
-    "options": null
-  },
-  {
-    "name": "down",
-    "line": "stop the camp and its tents",
-    "options": [
-      {
-        "name": "yes",
-        "line": "stop running tents without asking",
-        "takes_folder": false
-      }
-    ]
   }
 ]

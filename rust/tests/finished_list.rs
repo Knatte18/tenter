@@ -1,32 +1,24 @@
-//! Tests the form of the finished list, its look-ups, and what the program answers about a tent that is gone.
+//! Tests the form of the finished list, its look-ups, and the search for the names that were made in its tent.
 
+#[expect(dead_code, reason = "this file uses only a part of it")]
 mod lists;
-mod questions;
 mod tents;
 
+use std::ffi::OsStr;
 use std::fs::{self, Permissions};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use lists::{place, raw};
-use questions::{ask, in_project};
+use tenter_tent::decide::find_made_names;
 use tenter_tent::finished::{Kind, List};
-use tents::{Project, reason_of};
+use tents::Project;
 
 /// A finished list as Go writes it, but for the space between its parts.
 const LIST: &str = include_str!("../../examples/finished-list.json");
-
-/// The question about made names and its answer as both sides know them. The list is left out.
-const MADE: &str = include_str!("../../examples/names-made-in-a-tent.json");
-
-/// The question about an absent program and its answers as both sides know them. The list is left out.
-const ABSENT: &str = include_str!("../../examples/absent-program.json");
-
-/// The arguments that ask about a tent that is gone.
-const ABOUT_GONE: &[&str] = &["about-a-gone-tent"];
 
 /// Returns a finished list with these places, each of which is a path in the folder and a kind.
 fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {
@@ -48,13 +40,6 @@ fn all_raw(folder: &Path, paths: &[&str]) -> Value {
         .iter()
         .map(|path| raw(folder.join(path).as_os_str().as_bytes()))
         .collect()
-}
-
-/// Returns what the program answers to the question.
-fn answer(project: &Project, question: &Value) -> Value {
-    let ended = ask(project, ABOUT_GONE, question);
-    assert!(ended.status.success(), "{ended:?}");
-    serde_json::from_slice(&ended.stdout).unwrap()
 }
 
 #[test]
@@ -209,9 +194,9 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "store/theirs",
     ];
     list["opened_in_caches"] = all_raw(around, &opened_in_caches);
-    let question = json!({"list": list, "program": null});
-    let nothing = json!({"names": [], "unsearched": [], "absence": null});
-    assert_eq!(answer(&project, &question), nothing);
+    let list: List = serde_json::from_value(list).unwrap();
+    let before = find_made_names(&list);
+    assert_eq!((before.names, before.unsearched), (vec![], vec![]));
 
     let deep = format!("project/plain/{}.git", "d/".repeat(100));
     make(&[
@@ -235,6 +220,8 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "project/shut/cache/deep/.git",
         &deep,
     ]);
+    let not_utf8 = around.join(OsStr::from_bytes(b"project/new\xff/.git"));
+    fs::create_dir_all(&not_utf8).unwrap();
     symlink("nowhere", around.join("project/.envrc")).unwrap();
     // Nothing is looked for behind a link.
     symlink("../cache/package", around.join("project/link")).unwrap();
@@ -247,7 +234,7 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
     // Its names can be read, and nothing in it can be looked at.
     let listed = around.join("project/listed");
     fs::set_permissions(&listed, Permissions::from_mode(0o444)).unwrap();
-    let got = answer(&project, &question);
+    let got = find_made_names(&list);
     fs::set_permissions(&listed, Permissions::from_mode(0o755)).unwrap();
     fs::set_permissions(&hidden, Permissions::from_mode(0o755)).unwrap();
     let made = [
@@ -269,53 +256,11 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "store/linked",
         "store/linked/inner",
     ];
-    let want = json!({
-        "names": all_raw(around, &made),
-        "unsearched": all_raw(around, &unsearched),
-        "absence": null,
-    });
-    assert_eq!(got, want);
-}
-
-#[test]
-fn answers_about_a_gone_tent_in_the_agreed_form() {
-    let project = Project::new("gone-tent");
-    let read = |example: &str| in_project(&serde_json::from_str(example).unwrap(), &project);
-    let made = read(MADE);
-    for name in [b"new".as_slice(), b"new\xff"] {
-        let folder = project.folder.join(std::ffi::OsStr::from_bytes(name));
-        fs::create_dir_all(folder.join(".git")).unwrap();
-    }
-    let closed = project.folder.join("closed");
-    fs::create_dir(&closed).unwrap();
-    fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
-    let mut question = made["question"].clone();
-    question["list"] = list_of(&project.around, &[("project", "write")]);
-    let got = answer(&project, &question);
-    fs::set_permissions(&closed, Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(got, made["answers"]["made"]);
-
-    let absent = read(ABSENT);
-    let list = question["list"].clone();
-    question = absent["question"].clone();
-    question["list"] = list;
-    assert_eq!(answer(&project, &question), absent["answers"]["unknown"]);
-    let skipped = json!([{"position": null, "in_policy": true, "key": raw("commands"),
-        "text": question["program"], "reason": raw("")}]);
-    question["list"]["skipped"] = skipped;
-    let listed = answer(&project, &question);
-    assert_eq!(listed, absent["answers"]["listed but missing"]);
-    // Every machine that runs the tests has this program in PATH.
-    question["program"] = raw("sh");
-    let not_listed = answer(&project, &question);
-    assert_eq!(not_listed, absent["answers"]["not listed"]);
-
-    for wrong in [
-        json!({}),
-        json!({"list": [], "program": null}),
-        json!({"list": question["list"]}),
-    ] {
-        let reason = reason_of(&ask(&project, ABOUT_GONE, &wrong));
-        assert!(reason.contains("wrong form"), "{wrong}: {reason}");
-    }
+    let in_folder =
+        |paths: &[&str]| -> Vec<PathBuf> { paths.iter().map(|path| around.join(path)).collect() };
+    let mut want = in_folder(&made);
+    want.push(not_utf8);
+    want.sort();
+    assert_eq!(got.names, want);
+    assert_eq!(got.unsearched, in_folder(&unsearched));
 }

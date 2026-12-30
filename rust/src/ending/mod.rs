@@ -1,17 +1,20 @@
-//! What `tenter` is told about a tent, and what this program becomes when the tent is gone.
+//! What is told in files about a tent, what this program becomes when the tent is gone, and what it does then.
 
+mod gone;
 mod told;
 
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io;
 use std::os::fd::RawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::process::{self, ExitCode};
 
 use crate::list::{Command, FullPath, List};
+use crate::messages::warn;
 use crate::refusal::Refusal;
 use crate::{NOT_STARTED, escape, kernel, limit};
+pub use gone::{Searches, WORD, end};
 pub(crate) use told::read_outcome;
 pub use told::write_first_process;
 
@@ -102,14 +105,13 @@ fn print(went: &Result<Outcome, Refusal>) {
         Ok(Outcome::Ended {
             lost_output: Some(error),
             ..
-        }) => {
-            // Nobody is left to tell when the errors have no reader either.
-            let _ = writeln!(
-                io::stderr(),
-                "tenter: warning: the program's output could not all be written: {error}"
-            );
-        }
+        }) => warn_of_lost_output(error),
         Ok(_) => {}
         Err(refusal) => refusal.print(),
     }
+}
+
+/// Tells the user that a part of the program's output is lost, and why.
+fn warn_of_lost_output(error: &io::Error) {
+    warn(format!("the program's output could not all be written: {error}").as_bytes());
 }

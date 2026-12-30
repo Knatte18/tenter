@@ -17,7 +17,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |
 | [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
-| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, what Go asks it for, the camp daemon, the renewal of a login, and the commands that Go hands on |
+| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, what Go asks it for, the end of a tent, the camp daemon, the renewal of a login, and the commands that Go hands on |
 | [tests.md](tests.md) | How each promise is tested |
 | [glossary.md](glossary.md) | What each word means |
 
@@ -86,5 +86,5 @@ There is no weaker mode for a machine that cannot make tents.
 
 Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
 Its three files, `tenter`, `tenter-tent` and `tenter-proxy`, are built from the same commit and lie side by side there.
-Without `tenter-tent`, every command but `tenter down` says that it is missing.
+Without `tenter-tent`, every command says that it is missing.
 Without `tenter-proxy`, `tenter up` and `tenter run` say so.

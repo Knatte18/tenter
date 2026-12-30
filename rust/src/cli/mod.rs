@@ -6,12 +6,16 @@ mod camps;
 mod columns;
 pub mod commands;
 mod completion;
+mod down;
 mod help;
 mod init;
 mod list;
+mod one_path;
 mod output;
 mod refused;
 mod requests;
+mod show;
+mod user;
 
 use std::env;
 use std::ffi::OsString;
@@ -20,13 +24,14 @@ use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rustix::process::{Signal, geteuid};
 
 use crate::TENT_MARK;
-use crate::camp::{Camp, Camps, Failure};
+use crate::camp::{Camp, Camps, Failure, StopWaits};
 use crate::kernel::{self, Action};
 use crate::refusal::Refusal;
 use arguments::Asked;
@@ -42,6 +47,9 @@ const NO_VALUE: &str = "-";
 /// What a cell shows when its value is not known.
 const UNKNOWN: &str = "unknown";
 
+/// The programs of a release, which lie side by side.
+const OWN_PROGRAMS: [&str; 3] = ["tenter", "tenter-tent", "tenter-proxy"];
+
 /// What the commands know of the machine and the user. No option, variable or file changes it.
 pub struct Machine {
     /// The number of the user who runs tenter.
@@ -50,16 +58,30 @@ pub struct Machine {
     pub runtime_folder: PathBuf,
     /// A path that exists in every tent, and not outside.
     pub tent_mark: PathBuf,
+    /// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
+    pub own_programs: Vec<PathBuf>,
+    /// How long the tents and the daemon of a camp get to end.
+    pub stop_waits: StopWaits,
 }
 
 impl Machine {
     /// Returns the machine that this process runs on, with the user who started it.
     pub fn real() -> Self {
         let user_number = geteuid().as_raw();
+        let own = env::current_exe().unwrap_or_default();
         Self {
             user_number,
             runtime_folder: format!("/run/user/{user_number}/tenter").into(),
             tent_mark: TENT_MARK.into(),
+            own_programs: OWN_PROGRAMS
+                .map(|name| own.with_file_name(name))
+                .into_iter()
+                .filter(|path| path.is_absolute())
+                .collect(),
+            stop_waits: StopWaits {
+                asked: Duration::from_secs(10),
+                killed: Duration::from_secs(10),
+            },
         }
     }
 
@@ -126,14 +148,23 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
             checked?;
             camps::camps(&camps, asked.is_on("json"))?;
         }
+        Does::Show => {
+            checked?;
+            let path = asked.arguments.first().map(OsString::as_os_str);
+            show::show(&camps, machine, path)?;
+        }
         Does::Log => {
             checked?;
-            let found = current_camp(&camps)?;
+            let found = current_camp(&camps, ": tenter up starts one")?;
             if asked.is_on("refused") {
                 refused::show(&found)?;
             } else {
                 requests::show(&found)?;
             }
+        }
+        Does::Down => {
+            checked?;
+            down::down(&camps, machine.stop_waits, asked.is_on("yes"))?;
         }
         Does::Group => unreachable!("a line that names no command of a group is refused"),
     }
@@ -157,14 +188,18 @@ fn unread(failure: &Failure) -> Refusal {
     Refusal::new(output::readable(&failure.text()))
 }
 
-/// Returns the camp that covers the current folder.
-fn current_camp(camps: &Camps) -> Result<Camp, Refusal> {
-    let folder = env::current_dir()
-        .map_err(|error| Refusal::because("the current folder is not known", error))?;
+/// Returns the looked-up path of the current folder.
+fn looked_up_folder() -> Result<PathBuf, Refusal> {
+    env::current_dir().map_err(|error| Refusal::because("the current folder is not known", error))
+}
+
+/// Returns the camp that covers the current folder. The advice ends the refusal when none does, and may be empty.
+fn current_camp(camps: &Camps, advice: &str) -> Result<Camp, Refusal> {
+    let folder = looked_up_folder()?;
     let found = camps.find(&folder).map_err(|failure| unread(&failure))?;
     found.ok_or_else(|| {
         let folder = output::readable(folder.as_os_str().as_bytes());
-        Refusal::new(format!("no camp covers {folder}: tenter up starts one"))
+        Refusal::new(format!("no camp covers {folder}{advice}"))
     })
 }
 

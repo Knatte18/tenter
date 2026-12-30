@@ -13,6 +13,7 @@ use crate::list::{FullPath, Kind, List, Place};
 use crate::refusal::Refusal;
 use crate::tent::{Plan, open};
 pub use check::{Checks, facts_of};
+pub use covers::sockets_outside;
 
 /// Plans the mounts of the places of the list, each folder before what lies in it, and the covers over sockets outside.
 /// It leaves out the place of git, and records the check of each mount.

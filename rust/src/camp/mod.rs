@@ -1,4 +1,5 @@
 //! Reads what is written about the camps of one user and their live tents, and takes the locks that go with it.
+//! It stops a camp with its tents and its daemon, and removes the record of a tent that is gone.
 //!
 //! `docs/design/camp.md` says where it all lies.
 //! It also knows a process that is written down from another one that has got its number.
@@ -8,6 +9,8 @@ mod listed;
 mod lock;
 pub mod process;
 mod records;
+mod stop;
+mod taken;
 
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry};
@@ -18,12 +21,14 @@ use std::path::{Path, PathBuf};
 use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
 pub(crate) use held::{HeldCamp, HeldTent};
-pub use listed::{Camp, ListedCamp, State};
+pub use listed::{Camp, CampTent, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;
 pub(crate) use lock::wait_until_free;
 pub(crate) use records::read_first_process;
-use records::{CAMP_FILE, Tent, read_camp, read_object};
+use records::{CAMP_FILE, CampRecord, Tent, read_camp, read_object};
+pub use stop::StopWaits;
+pub use taken::OwnTent;
 
 /// The name of a file that is only there to be locked.
 const LOCK_FILE: &str = "lock";
@@ -117,18 +122,31 @@ impl Camps {
     fn camp_folders(&self) -> Result<Vec<PathBuf>, Failure> {
         let mut folders = Vec::new();
         for folder in folders_in(&self.folder)? {
-            // A command that was killed can leave a folder without a record, and such a folder is no camp.
-            let record = folder.join(CAMP_FILE);
-            match fs::symlink_metadata(&record) {
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                found => {
-                    found.map_err(Failure::at(&record))?;
-                    folders.push(folder);
-                }
+            if is_camp(&folder)? {
+                folders.push(folder);
             }
         }
         Ok(folders)
     }
+}
+
+/// Reports whether the folder is that of a camp. A command that was killed can leave one without a record, which is none.
+fn is_camp(folder: &Path) -> Result<bool, Failure> {
+    let record = folder.join(CAMP_FILE);
+    match fs::symlink_metadata(&record) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        found => found.map(|_| true).map_err(Failure::at(&record)),
+    }
+}
+
+/// Returns the whole record of the camp with the folder given, and nothing when that is no camp.
+/// The caller must hold the lock on all camps.
+fn record_of(camp_folder: &Path) -> Result<Option<CampRecord>, Failure> {
+    if !is_camp(camp_folder)? {
+        return Ok(None);
+    }
+    let (record, failure) = read_camp(camp_folder);
+    failure.map_or(Ok(Some(record)), Err)
 }
 
 /// Returns the settled logins of the camp with the folder given. A camp where nothing was settled has none.

@@ -1,11 +1,13 @@
-//! The files that say what a camp and a tent are. Another program writes them, and `docs/design/rust.md` tells their forms.
+//! The files that say what a camp and a tent are. Another program writes them too, and `docs/design/rust.md` tells
+//! their forms.
 
-use std::fs;
-use std::io::{self, ErrorKind};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::Failure;
@@ -20,6 +22,15 @@ const TENT_VERSION: i64 = 4;
 /// The name of a camp's record in the camp's folder.
 pub(super) const CAMP_FILE: &str = "camp.json";
 
+/// The name of a tent's record in the tent's folder.
+pub(super) const TENT_FILE: &str = "tent.json";
+
+/// The word in a camp's record for one that was started.
+const STARTED: &str = "started";
+
+/// The word in a camp's record for one that is stopping.
+const STOPPING: &str = "stopping";
+
 /// What the record of a camp says. A path is empty when the record does not tell it.
 #[derive(Default)]
 pub(super) struct CampRecord {
@@ -32,11 +43,23 @@ pub(super) struct CampRecord {
     pub started: i64,
 }
 
+/// The form in which a camp's record is written.
+#[derive(Serialize)]
+struct CampForm {
+    version: i64,
+    tenter_folder: Bytes,
+    path: Bytes,
+    state: &'static str,
+    started: i64,
+}
+
 /// What every form of a tent's record has.
 #[derive(Deserialize)]
 struct KeptForm {
     version: i64,
     process_id: i64,
+    #[serde(default)]
+    first_process: i64,
     first_process_start: u64,
 }
 
@@ -78,6 +101,8 @@ struct ShownForm {
 pub(super) struct Tent {
     /// The process that made the tent, and ends with it.
     pub process_id: i64,
+    /// The number that the tent's first process has outside, and 0 until the tent is made.
+    pub first_process: i64,
     /// In the kernel's clock ticks since the machine started, and 0 until the tent is made.
     pub first_process_start: u64,
     /// Whether another version of tenter wrote the record in a form of its own.
@@ -89,19 +114,21 @@ pub(super) struct Tent {
 impl Tent {
     /// Returns what the files in the folder of a tent say, and nothing when they cannot be read.
     pub fn read(folder: &Path) -> Option<Self> {
-        let content = fs::read(folder.join("tent.json")).ok()?;
+        let content = fs::read(folder.join(TENT_FILE)).ok()?;
         let kept: KeptForm = read_object(&content)?;
         let has_other_form = kept.version != TENT_VERSION;
         let shown = read_object(&content);
         if shown.is_none() && !has_other_form {
             return None;
         }
-        let first = read_first_process(folder).ok()?;
-        let first_process_start =
-            first.map_or(kept.first_process_start, |first| first.first_process_start);
+        let first = read_first_process(folder).ok()?.unwrap_or(FirstProcess {
+            first_process: kept.first_process,
+            first_process_start: kept.first_process_start,
+        });
         Some(Self {
             process_id: kept.process_id,
-            first_process_start,
+            first_process: first.first_process,
+            first_process_start: first.first_process_start,
             has_other_form,
             shown,
         })
@@ -174,8 +201,8 @@ pub(super) fn read_camp(camp_folder: &Path) -> (CampRecord, Option<Failure>) {
     let record = CampRecord {
         tenter_folder: take_path("tenter_folder"),
         path: take_path("path"),
-        has_state: state == "started" || state == "stopping",
-        is_stopping: state == "stopping",
+        has_state: state == STARTED || state == STOPPING,
+        is_stopping: state == STOPPING,
         started: take_field(&mut fields, "started", &mut wrong).unwrap_or_default(),
     };
     let version: i64 = take_field(&mut fields, "version", &mut wrong).unwrap_or_default();
@@ -188,6 +215,36 @@ pub(super) fn read_camp(camp_folder: &Path) -> (CampRecord, Option<Failure>) {
         None => None,
     };
     (record, failure)
+}
+
+/// Writes the record of the camp with the folder given. The caller must hold the lock on all camps.
+pub(super) fn write_camp(camp_folder: &Path, record: CampRecord) -> Result<(), Failure> {
+    let form = CampForm {
+        version: CAMP_VERSION,
+        tenter_folder: record.tenter_folder.into(),
+        path: record.path.into(),
+        state: if record.is_stopping {
+            STOPPING
+        } else {
+            STARTED
+        },
+        started: record.started,
+    };
+    let file = camp_folder.join(CAMP_FILE);
+    replace_file(&file, &form).map_err(Failure::at(&file))
+}
+
+/// Puts the content in the file with the ending `json`. A reader finds the old content or the new, and nothing between.
+pub(super) fn replace_file(file: &Path, content: &impl Serialize) -> io::Result<()> {
+    let unfinished = file.with_extension("json.new");
+    File::options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&unfinished)?
+        .write_all(&serde_json::to_vec(content)?)?;
+    fs::rename(unfinished, file)
 }
 
 /// Takes the value with the name out of the fields. There is none when it is missing, `null` or of another type.

@@ -252,6 +252,21 @@ impl List {
         nearest(&self.places, path)
     }
 
+    /// Returns the cache that decides for the path. There is none for a path that lies in no cache,
+    /// or in something there that another line opens or closes.
+    pub fn cache_around(&self, path: &[u8]) -> Option<&FullPath> {
+        let length = |path: &FullPath| path.as_bytes().len();
+        let around = self.caches.iter().filter(|cache| cache.covers(path));
+        let cache = around.max_by_key(|cache| length(cache))?;
+        let is_decided_in_it = self
+            .decide(path)
+            .is_some_and(|place| length(&place.path) > length(cache));
+        let mut opened = self.opened_in_caches.iter();
+        let is_opened_in_it =
+            opened.any(|opened| length(opened) > length(cache) && opened.covers(path));
+        (!is_decided_in_it && !is_opened_in_it).then_some(cache)
+    }
+
     /// Returns the place that lets an agent write at the path when `--write` narrows nothing.
     /// The path need not exist.
     pub fn open_for_writing(&self, path: &[u8]) -> Option<&Place> {

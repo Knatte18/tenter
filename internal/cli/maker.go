@@ -1,4 +1,4 @@
-// maker.go has the program for it make the tents, and does what is left when a tent is gone.
+// maker.go has the program for it make the tents.
 
 package cli
 
@@ -19,22 +19,8 @@ import (
 	"github.com/Knatte18/tenter/internal/place"
 )
 
-const (
-	// makeWord is the argument that has the program make a tent. The path of the list follows it.
-	makeWord = "make"
-	// endWord is the argument that has tenter do what is left when a tent is gone.
-	// The tent's folder, the number of the open lock on its record and the exit code follow it.
-	endWord = "end-of-the-tent"
-)
-
-// TentMaker is the program that makes the tents.
-type TentMaker struct {
-	// Path is the full path of the program.
-	Path string
-	// Tenter begins the command that the program becomes when a tent is gone.
-	// It holds the full path of tenter's own file, and the arguments that go before those of tenter.
-	Tenter []string
-}
+// makeWord is the argument that has the program make a tent. The path of the list follows it.
+const makeWord = "make"
 
 // becomeMaker turns this process into the program that makes the tent of list, whose record is own.
 // It returns only when that fails.
@@ -44,18 +30,16 @@ func (p program) becomeMaker(list handover.List, own *camp.OwnTent) error {
 		return err
 	}
 	list.OutcomeFile, list.FirstProcessFile = files.Outcome, files.FirstProcess
-	list.AtEnd = &handover.Command{
-		Path:      maker.Tenter[0],
-		Arguments: append(slices.Clone(maker.Tenter[1:]), endWord, own.Folder(), strconv.Itoa(own.LockNumber())),
-	}
+	atEnd := append(slices.Clone(p.settings.CommandLine), endWord, own.Folder(), strconv.Itoa(own.LockNumber()))
+	list.AtEnd = &handover.Command{Path: atEnd[0], Arguments: atEnd[1:]}
 	if err := writeList(files, list); err != nil {
 		return err
 	}
 	if err := own.KeepWhenReplaced(); err != nil {
 		return err
 	}
-	err := syscall.Exec(maker.Path, []string{maker.Path, makeWord, files.List}, os.Environ())
-	return fmt.Errorf("%s, which makes the tents, cannot be started: %w", maker.Path, err)
+	err := syscall.Exec(maker, []string{maker, makeWord, files.List}, os.Environ())
+	return fmt.Errorf("%s, which makes the tents, cannot be started: %w", maker, err)
 }
 
 // writeList puts the list in the file for it.
@@ -65,64 +49,6 @@ func writeList(files camp.HandedFiles, list handover.List) error {
 		return err
 	}
 	return files.WriteList(content)
-}
-
-// endTent does what is left when a tent is gone, and returns the exit code of the whole run.
-// arguments are those that follow the word for it.
-// It changes nothing when they do not lead to a record that this process holds.
-func (p program) endTent(arguments []string) int {
-	defer keepWhenPipesBreak()()
-	const count = 3
-	if len(arguments) != count {
-		return exitRefused
-	}
-	code, err := strconv.Atoi(arguments[2])
-	if err != nil {
-		return exitRefused
-	}
-	number, err := strconv.Atoi(arguments[1])
-	if err != nil {
-		return code
-	}
-	own, err := p.camps.TakeOver(arguments[0], number)
-	if err != nil {
-		p.warn("the record of the tent stays as it is: %v", err)
-		return code
-	}
-	refusal := p.tellOutcome(own)
-	p.removeRecord(own)
-	if refusal != nil {
-		p.say("error: ", refusal.Error())
-	}
-	return code
-}
-
-// tellOutcome tells the user what must be known about a tent that is gone, but for the reason why no program was started.
-// It returns that reason, with what the user can do.
-func (p program) tellOutcome(own *camp.OwnTent) (refusal error) {
-	signals := notifySignals()
-	outcome, err := handover.ReadOutcome(own.HandedFiles().Outcome)
-	if err != nil {
-		p.warn("tenter does not know how the tent went: %v", err)
-		return nil
-	}
-	if outcome.LostOutput != nil {
-		p.warnOfLostOutput(outcome.LostOutput)
-	}
-	content, err := own.List()
-	var list place.List
-	if err == nil {
-		list, err = place.DecodeAtEnd(content)
-	}
-	if err != nil {
-		p.warn("tenter cannot look for new protected names, or say what to do about an error: %v", err)
-		return outcome.Refusal
-	}
-	if outcome.Refusal != nil {
-		return p.explainStart(outcome.Refusal, list, signals)
-	}
-	p.noteMade(list, signals)
-	return nil
 }
 
 // tryWithMaker has the program that makes the tents make that of list, which has no program, and end it again.
@@ -137,7 +63,7 @@ func (p program) tryWithMaker(list handover.List) (err error) {
 	if err := writeList(files, list); err != nil {
 		return err
 	}
-	said, runErr := runMaker(p.settings.TentMaker.Path, files.List)
+	said, runErr := runMaker(p.settings.TentMaker, files.List)
 	outcome, err := handover.ReadOutcome(files.Outcome)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this machine was not tried: %w", whyNothingTold(said, runErr))

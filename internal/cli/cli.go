@@ -1,10 +1,10 @@
-// Package cli does the commands up, run, show and down, and hands every other command line on to the program in Rust.
+// Package cli does the commands up and run, and hands every other command line on to the program in Rust.
 // It holds the text of these commands to the user, and their exit codes.
 // Each message is a line of one of three kinds.
 // One that begins with "tenter: " says that all is as it should be.
 // One that begins with "tenter: warning: " says that it works, and that the user should look at something.
 // One that begins with "tenter: error: " says that the command was refused or failed.
-// What a command is asked to print, such as the finished list, is written apart from these.
+// What a command is asked to print, such as its help, is written apart from these.
 package cli
 
 import (
@@ -42,16 +42,15 @@ type Settings struct {
 	TentMark string
 	// LingerFolder holds a file for each user whose programs may outlive the last login.
 	LingerFolder string
-	// AskedWait is how long tenter waits for a program that it has asked to end, before it kills it.
+	// AskedWait is how long tenter up waits for a camp daemon that it has asked to end, before it kills it.
 	AskedWait time.Duration
-	// KilledWait is how long tenter down then waits for each tenter run to end by itself, before it kills that too.
-	// It is also how long a camp daemon that was killed has to be gone, and its lock to be free.
+	// KilledWait is how long a camp daemon that was killed has to be gone, and its lock to be free.
 	KilledWait time.Duration
-	// TentMaker is the program that makes the tents.
-	TentMaker TentMaker
+	// TentMaker is the full path of the program that makes the tents.
+	TentMaker string
 	// Proxy is the full path of the program that carries the network traffic of the tents.
 	Proxy string
-	// CommandLine begins the command that does a command line which is not done here.
+	// CommandLine begins the command that does what is not done here: most command lines, and the end of a tent.
 	// It holds the full path of the program, and the arguments that go before all others.
 	// The camp daemons are started from the same program, without those arguments.
 	CommandLine []string
@@ -80,7 +79,7 @@ func Run(settings Settings, arguments []string, input io.Reader, output, errors 
 		errors:   errors,
 	}
 	if len(arguments) > 0 && arguments[0] == endWord {
-		return p.endTent(arguments[1:])
+		return p.handOnEnd(arguments[1:])
 	}
 	if err := p.run(arguments); err != nil {
 		p.say("error: ", err.Error())

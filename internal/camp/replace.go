@@ -51,8 +51,7 @@ func (camps Camps) Replace(tenterFolder, path string) (*Replacement, error) {
 // The daemon is asked to end and has the time askedWait for it.
 // It is then killed, and an error is returned when it is not gone after killedWait more.
 func (replacement *Replacement) StopProgram(askedWait, killedWait time.Duration) error {
-	look := func() (*process, bool, error) { return holdProgram(replacement.Folder) }
-	return stopProgram(replacement.tenterFolder, look, askedWait, killedWait)
+	return stopProgram(replacement.Folder, replacement.tenterFolder, askedWait, killedWait)
 }
 
 // Release takes the mark away. The camp has crashed when it has no daemon then.

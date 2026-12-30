@@ -1,4 +1,4 @@
-// camp_test.go tests how camps start, are found and stop, and what is kept in .tenter under its lock.
+// camp_test.go tests how camps start and are found, and what is kept in .tenter under its lock.
 
 package camp_test
 
@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,31 +72,17 @@ func beDaemon(t *testing.T, camps camp.Camps, tenterFolder, folder string) (end 
 	return func() { lock.Close() }
 }
 
-// mustWriteRecordsAsTheExamples records the tent of the examples in their camp, and checks both records against them.
-func mustWriteRecordsAsTheExamples(t *testing.T, camps camp.Camps, tenterFolder, campFolder string) {
+// mustMarkStopping writes that the camp with the folder given is stopping, as tenter down does.
+func mustMarkStopping(t *testing.T, campFolder string) {
 	t.Helper()
-	own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: 4711, Program: "claude",
-		StartFolder: "/home/me/Code/webshop", Started: 1798189860, Bwrap: "/usr/bin/bwrap", Git: "/usr/bin/git",
-		Maker: "/usr/local/bin/tenter-tent", FirstProcess: 4712, FirstProcessStart: 123456},
-		nil, func([]byte) error { return nil })
+	file := filepath.Join(campFolder, "camp.json")
+	record := readObject(t, file)
+	record["state"] = "stopping"
+	content, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	examples := filepath.Join("..", "..", "examples")
-	written := readObject(t, filepath.Join(own.Folder(), "tent.json"))
-	if want := readObject(t, filepath.Join(examples, "record-of-a-tent.json")); !reflect.DeepEqual(written, want) {
-		t.Errorf("tent.json holds %v; want %v", written, want)
-	}
-	written = readObject(t, filepath.Join(campFolder, "camp.json"))
-	want := readObject(t, filepath.Join(examples, "record-of-a-camp.json"))
-	// The camp got its time from the clock.
-	if started, isNumber := written["started"].(float64); isNumber && started > 0 {
-		written["started"] = want["started"]
-	}
-	if !reflect.DeepEqual(written, want) {
-		t.Errorf("camp.json holds %v; want %v", written, want)
-	}
-	if err := own.Remove(); err != nil {
+	if err := os.WriteFile(file, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -178,14 +163,6 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Replace(tenterFolder, "/code"); !errors.As(err, &moved) {
 		t.Errorf("Replace with another path: error = %v; want a MovedError", err)
 	}
-	var cleared []string
-	clear := func(campFolder string) error {
-		cleared = append(cleared, campFolder)
-		return nil
-	}
-	if err := camps.RemoveStopped(tenterFolder, clear); err != nil {
-		t.Errorf("RemoveStopped of a started camp: %v", err)
-	}
 	if _, err := camps.Find(path + "-other"); !errors.Is(err, camp.ErrNoCamp) {
 		t.Errorf("Find beside the camp: error = %v; want ErrNoCamp", err)
 	}
@@ -204,41 +181,8 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 		t.Errorf("the live tents are %+v, %v, and Replace cannot serve %+v; want the one with its list, and none",
 			everywhere, err, again.Unserved)
 	}
-	const started = 7
-	written := fmt.Sprintf(`{"first_process":%d,"first_process_start":%d}`, os.Getpid(), started)
-	if err := os.WriteFile(own.HandedFiles().FirstProcess, []byte(written), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var refused *camp.LiveTentsError
-	err = camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return false })
-	if !errors.As(err, &refused) || len(refused.Tents) != 1 {
-		t.Fatalf("MarkStopping with a tent nobody agreed to: error = %v; want a LiveTentsError with one tent", err)
-	}
-	if found, err := camps.Find(path); err != nil || found != want {
-		t.Errorf("Find after a refused MarkStopping = %+v, %v; want %+v", found, err, want)
-	}
-	live := refused.Tents
-	tent.FirstProcess, tent.FirstProcessStart = os.Getpid(), started
-	if live[0] != tent {
-		t.Errorf("the live tent is %+v; want %+v", live[0], tent)
-	}
-	if all, err := camps.AllLiveTents(); err != nil || len(all) != 1 || all[0].Tent != tent {
-		t.Errorf("AllLiveTents = %+v, %v; want only %+v", all, err, tent)
-	}
-	// The processes of the tent and the daemon are those of this test, which a camp that is not stopping must leave alone.
-	if err := errors.Join(camps.StopTents(tenterFolder, 0, 0), camps.StopProgram(tenterFolder, 0, 0)); err != nil {
-		t.Errorf("stopping what a started camp has: %v", err)
-	}
 	endDaemon()
-	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
-		t.Fatal(err)
-	}
-	if err := camps.RemoveStopped(tenterFolder, clear); !errors.As(err, new(*camp.LiveTentsError)) {
-		t.Errorf("RemoveStopped with a live tent: error = %v; want a LiveTentsError", err)
-	}
-	if len(cleared) > 0 {
-		t.Errorf("RemoveStopped cleared %q of a camp that stays", cleared)
-	}
+	mustMarkStopping(t, replacement.Folder)
 	if err := own.Remove(); err != nil {
 		t.Fatal(err)
 	}
@@ -253,22 +197,9 @@ func TestCampIsFoundUntilItIsStopped(t *testing.T) {
 	if _, err := camps.Replace("/code/_tenter", "/code"); !errors.As(err, &overlap) {
 		t.Errorf("Replace around a stopping camp: error = %v; want an OverlapError", err)
 	}
-	if err := camps.RemoveStopped(tenterFolder, clear); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(cleared, []string{replacement.Folder}) {
-		t.Errorf("RemoveStopped cleared %q; want the camp's folder once", cleared)
-	}
-	entries, err := os.ReadDir(camps.Folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "lock" {
-		t.Errorf("the runtime folder holds %v; want only the lock file", entries)
-	}
 }
 
-func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
+func TestAReplacedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
 	t.Parallel()
 	camps := newCamps(t)
 	const tenterFolder, path = "/home/me/Code/webshop/_tenter", "/home/me/Code/webshop"
@@ -276,10 +207,7 @@ func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement.Release()
-	if err := camps.MarkStopping(tenterFolder, func(camp.Tent) bool { return true }); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(replacement.Release)
 	endDaemon := beDaemon(t, camps, tenterFolder, replacement.Folder)
 	// No process with this number started at this time, so the daemon that is written is gone.
 	gone := fmt.Sprintf(`{"version":1,"process_id":%d,"process_start":1}`, os.Getpid())
@@ -287,17 +215,17 @@ func TestAStoppedDaemonIsGoneOnlyWithItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = camps.StopProgram(tenterFolder, 100*time.Millisecond, 100*time.Millisecond)
+	err = replacement.StopProgram(100*time.Millisecond, 100*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), tenterFolder) || !strings.Contains(err.Error(), "program.lock") {
 		t.Errorf("StopProgram with a lock that is held: error = %v; want one that names the folder and the lock", err)
 	}
 	time.AfterFunc(100*time.Millisecond, endDaemon)
-	if err := camps.StopProgram(tenterFolder, 10*time.Second, 10*time.Second); err != nil {
+	if err := replacement.StopProgram(10*time.Second, 10*time.Second); err != nil {
 		t.Errorf("StopProgram with a lock that is let go during the wait: %v", err)
 	}
 }
 
-func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
+func TestRecordsAreWrittenAsTheExamples(t *testing.T) {
 	t.Parallel()
 	camps := newCamps(t)
 	const tenterFolder, path = "/home/me/Code/webshop/_tenter", "/home/me/Code/webshop"
@@ -307,64 +235,41 @@ func TestRecordIsTakenOverOnlyWithItsOwnLock(t *testing.T) {
 	}
 	t.Cleanup(beDaemon(t, camps, tenterFolder, replacement.Folder))
 	replacement.Release()
-	mustWriteRecordsAsTheExamples(t, camps, tenterFolder, replacement.Folder)
-	addTent := func() *camp.OwnTent {
-		t.Helper()
-		own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: os.Getpid()}, nil, func([]byte) error { return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		return own
-	}
-	own, other := addTent(), addTent()
-	// A refused number is closed later without a word, so each try gets one of its own.
-	openAgain := func(name string) int {
-		t.Helper()
-		number, err := syscall.Open(filepath.Join(own.Folder(), name), syscall.O_RDWR|syscall.O_CLOEXEC, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return number
-	}
-	copyOf := func(tent *camp.OwnTent) int {
-		t.Helper()
-		number, err := syscall.Dup(tent.LockNumber())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return number
-	}
 
-	outside := t.TempDir()
-	for name, forged := range map[string]struct {
-		folder string
-		number int
-	}{
-		"lock file that is opened again":  {own.Folder(), openAgain("lock")},
-		"another file of the tent":        {own.Folder(), openAgain("list")},
-		"lock of another tent":            {own.Folder(), copyOf(other)},
-		"number of no open file":          {own.Folder(), 1 << 20},
-		"folder outside the camps":        {outside, copyOf(own)},
-		"folder of the camp":              {own.CampFolder(), copyOf(own)},
-		"folder that leads out by a part": {own.Folder() + "/../../../../" + filepath.Base(outside), copyOf(own)},
-	} {
-		if _, err := camps.TakeOver(forged.folder, forged.number); err == nil {
-			t.Errorf("TakeOver took the %s", name)
-		}
-	}
-	if live, err := camps.AllLiveTents(); err != nil || len(live) != 2 {
-		t.Errorf("after the refused tries, the live tents are %+v, %v; want both", live, err)
-	}
-
-	taken, err := camps.TakeOver(own.Folder(), copyOf(own))
+	own, err := camps.AddTent(tenterFolder, camp.Tent{ProcessID: 4711, Program: "claude", StartFolder: path,
+		Started: 1798189860, Bwrap: "/usr/bin/bwrap", Git: "/usr/bin/git",
+		Maker: "/usr/local/bin/tenter-tent"},
+		nil, func([]byte) error { return nil })
 	if err != nil {
-		t.Fatalf("TakeOver with the lock itself: %v", err)
+		t.Fatal(err)
 	}
-	if err := taken.Remove(); err != nil {
+	examples := filepath.Join("..", "..", "examples")
+	written := readObject(t, filepath.Join(own.Folder(), "tent.json"))
+	want := readObject(t, filepath.Join(examples, "record-of-a-tent.json"))
+	// Nothing has made the tent, so it has no first process.
+	for _, key := range []string{"first_process", "first_process_start"} {
+		if written[key] != 0.0 {
+			t.Errorf("tent.json holds %v for %s; want 0", written[key], key)
+		}
+		written[key] = want[key]
+	}
+	if !reflect.DeepEqual(written, want) {
+		t.Errorf("tent.json holds %v; want %v", written, want)
+	}
+	written = readObject(t, filepath.Join(replacement.Folder, "camp.json"))
+	want = readObject(t, filepath.Join(examples, "record-of-a-camp.json"))
+	// The camp got its time from the clock.
+	if started, isNumber := written["started"].(float64); isNumber && started > 0 {
+		written["started"] = want["started"]
+	}
+	if !reflect.DeepEqual(written, want) {
+		t.Errorf("camp.json holds %v; want %v", written, want)
+	}
+	if err := own.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(own.Folder()); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the record that was taken over is left: %v", err)
+		t.Errorf("the record that was removed is left: %v", err)
 	}
 }
 

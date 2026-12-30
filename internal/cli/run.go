@@ -85,7 +85,7 @@ func (p program) runProgram(asked runArguments) error {
 	}
 	own, err := p.camps.AddTent(found.TenterFolder,
 		camp.Tent{ProcessID: os.Getpid(), Program: asked.program, StartFolder: folder, Started: time.Now().Unix(),
-			Bwrap: ready.started.bwrap, Git: ready.started.git, Maker: p.settings.TentMaker.Path}, content,
+			Bwrap: ready.started.bwrap, Git: ready.started.git, Maker: p.settings.TentMaker}, content,
 		func(settled []byte) error { return checkSettled(list.Logins, settled) })
 	if err != nil {
 		return explainState(err)
@@ -99,7 +99,7 @@ func (p program) runProgram(asked runArguments) error {
 	return p.becomeMaker(tent, own)
 }
 
-// removeRecord removes the record of a tent that is gone, and tells the user when that fails.
+// removeRecord removes the record of a tent that is not made after all, and tells the user when that fails.
 func (p program) removeRecord(own *camp.OwnTent) {
 	if err := own.Remove(); err != nil {
 		p.warn("the record of the tent cannot be removed: %v", err)
@@ -130,15 +130,6 @@ func (p program) readyTent(asked runArguments, ready preparedList, own *camp.Own
 	tent.Relays = relaysFor(list)
 	tent.Certificates, err = certificatesFor(list, own.CampFolder())
 	return tent, err
-}
-
-// warnOfLostOutput says that a part of the program's output is lost, and why.
-func (p program) warnOfLostOutput(err error) {
-	var number syscall.Errno
-	if errors.As(err, &number) {
-		err = number
-	}
-	p.warn("the program's output could not all be written: %v", err)
 }
 
 // relaysFor returns the ports in the tent that lead to the proxy:
@@ -325,6 +316,14 @@ func (p program) noteList(list place.List) {
 	}
 }
 
+// deciderText names the line at position, or tenter itself for a rule of its own.
+func deciderText(position place.Position) string {
+	if position == (place.Position{}) {
+		return "tenter's own rule"
+	}
+	return fmt.Sprintf("%s:%d", position.File, position.Line)
+}
+
 // pathOf returns where the program called name lies in the tent, and nothing when it must be looked up there.
 func pathOf(name string, list place.List) string {
 	if strings.Contains(name, "/") {
@@ -335,24 +334,4 @@ func pathOf(name string, list place.List) string {
 		return ""
 	}
 	return list.Programs[i].Path
-}
-
-// explainStart adds the reason and what the user can do to an error from a tent that did not start its program.
-// A signal from signals that would end a program cuts the looking for the reason off.
-func (p program) explainStart(err error, list place.List, signals <-chan os.Signal) error {
-	var notFound *handover.NotFoundError
-	if errors.As(err, &notFound) {
-		return p.explainAbsence(err, list, notFound.Name, signals)
-	}
-	if errors.As(err, new(*handover.NotStartedError)) && errors.Is(err, syscall.ENOENT) {
-		return fmt.Errorf("%w: the tent does not open it, or lacks the program that its first line names", err)
-	}
-	if explained := explainBwrap(err); explained != err {
-		return explained
-	}
-	if errors.As(err, new(*handover.MisplacedError)) || errors.As(err, new(*handover.BwrapError)) {
-		return fmt.Errorf("%w: something may have changed a folder while the tent was made, so run the command again. "+
-			"An empty file or folder, or a link, can then have been left on the real disk, in any place you can write", err)
-	}
-	return err
 }

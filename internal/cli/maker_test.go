@@ -4,8 +4,12 @@
 package cli_test
 
 import (
+	"bytes"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Knatte18/tenter/internal/tenttest"
@@ -35,27 +39,74 @@ func TestUpSaysWhatTheMachineLacksToMakeTents(t *testing.T) {
 
 func TestTentMadeByTheVersionBeforeEndsWithItsCodeAndItsNewNames(t *testing.T) {
 	t.Parallel()
-	example, err := filepath.Abs(filepath.Join("..", "..", "examples", "v1.1.0", "outcome.json"))
+	examples, err := filepath.Abs(oldExamples)
 	if err != nil {
 		t.Fatal(err)
 	}
 	project := tenttest.NewCamp(t, "write: [.]")
-	made := filepath.Join(project.Folder, "new", ".git")
 	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "maker"))
-	standIn := filepath.Join(project.Machine, "stand-in")
 	// The stand-in does what is seen of such a program: it leaves its outcome, and becomes tenter with the lock still held.
-	writeProgram(t, standIn, `test "$1" = make || exec '`+maker+`' "$@"
+	// script is what happens before that, where $folder is the folder of the tent.
+	endAfter := func(script string) {
+		t.Helper()
+		standIn := filepath.Join(project.Machine, "stand-in")
+		writeProgram(t, standIn, `test "$1" = make || exec '`+maker+`' "$@"
 folder=$(dirname "$2")
-mkdir -p '`+made+`'
-cp '`+example+`' "$folder/outcome"
+`+script+`
 for file in /proc/$$/fd/*; do
 	test "$(readlink "$file")" != "$folder/lock" || number=${file##*/}
 done
 exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder" "$number" 7`)
-	project.MakeTentsWith(t, standIn)
+		project.MakeTentsWith(t, standIn)
+	}
+	mustLeaveNoRecord := func() {
+		t.Helper()
+		left, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "tents", "*"))
+		if err != nil || len(left) > 0 {
+			t.Errorf("the tent left %v, %v; want no record", left, err)
+		}
+	}
 
-	got := tenttest.Run(t, project.Command("run", "true"))
-	if want := made + " was not there when the tent started"; got.Code != 7 || !strings.Contains(got.Errors, want) {
-		t.Errorf("the tent ended with %d and said %q; want 7 and %q", got.Code, got.Errors, want)
+	made := filepath.Join(project.Folder, "new", ".git")
+	leaveOutcome := "cp '" + filepath.Join(examples, "outcome.json") + `' "$folder/outcome"`
+	leaveOldList := "base64 -d '" + filepath.Join(examples, "finished-list.base64") + `' > "$folder/list"`
+	for _, tt := range []struct{ script, said string }{
+		{"mkdir -p '" + made + "'\n" + leaveOutcome, made + " was not there when the tent started"},
+		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names"},
+	} {
+		endAfter(tt.script)
+		got := tenttest.Run(t, project.Command("run", "true"))
+		if got.Code != 7 || !strings.Contains(got.Errors, tt.said) {
+			t.Errorf("the tent ended with %d and said %q; want 7 and %q", got.Code, got.Errors, tt.said)
+		}
+		mustLeaveNoRecord()
+	}
+
+	// The end of the tent catches signals before it reads the outcome, and here that is a pipe.
+	waiting := filepath.Join(project.Machine, "waiting")
+	endAfter(`mkfifo "$folder/outcome"; echo "$folder/outcome" > '` + waiting + `.new'; mv '` + waiting + `.new' '` + waiting + "'")
+	for signal, name := range map[syscall.Signal]string{syscall.SIGTERM: "SIGTERM", syscall.SIGINT: "SIGINT"} {
+		run := project.Command("run", "true")
+		var said bytes.Buffer
+		run.Stdout, run.Stderr = &said, &said
+		if err := run.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waitForFile(t, waiting)
+		// This waits until the pipe is opened at the other end too.
+		pipe, err := os.OpenFile(strings.TrimSpace(readFile(t, waiting)), os.O_WRONLY, 0)
+		if err := errors.Join(err, os.Remove(waiting), run.Process.Signal(signal)); err != nil {
+			t.Fatal(err)
+		}
+		_, err = pipe.WriteString(readFile(t, filepath.Join(examples, "outcome.json")))
+		if err := errors.Join(err, pipe.Close()); err != nil {
+			t.Error(err)
+		}
+		_ = run.Wait()
+		want := "tenter: warning: the search for new protected names was cut off by a signal: " + name + "\n"
+		if run.ProcessState.ExitCode() != 7 || said.String() != want {
+			t.Errorf("tenter run ended with %v and said %q; want the program's own 7 and %q", run.ProcessState, said.String(), want)
+		}
+		mustLeaveNoRecord()
 	}
 }

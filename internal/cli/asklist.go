@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/form"
@@ -16,13 +17,8 @@ import (
 // listWord is the argument that asks for the finished list of a tent.
 const listWord = "finished-list"
 
-// packStateTexts says what tenter show prints about a pack in each state of its copy.
-var packStateTexts = map[string]string{
-	"as-shipped": "as tenter shipped it",
-	// There is no copy, and the pack was read from the program itself.
-	"not-copied": "not copied yet",
-	"changed":    "not one that this tenter has shipped",
-}
+// packStates holds each state that the copy of a pack can have.
+var packStates = []string{"as-shipped", "not-copied", "changed"}
 
 // listQuestion says which finished list is asked for.
 type listQuestion struct {
@@ -118,7 +114,7 @@ func (p program) listQuestion(startFolder string, found camp.Camp, started start
 }
 
 // askForList returns the answer to question, which holds what was read or which packs must be copied first.
-// A policy or pack that cannot be read is an error. lock is the lock on .tenter, and nil when there is no such folder.
+// A policy or pack that cannot be read is an error. lock is the lock on .tenter.
 func (p program) askForList(lock *camp.Lock, question listQuestion) (listAnswer, error) {
 	var written json.RawMessage
 	if err := p.askRust(listWord, lock, question, &written); err != nil {
@@ -126,7 +122,7 @@ func (p program) askForList(lock *camp.Lock, question listQuestion) (listAnswer,
 	}
 	answer, err := decodeListAnswer(written)
 	if err != nil {
-		return listAnswer{}, doesNotFit(p.settings.TentMaker.Path, fmt.Errorf("gave an answer that cannot be read: %w", err))
+		return listAnswer{}, doesNotFit(p.settings.TentMaker, fmt.Errorf("gave an answer that cannot be read: %w", err))
 	}
 	if answer.Refusal != nil {
 		return listAnswer{}, answer.Refusal.asError()
@@ -163,7 +159,7 @@ func decodeListAnswer(content []byte) (listAnswer, error) {
 // decode checks what was read, and decodes its list and logins.
 func (read *readList) decode() error {
 	for _, pack := range read.Packs {
-		if _, isKnown := packStateTexts[pack.State]; !isKnown {
+		if !slices.Contains(packStates, pack.State) {
 			return fmt.Errorf("a pack has the unknown state %q", pack.State)
 		}
 	}

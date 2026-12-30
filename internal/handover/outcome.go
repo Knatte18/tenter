@@ -15,13 +15,8 @@ import (
 // outcomeVersion is the form of an outcome.
 const outcomeVersion = 1
 
-// Outcome is how a tent went.
+// Outcome is what is known about how a tent went. The zero value means that nothing was refused.
 type Outcome struct {
-	// Code is the exit code of the program, and 0 when there was none to run or it was never started.
-	Code int
-	// LostOutput is why a part of the program's output could not be written, and nil when none was lost.
-	// It can also be why the program could not be waited for, and KILL then ended it.
-	LostOutput error
 	// Refusal is why the tent was not made or its program not started, and nil when all went well.
 	// A reason that has an error type of its own comes as that type.
 	Refusal error
@@ -81,13 +76,7 @@ func decodeOutcome(content []byte) (outcomeForm, error) {
 func (written outcomeForm) outcome() (Outcome, error) {
 	hasName, hasText, hasNumber := written.Name != nil, written.Text != nil, written.Number != nil
 	switch {
-	case written.Kind == "ended" && written.ExitCode != nil:
-		ended := Outcome{Code: int(*written.ExitCode)}
-		if hasNumber {
-			ended.LostOutput = syscall.Errno(*written.Number)
-		}
-		return ended, nil
-	case written.Kind == "made":
+	case written.Kind == "ended" && written.ExitCode != nil, written.Kind == "made":
 		return Outcome{}, nil
 	case written.Kind == "not-found" && hasName:
 		return Outcome{Refusal: &NotFoundError{Name: string(*written.Name)}}, nil

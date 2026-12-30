@@ -4,7 +4,6 @@
 package place
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -174,15 +173,6 @@ func (list List) Encode() ([]byte, error) {
 	return json.Marshal(formOfList(list))
 }
 
-// DecodeAtEnd returns the list of a tent that is gone, which can be one that v1.1.0 or an older version made.
-// content holds the list in its form in a file, or in the one that those versions wrote.
-func DecodeAtEnd(content []byte) (List, error) {
-	if !isJSON(content) {
-		return decodeOldList(content)
-	}
-	return Decode(content)
-}
-
 // Decode returns the list that content holds in its form in a file.
 func Decode(content []byte) (List, error) {
 	var written listForm
@@ -194,12 +184,6 @@ func Decode(content []byte) (List, error) {
 		return List{}, fmt.Errorf("the finished list cannot be read: %w", err)
 	}
 	return list, nil
-}
-
-// isJSON reports whether content can be one of the JSON forms, and not one that an older version of tenter wrote.
-func isJSON(content []byte) bool {
-	// The older forms begin with the length of their first part, which is another number than this sign.
-	return bytes.HasPrefix(content, []byte("{"))
 }
 
 // readForm puts what content holds in written, which must be a pointer to a form.

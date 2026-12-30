@@ -3,7 +3,6 @@
 package place
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -109,9 +108,6 @@ const ProxyPort = 28128
 // CertificatesFile is where the certificates that a variable under trust leads to lie in the tent.
 // They are those of the machine and that of the camp.
 const CertificatesFile = "/run/tenter/certificates.pem"
-
-// SystemLinks holds the links that every tent has, whatever the policy opens.
-var SystemLinks = []string{"/bin", "/sbin", "/lib", "/lib64"}
 
 // Address is an open network address, which covers the names below it too.
 type Address struct {
@@ -250,26 +246,6 @@ func (list List) Decide(path string) (Place, bool) {
 	return nearestOf(list.Places, path)
 }
 
-// CacheAround returns the one of Caches that decides for path.
-// It reports false for a path that lies in none, or in something there that another line opens or closes.
-// The path must be looked up.
-func (list List) CacheAround(path string) (string, bool) {
-	var cache string
-	for _, one := range list.Caches {
-		if len(one) > len(cache) && Covers(one, path) {
-			cache = one
-		}
-	}
-	if cache == "" {
-		return "", false
-	}
-	decider, _ := list.Decide(path)
-	isOpenedInIt := slices.ContainsFunc(list.OpenedInCaches, func(opened string) bool {
-		return len(opened) > len(cache) && Covers(opened, path)
-	})
-	return cache, len(decider.Path) <= len(cache) && !isOpenedInIt
-}
-
 // OpenForWriting returns the place that lets an agent write at path when --write narrows nothing.
 // It reports false when none does. The path must be looked up, and need not exist.
 func (list List) OpenForWriting(path string) (Place, bool) {
@@ -286,40 +262,6 @@ func nearestOf(places []Place, path string) (Place, bool) {
 		}
 	}
 	return nearest, nearest.Path != ""
-}
-
-// OpensSockets reports whether path lies in a Sockets place, with nothing closed and nothing open for writing on the way.
-// The path must be looked up.
-func (list List) OpensSockets(path string) bool {
-	for {
-		around, isDecided := list.Decide(path)
-		switch {
-		case !isDecided || !around.Kind.IsReadable() || around.Kind == Write:
-			return false
-		case around.Kind == Sockets:
-			return true
-		case around.Path == "/":
-			return false
-		}
-		path = filepath.Dir(around.Path)
-	}
-}
-
-// HasLink reports whether the link at path is there in the tent.
-// The folder the link lies in must be looked up.
-func (list List) HasLink(path string) bool {
-	place, found := list.Decide(path)
-	return found && (place.Kind.IsReadable() || place.Kind == Link && place.Path == path)
-}
-
-// HasOpenPlaceBelow reports whether something that is not closed lies below folder.
-func (list List) HasOpenPlaceBelow(folder string) bool {
-	for _, place := range list.Places {
-		if place.Path != folder && place.Kind != ClosedFolder && place.Kind != ClosedFile && Covers(folder, place.Path) {
-			return true
-		}
-	}
-	return false
 }
 
 // Covers reports whether inner is outer or lies in it.

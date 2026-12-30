@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::filter::Made;
 use crate::refusal::Refusal;
 use crate::{escape, finished};
+pub use check::hides_own_place;
 pub use files::CERTIFICATES_FILE;
 pub(crate) use give::ForRoom;
 pub use text::{Bytes, FullPath, Text, is_covered};

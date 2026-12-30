@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use tenter_tent::camp::StopWaits;
 use tenter_tent::cli::Machine;
 use tenter_tent::guard::serve;
 use tenter_tent::helper::Waits;
@@ -61,6 +62,10 @@ const USUAL_ANSWER_WAIT: Duration = Duration::from_secs(20);
 /// It is longer than the time that git gets between being asked to end and being killed.
 const END_WAIT: Duration = Duration::from_millis(2500);
 
+/// How long `tenter down` waits for what it stops, after it has asked and after it has killed.
+/// It is longer than the time that the camp daemon waits for the end of its own programs.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
 /// Does what the arguments of this process ask for, and gives the exit code.
 fn main() -> ExitCode {
     let mut arguments: Vec<OsString> = env::args_os().collect();
@@ -98,10 +103,17 @@ fn take_machine(arguments: &mut Vec<OsString>) -> Option<Machine> {
     }
     let user_number = user_number.to_str().and_then(|number| number.parse().ok());
     let folder = Path::new(folder);
+    let others = [MAKER_FILE, PROXY_FILE].map(|file| set_in(folder, file).map(PathBuf::from));
+    let own = env::current_exe().expect("the path of this program is known");
     let machine = Machine {
         user_number: user_number.expect("the test gives a whole number"),
         runtime_folder: folder.join("run/tenter"),
         tent_mark: folder.join("tent-mark"),
+        own_programs: [Some(own)].into_iter().chain(others).flatten().collect(),
+        stop_waits: StopWaits {
+            asked: STOP_WAIT,
+            killed: STOP_WAIT,
+        },
     };
     arguments.drain(1..4);
     Some(machine)

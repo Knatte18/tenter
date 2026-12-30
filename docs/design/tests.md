@@ -241,8 +241,9 @@ From step 2:
   whichever of them a signal reaches.
   `Ctrl-Z` and `fg` in a terminal stop and continue both.
   Another `tenter up` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
-- A signal during the search for new protected names cuts it off, whether it reaches `tenter run` or `tenter-tent`.
-  `tenter run` says so, leaves no process behind, and ends with the exit code of the program.
+- A signal before or during the search for new protected names cuts it off.
+  `tenter run` says so, removes the record of the tent, and ends with the exit code of the program.
+- The record of a tent is removed only by a process that has the tent's own lock.
 
 From step 3:
 
@@ -262,11 +263,12 @@ From step 3:
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.
   `tenter up`, `tenter run` and `tenter down` work as before beside it.
-- A camp of `v1.1.0` goes on after one `tenter up`, which asks about no login that was settled.
+- A camp of `v1.1.0` goes on after one `tenter up`, which asks about every login again, also one that was settled.
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
   `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
 - A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.
+  With the finished list of `v1.1.0` too, it says that it could not look for them. No record is left in either case.
 - `tenter down` leaves no socket behind. Neither does a tent that ends.
 - `tenter up` without an argument starts the camp of the folder in `TENTER_CONFIG_DIR`, and none when the variable is wrong.
 - `tenter camps` lists the camps from a folder that none of them covers, and shows one whose daemon was killed as crashed.

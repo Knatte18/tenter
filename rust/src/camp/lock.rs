@@ -28,9 +28,20 @@ impl Lock {
         Ok(Self { file })
     }
 
+    /// Waits until nobody holds the open file or folder locked for one, and takes a lock that several can have at once.
+    pub(super) fn share(file: File) -> io::Result<Self> {
+        retry_on_intr(|| flock(&file, FlockOperation::LockShared))?;
+        Ok(Self { file })
+    }
+
     /// Takes the lock on the file at the path, and returns nothing when somebody else has one. A missing file is made.
     pub(super) fn try_take(path: &Path) -> io::Result<Option<Self>> {
-        let file = open_to_lock(path)?;
+        Self::try_on(open_to_lock(path)?)
+    }
+
+    /// Takes the lock on the open file, and returns nothing when somebody else has one.
+    /// It also returns the lock when this open file has it already.
+    pub(super) fn try_on(file: File) -> io::Result<Option<Self>> {
         match retry_on_intr(|| flock(&file, FlockOperation::NonBlockingLockExclusive)) {
             Err(Errno::WOULDBLOCK) => Ok(None),
             taken => Ok(taken.map(|()| Some(Self { file }))?),
@@ -66,6 +77,14 @@ pub fn wait_until_free(path: &Path, longest: Duration) -> io::Result<bool> {
             return Ok(false);
         }
         thread::sleep(PAUSE);
+    }
+}
+
+/// Waits until nobody holds the file at the path locked for one. A missing file is free.
+pub(super) fn wait_while_locked(path: &Path) -> io::Result<()> {
+    match File::open(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        opened => Lock::share(opened?).map(drop),
     }
 }
 

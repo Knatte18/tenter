@@ -1,18 +1,26 @@
 //! Finds the camp of a folder, its live tents, and every camp of the user, each in the state that it has now.
 
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use super::held::DAEMON_LOCK_FILE;
+use rustix::fs::OFlags;
+use rustix::io::Errno;
+
+use super::held::{DAEMON_LOCK_FILE, read_tent};
 use super::lock::is_locked;
-use super::records::{CampRecord, Tent, read_camp};
-use super::{Camps, Failure, TENTS_FOLDER, folders_in, is_live};
+use super::records::{CampRecord, read_camp};
+use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
 use crate::list::is_covered;
 
+/// The file in a camp's folder that is locked while the camp gets a new daemon.
+pub(super) const REPLACING_FILE: &str = "replacing";
+
 /// The files in a camp's folder that are locked while the camp has a daemon, or is getting a new one.
-const LOCKS_OF_A_RUNNING_CAMP: [&str; 2] = ["replacing", DAEMON_LOCK_FILE];
+const LOCKS_OF_A_RUNNING_CAMP: [&str; 2] = [REPLACING_FILE, DAEMON_LOCK_FILE];
 
 /// The state of a camp.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +47,7 @@ impl State {
 /// A camp that was found by a folder.
 pub struct Camp {
     /// The camp's folder in the runtime folder.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     /// The looked-up path of the camp's `_tenter` folder.
     pub tenter_folder: Vec<u8>,
     /// The looked-up path of the folder that the camp covers.
@@ -52,6 +60,35 @@ impl Camp {
     pub fn records_folder(&self) -> PathBuf {
         Path::new(OsStr::from_bytes(&self.tenter_folder)).with_file_name(".tenter")
     }
+
+    /// Waits until nobody writes in the `.tenter` folder, or in the policy and the packs beside it,
+    /// and keeps others from it until the lock is dropped. Several can have the lock at once.
+    /// It changes nothing on the disk, and there is no lock without a `.tenter`.
+    pub fn share_records(&self) -> Result<Option<Lock>, Failure> {
+        let folder = self.records_folder();
+        // An agent can have made a link of this name.
+        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW;
+        let opened = File::options()
+            .read(true)
+            .custom_flags(flags.bits().cast_signed())
+            .open(&folder);
+        match opened {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error)
+                if matches!(
+                    Errno::from_io_error(&error),
+                    Some(Errno::NOTDIR | Errno::LOOP)
+                ) =>
+            {
+                let words = " must be a folder, and not a link or a file: remove it";
+                Err(Failure::about(&folder, words))
+            }
+            opened => opened
+                .and_then(Lock::share)
+                .map(Some)
+                .map_err(Failure::at(&folder)),
+        }
+    }
 }
 
 /// A live tent of a camp. A text is empty when it is not known.
@@ -63,6 +100,8 @@ pub struct CampTent {
     pub started: i64,
     /// The process that made the tent, and ends with it.
     pub process_id: i64,
+    /// The words that tell the user which tent of the camp is meant.
+    pub description: Vec<u8>,
 }
 
 /// A camp with all that is known about it. A text is empty when it is not known.
@@ -114,25 +153,7 @@ impl Camps {
         let Some(_lock) = self.lock()? else {
             return Ok(Vec::new());
         };
-        let mut live = Vec::new();
-        let mut ended = Vec::new();
-        for folder in folders_in(&camp.folder.join(TENTS_FOLDER))? {
-            if !is_live(&folder)? {
-                ended.push(folder);
-                continue;
-            }
-            let unread = " holds the record of a tent, which cannot be read";
-            let tent = Tent::read(&folder).ok_or_else(|| Failure::about(&folder, unread))?;
-            live.push(CampTent {
-                program: tent.program().to_vec(),
-                start_folder: tent.start_folder().to_vec(),
-                started: tent.started(),
-                process_id: tent.process_id,
-            });
-        }
-        for folder in ended {
-            fs::remove_dir_all(&folder).map_err(Failure::at(&folder))?;
-        }
+        let mut live = tents_in(&camp.folder)?;
         live.sort_by_key(|tent| (tent.started, tent.process_id));
         Ok(live)
     }
@@ -147,6 +168,31 @@ impl Camps {
         listed.sort_by(|one, other| one.path.cmp(&other.path));
         Ok(listed)
     }
+}
+
+/// Returns the live tents of the camp in the folder, and removes the folders of those that have ended.
+/// The caller must hold the lock on all camps.
+pub(super) fn tents_in(camp_folder: &Path) -> Result<Vec<CampTent>, Failure> {
+    let mut live = Vec::new();
+    let mut ended = Vec::new();
+    for folder in folders_in(&camp_folder.join(TENTS_FOLDER))? {
+        if !is_live(&folder)? {
+            ended.push(folder);
+            continue;
+        }
+        let tent = read_tent(&folder)?;
+        live.push(CampTent {
+            program: tent.program().to_vec(),
+            start_folder: tent.start_folder().to_vec(),
+            started: tent.started(),
+            process_id: tent.process_id,
+            description: tent.describe(),
+        });
+    }
+    for folder in ended {
+        fs::remove_dir_all(&folder).map_err(Failure::at(&folder))?;
+    }
+    Ok(live)
 }
 
 /// Returns the state that the camp in the folder has now. The caller must hold the lock on all camps.

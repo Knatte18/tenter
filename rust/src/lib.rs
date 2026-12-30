@@ -1,6 +1,6 @@
 //! Makes the finished list of a tent and the tent itself, and answers what tenter asks about policy, packs and tents.
 //! It is also the camp daemon, which guards git for the tents of a camp and has their logins renewed.
-//! It renews a login, clears up after git when a camp daemon was killed, and does some of tenter's commands.
+//! It renews a login, does what is left when a tent is gone, and does all of tenter's commands but `up` and `run`.
 //!
 //! The list says everything that the tent opens,
 //! and the program adds what every tent has of its own.
@@ -15,7 +15,7 @@ pub mod camp;
 mod camp_path;
 pub mod cli;
 pub mod daemon;
-mod decide;
+pub mod decide;
 mod ending;
 mod escape;
 mod faults;
@@ -32,6 +32,7 @@ pub mod log;
 pub mod login;
 mod look_up;
 mod make;
+mod messages;
 pub mod packs;
 mod places;
 pub mod policy;
@@ -116,32 +117,48 @@ fn run_outside(
             asked::answer_under_lock(lock, camp_path::answer)
         }
         [word, lock] if word == packs::WORD => asked::answer_under_lock(lock, packs::answer),
-        [word] if word == decide::WORD => asked::answer(decide::answer),
-        [word] if word == guard::WORD => asked::answer(guard::answer),
+        [word, folder, lock, code] if word == ending::WORD => {
+            end_tent(Path::new(folder), lock, code, &settings.machine)
+        }
         [word, camp_folder, records] if word == daemon::WORD => {
             daemon::run(camp_folder, records, started_by, &settings.daemon)
         }
         [word, lock] if word == decide::LIST_WORD => {
             asked::answer_under_lock(lock, decide::answer_list)
         }
-        [word] if word == decide::LIST_WORD => asked::answer(decide::answer_list),
         [word, camp_folder, file, expires @ ..] if word == login::WORD && !expires.is_empty() => {
             login::renew(camp_folder, file, expires, &settings.renewal)
         }
         _ => Err(Refusal::new(format!(
-            "usage: tenter-tent make <list>, tenter-tent {} or {} <number of the lock>, \
-             tenter-tent {} [<number of the lock>], tenter-tent {}, tenter-tent {}, \
+            "usage: tenter-tent make <list>, tenter-tent {}, {} or {} <number of the lock>, \
+             tenter-tent {} <folder of the tent> <number of the lock> <exit code>, \
              tenter-tent {} <folder of the camp> <.tenter>, \
              tenter-tent {} <folder of the camp> <login file> <name in the file>..., \
              or tenter-tent {} <command of tenter>",
             camp_path::WORD,
             packs::WORD,
             decide::LIST_WORD,
-            decide::WORD,
-            guard::WORD,
+            ending::WORD,
             daemon::WORD,
             login::WORD,
             cli::WORD
         ))),
     }
+}
+
+/// Does what is left when the tent that has the folder is gone, and gives the exit code, which is `code`.
+fn end_tent(
+    folder: &Path,
+    lock: &OsStr,
+    code: &OsStr,
+    machine: &cli::Machine,
+) -> Result<ExitCode, Refusal> {
+    let camps = camp::Camps {
+        folder: machine.runtime_folder.clone(),
+    };
+    let searches = ending::Searches {
+        made_names: decide::describe_made_names,
+        absence: decide::explain_absence,
+    };
+    ending::end(&camps, folder, lock, code, &searches)
 }

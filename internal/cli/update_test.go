@@ -5,7 +5,6 @@ package cli_test
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/gob"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -15,12 +14,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
-// oldExamples holds the record of a tent as v1.1.0 wrote it.
+// oldExamples is the folder with files as v1.1.0 wrote them.
 var oldExamples = filepath.Join("..", "..", "examples", "v1.1.0")
+
+// readOldForm returns what the example called name holds in base64.
+func readOldForm(t *testing.T, name string) []byte {
+	t.Helper()
+	content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(readFile(t, filepath.Join(oldExamples, name+".base64"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
 
 // mustWrite puts content in the file at path.
 func mustWrite(t *testing.T, path string, content []byte) {
@@ -95,32 +103,7 @@ network:
 		t.Fatal(err)
 	}
 	mustWrite(t, record, content)
-	if content, err = os.ReadFile(filepath.Join(oldExamples, "finished-list.base64")); err != nil {
-		t.Fatal(err)
-	}
-	list, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(content)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, filepath.Join(filepath.Dir(record), "list"), list)
-	// The settled logins name the policy of this project, so they are written here as v1.1.0 did.
-	settledFile := filepath.Join(project.CampFolder(t), "logins")
-	settled, err := os.ReadFile(settledFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	logins, err := place.DecodeLogins(settled)
-	if err != nil || len(logins) != 1 {
-		t.Fatalf("the camp has the settled logins %+v, %v; want one", logins, err)
-	}
-	var oldLogins bytes.Buffer
-	if err := gob.NewEncoder(&oldLogins).Encode(struct {
-		Version int
-		Logins  place.WrittenLogins
-	}{1, logins}); err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, settledFile, oldLogins.Bytes())
+	mustWrite(t, filepath.Join(filepath.Dir(record), "list"), readOldForm(t, "finished-list"))
 
 	// These are the versions of v1.1.0, of a daemon that carries the network traffic itself, and of the last one in Go.
 	for _, version := range []int{1, 3, 4} {
@@ -129,9 +112,20 @@ network:
 		daemon.Close()
 	}
 
-	// Without --yes and a terminal, a question about a login would be refused.
-	said := project.MustRun(t, "up")
+	// Logins that were settled in a form that is no longer read count as not settled.
+	settledFile := filepath.Join(project.CampFolder(t), "logins")
+	settled, err := os.ReadFile(settledFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
+	mustRefuse(t, project, "the settled logins cannot be read: invalid character 'ÿ' after top-level value: "+
+		"run tenter up to look at it and settle it", "run", "true")
+	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
+	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
+		"so each login counts as new",
+		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",
 	} {

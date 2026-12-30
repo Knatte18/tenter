@@ -106,7 +106,7 @@ func workplace(arguments []string) string {
 		machine, _, _ := strings.Cut(arguments[2], "/run/tenter/")
 		return machine
 	}
-	if len(arguments) >= ofDaemon && arguments[1] == tenterWord {
+	if len(arguments) >= ofDaemon && (arguments[1] == tenterWord || arguments[1] == machineWord) {
 		return arguments[3]
 	}
 	if len(arguments) == ofDaemon {

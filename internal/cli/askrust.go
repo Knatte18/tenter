@@ -4,7 +4,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,33 +76,10 @@ func (refusal writtenRefusal) asError() error {
 	return refuseAt(refusal.Position.read(), string(refusal.Text))
 }
 
-// cutOffError means that a question got no answer, since a signal that ends a command came first.
-type cutOffError struct {
-	signal os.Signal
-}
-
-// Error implements error.
-func (e *cutOffError) Error() string {
-	return "a signal came first: " + e.signal.String()
-}
-
 // askRust starts the program in Rust with word, gives it question, and reads its answer into answer.
 // The program holds lock too until it has ended.
 // A signal that ends the program alone ends this process as well, as it does when it comes to both.
 func (p program) askRust(word string, lock *camp.Lock, question, answer any) error {
-	err := p.askRustUntil(context.Background(), word, lock, question, answer)
-	var cut *cutOffError
-	if errors.As(err, &cut) {
-		endWith(cut.signal)
-	}
-	return err
-}
-
-// askRustUntil starts the program in Rust with word, gives it question, and reads its answer into answer.
-// It kills the program when ctx is done. The program holds lock too until it has ended.
-// The program has ended when askRustUntil returns. There is no lock to hold when lock is nil.
-// When a user ended the program with a signal, the error is a cutOffError.
-func (p program) askRustUntil(ctx context.Context, word string, lock *camp.Lock, question, answer any) error {
 	path, err := p.findMaker()
 	if err != nil {
 		return err
@@ -112,17 +88,15 @@ func (p program) askRustUntil(ctx context.Context, word string, lock *camp.Lock,
 	if err != nil {
 		return err
 	}
-	command := exec.CommandContext(ctx, path, word)
-	if lock != nil {
-		// The first of the files that are handed over gets the number after those of input, output and errors.
-		command.Args = append(command.Args, "3")
-		command.ExtraFiles = []*os.File{lock.File()}
-	}
+	// The first of the files that are handed over gets the number after those of input, output and errors.
+	command := exec.Command(path, word, "3")
+	command.ExtraFiles = []*os.File{lock.File()}
 	var written, said bytes.Buffer
 	command.Stdin, command.Stdout, command.Stderr = bytes.NewReader(content), &written, &said
 	if err := runBound(command); err != nil {
 		if signal, isCutOff := endingSignalOf(err); isCutOff {
-			return &cutOffError{signal}
+			endWith(signal)
+			return fmt.Errorf("a signal came first: %v", signal)
 		}
 		reason := whyNothingTold(said.String(), err)
 		if strings.HasPrefix(reason.Error(), usageStart) {

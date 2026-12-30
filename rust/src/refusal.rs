@@ -57,19 +57,20 @@ impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound { name } => {
-                write!(formatter, "the tent has no program {}", escape::text(name))
+                let name = escape::readable(name);
+                write!(formatter, "the tent has no program {name}")
             }
             Self::NotStarted { name, number } => {
                 let error = io::Error::from_raw_os_error(*number);
-                let name = escape::text(name);
+                let name = escape::readable(name);
                 write!(formatter, "{name} cannot be started in the tent: {error}")
             }
             Self::Bwrap { said } => {
-                let said = escape::text(said);
+                let said = escape::readable(said);
                 write!(formatter, "bwrap could not make the tent: {said}")
             }
             Self::EndedEarly { said } => {
-                let said = escape::text(said);
+                let said = escape::readable(said);
                 write!(
                     formatter,
                     "the tent ended before the program was started: {said}"
@@ -78,7 +79,7 @@ impl fmt::Display for Refusal {
             Self::Misplaced { path, why } => {
                 let mount = path.as_ref().map_or_else(
                     || "the mounts of the tent".into(),
-                    |path| format!("the mount of {}", escape::text(path)),
+                    |path| format!("the mount of {}", escape::readable(path)),
                 );
                 match why {
                     Some(why) => write!(formatter, "{mount} cannot be checked: {why}"),
@@ -86,7 +87,7 @@ impl fmt::Display for Refusal {
                 }
             }
             Self::Replaced { path } => {
-                let path = escape::text(path);
+                let path = escape::readable(path);
                 write!(
                     formatter,
                     "{path} was replaced since this command started: run the command again"

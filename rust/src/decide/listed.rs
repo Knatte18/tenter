@@ -13,8 +13,7 @@ use crate::camp_path::Reason;
 use crate::finished::{List, WrittenLogin};
 use crate::list::{Bytes, FullPath, Text, nullable};
 
-/// The first argument that asks for the finished list.
-/// The number of the open lock on `.tenter` follows it, when there is a `.tenter`.
+/// The first argument that asks for the finished list. The number of the open lock on `.tenter` follows it.
 pub const WORD: &str = "finished-list";
 
 /// Which finished list is asked for.
@@ -22,23 +21,23 @@ pub const WORD: &str = "finished-list";
 #[serde(deny_unknown_fields)]
 pub struct Question {
     /// The folder that holds the policy, looked up, as the other folders here are.
-    tenter_folder: FullPath,
-    project_folder: FullPath,
-    start_folder: FullPath,
+    pub tenter_folder: FullPath,
+    pub project_folder: FullPath,
+    pub start_folder: FullPath,
     /// The folder `tenter` in the user's folder under `/run/user`.
-    runtime_folder: FullPath,
+    pub runtime_folder: FullPath,
     /// The name of the user.
-    user: Text,
+    pub user: Text,
     /// The paths given with `--write`, when there are any: full ones, as they were written.
     #[serde(deserialize_with = "written_paths")]
-    only_write: Option<Vec<Text>>,
+    pub only_write: Option<Vec<Text>>,
     /// The programs that tenter starts or is, as far as they were found.
-    own_programs: Vec<FullPath>,
+    pub own_programs: Vec<FullPath>,
     /// What stands for a key, when a tent is made.
     #[serde(deserialize_with = "nullable")]
-    false_key: Option<Text>,
+    pub false_key: Option<Text>,
     /// Whether a shipped pack without a copy is read from the program itself.
-    with_uncopied: bool,
+    pub with_uncopied: bool,
 }
 
 /// Takes paths that start at the top folder, and may hold `.` and `..`, or `null`.
@@ -60,10 +59,10 @@ fn written_paths<'de, D: Deserializer<'de>>(
 #[derive(Default, Serialize)]
 pub struct Answer {
     /// The policy or a pack cannot be read.
-    refusal: Option<Reason>,
+    pub refusal: Option<Reason>,
     /// Packs must be copied first.
     unready: Option<Unready>,
-    read: Option<Read>,
+    pub read: Option<Read>,
 }
 
 /// Which copying is left to do.
@@ -75,21 +74,21 @@ struct Unready {
 
 /// What was read, and what came of it.
 #[derive(Serialize)]
-struct Read {
+pub struct Read {
     /// In the order they count.
-    packs: Vec<Pack>,
+    pub packs: Vec<Pack>,
     files: Vec<ReadFile>,
     logins: Vec<WrittenLogin>,
     /// Exactly one of this and `refused` is there.
-    list: Option<List>,
-    refused: Option<Refused>,
+    pub list: Option<List>,
+    pub refused: Option<Refused>,
 }
 
 /// A pack in use.
 #[derive(Serialize)]
-struct Pack {
-    name: Bytes,
-    state: State,
+pub struct Pack {
+    pub name: Bytes,
+    pub state: State,
 }
 
 /// A file that was read.

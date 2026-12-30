@@ -25,7 +25,7 @@ pub fn in_project(value: &Value, project: &Project) -> Value {
                 Some(rest) => raw([project.folder.as_os_str().as_bytes(), rest].concat()),
                 None => value.clone(),
             },
-            // A word, such as why a program is absent, is written as it is.
+            // A word, such as the state of a pack, is written as it is.
             Err(_) => value.clone(),
         },
         Value::Array(values) => values

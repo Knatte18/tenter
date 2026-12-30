@@ -92,12 +92,12 @@ pub fn read_outcome(file: &Path) -> io::Result<Result<Outcome, Refusal>> {
         ("misplaced", _, _, path, why, _) if path.is_some() || why.is_some() => {
             Err(Refusal::Misplaced {
                 path,
-                why: why.map(|why| escape::text(&why)),
+                why: why.map(|why| escape::readable(&why)),
             })
         }
         ("replaced", _, _, Some(path), ..) => Err(Refusal::Replaced { path }),
         ("signal", .., Some(number)) => Err(Refusal::Signal { number }),
-        ("other", .., Some(reason), _) => Err(Refusal::new(escape::text(&reason))),
+        ("other", .., Some(reason), _) => Err(Refusal::new(escape::readable(&reason))),
         _ => return Err(wrong()),
     };
     Ok(went)
