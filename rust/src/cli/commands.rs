@@ -35,6 +35,10 @@ pub enum Takes {
     Path,
     /// A program, and everything after it.
     Program,
+    /// The key of a line for the policy, its value, and why it is needed.
+    Proposal,
+    /// At most one number of a proposal.
+    Number,
     /// The names that lead to a command.
     Command,
 }
@@ -49,6 +53,8 @@ pub enum Does {
     List,
     Camps,
     Log,
+    Ask,
+    Approve,
     Down,
     Help,
     Script(Shell),
@@ -63,6 +69,9 @@ pub enum Shell {
     Zsh,
     Fish,
 }
+
+/// The keys of the policy that an agent can ask for a line under, with a space between them.
+pub const KEYS_TO_ASK_FOR: &str = "network commands read write";
 
 /// The option that keeps what is said about each command out of a script.
 const NO_DESCRIPTIONS: &[Choice] = &[Choice {
@@ -195,6 +204,36 @@ The tents are those of the camp that covers the folder you stand in.",
         }],
         below: &[],
         does: Does::Log,
+    },
+    Command {
+        name: "ask",
+        line: "ask from inside a tent for one line more in the policy",
+        about: "Asks from inside a tent for one line more in the policy.
+An agent runs it in its tent. Nothing opens until someone outside says yes with tenter approve,
+and the change holds from the next tent.
+The key and the value are network and one address, commands and one program, or read or write and one full path.
+The reason says why the line is needed. It is one argument, so put it in quotes.",
+        examples: &[
+            "tenter ask network nuget.org 'dotnet restore fetches packages from there'",
+            "tenter ask read /usr/share/dict 'the tests look words up there'",
+        ],
+        takes: Takes::Proposal,
+        options: &[],
+        below: &[],
+        does: Does::Ask,
+    },
+    Command {
+        name: "approve",
+        line: "show what agents ask for, and change the policy when you say yes",
+        about: "Shows what agents ask for, and changes the policy when you say yes.
+The agents are those of the camp that covers the folder you stand in.
+A no removes the proposal. With a number, it says yes to that proposal without asking.
+Without a terminal to ask in, it prints the proposals and changes nothing.",
+        examples: &["tenter approve", "tenter approve 7"],
+        takes: Takes::Number,
+        options: &[],
+        below: &[],
+        does: Does::Approve,
     },
     Command {
         name: "down",

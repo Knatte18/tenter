@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tenter::policy::{
     AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, Path, PathForm,
-    PathLine, Position, Request, Variable, read_pack, read_policy,
+    PathLine, Position, Request, Variable, add_value, read_pack, read_policy,
 };
 
 /// The name of the file that is read, in every position.
@@ -372,6 +372,94 @@ sockets: ["${env:SHARED}/service"]
 
     let open = read_policy(FILE, b"path: /a\nnetwork: all").unwrap();
     assert_eq!(open.lines.every_address, Some(at(2)));
+}
+
+#[test]
+fn adds_one_value_and_keeps_every_other_byte() {
+    // Each is a policy, the key and the value, and what the policy becomes. There is nothing when it stays as it is.
+    let cases = [
+        (
+            "list on one line",
+            "path: ..\nnetwork: [ nrk.no ] # news\nread: [/a]\n",
+            ("network", "nuget.org"),
+            Some("path: ..\nnetwork: [ nrk.no, nuget.org ] # news\nread: [/a]\n"),
+        ),
+        (
+            "empty list",
+            "read: []\npath: ..\n",
+            ("read", "/a b"),
+            Some("read: ['/a b']\npath: ..\n"),
+        ),
+        (
+            "list in brackets over several lines",
+            "path: ..\nread: [\n  /å, # first\n  \"/b\", # last\n]\n",
+            ("read", "/c"),
+            Some("path: ..\nread: [\n  /å, # first\n  \"/b\", /c, # last\n]\n"),
+        ),
+        (
+            "list with a line for each",
+            "path: ..\nread:\n  - /a\n  # between\n  - /b # why\n\n# the rest\nenv: [X]\n",
+            ("read", "/c"),
+            Some(
+                "path: ..\nread:\n  - /a\n  # between\n  - /b # why\n  - /c\n\n# the rest\nenv: [X]\n",
+            ),
+        ),
+        (
+            "address with rules last",
+            "path: ..\nnetwork:\n- address: a.example\n  via: A_URL\n  allow: [GET /]\nenv: [X]\n",
+            ("network", "nuget.org"),
+            Some(
+                "path: ..\nnetwork:\n- address: a.example\n  via: A_URL\n  allow: [GET /]\n- nuget.org\nenv: [X]\n",
+            ),
+        ),
+        (
+            "no such key",
+            "path: ..\n# the end\n",
+            ("commands", "jq"),
+            Some("path: ..\n# the end\ncommands: [jq]\n"),
+        ),
+        (
+            "no end of the last line",
+            "path: ..\nread:\n  - /a",
+            ("read", "/b"),
+            Some("path: ..\nread:\n  - /a\n  - /b"),
+        ),
+        (
+            "no such key and no end of the last line",
+            "path: ..",
+            ("write", "/a"),
+            Some("path: ..\nwrite: [/a]\n"),
+        ),
+        (
+            "ends of lines from Windows",
+            "\u{feff}path: ..\r\nread:\r\n- /a\r\n",
+            ("read", "/b"),
+            Some("\u{feff}path: ..\r\nread:\r\n- /a\r\n- /b\r\n"),
+        ),
+        (
+            "no list under the key",
+            "path: ..\nnetwork: all\n",
+            ("network", "nuget.org"),
+            None,
+        ),
+        (
+            "whole policy in braces",
+            "{path: ..}\n",
+            ("read", "/a"),
+            None,
+        ),
+        (
+            "last line that takes in a further one",
+            "path: |\n  ..\n",
+            ("network", "a: b"),
+            None,
+        ),
+    ];
+    for (name, old, (key, value), want) in cases {
+        let new = add_value(old.as_bytes(), key, value);
+        let new = new.map(|new| String::from_utf8(new).unwrap());
+        assert_eq!(new.as_deref(), want, "{name}");
+    }
 }
 
 /// Returns the address that a line of the file names.

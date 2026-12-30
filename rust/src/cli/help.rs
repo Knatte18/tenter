@@ -37,6 +37,8 @@ pub fn text(path: &[&'static Command]) -> String {
         Takes::Folder => " [folder]",
         Takes::Path => " [path]",
         Takes::Program => " <program> [argument]...",
+        Takes::Proposal => " <key> <value> <reason>",
+        Takes::Number => " [number]",
         Takes::Command => " [command]",
     };
     let with_folder = command.options.iter().filter(|option| option.takes_folder);

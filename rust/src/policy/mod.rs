@@ -3,6 +3,7 @@
 //! It refuses what breaks a rule of form, and it reads no file and looks up no path.
 //! A path line keeps its text as written until it is resolved with the variables and the home folder of a run.
 
+mod adding;
 mod entries;
 mod paths;
 mod spacing;
@@ -11,6 +12,7 @@ mod yaml;
 
 use std::sync::Arc;
 
+pub use adding::{add_value, line_with, lists_value};
 pub use entries::{AddedHeader, Entry, Login, Request};
 pub(crate) use paths::is_protected;
 pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};

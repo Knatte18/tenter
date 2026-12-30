@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::closing::Closing;
 use super::logins::written_logins;
 use super::making::{self, Input, Refused};
 use super::sources::{self, Sources, State, Unread};
@@ -37,6 +38,8 @@ pub struct Read {
     /// Every login of the policy and the packs.
     pub logins: Vec<WrittenLogin>,
     pub list: Result<List, Refused>,
+    /// What the lines close, and nothing when they give no list.
+    pub closing: Closing,
 }
 
 /// A pack in use.
@@ -53,7 +56,11 @@ pub fn read_list(
 ) -> Result<Read, Unread> {
     let folder = question.tenter_folder.as_path();
     let sources = sources::read(folder, question.with_uncopied)?;
-    let (list, read_files) = made(question, &sources, variable);
+    let (made, read_files) = made(question, &sources, variable);
+    let (list, closing) = match made {
+        Ok((list, closing)) => (Ok(list), closing),
+        Err(refused) => (Err(refused), Closing::default()),
+    };
     let logins = written_logins(&sources);
     let packs = sources.packs.into_iter().map(|pack| Pack {
         name: pack.name,
@@ -70,18 +77,20 @@ pub fn read_list(
         files,
         logins,
         list,
+        closing,
     })
 }
 
 /// A path in the `_tenter` folder, and what the file there holds.
 type ReadFile = (Vec<u8>, Vec<u8>);
 
-/// Makes the list from what was read, and returns it with the ready-made files that were read for it.
+/// Makes the list from what was read, and returns it with what the lines close,
+/// and with the ready-made files that were read for it.
 fn made(
     question: &Question,
     sources: &Sources,
     variable: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> (Result<List, Refused>, Vec<ReadFile>) {
+) -> (Result<(List, Closing), Refused>, Vec<ReadFile>) {
     let home = variable("HOME").unwrap_or_default();
     let outside_path = variable("PATH").unwrap_or_default();
     let input = Input {

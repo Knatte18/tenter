@@ -1,7 +1,7 @@
 //! The camp daemon, which each camp has in the background for as long as the camp is started.
 //!
-//! It has the live tents served through sockets in each tent's folder: by the git guard, which is a part of it,
-//! and by the proxy, a program that it starts and that ends with it.
+//! It has the live tents served through sockets in each tent's folder: by the git guard and the desk that takes
+//! what agents ask for, which are parts of it, and by the proxy, a program that it starts and that ends with it.
 //! It says when a login is renewed, and has the same program do that in a process that can outlive it.
 //! It ends when it is asked to, when the camp's folder is gone, and when the proxy fails.
 
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
+use crate::ask::serve::Desk;
 use crate::camp::{Camps, HeldCamp};
 use crate::faults::{EXIT_FAILED, Faults, note_panics};
 use crate::guard;
@@ -195,6 +196,7 @@ impl Start<'_> {
             faults: Arc::clone(faults),
             renewals: Arc::new(Renewals::new(self.camp_folder.into(), Arc::clone(faults))),
             guard,
+            desk: Desk::new(self.records.into(), faults),
             proxy,
             tents: Mutex::new(Some(Default::default())),
         });

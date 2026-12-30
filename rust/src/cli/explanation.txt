@@ -13,5 +13,6 @@ You are in a tent: you see and reach only what a policy opens.
 - /tmp, and the home folder outside the opened folders, are gone when the tent ends.
 
 The policy is %s. Read it to see what is open.
-Need more? Say which line is missing and why.
-Only someone outside can change the policy, and a change holds from the next tent.
+Need more? Run tenter ask with one address for network, one program for commands, or one full path for read or write,
+and why you need it, in quotes: tenter ask network nuget.org 'dotnet restore fetches packages from there'
+Then say that you asked. Only someone outside can change the policy, and a change holds from the next tent.

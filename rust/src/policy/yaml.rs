@@ -21,8 +21,12 @@ pub struct Node {
     /// Counts from 1.
     pub line: usize,
     pub content: Content,
-    /// Where an alias, or the anchor or the tag of the node, begins in the file, counted in characters.
-    marked_at: Option<usize>,
+    /// Where the node begins in the text that was read, counted in characters.
+    pub start: usize,
+    /// Where the node ends in that text, or the last text in it when the node has no sign of its own at its end.
+    pub end: usize,
+    /// Whether the node is an alias, or has an anchor or a tag, which then stands where the node begins.
+    is_marked: bool,
 }
 
 /// What a node holds.
@@ -49,6 +53,16 @@ impl Node {
 impl Reader {
     /// Returns the keys and values of the only document in `content`, and none when that is empty.
     pub(super) fn pairs(&self, content: &[u8]) -> Result<Vec<Pair>, LineError> {
+        self.source_and_pairs(content).map(|(_, pairs)| pairs)
+    }
+
+    /// Returns the keys and values of the only document in `content`, and none when that is empty.
+    /// Before them comes the text that their places are counted in,
+    /// which is that of `content` without a byte order mark, and may have spaces added.
+    pub(super) fn source_and_pairs(
+        &self,
+        content: &[u8],
+    ) -> Result<(String, Vec<Pair>), LineError> {
         let source = self.checked_text(content)?;
         let (spaced, documents) =
             read_with_spaces(source, |text| Documents(Parser::new_from_str(text)).read());
@@ -56,7 +70,7 @@ impl Reader {
             .map_err(|error| self.parser_error(&spaced, &error))?
             .into_iter();
         let Some((_, root)) = documents.next() else {
-            return Ok(Vec::new());
+            return Ok((spaced, Vec::new()));
         };
         if let Some((line, _)) = documents.next() {
             let second = self.position(line);
@@ -66,7 +80,7 @@ impl Reader {
         }
         self.check_form(&spaced, &root)?;
         match root.content {
-            Content::Map(pairs) => Ok(pairs),
+            Content::Map(pairs) => Ok((spaced, pairs)),
             _ => Err(self.refuse(
                 &root,
                 "the file must hold lines such as read: [/usr/share/dict]",
@@ -109,8 +123,8 @@ impl Reader {
 
     /// Refuses what no line can hold, in the node and everything below it.
     fn check_form(&self, source: &str, node: &Node) -> Result<(), LineError> {
-        if let Some(at) = node.marked_at {
-            return Err(self.refuse(node, mark_refusal(&mark_at(source, at))));
+        if node.is_marked {
+            return Err(self.refuse(node, mark_refusal(&mark_at(source, node.start))));
         }
         match &node.content {
             Content::Text { text, .. } => self.check_words(node, text),
@@ -219,6 +233,7 @@ impl<'a> Documents<'a> {
 
     /// Returns the node that begins with the event.
     fn node(&mut self, event: Event<'a>, span: Span) -> Result<Node, ScanError> {
+        let mut end = span.end.index();
         let (is_marked, content) = match event {
             Event::Scalar(text, style, anchor, tag) => {
                 let is_plain = style == ScalarStyle::Plain;
@@ -227,10 +242,13 @@ impl<'a> Documents<'a> {
                 (anchor != 0 || is_mark(tag.as_deref()), content)
             }
             Event::SequenceStart(anchor, tag) => {
-                let mut entries = Vec::new();
+                let mut entries: Vec<Node> = Vec::new();
                 loop {
                     match self.next()? {
-                        (Event::SequenceEnd, _) => break,
+                        (Event::SequenceEnd, closing) => {
+                            end = end_of(&closing, entries.last(), end);
+                            break;
+                        }
                         (event, span) => entries.push(self.node(event, span)?),
                     }
                 }
@@ -240,10 +258,13 @@ impl<'a> Documents<'a> {
                 )
             }
             Event::MappingStart(anchor, tag) => {
-                let mut pairs = Vec::new();
+                let mut pairs: Vec<Pair> = Vec::new();
                 loop {
                     let key = match self.next()? {
-                        (Event::MappingEnd, _) => break,
+                        (Event::MappingEnd, closing) => {
+                            end = end_of(&closing, pairs.last().map(|(_, value)| value), end);
+                            break;
+                        }
                         (event, span) => self.node(event, span)?,
                     };
                     let (event, span) = self.next()?;
@@ -263,9 +284,21 @@ impl<'a> Documents<'a> {
         Ok(Node {
             line: span.start.line(),
             content,
-            marked_at: is_marked.then(|| span.start.index()),
+            start: span.start.index(),
+            end,
+            is_marked,
         })
     }
+}
+
+/// Returns where a list or a map ends whose end the parser saw at `closing`, and whose last node is given.
+/// `start` counts for one that holds nothing.
+fn end_of(closing: &Span, last: Option<&Node>, start: usize) -> usize {
+    // Only a bracket takes room. What has none is over at the last text in it, and the parser sees that later.
+    if closing.start.index() < closing.end.index() {
+        return closing.end.index();
+    }
+    last.map_or(start, |last| last.end)
 }
 
 /// Reports whether the tag of a node is one that the node may not have. A lone `!` says nothing about the node.

@@ -166,7 +166,8 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   A program that lies only in an excluded folder is still found.
   The tent holds the program at the same path, and at every link on the way to it.
 - `PATH` in the tent has the folders where a listed program was found first, in the order they were looked in.
-  The other folders of your `PATH` that the tent has come next, and those under `scripts` last.
+  The other folders of your `PATH` that the tent has come next, then those under `scripts`,
+  and last a folder of tenter's own that holds only `tenter`, for [`tenter ask`](#when-an-agent-needs-more).
 - A name with a `/` in `tenter run` is a path, and the tent must open it.
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
@@ -300,8 +301,15 @@ Such a pack comes from the program or from you, and lies in `packs/`.
 An agent in a tent can read the policy, so it can tell which line is missing.
 Only someone outside the tents can add it: you, or [an agent you run there](camp.md#who-may-change-the-policy).
 
-1. The agent runs `tenter ask` in the tent, with the line and why it is needed.
-   The proposal goes to the camp, which keeps it in `.tenter`.
+1. The agent runs `tenter ask` in the tent, with the key, the value and why the line is needed:
+
+   ```sh
+   tenter ask network nuget.org 'dotnet restore fetches packages from there'
+   ```
+
+   The proposal goes to the camp, which keeps it in `.tenter` under a number that no other proposal had.
+   It waits there also when the tent has ended.
+   At most 20 proposals of one tent wait at once, and 100 of a camp. The camp refuses more.
 2. You run `tenter approve` in a terminal outside the tent:
 
    ```text
@@ -315,19 +323,44 @@ Only someone outside the tents can add it: you, or [an agent you run there](camp
    The line stands last, right above the question.
    The camp refuses a line or a reason that goes over several lines or has more than 200 characters,
    since a long one could push the real line off the screen.
+   It also refuses control characters and other signs that cannot be seen.
 
-3. On `y`, tenter writes the line into the policy. Every other answer is a no.
+3. On `y`, tenter writes the line into the policy. Every other answer is a no. Either way the proposal is then gone.
+   It waits still when tenter could not write the line.
 
-Without a terminal, `tenter approve` prints the proposals and changes nothing, and `tenter approve 7` says yes to number 7.
+Without a terminal, `tenter approve` prints the proposals and changes nothing.
+`tenter approve 7` says yes to number 7 without asking, and prints the line that it adds.
+Both work also when the camp daemon has crashed.
+After `tenter down`, the proposals wait until `tenter up` has started the camp again.
 A proposal never changes: when the agent asks again, that is a new one with a new number.
+
+**The policy keeps all else that stands in it.**
+Tenter adds the value to the list that is there, or a new line at the end of the file.
+Comments and every other line stay as they are.
+It writes the file only when the new text says what the old one did with that one value more,
+and nobody has saved the file meanwhile.
+Otherwise it changes nothing, and prints the line for you to write by hand or says to run `tenter approve` again.
+When the policy with the line would let no tent start, such as by a path through a link that an agent can replace,
+it puts the old text back and says why.
+A value that the list holds already is not added again.
+When `policy.yaml` is a link, the file that it leads to is changed.
 
 The change holds from the next tent, so the agent must be started again.
 
 A proposal adds one address, one program, or one full path under `read` or `write`.
-The camp refuses your home folder and those above it, a protected name, what lies in a closed folder,
-a folder that holds a login a pack names, all of `/run`, and a path with a `*` or a variable in it.
+The camp refuses your home folder and those above it, a protected name wherever it lies, what lies in a closed folder,
+a folder that holds a login a pack names, all of `/run`, what [every tent has of its own](camp.md#what-every-tent-has),
+and a path with a `*` or a variable in it.
 It also refuses writing in a folder your shell finds programs in, or in one that holds such a folder.
+A path is judged both as it is written and by where it leads.
+An address that has [rules](network.md#logins-the-agent-never-sees) is refused too,
+and so is every address when the policy has `network: all`.
 Such a line, and every other kind, is written straight into the policy from outside.
+
+`tenter approve` checks all of this again, by the policy as it is then, and trusts nothing that lies in `.tenter`.
+A proposal that breaks a rule is not asked about: tenter names its file, says to remove it, and goes on with the next.
+The camp judges by the list of the tent that asks, which does not name a closed folder that lies in nothing open.
+Such a line is therefore refused only here.
 
 ## Making a pack with `tenter learn`
 

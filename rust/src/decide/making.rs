@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::mem;
 
+use super::closing::Closing;
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
 use super::logins::written_logins;
@@ -72,9 +73,12 @@ impl From<LineError> for Refused {
     }
 }
 
-/// Returns the finished list of a tent. It adds the path in the `_tenter` folder and the content of each
-/// ready-made file that it read to `read_files`, also when the lines give no list.
-pub fn make(input: &Input, read_files: &mut Vec<(Vec<u8>, Vec<u8>)>) -> Result<List, Refused> {
+/// Returns the finished list of a tent, and what its lines close. It adds the path in the `_tenter` folder and the
+/// content of each ready-made file that it read to `read_files`, also when the lines give no list.
+pub fn make(
+    input: &Input,
+    read_files: &mut Vec<(Vec<u8>, Vec<u8>)>,
+) -> Result<(List, Closing), Refused> {
     if !input.home.starts_with(b"/") {
         let reason = [b"HOME must hold a full path, and holds ", input.home].concat();
         return Err(Refused::without_line(&reason));
@@ -82,7 +86,7 @@ pub fn make(input: &Input, read_files: &mut Vec<(Vec<u8>, Vec<u8>)>) -> Result<L
     let mut gathered = Gathered::new(input);
     let list = gathered.finished_list();
     read_files.append(&mut gathered.read_files);
-    list
+    list.map(|list| (list, gathered.closing()))
 }
 
 /// Returns a list that holds nothing but what the input gives as it is.

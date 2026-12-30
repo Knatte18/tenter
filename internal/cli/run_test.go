@@ -403,7 +403,7 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		t.Error("the signal from outside did nothing; want it to end the process")
 	}
 
-	// The first program in a tent is the released file, which does nothing there that it does outside but print help.
+	// The first program in a tent is the released file. All that it does there for a user is print help and ask for a line.
 	const isTent, daemonWord = "this is a tent", "camp-daemon"
 	releasedInTent := func(arguments ...string) tenttest.Finished {
 		t.Helper()
@@ -419,8 +419,12 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		if word == "help" || word == "completion" {
 			continue
 		}
-		if got := releasedInTent(word, "/none"); got.Code != 125 || !strings.Contains(got.Errors, isTent) {
-			t.Errorf("tenter %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, isTent)
+		want := isTent
+		if word == "ask" {
+			want = "tenter ask takes a key, a value and a reason"
+		}
+		if got := releasedInTent(word, "/none"); got.Code != 125 || !strings.Contains(got.Errors, want) {
+			t.Errorf("tenter %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, want)
 		}
 	}
 	// The commands work outside in every other test. The words that tenter starts itself with get past the check there.

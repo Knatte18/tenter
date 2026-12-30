@@ -2,7 +2,7 @@
 //! and refuses the lines under `write` or `cache` that lead to a protected name.
 
 use super::levels::{Level, strongest};
-use super::lines::Gathered;
+use super::lines::{Gathered, RECORDS_NAME, is_always_locked};
 use super::look_up::{join, names, parent};
 use super::making::Refused;
 use crate::list::is_covered;
@@ -34,29 +34,39 @@ pub fn refused_reason(path: &[u8], refused: &[u8]) -> Vec<u8> {
     [path, b" lies in ", refused, b",", end].concat()
 }
 
+/// Returns the place that tenter makes for every tent, and that the looked-up path is or lies in,
+/// when no line can name the path.
+pub fn place_of_tenter(path: &[u8]) -> Option<Vec<u8>> {
+    if REFUSED_PATHS.contains(&path) {
+        return Some(path.to_vec());
+    }
+    if let Some(tree) = REFUSED_TREES.iter().find(|tree| is_covered(path, tree)) {
+        return Some(tree.to_vec());
+    }
+    let names: Vec<&[u8]> = names(path).collect();
+    match names.as_slice() {
+        [b"run", b"user", number, rest @ ..] if number.iter().all(u8::is_ascii_digit) => match rest
+        {
+            [] => Some(path.to_vec()),
+            [b"tenter", ..] => Some([b"/run/user/", *number, b"/tenter"].concat()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Reports whether tenter protects, locks or closes the name in some folder.
+pub fn is_name_of_tenter(name: &[u8]) -> bool {
+    is_protected(name) || is_always_locked(name) || name == RECORDS_NAME
+}
+
 impl Gathered<'_> {
     /// Returns the place of tenter's own that the path is or lies in, when lines cannot name the path.
     pub fn refused_place(&self, path: &[u8]) -> Option<Vec<u8>> {
-        if REFUSED_PATHS.contains(&path) {
-            return Some(path.to_vec());
+        if is_covered(path, &self.runtime_folder) {
+            return Some(self.runtime_folder.clone());
         }
-        let mut trees = [self.runtime_folder.as_slice()]
-            .into_iter()
-            .chain(REFUSED_TREES);
-        if let Some(tree) = trees.find(|tree| is_covered(path, tree)) {
-            return Some(tree.to_vec());
-        }
-        let names: Vec<&[u8]> = names(path).collect();
-        match names.as_slice() {
-            [b"run", b"user", number, rest @ ..] if number.iter().all(u8::is_ascii_digit) => {
-                match rest {
-                    [] => Some(path.to_vec()),
-                    [b"tenter", ..] => Some([b"/run/user/", *number, b"/tenter"].concat()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
+        place_of_tenter(path)
     }
 
     /// Refuses a line under `write` or `cache` that leads into a `.git`, wherever that lies.

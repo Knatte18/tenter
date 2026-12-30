@@ -20,7 +20,7 @@ use serde::Deserialize;
 use crate::ending::{Outcome, write_first_process};
 use crate::filter::Made;
 use crate::first::{self, Message, Role, Start};
-use crate::list::List;
+use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
 use crate::rooms::Orders;
@@ -43,7 +43,7 @@ pub use plan::Plan;
 /// A refusal means that no program was started. Nothing in the tent lives on in either case,
 /// but for a moment after a refusal that comes before the tent's first process can be watched.
 pub fn run(
-    list: List,
+    mut list: List,
     orders: Option<Orders>,
     open_files: Option<u64>,
     mut signals: Signals,
@@ -68,6 +68,11 @@ pub fn run(
     }
     // Whoever gives the orders sees the end of the first program only when this process holds their socket no longer.
     drop(orders);
+    if list.kind == Made::Tent {
+        // It comes last, so that it hides no program that the policy lists.
+        let folder = FullPath::known(plan::SEARCHED_FOLDER);
+        list.finished.search_path.push(folder);
+    }
     let start = Start {
         role: role(list.kind),
         socket_folders: stay::socket_folders(&list),

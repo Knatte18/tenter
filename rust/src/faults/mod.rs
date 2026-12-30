@@ -1,7 +1,5 @@
 //! Tells what goes wrong in the camp daemon, in the file of faults in `.tenter`, and catches panics.
 
-mod folder;
-
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -13,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use jiff::Timestamp;
 
 use crate::escape;
-use folder::RecordsFolder;
+use crate::records_folder::RecordsFolder;
 
 /// The name of the file in `.tenter`.
 const FILE: &str = "faults";

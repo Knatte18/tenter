@@ -1,4 +1,4 @@
-//! Serves the live tents of the camp, by the git guard and the proxy, until each tent ends.
+//! Serves the live tents of the camp, by the git guard, the proxy and the desk for proposals, until each tent ends.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::renewals::{LoginPlace, Renewals};
+use crate::ask::serve::Desk;
 use crate::camp::process::HeldProcess;
 use crate::camp::{Camps, HeldTent};
 use crate::faults::Faults;
@@ -45,6 +46,8 @@ pub(super) struct Serving {
     pub faults: Arc<Faults>,
     pub renewals: Arc<Renewals>,
     pub guard: Arc<Guard>,
+    /// Takes what the agents ask for.
+    pub desk: Arc<Desk>,
     pub proxy: Helper,
     /// The tents that are served or about to be, by name. There is no map once the daemon is ending.
     pub tents: Mutex<Option<HashMap<Vec<u8>, Arc<ServedTent>>>>,
@@ -53,7 +56,7 @@ pub(super) struct Serving {
 /// A tent that the daemon serves or is about to serve.
 pub(super) struct ServedTent {
     name: Vec<u8>,
-    /// What the guard and the proxy are told of the tent, until they are.
+    /// What those that serve the tent are told of it, until they are.
     untold: Mutex<Option<Untold>>,
     /// The login of each entry of the tent, where the entry has one that is renewed.
     logins: Vec<Option<LoginPlace>>,
@@ -62,10 +65,11 @@ pub(super) struct ServedTent {
     outcome: OnceLock<Result<(), NotServed>>,
 }
 
-/// What the guard and the proxy are told of a tent.
+/// What the guard, the desk and the proxy are told of a tent.
 struct Untold {
     socket_folder: PathBuf,
     to_guard: crate::guard::serve::Tent,
+    to_desk: crate::ask::serve::Tent,
     to_proxy: Network,
 }
 
@@ -139,6 +143,7 @@ impl Serving {
             untold: Mutex::new(Some(Untold {
                 socket_folder: held.socket_folder,
                 to_guard: to_guard.map_err(NotServed::Because)?,
+                to_desk: crate::ask::serve::Tent::new(&name, &held.list),
                 to_proxy: Network::from(held.list),
             })),
             logins,
@@ -175,13 +180,16 @@ impl Serving {
         watched
     }
 
-    /// Has the guard and the proxy serve the tent, and looks whether it still lives then.
+    /// Has the guard, the desk and the proxy serve the tent, and looks whether it still lives then.
     fn tell_of(&self, tent: &ServedTent) -> Result<(), NotServed> {
         let mut untold = tent.untold.lock().unwrap_or_else(PoisonError::into_inner);
         let told = untold.take().expect("a tent is told of once");
         drop(untold);
         self.guard
             .serve(&tent.name, told.to_guard, &told.socket_folder)
+            .map_err(NotServed::Because)?;
+        self.desk
+            .serve(told.to_desk, &told.socket_folder)
             .map_err(NotServed::Because)?;
         self.proxy
             .serve(&tent.name, &told.socket_folder, &told.to_proxy)?;
@@ -212,6 +220,7 @@ impl Serving {
     fn let_go_of(&self, tent: &ServedTent) {
         self.renewals.release(&tent.name);
         self.guard.forget(&tent.name);
+        self.desk.forget(&tent.name);
         self.proxy.forget(&tent.name);
     }
 
@@ -269,6 +278,7 @@ impl Serving {
         let by = Instant::now() + longest;
         self.proxy.call_off();
         *self.lock_tents() = None;
+        self.desk.close();
         let commands = self.guard.stop();
         self.proxy.end(by);
         commands.wait_until(by);

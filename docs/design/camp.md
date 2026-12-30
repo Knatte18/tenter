@@ -17,7 +17,7 @@ Part of [the design](README.md).
 | `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
 | `tenter completion <shell>` | Prints a script that completes tenter's commands in bash, zsh or fish |
 | `tenter --version` | Prints [the version of tenter](rust.md#the-version-of-a-build) in one line |
-| `tenter ask` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
+| `tenter ask <key> <value> <reason>` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
 | `tenter approve` | Shows [a change an agent asks for](packs.md#when-an-agent-needs-more), and makes it when you say yes |
 | `tenter approve <number>` | Says yes to that one change, without asking |
 | `tenter learn <program>` | Proposes [a new pack](packs.md#making-a-pack-with-tenter-learn) by watching a tool |
@@ -27,6 +27,7 @@ Everything after the program's name belongs to the program, as in `tenter run do
 `tenter --help` lists the commands that are built, and `tenter <command> --help` explains one of them.
 Both work everywhere, also as root and in a tent, since they change nothing and start nothing.
 So do `tenter --version` and `tenter completion`.
+`tenter ask` works only in a tent, and every other command only outside.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in [one table](rust.md#the-commands) in `tenter`, which does every one of them.
@@ -111,7 +112,8 @@ Each camp has one program in the background, the camp daemon, which is [`tenter`
 - **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
   The git guard and the proxy then listen in a folder of that tent's own,
-  and stop when the `tenter run` ends, also when that was killed.
+  and so does the daemon itself, for what the agent [asks for](packs.md#when-an-agent-needs-more).
+  All of this listening stops when the `tenter run` ends, also when that was killed.
 - **It and the proxy have as many open files as the machine allows them.**
   `tenter up` says so when that is too few for eight tents that use the network as much as they can.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
@@ -126,6 +128,8 @@ Each camp has one program in the background, the camp daemon, which is [`tenter`
   - When the proxy ends by itself, or does not answer within 20 seconds, the daemon ends as well,
     and writes why in `faults`. The camp has then crashed.
     Only that camp waits meanwhile, and commands for your other camps go on.
+- **It takes what the agents [ask for](packs.md#when-an-agent-needs-more)**, checks it, and keeps it in `.tenter`.
+  It never changes the policy.
 - **It reads no real key.** Only the proxy does, and only the proxy opens the camp's private key.
 - **It says when a login is renewed, and [has a process of its own renew it](rust.md#the-renewal-of-a-login)**,
   which lives on when the daemon ends.
@@ -348,7 +352,8 @@ No policy can turn these off:
   It says that this is a tent, that what is missing or denied may be closed on purpose,
   and that the agent shall not look for a way round a closed door.
   It says that a socket of a program outside needs a line under `sockets`.
-  It says what git can do here, where the policy lies, and how to ask for a change.
+  It says what git can do here, where the policy lies, and how to ask for a change with `tenter ask`,
+  which is in the `PATH` of every tent.
   It also says that a `403` from the proxy means a refusal, and that the answer says why.
   A `503` means to try again, or to do what the answer says.
   It says that logins in the tent are false and work only there, and names no program.

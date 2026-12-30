@@ -21,8 +21,8 @@ use crate::listening::next_connection;
 pub(super) const SOCKET: &str = "socket";
 
 /// The form of a request, which changes with the form of the answer too.
-/// It also changes when an older daemon does not give what a new tent needs, such as the camp's certificate in a file.
-const VERSION: u64 = 5;
+/// It also changes when an older daemon does not give what a new tent needs, such as the socket for proposals.
+const VERSION: u64 = 6;
 
 /// More bytes than a request has.
 const LONGEST_REQUEST: u64 = 4096;

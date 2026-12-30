@@ -4,6 +4,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 
 use super::ground::Ground;
 use super::open;
+use crate::filter::Made;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
 use crate::refusal::Refusal;
@@ -11,6 +12,12 @@ use crate::{filter, limit, rooms, shim, stay};
 
 /// Where this program's own file lies in the tent.
 pub const OWN_FILE: &str = "/run/tenter/tenter";
+
+/// The folder in the tent of a program that stands in its `PATH` so that `tenter` is found. It holds nothing else.
+pub const SEARCHED_FOLDER: &str = "/run/tenter/bin";
+
+/// What `tenter` is found as there, which leads to the program's own file.
+const SEARCHED_LINK: &str = "/run/tenter/bin/tenter";
 
 /// The number of arguments that is too many for `bwrap`.
 const MOST_ARGUMENTS: usize = 9000;
@@ -133,6 +140,9 @@ impl Plan {
             let content = self.pass(open::content(&file.content)?)?;
             self.add(&[b"--perms", b"0444"]);
             self.add(&[b"--file", content.as_bytes(), file.path.as_bytes()]);
+        }
+        if list.kind == Made::Tent {
+            self.add(&[b"--symlink", OWN_FILE.as_bytes(), SEARCHED_LINK.as_bytes()]);
         }
         self.mount_own_file(OWN_FILE.as_bytes())
     }

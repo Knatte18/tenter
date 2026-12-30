@@ -2,8 +2,8 @@
 //! and answers them until the tent has ended or the guard is stopped.
 
 use std::collections::HashMap;
-use std::io::{self, ErrorKind, PipeReader, PipeWriter, Read};
-use std::os::fd::{AsFd, OwnedFd};
+use std::io::{self, PipeReader, PipeWriter};
+use std::os::fd::AsFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,20 +12,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use rustix::event::PollFlags;
-
 use super::commands::{self, carry_out};
 use super::judge::find_checkout;
-use super::request::{LONGEST_SENDING, Taken, read_request};
+use super::request::{Taken, read_request};
 use super::rooms::{Done, Report};
 use super::settings::Variables;
 use super::turns::Turns;
-use super::waiting::{Ends, Input, wait};
+use super::waiting::Ends;
 use super::{clear_killed_by, failure};
 use crate::escape;
 use crate::faults::{Faults, catch};
 use crate::finished::List;
-use crate::listening::{listen, next_connection};
+use crate::listening::{Arriving, listen, next_connection, reply};
 use crate::shim::request::{Answer, FORM_VERSION};
 
 /// The name of the guard's socket in the socket folder of each tent that holds git.
@@ -270,12 +268,7 @@ impl Guard {
     /// Answers the one request that comes on the connection, and closes it.
     /// Once the tent has ended, or the guard is stopped, the connection is closed without an answer.
     fn serve_one(&self, tent: &Tent, connection: UnixStream, ends: &Ends) {
-        let arriving = Arriving {
-            connection: &connection,
-            until: Instant::now() + LONGEST_SENDING,
-            ends: *ends,
-        };
-        let answer = match read_request(arriving) {
+        let answer = match read_request(Arriving::on(&connection, ends)) {
             Ok(request) => {
                 let asked = Ends {
                     asker: Some(connection.as_fd()),
@@ -373,33 +366,6 @@ impl Drop for Counted<'_> {
     }
 }
 
-/// A request as it comes on a socket that does not block, until the time is over or one of the ends comes.
-struct Arriving<'a> {
-    connection: &'a UnixStream,
-    until: Instant,
-    ends: Ends<'a>,
-}
-
-impl Read for Arriving<'_> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let others = [(self.connection.as_fd(), PollFlags::IN)];
-        let wake = wait(None, &mut [], &others, &self.ends, Some(self.until))?;
-        if wake.has_ended {
-            return Err(ErrorKind::ConnectionAborted.into());
-        }
-        if Instant::now() >= self.until {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        let mut connection = self.connection;
-        match connection.read(buffer) {
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                Err(ErrorKind::Interrupted.into())
-            }
-            read => read,
-        }
-    }
-}
-
 /// Returns the answer that tells the agent why nothing came of its command.
 fn refusal_of(words: &[u8]) -> Answer {
     let errors = format!("tenter: error: {}\n", escape::text(words));
@@ -408,24 +374,6 @@ fn refusal_of(words: &[u8]) -> Answer {
         output: None,
         errors: Some(errors.into_bytes().into()),
         code: EXIT_REFUSED,
-    }
-}
-
-/// Sends the answer on the connection, and closes it. It gives up when the answer is not taken in time,
-/// or one of the ends comes.
-fn reply(connection: UnixStream, answer: &Answer, ends: &Ends) {
-    let mut content = serde_json::to_vec(answer).expect("an answer has a form in JSON");
-    content.push(b'\n');
-    // Without the connection, nobody waits for the answer.
-    let Ok(mut input) = Input::new(OwnedFd::from(connection), content) else {
-        return;
-    };
-    let until = Instant::now() + LONGEST_SENDING;
-    while !input.is_done() && Instant::now() < until {
-        let woke = wait(Some(&mut input), &mut [], &[], ends, Some(until));
-        if woke.map_or(true, |wake| wake.has_ended) {
-            break;
-        }
     }
 }
 

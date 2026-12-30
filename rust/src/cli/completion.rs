@@ -2,7 +2,7 @@
 //!
 //! A script offers commands, options, folders and files. It is always the same, and starts no program.
 
-use super::commands::{Choice, Command, Does, Shell, TENTER, Takes};
+use super::commands::{Choice, Command, Does, KEYS_TO_ASK_FOR, Shell, TENTER, Takes};
 
 /// The start of the script for bash, up to what is known about each command.
 /// `command` is the first word that is no option, and `first` is the first such word after that.
@@ -191,7 +191,10 @@ fn bash_arguments(command: &Command) -> Vec<String> {
                 names_below(command)
             ));
         }
-        Takes::Nothing => {}
+        Takes::Nothing | Takes::Number => {}
+        Takes::Proposal => lines.push(format!(
+            "[[ -z $first ]] && words='{KEYS_TO_ASK_FOR}' || options=''"
+        )),
         Takes::Folder => lines.push("[[ -z $first ]] && kind=directory".into()),
         Takes::Path => lines.push("[[ -z $first ]] && kind=file".into()),
         // Everything after the program belongs to the program.
@@ -277,6 +280,12 @@ fn zsh_arguments(command: &Command) -> Vec<String> {
             vec![quoted(&format!("1:command:({})", names_below(command)))]
         }
         Takes::Nothing => Vec::new(),
+        Takes::Number => vec![quoted("1:number:")],
+        Takes::Proposal => vec![
+            quoted(&format!("1:key:({KEYS_TO_ASK_FOR})")),
+            quoted("2:value:_files"),
+            quoted("3:reason:"),
+        ],
         Takes::Folder => vec![quoted("1:folder:_files -/")],
         Takes::Path => vec![quoted("1:path:_files")],
         Takes::Program => vec![quoted("1:program:_files"), quoted("*:argument:_files")],
@@ -349,7 +358,8 @@ fn fish(is_described: bool) -> String {
             add(name, &format!("-a {}", one.name), one.line);
         }
         match command.takes {
-            Takes::Nothing => {}
+            Takes::Nothing | Takes::Number => {}
+            Takes::Proposal => add(name, &format!("-a \"{KEYS_TO_ASK_FOR}\""), ""),
             Takes::Folder => add(name, FOLDERS, ""),
             Takes::Path | Takes::Program => add(name, "-F", ""),
             Takes::Command => {

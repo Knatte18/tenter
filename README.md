@@ -200,6 +200,8 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter list` | Lists the running tents of this camp |
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
 | `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
+| `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
+| `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
 | `tenter down` | Stops the camp and its tents. `--yes` skips the question about running tents |
 | `tenter --version` | Prints the version of tenter |
 

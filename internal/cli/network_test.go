@@ -408,12 +408,12 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	mustGive("in the third tent", fetchOldForm, secondGets)
 
 	look := tenttest.Run(t, project.Command("run", "sh", "-c", `
-		find / -path /proc -prune -o -type s -print 2> /dev/null
+		find / -path /proc -prune -o -type s -print 2> /dev/null | sort
 		# Read at once: the kernel gives nothing to a second read of the file, and a shell may read byte by byte.
 		set -- $(cat /proc/sys/net/ipv4/ip_local_port_range)
 		test "${HTTPS_PROXY##*:}" -lt "$1" && echo below`))
-	if look.Output != "/run/tenter/sockets/proxy\nbelow\n" {
-		t.Errorf("the tent has %q; want only its own socket, and a port below the kernel's range\n%s", look.Output, look.Errors)
+	if look.Output != "/run/tenter/sockets/ask\n/run/tenter/sockets/proxy\nbelow\n" {
+		t.Errorf("the tent has %q; want only its own two sockets, and a port below the kernel's range\n%s", look.Output, look.Errors)
 	}
 
 	record, holds := recordOf(t, project, oldForm)

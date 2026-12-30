@@ -156,7 +156,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent, or start it there with [a word of its own](rust.md), such as the one that makes a tent | Run it outside, and print its `--help` in both places |
+| Run a command of tenter other than `tenter ask` in a tent, or start it there with [a word of its own](rust.md), such as the one that makes a tent | Run it outside, and print its `--help` in both places |
 | Change what follows the program's name in `tenter run`, such as `--help`, `--`, or bytes that are no text | Start a program whose own name is no text |
 
 ### Network and logins, step 3

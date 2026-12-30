@@ -15,7 +15,7 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 | `tenter first-program-in-the-tent …` | The first program in each tent, at `/run/tenter/tenter` |
 | `git` | [The git shim](#the-git-shim) in a tent |
 
-- **In a tent, nothing but the last two does anything.**
+- **In a tent, only the last two and `tenter ask` do anything.**
   The help, the version and the completion scripts are printed there, and every other word is refused.
   `tenter` knows a tent by `/etc/tenter`.
 - **The words of its own run before the table of commands is read**, and `tenter --help` does not list them.
@@ -173,6 +173,8 @@ The list names the kind and never a filter, so git in a room cannot get the filt
 
 - **The small files**, each with the rights `0444`: `/etc/passwd`, `/etc/group` and `/etc/hosts`,
   which hold only the user, the group and `localhost`, and those with a text from the list.
+- **A link to `tenter`** in `/run/tenter/bin`, a folder that comes last in the `PATH` of the program.
+  Only a `tent` has it.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
 - **The links** on the way to the home folder, and `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links.
   Rust reads them from the disk when it makes the tent.
@@ -276,7 +278,8 @@ When it cannot be started, Rust says so and ends with the exit code itself.
 
 ## The making of the finished list
 
-`tenter run`, `tenter up` and `tenter show` make the finished list in their own process, with `rust/src/decide`.
+`tenter run`, `tenter up`, `tenter show` and `tenter approve` make the finished list in their own process,
+with `rust/src/decide`.
 They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the policy or the packs.
 
 - **A pack that is missing** is copied first by `tenter run`, which also finishes a replacing that was cut off.
@@ -351,7 +354,16 @@ The names lead to the end of the key in the file, one for each level.
   It has every command, with its options and a line of help for each.
   The help and the completion scripts are made from it.
 - **A completion script is fixed text.** It offers commands, options, and folders and files, and starts no program of tenter's.
-- **No command runs as root or in a tent.** Only the help, the version and the completion scripts are printed there.
+- **No command runs as root, and only `tenter ask` in a tent.**
+  The help, the version and the completion scripts are printed in both.
+  `tenter ask` is refused outside the tents.
+- **`tenter approve` takes the lock on `.tenter` only once it has an answer**, so a question holds up no other `tenter`.
+  Under the lock it looks that the proposal still waits, reads the policy, checks the line again,
+  and puts the new file in the place of the old in one move.
+  Right before the move it reads the old file once more, and stops when someone saved it meanwhile.
+  It then makes the finished list from the new policy, and puts the old file back when that is refused.
+  The proposal is removed before the lock is let go.
+  It writes the line that it showed, and does not read the proposal again.
 - **`tenter up` does all of its work under one lock on `.tenter`**, from the first reading of the policy
   until the new daemon serves, so no other `tenter` changes the policy or the packs meanwhile.
   It lets go only while it waits for an answer about a login, and then reads and checks everything again.
@@ -413,7 +425,7 @@ The kinds are [the same words](#places).
 | `repositories` | `folder`, `git_folder`, `common_folder` and `narrowed_by_write` of each git repository. `folder` is `null` when no files are checked out |
 | `warnings`, `notes` | What the user is told at the start |
 | `environment` | `name` and `value` of each variable but `PATH` |
-| `search_path` | The folders of `PATH` in the tent |
+| `search_path` | The folders of `PATH` in the tent, but for tenter's own, `/run/tenter/bin`, which comes after them |
 | `programs` | `name` and `path` of each listed program that the tent holds |
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
@@ -567,7 +579,7 @@ What could not be cleared up is written in the file of faults, and does not keep
 It then has all live tents served at once, but for those of another version.
 
 **A `tenter run` asks it to serve a new tent** over `socket` in the camp's folder, on a connection for each request.
-The request is one line with `version`, which is 5, and `tent`, the name of the tent's folder.
+The request is one line with `version`, which is 6, and `tent`, the name of the tent's folder.
 The answer has the fields `serves` and `reason` too.
 A request of another version is refused, and the reason says to run `tenter up`.
 A daemon that is ending gives no answer, and `tenter run` then asks the next one.
@@ -580,8 +592,28 @@ Each request has a thread of its own, which starts the rooms and lives until the
 A panic there cuts off that command alone, and a panic in any other thread ends the daemon.
 The file of faults then names the place of the panic in the code, and never a value.
 
+**It takes what the agents ask for**, on the socket `ask` in the socket folder of each tent, and nothing else there.
+One thread for each tent answers one connection after the other, and gives each ten seconds to send its request.
+A request and its answer are one JSON object each, with ordinary texts,
+and one with an unknown, missing or repeated field is refused:
+
+| From | Fields |
+| --- | --- |
+| `tenter ask` | `version`, which is 1, `key`, `value` and `reason` |
+| Daemon | `version`, `number` of the proposal or `null`, and `refusal`: why there is none, which is empty when there is one |
+
+The tent does not say who it is: the daemon knows it by the socket.
+The daemon [checks the line](packs.md#when-an-agent-needs-more) by the finished list of that tent,
+and writes the proposal in `.tenter/proposals`, in a file named by its number, such as `7.json`.
+It has the fields of the request, with a `version` of its own, which is 1,
+and `tent` and `folder`: the name of the tent's folder, and the folder that the tent started in, in base64.
+`.tenter/last-proposal` holds the last number that was given.
+It is written before the proposal, so that no number is used twice.
+The numbers begin again only when someone removes `.tenter`.
+The daemon writes both without the lock on `.tenter`, and each gets its name only when it is whole.
+
 **It ends** when `TERM` asks it to, when the camp's folder is gone, and when the proxy fails.
-It then takes no more requests, stops the commands of git and closes its socket to the proxy, all at once.
+It then takes no more requests or proposals, stops the commands of git and closes its socket to the proxy, all at once.
 Its exit code is 1 when it ended by itself, and else 0.
 
 Whoever starts `camp-daemon` can have commits made in the name of a list that they write.
@@ -690,6 +722,7 @@ The library also shows some modules to the tests:
 for when it takes a tent, for the lock on `.tenter`, for the copy of the last policy and its packs,
 and for who may remove a tent's record,
 `guard`, for the rules of the git guard and the clearing up after it,
+`ask`, for what can be asked for, the numbers of the proposals and the change of the policy,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
 
 These pieces decide what a tent holds, and what git may do:
@@ -697,7 +730,7 @@ These pieces decide what a tent holds, and what git may do:
 | Piece | What it does |
 | --- | --- |
 | `camp_path.rs` | Settles the camp's path for `tenter up` |
-| `policy` | Holds the rules of a policy and a pack |
+| `policy` | Holds the rules of a policy and a pack, and adds one value to the text of a policy |
 | `packs` | Copies and replaces the shipped packs |
 | `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
@@ -711,9 +744,11 @@ These are the camp daemon, and renew a login:
 | --- | --- |
 | `daemon` | Decides which tents are served, takes the requests at the camp's socket, has logins renewed, and says when the daemon ends. It also starts the daemon for `tenter up` |
 | `guard` | Also [serves the git guard to the tents](#the-camp-daemon) |
+| `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
 | `faults` | Writes the file of faults in `.tenter`, and catches panics |
-| `listening.rs` | Listens on a socket in the place of an earlier one, for the daemon and the guard |
+| `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults and the proposals |
+| `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, the guard and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
 | `camp` | Reads the records of the camps and their live tents, takes their locks, that of the daemon and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins, records a new tent, and stops a camp with its tents and its daemon. It takes the lock on `.tenter`, and keeps the copy of the last policy there. At the end of a tent it takes over the tent's record and removes it |
 

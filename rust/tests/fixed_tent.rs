@@ -54,9 +54,9 @@ fn a_script_works_in_the_project_and_its_end_comes_out() {
             (0, "4096\n", ""),
         ),
         (
-            "only variables from the list",
+            "only variables from the list, and the folder with tenter",
             "echo \"$PATH$EDITOR$OUTSIDE\"",
-            (0, "/usr/bin\n", ""),
+            (0, "/usr/bin:/run/tenter/bin\n", ""),
         ),
         (
             "an end by a pipe that is closed",

@@ -1356,7 +1356,7 @@ fn serves_the_live_tents_of_the_daemon_and_no_other() {
     });
     let gone = add_tent(&project, "gone", git_path, &[]);
     fs::remove_dir(gone.folder.join("sockets")).unwrap();
-    let answer = answer_on(ask_to_serve(&project, 5, "gone")).unwrap();
+    let answer = answer_on(ask_to_serve(&project, 6, "gone")).unwrap();
     assert_eq!(answer["serves"], false, "{answer}");
 
     commit_through(&project, &one);

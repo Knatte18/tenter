@@ -1,17 +1,22 @@
 //! Listens on a socket in the place of an earlier one, and takes its connections until the listening is to end.
+//! It also reads the one request of a connection and answers it, each for a bounded time.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::ErrorKind;
-use std::os::fd::{AsFd, AsRawFd};
+use std::io::{self, ErrorKind, Read};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::event::PollFlags;
+use serde::Serialize;
 
 use crate::guard::failure;
-use crate::guard::waiting::{Ends, wait};
+use crate::guard::waiting::{Ends, Input, wait};
+
+/// How long a request may take to come, and an answer to be taken.
+pub const LONGEST_SENDING: Duration = Duration::from_secs(10);
 
 /// How long to wait before a connection is asked for again after an error.
 const PAUSE_AFTER_FAILURE: Duration = Duration::from_secs(1);
@@ -64,6 +69,62 @@ pub fn next_connection(listener: &UnixListener, ends: &Ends) -> Option<UnixStrea
         let until = Instant::now() + PAUSE_AFTER_FAILURE;
         if wait(None, &mut [], &[], ends, Some(until)).is_ok_and(|wake| wake.has_ended) {
             return None;
+        }
+    }
+}
+
+/// Sends the answer on the connection, and closes it. It gives up when the answer is not taken in time,
+/// or one of the ends comes.
+pub fn reply(connection: UnixStream, answer: &impl Serialize, ends: &Ends) {
+    let mut content = serde_json::to_vec(answer).expect("an answer has a form in JSON");
+    content.push(b'\n');
+    // Without the connection, nobody waits for the answer.
+    let Ok(mut input) = Input::new(OwnedFd::from(connection), content) else {
+        return;
+    };
+    let until = Instant::now() + LONGEST_SENDING;
+    while !input.is_done() && Instant::now() < until {
+        let woke = wait(Some(&mut input), &mut [], &[], ends, Some(until));
+        if woke.map_or(true, |wake| wake.has_ended) {
+            break;
+        }
+    }
+}
+
+/// A request as it comes on a socket that does not block, until the time is over or one of the ends comes.
+pub struct Arriving<'a> {
+    connection: &'a UnixStream,
+    until: Instant,
+    ends: Ends<'a>,
+}
+
+impl<'a> Arriving<'a> {
+    /// Returns the request on the connection, whose time begins now.
+    pub fn on(connection: &'a UnixStream, ends: &Ends<'a>) -> Self {
+        Self {
+            connection,
+            until: Instant::now() + LONGEST_SENDING,
+            ends: *ends,
+        }
+    }
+}
+
+impl Read for Arriving<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let others = [(self.connection.as_fd(), PollFlags::IN)];
+        let wake = wait(None, &mut [], &others, &self.ends, Some(self.until))?;
+        if wake.has_ended {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
+        if Instant::now() >= self.until {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let mut connection = self.connection;
+        match connection.read(buffer) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                Err(ErrorKind::Interrupted.into())
+            }
+            read => read,
         }
     }
 }

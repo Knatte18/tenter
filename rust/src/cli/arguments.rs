@@ -22,12 +22,13 @@ pub struct Asked {
     /// Each folder that came with an option, after the name of that option. None is empty.
     folders: Vec<(&'static str, OsString)>,
     /// What the command got beside its options. It is right for the command, unless a help or the version is wanted.
+    /// What a proposal or a number holds is not looked at.
     pub arguments: Vec<OsString>,
 }
 
 impl Asked {
     /// Reads the command line, which does not hold the name of the program.
-    /// Everything after a program to run is taken as it is.
+    /// Everything after a program to run, or after the key of a proposal, is taken as it is.
     pub fn read(line: &[OsString]) -> Result<Self, Refusal> {
         let mut asked = Self {
             path: vec![&TENTER],
@@ -50,7 +51,8 @@ impl Asked {
             } else {
                 asked.take_option(text, &mut words)?;
             }
-            if asked.command().takes == Takes::Program && !asked.arguments.is_empty() {
+            let takes_all = matches!(asked.command().takes, Takes::Program | Takes::Proposal);
+            if takes_all && !asked.arguments.is_empty() {
                 asked.arguments.extend(words.cloned());
                 break;
             }
@@ -182,6 +184,12 @@ impl Asked {
                 let count = self.arguments.len();
                 Err(Refusal::new(format!(
                     "{name} takes one path, and got {count} arguments"
+                )))
+            }
+            Takes::Number if self.arguments.len() > 1 => {
+                let count = self.arguments.len();
+                Err(Refusal::new(format!(
+                    "{name} takes one number, and got {count} arguments"
                 )))
             }
             Takes::Folder | Takes::Path if self.arguments.iter().any(|path| path.is_empty()) => {

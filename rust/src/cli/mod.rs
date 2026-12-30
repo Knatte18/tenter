@@ -1,6 +1,7 @@
 //! The command line of `tenter`: the one table of its commands, the reading of what a user wrote, the help,
 //! the scripts for completion, and what each command does.
 
+mod approve;
 mod arguments;
 mod ask;
 mod camps;
@@ -16,6 +17,7 @@ mod list;
 mod missing_folders;
 mod one_path;
 mod output;
+mod propose;
 mod refused;
 mod requests;
 mod run;
@@ -129,24 +131,25 @@ impl Machine {
                 "tenter does not run as root: run it as your own user",
             ));
         }
-        match fs::symlink_metadata(&self.tent_mark) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Refusal::because(
-                    "tenter cannot tell whether this is a tent",
-                    error,
-                ));
-            }
-            Ok(_) => {
-                return Err(Refusal::new(
-                    "this is a tent, and tenter's commands work only outside the tents",
-                ));
-            }
+        if self.is_tent()? {
+            return Err(Refusal::new(
+                "this is a tent, and here only tenter ask works, of all of tenter's commands",
+            ));
         }
         if !self.programs.tenter.is_absolute() {
             return Err(Refusal::new("tenter cannot tell where its own file lies"));
         }
         Ok(())
+    }
+
+    /// Reports whether this process runs in a tent.
+    fn is_tent(&self) -> Result<bool, Refusal> {
+        match fs::symlink_metadata(&self.tent_mark) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            found => found.map(|_| true).map_err(|error| {
+                Refusal::because("tenter cannot tell whether this is a tent", error)
+            }),
+        }
     }
 }
 
@@ -154,6 +157,7 @@ impl Machine {
 /// It does not return when this process becomes the program that makes a tent.
 /// The command line does not hold the name of the program.
 /// Where tenter may not run, only a help, the version or a script is printed, and all else is refused for that reason.
+/// In a tent, its agent can also ask for a change of the policy, and nowhere else.
 pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     // A reader that has seen enough, such as head, then ends this process without a message.
     kernel::set_action(Signal::PIPE, &Action::DEFAULT)
@@ -219,6 +223,12 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
             } else {
                 requests::show(&found)?;
             }
+        }
+        Does::Ask => propose::propose(machine, &asked.arguments)?,
+        Does::Approve => {
+            checked?;
+            let number = asked.arguments.first().map(OsString::as_os_str);
+            approve::approve(&camps, machine, number)?;
         }
         Does::Down => {
             checked?;

@@ -100,6 +100,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
 4. **The git door**: the git shim in the tent and the git guard outside, with `/etc/gitconfig`.
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
+   The first two are done.
 
 The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
 

@@ -1,5 +1,5 @@
 {
-  "request": {"version": 5, "tent": "shop"},
+  "request": {"version": 6, "tent": "shop"},
   "answers": {
     "serves": {"serves": true, "reason": ""},
     "refused": {"serves": false, "reason": "it is of another version of tenter, so run tenter up"}

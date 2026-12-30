@@ -76,7 +76,7 @@ fn named_path(argument: &OsStr) -> io::Result<Vec<u8>> {
 
 /// Returns what the policy of the camp and its packs give for a tent that starts in the folder.
 /// It changes nothing on the disk.
-fn read_list(machine: &Machine, found: &Camp, folder: &Path) -> Result<ReadList, Refusal> {
+pub fn read_list(machine: &Machine, found: &Camp, folder: &Path) -> Result<ReadList, Refusal> {
     let question = list_question(
         machine,
         &Outside::find(),

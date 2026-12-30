@@ -1,15 +1,12 @@
 //! Reads a request to the git guard, and says which requests the guard takes.
 
 use std::io::{ErrorKind, Read};
-use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::list::Object;
+use crate::listening::LONGEST_SENDING;
 use crate::shim::request::{FORM_VERSION, LONGEST_REQUEST, Request};
-
-/// How long a request may take to come.
-pub(super) const LONGEST_SENDING: Duration = Duration::from_secs(10);
 
 /// The most bytes of one path.
 const LONGEST_PATH: usize = 1 << 16;

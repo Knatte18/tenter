@@ -198,7 +198,7 @@ impl<'a> Daemon<'a> {
 
     /// Has the daemon serve the tent, which the proxy then does too.
     pub fn serve(&mut self, tent: &str) {
-        let asked = ask_to_serve(self.project, 5, tent);
+        let asked = ask_to_serve(self.project, 6, tent);
         let named = self.proxy().hear_of("serve");
         self.proxy().say_served(named);
         assert_eq!(

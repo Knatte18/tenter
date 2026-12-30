@@ -4,13 +4,14 @@
 //! A user starts it with a command line, and the program starts itself with a word of its own:
 //! to make a tent, to be the camp daemon, which guards git for the tents of a camp and has their logins renewed,
 //! to renew a login, and to do what is left when a tent is gone.
-//! In a tent, the same file is the first program, and stands where `git` is.
+//! In a tent, the same file is the first program, stands where `git` is, and asks for a change of the policy.
 //!
 //! A tent is made from a list, which says everything that the tent opens,
 //! and the program adds what every tent has of its own.
 //! It refuses a list that it cannot follow to the letter.
 //! The modules that work out the list start no program, and the modules that make a tent do not call them.
 
+pub mod ask;
 pub mod camp;
 mod camp_path;
 pub mod cli;
@@ -37,6 +38,7 @@ pub mod packs;
 mod places;
 pub mod policy;
 mod random;
+mod records_folder;
 mod refusal;
 pub mod repositories;
 mod rooms;

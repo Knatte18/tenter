@@ -105,8 +105,9 @@ network:
 	mustWrite(t, record, content)
 	mustWrite(t, filepath.Join(filepath.Dir(record), "list"), readOldForm(t, "finished-list"))
 
-	// These are the versions of v1.1.0, of a daemon that carries the network traffic itself, and of the last daemon in Go.
-	for _, version := range []int{1, 3, 4} {
+	// The daemons of these versions are that of v1.1.0, one that carries the network traffic itself, and the last in Go.
+	// The newest takes no proposals.
+	for _, version := range []int{1, 3, 4, 5} {
 		daemon := answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(asked int) bool { return asked == version })
 		mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
 		daemon.Close()

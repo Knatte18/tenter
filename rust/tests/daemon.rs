@@ -6,6 +6,8 @@ mod lists;
 mod tents;
 
 use std::fs::{self, File};
+use std::io::Write;
+use std::net::Shutdown;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -15,8 +17,8 @@ use serde_json::{Value, json};
 use tenter::camp::process::start_time;
 
 use daemons::{
-    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, messages, request_example, some_variables,
-    start_program,
+    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, connect, messages, request_example,
+    some_variables, start_program,
 };
 use lists::{raw, right_list};
 use tents::{Project, TENTER};
@@ -90,11 +92,30 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     );
 
     // The tent is served already, so the proxy hears nothing of the request.
-    assert_eq!(request["request"], json!({"version": 5, "tent": "shop"}));
-    let served = answer_on(ask_to_serve(&project, 5, "shop"));
+    assert_eq!(request["request"], json!({"version": 6, "tent": "shop"}));
+    let served = answer_on(ask_to_serve(&project, 6, "shop"));
     assert_eq!(served.as_ref(), Some(&request["answers"]["serves"]));
-    let older = answer_on(ask_to_serve(&project, 4, "shop"));
+    let older = answer_on(ask_to_serve(&project, 5, "shop"));
     assert_eq!(older.as_ref(), Some(&request["answers"]["refused"]));
+
+    // The tent's own socket takes a proposal, and nothing that the socket of the camp takes.
+    let ask_camp = |sent: &Value| {
+        let mut connection = connect(&tent.folder.join("sockets"), "ask").unwrap();
+        write!(connection, "{sent}").unwrap();
+        connection.shutdown(Shutdown::Write).unwrap();
+        answer_on(connection).unwrap()
+    };
+    let mut asked =
+        json!({"version": 1, "key": "commands", "value": "jq", "reason": "it reads the answers"});
+    let kept = json!({"version": 1, "number": 1, "refusal": ""});
+    assert_eq!(ask_camp(&asked), kept);
+    let refused = ask_camp(&request["request"]);
+    assert_eq!(refused["number"], Value::Null, "{refused}");
+    let proposal = fs::read(records.join("proposals/1.json")).unwrap();
+    asked["tent"] = raw("shop");
+    asked["folder"] = example["proxy"]["serve"]["network"]["start_folder"].clone();
+    assert_eq!(serde_json::from_slice::<Value>(&proposal).unwrap(), asked);
+    assert!(!records.join("proposals/2.json").exists());
 
     // The login file of the example is missing, and a request then finds that out by itself.
     daemon.proxy().say(&example["helper"]["wait"]);
@@ -137,14 +158,14 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
     let mut daemon = Daemon::start(&project, &json!({"environment": []}));
     assert_eq!(faults(&project), "");
     let reason = |answer: Option<Value>| answer.unwrap()["reason"].as_str().unwrap().to_owned();
-    let answer = reason(answer_on(ask_to_serve(&project, 5, "older")));
+    let answer = reason(answer_on(ask_to_serve(&project, 6, "older")));
     assert!(
         answer.ends_with("was made by another version of tenter"),
         "{answer}"
     );
 
     let _shut = make("shut");
-    let asked = ask_to_serve(&project, 5, "shut");
+    let asked = ask_to_serve(&project, 6, "shut");
     let mut refused = messages()["helper"]["refused"].take();
     refused["tent"] = daemon.proxy().hear_of("serve");
     daemon.proxy().say(refused);
@@ -152,7 +173,7 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
     assert_eq!(daemon.proxy().hear_of("forget"), raw("shut"));
 
     let ending = make("ending");
-    let asked = ask_to_serve(&project, 5, "ending");
+    let asked = ask_to_serve(&project, 6, "ending");
     let named = daemon.proxy().hear_of("serve");
     // The daemon must not hold up every other camp while it waits for its proxy.
     let lock = File::open(project.around.join("lock")).unwrap();
@@ -164,7 +185,7 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
     assert_eq!(daemon.proxy().hear_of("forget"), raw("ending"));
 
     let _waiting = make("waiting");
-    let asked = ask_to_serve(&project, 5, "waiting");
+    let asked = ask_to_serve(&project, 6, "waiting");
     daemon.proxy().hear_of("serve");
     daemon.ask_to_end();
     assert_eq!(answer_on(asked), None);

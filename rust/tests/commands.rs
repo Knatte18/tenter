@@ -66,7 +66,7 @@ fn bash_completes_commands_options_folders_and_files() {
     let run = format!(
         "{script}\nCOMP_WORDS=(tenter \"$@\")\nCOMP_CWORD=$#\n_tenter\nprintf '%s\\n' \"${{COMPREPLY[@]}}\""
     );
-    let all = "init up run show list camps log down completion help";
+    let all = "init up run show list camps log ask approve down completion help";
     let cases: &[(&[&str], &str)] = &[
         (&[""], all),
         (&["d"], "down"),
@@ -86,6 +86,9 @@ fn bash_completes_commands_options_folders_and_files() {
         (&["run", "sh", "--w"], ""),
         (&["log", "--r"], "--refused"),
         (&["log", ""], ""),
+        (&["ask", ""], "network commands read write"),
+        (&["ask", "read", ""], ""),
+        (&["approve", ""], ""),
         (&["completion", ""], "bash zsh fish"),
         (&["help", "l"], "list log"),
         (&["help", "completion", "f"], "fish"),

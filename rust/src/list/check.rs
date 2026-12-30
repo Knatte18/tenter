@@ -8,11 +8,12 @@ use crate::filter::Made;
 use crate::refusal::Refusal;
 
 /// What each tent has of its own, whatever the list says.
-const OWN_PLACES: [&str; 7] = [
+const OWN_PLACES: [&str; 8] = [
     "/proc",
     "/dev",
     "/etc/tenter",
     "/run/tenter/tenter",
+    "/run/tenter/bin",
     "/run/tenter/git",
     "/run/tenter/sockets",
     CERTIFICATES_FILE,

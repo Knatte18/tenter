@@ -59,7 +59,7 @@ pub fn ask_to_settle() -> Result<(), Refusal> {
              run tenter up --yes to settle them",
         ));
     }
-    if ask("let the tents use these logins?")? {
+    if ask("tenter: let the tents use these logins?")? {
         return Ok(());
     }
     Err(Refusal::new(

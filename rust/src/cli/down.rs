@@ -75,7 +75,7 @@ fn ask_to_stop(live: &[CampTent]) -> Result<(), Refusal> {
         )));
     }
     tell(&text);
-    if ask("stop them?")? {
+    if ask("tenter: stop them?")? {
         return Ok(());
     }
     Err(Refusal::new(

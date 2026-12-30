@@ -3,6 +3,7 @@
 
 mod absent;
 mod caches;
+mod closing;
 mod folders;
 mod levels;
 mod lines;
@@ -23,9 +24,11 @@ mod sources;
 
 use crate::look_up;
 pub use absent::explain_absence;
+pub use closing::Closing;
 pub use listed::{Question as ListQuestion, Read as ReadList, read_list};
 pub use made::{Made, describe_made_names, find_made_names};
 pub use making::Refused;
 pub(crate) use programs::PROXY_PORT;
+pub(crate) use refused::{is_name_of_tenter, place_of_tenter};
 pub(crate) use search::is_unmatched_exclude;
 pub use sources::{State as PackState, Unread};
