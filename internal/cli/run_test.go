@@ -75,10 +75,22 @@ func TestFirstTentOfANewProject(t *testing.T) {
 		t.Errorf("a reader that is gone gave %v and %q; want exit status 7 and no note", err, said.String())
 	}
 
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out/deep]\npacks: [go]\nnetwork: all\ncommands: [no-such-tool]")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out/deep]\npacks: [go]\nnetwork: all\ncommands: [no-such-tool]\n"+
+		"exclude: [no-such-name, ./no-such-path]")
 	got = tenttest.Run(t, project.Command("run", "true"))
-	if got.Code != 0 || !strings.Contains(got.Errors, "every address on the internet is open") || !strings.Contains(got.Errors, "skipped no-such-tool") {
-		t.Errorf("tenter run ended with %d and said %q; want 0, and a note on the open addresses and the skipped program", got.Code, got.Errors)
+	if got.Code != 0 {
+		t.Errorf("tenter run ended with %d and said %q; want 0", got.Code, got.Errors)
+	}
+	for _, want := range []string{"every address on the internet is open", "skipped no-such-tool", "skipped ./no-such-path"} {
+		if !strings.Contains(got.Errors, want) {
+			t.Errorf("tenter run said %q; want %q in it", got.Errors, want)
+		}
+	}
+	if strings.Contains(got.Errors, "skipped no-such-name") {
+		t.Errorf("tenter run said %q; want no warning about the bare name that matches nothing", got.Errors)
+	}
+	if shown, _ := project.Tenter(t, "show"); !strings.Contains(shown, "  exclude: no-such-name  (") {
+		t.Errorf("tenter show printed\n%s; want the bare name that matches nothing among the skipped lines", shown)
 	}
 	copied := "tenter: copied the pack go to " + filepath.Join(project.Folder, "_tenter", "packs", "go.yaml") + "\n"
 	if !strings.Contains(got.Errors, copied) {
@@ -519,9 +531,6 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]\nexclude: [.env]\nfiles: {~/.app: ready}")
 	project.Write(t, "_tenter/files/ready", "before")
-	// A line under exclude that names no file gets a note of its own.
-	project.Write(t, ".env", "")
-	project.Write(t, ".pem", "")
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	const changed, made = "since the last tent", "was not there when the tent started"
 	runTent := func(script string) string {

@@ -12,9 +12,21 @@ use super::lines::{
 use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
 use super::made::{is_guarded, is_out_of_reach};
 use super::making::Refused;
+use crate::finished::Skipped;
 use crate::list::is_covered;
-use crate::policy::{PathLine, is_protected};
+use crate::policy::{Key, PathLine, is_protected};
 use crate::repositories::Checkout;
+
+/// The reason why a bare name is skipped.
+const UNMATCHED_REASON: &str = "nothing in the folders the policy opens has this name";
+
+/// Reports whether the line is a bare name under `exclude` that matched nothing.
+pub fn is_unmatched_exclude(skipped: &Skipped) -> bool {
+    // A path under exclude is skipped for another reason. The text of the line does not tell the two apart,
+    // since a variable in it can hold a path.
+    skipped.key.as_bytes() == Key::Exclude.word().as_bytes()
+        && skipped.reason.as_bytes() == UNMATCHED_REASON.as_bytes()
+}
 
 /// A line that covers every file and folder of a name.
 pub struct BareName<'a> {
@@ -124,8 +136,12 @@ impl Gathered<'_> {
             .map(|bare| (bare.from.clone(), bare.line))
             .collect();
         for (from, line) in unmatched {
-            let reason = "nothing in the folders the policy opens has this name";
-            self.skip(&from, line.key.word(), line.text.as_bytes(), reason);
+            self.skip(
+                &from,
+                line.key.word(),
+                line.text.as_bytes(),
+                UNMATCHED_REASON,
+            );
         }
     }
 

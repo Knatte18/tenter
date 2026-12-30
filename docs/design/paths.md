@@ -97,6 +97,7 @@ Lines from the policy and from its packs are weighed together.
   it is made, empty, so that there is something to close.
   With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.
   A bare name, such as `private/`, makes nothing.
+- A bare name under `exclude` that matches nothing is skipped [without a warning](camp.md#the-check-before-the-start).
 - A line under `exclude` whose path lies in a folder of another user's that is closed to you is skipped:
   no program in the tent can open it either.
 

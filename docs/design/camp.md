@@ -371,6 +371,9 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 **A missing program or path never stops the start.**
 It is skipped, but for [the folders tenter makes](paths.md#folders-that-are-missing).
 Tenter names it in one line when the policy itself lists it, and `tenter show` names them all.
+Only `tenter show` names a bare name under `exclude` that matches nothing, such as `.env` in a project without one:
+the line is no mistake, and a warning at every start would teach you to overlook the others.
+A path under `exclude` that does not exist is more likely a typing error, and `tenter run` warns about it.
 
 ## Where things lie
 

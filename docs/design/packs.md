@@ -279,7 +279,8 @@ sockets: ["${env:MY_SERVICE_DIR}"]
   A `write` line inside the folder is the exception: the agent can write there.
   The sockets that lie there at the start are covered, but [one made there later is open](limits.md#other).
 - A line under `write` or `read` that names a socket file itself is skipped,
-  and `tenter run` warns about it when it stands in the policy, as for every skipped line.
+  and `tenter run` warns about it when it stands in the policy,
+  as for [nearly every skipped line](camp.md#the-check-before-the-start).
 - `write` and `read` open no socket. One that lies in such a folder when the tent starts is covered,
   and a program that connects to it gets "Connection refused".
 - `tenter run` says nothing about the covered sockets.

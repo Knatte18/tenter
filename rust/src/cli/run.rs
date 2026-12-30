@@ -28,8 +28,8 @@ use crate::camp::{
 };
 use crate::camp_path::POLICY_NAME;
 use crate::daemon::{NotAsked, ask_to_serve};
-use crate::decide::PROXY_PORT;
 use crate::decide::renewal::{Unfit, Writer, check_program};
+use crate::decide::{PROXY_PORT, is_unmatched_exclude};
 use crate::ending;
 use crate::finished::List;
 use crate::kernel::{self, Action};
@@ -369,8 +369,8 @@ fn check_renewals(camps: &Camps, list: &List) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Tells the user what the list says about itself, and which lines of the policy open nothing.
-/// It also says so when every address is open.
+/// Tells the user what the list says about itself, and which lines of the policy open and close nothing.
+/// It leaves out a bare name under `exclude`, and also says so when every address is open.
 fn note_list(list: &List) {
     for note in &list.notes {
         tell(note.as_bytes());
@@ -378,7 +378,10 @@ fn note_list(list: &List) {
     for warning in &list.warnings {
         warn(warning.as_bytes());
     }
-    for skipped in list.skipped.iter().filter(|skipped| skipped.in_policy) {
+    let skipped = list.skipped.iter();
+    // Closing a name in case it turns up is no mistake, and a warning at every start would hide the others.
+    let told = skipped.filter(|skipped| skipped.in_policy && !is_unmatched_exclude(skipped));
+    for skipped in told {
         let words: [&[u8]; 8] = [
             b"skipped ",
             skipped.text.as_bytes(),
