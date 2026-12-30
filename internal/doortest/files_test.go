@@ -149,13 +149,39 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
 	project.Write(t, "../beyond/file", "outside\n")
 	project.Write(t, "beside/file", "beside\n")
-	for _, name := range []string{"a", "closed.txt", "shut/known", "held.txt", "linked/file", ".vscode/settings.json", "b.filtered", "apart/open/file"} {
+	for _, name := range []string{"a", "closed.txt", "shut/known", "held.txt", "linked/file", ".vscode/settings.json", "b.filtered", "apart/open/file", "loose/er/file"} {
 		project.Write(t, "main/"+name, "before "+name+"\n")
 	}
 	project.Write(t, "main/.gitattributes", "*.filtered filter=planted\n")
+	project.Write(t, "main/deep/er/file", "before\n")
+	// The link up leads to a folder in the project from its place, and out of it from a place higher up.
+	for name, target := range map[string]string{"away": beyond, "deep/er/up": "../../../beside", "turn": "deep/er"} {
+		if err := os.Symlink(target, filepath.Join(main, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tenttest.Git(t, main, "add", "--all")
 	tenttest.Git(t, main, "submodule", "--quiet", "add", project.MakeRepository(t, "origin"), "library")
 	tenttest.Git(t, main, "commit", "--quiet", "--message", "first")
+	// The commit turned has a folder where the link turn is, and a link that leads out by way of that folder alone.
+	if err := os.Remove(filepath.Join(main, "turn")); err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, "main/turn/file", "turned\n")
+	if err := os.Symlink("turn/../../../beyond", filepath.Join(main, "through")); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, main, "add", "turn", "through")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "turned")
+	tenttest.Git(t, main, "tag", "turned")
+	tenttest.Git(t, main, "reset", "--quiet", "--hard", "HEAD~1")
+	// Git knows the folder that this link lies in, and not the link.
+	if err := os.Symlink("../../../beside", filepath.Join(main, "loose", "er", "up")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(main, "away")); err != nil {
+		t.Fatal(err)
+	}
 	secret := rand.Text()
 	for _, name := range []string{"closed.txt", "shut/known", "held.txt"} {
 		project.Write(t, "main/"+name, secret)
@@ -194,6 +220,7 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 
 	before := snapshotOf(t, main)
 	const closed, elsewhere, other = "closed in this tent by ", "closed in another running tent by ", "in another repository"
+	const leadsOut = ", which leads out of this tent to "
 	tests := []struct{ script, want string }{
 		{"git rm -f closed.txt", closed},
 		{"git rm --cached a closed.txt library", other},
@@ -223,6 +250,12 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 		{"git mv -f a held.txt", elsewhere},
 		{"git restore held.txt", elsewhere},
 		{"git checkout HEAD -- held.txt", elsewhere},
+		{"git restore away", "git restore would make the link away" + leadsOut + beyond},
+		{"git checkout HEAD -- a away", "git checkout would make the link away" + leadsOut + beyond},
+		{"git mv deep/er/up up", "git mv would make the link up" + leadsOut + filepath.Join(project.Folder, "..", "..", "beside")},
+		{"git mv deep/er er", "git mv would make the link er/up" + leadsOut + filepath.Join(project.Folder, "..", "beside")},
+		{"git mv loose/er moved", "git mv would make the link moved/up" + leadsOut + filepath.Join(project.Folder, "..", "beside")},
+		{"git restore -s turned turn through", "git restore would make the link through" + leadsOut + beyond},
 	}
 	for _, tt := range tests {
 		got := project.InTent(t, "main", tt.script)
@@ -265,6 +298,10 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	}
 	if seen := readAfterAReplacing(); seen != secret {
 		t.Errorf("after the file was replaced outside, the other tent read %q; want its content, since the lock is gone", seen)
+	}
+	tenttest.Git(t, main, "restore", "away")
+	if target, err := os.Readlink(filepath.Join(main, "away")); target != beyond {
+		t.Errorf("git outside did not make the link that leads out: %q, %v", target, err)
 	}
 	tenttest.Git(t, main, "mv", "a", "linked/a")
 	if _, err := os.Lstat(filepath.Join(beyond, "a")); err != nil {

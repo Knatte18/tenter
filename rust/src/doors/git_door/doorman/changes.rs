@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::commands::{on_input, own_answer};
 use super::covers::split_zero;
 use super::left_out::{IN_REPOSITORY, LeftOut, needs_filter};
+use super::links::{FileAndTarget, LINK_MODE, StoredLink, links_on_disk};
 use super::pathspecs::{Pathspec, read_pathspec, written_of};
 use super::reach::{Reach, TentPlaces};
 use super::request::{LONGEST_ARGUMENTS, Taken, argument_size};
@@ -31,9 +32,15 @@ type Given = (Vec<u8>, Vec<Vec<u8>>);
 #[derive(Default)]
 pub(super) struct Planned {
     /// The files and folders that are replaced or removed.
-    changed: BTreeSet<Vec<u8>>,
+    pub(super) changed: BTreeSet<Vec<u8>>,
     /// Those of them that git would write the content of.
-    written: BTreeSet<Vec<u8>>,
+    pub(super) written: BTreeSet<Vec<u8>>,
+    /// The links that git would make, at their new places.
+    pub(super) links: BTreeSet<StoredLink>,
+    /// The links on the disk that git would move, at their new places.
+    pub(super) disk_links: BTreeSet<FileAndTarget>,
+    /// The places of those in `links` at which the disk has something else than a link after the command.
+    pub(super) not_on_disk: BTreeSet<Vec<u8>>,
     /// The submodules that the command may not touch, such as one that would come or go.
     submodules: BTreeSet<Vec<u8>>,
     /// The full paths that stay where they are when a folder around them is removed.
@@ -56,6 +63,10 @@ impl Planned {
                 self.changed.insert(one.file.to_vec());
                 if !is_missing_there {
                     self.written.insert(one.file.to_vec());
+                    self.links.extend(one.link.map(|id| StoredLink {
+                        file: one.file.to_vec(),
+                        id: id.to_vec(),
+                    }));
                 }
             }
         }
@@ -65,6 +76,9 @@ impl Planned {
     pub fn add(&mut self, other: Self) {
         self.changed.extend(other.changed);
         self.written.extend(other.written);
+        self.links.extend(other.links);
+        self.disk_links.extend(other.disk_links);
+        self.not_on_disk.extend(other.not_on_disk);
         self.submodules.extend(other.submodules);
         self.kept.extend(other.kept);
     }
@@ -77,6 +91,8 @@ struct Difference<'a> {
     is_submodule: bool,
     /// Whether it is a submodule on both sides of the difference.
     stays_submodule: bool,
+    /// The object of the link that the file is where the content comes from, when it is one there.
+    link: Option<&'a [u8]>,
     file: &'a [u8],
 }
 
@@ -105,7 +121,7 @@ impl<'a> Restoring<'a> {
 impl Room {
     /// Does what the request asks for with the project's files.
     /// It refuses a command that would change a file which this tent or one of the others holds in place,
-    /// one in another repository, and one that needs a filter.
+    /// one in another repository, and one that needs a filter. It also refuses one that would make a link that leads out.
     pub(super) fn change_files(
         &mut self,
         taken: &Taken,
@@ -311,9 +327,8 @@ impl Room {
     ) -> Result<Planned, Unanswered> {
         let everything = Request::default();
         let mut planned = self.ask_differences(Restoring::all_from(target), &everything, ends)?;
-        let unseen = self.ask_unseen(&everything, ends)?;
-        planned.changed.extend(unseen.iter().cloned());
-        planned.written.extend(unseen);
+        let unseen = self.plan_unseen(&everything, Some(target), ends)?;
+        planned.add(unseen);
         Ok(planned)
     }
 
@@ -390,11 +405,38 @@ impl Room {
                     nothing was changed";
                 return Err([one.as_bytes(), reason].concat());
             }
-            for path in [from, new] {
-                planned.changed.insert(self.seen_from_top(&path).to_vec());
-            }
+            self.add_moved(&mut planned, &from, &new)?;
         }
         Ok(planned)
+    }
+
+    /// Adds what a move of the full path `from` to the full path `new` changes and makes.
+    fn add_moved(&self, planned: &mut Planned, from: &[u8], new: &[u8]) -> Result<(), Vec<u8>> {
+        // Git renames what lies on the disk, and the index need not know it.
+        for (path, target) in links_on_disk(from)? {
+            let moved = [new, &path[from.len()..]].concat();
+            let moved = self.seen_from_top(&moved).to_vec();
+            planned.disk_links.insert((moved, target));
+            planned.changed.insert(self.seen_from_top(&path).to_vec());
+        }
+        let [from, new] = [from, new].map(|path| self.seen_from_top(path).to_vec());
+        for link in &self.links {
+            let Some(below) = link.file.strip_prefix(from.as_slice()) else {
+                continue;
+            };
+            if !below.is_empty() && !below.starts_with(b"/") {
+                continue;
+            }
+            let file = [&new, below].concat();
+            let on_disk = fs::symlink_metadata(as_path(&self.in_checkout(&link.file)));
+            if on_disk.is_ok_and(|about| !about.is_symlink()) {
+                planned.not_on_disk.insert(file.clone());
+            }
+            let id = link.id.clone();
+            planned.links.insert(StoredLink { file, id });
+        }
+        planned.changed.extend([from, new]);
+        Ok(())
     }
 
     /// Returns what a command changes that gives files their content from the index or a commit.
@@ -438,11 +480,35 @@ impl Room {
                 let in_index = self.ask_differences(in_index, request, ends)?;
                 planned.submodules.extend(in_index.submodules);
             }
-            let unseen = self.ask_unseen(request, ends)?;
-            planned.changed.extend(unseen.iter().cloned());
-            planned.written.extend(unseen);
+            let unseen = self.plan_unseen(request, restoring.tree, ends)?;
+            planned.add(unseen);
         }
         Ok(planned)
+    }
+
+    /// Returns what a command writes among the files that git does not compare with what it knows.
+    /// Their content comes from the commit or tree, or from the index without one.
+    fn plan_unseen(
+        &mut self,
+        request: &Request,
+        tree: Option<&str>,
+        ends: &Ends,
+    ) -> Result<Planned, Unanswered> {
+        let unseen: BTreeSet<Vec<u8>> = self.ask_unseen(request, ends)?.into_iter().collect();
+        if unseen.is_empty() {
+            return Ok(Planned::default());
+        }
+        let mut links = match tree {
+            Some(tree) => self.links_in_tree(tree, ends)?,
+            None => self.links.clone(),
+        };
+        links.retain(|link| unseen.contains(&link.file));
+        Ok(Planned {
+            changed: unseen.clone(),
+            written: unseen,
+            links,
+            ..Planned::default()
+        })
     }
 
     /// Returns what differs from where the content comes from.
@@ -516,7 +582,8 @@ impl Room {
         Ok(answers)
     }
 
-    /// Refuses the command when it would change a file that is held in place, or write one that needs a filter.
+    /// Refuses the command when it would change a file that is held in place, make a link that leads out,
+    /// or write a file that needs a filter.
     /// `source` is the commit or tree that the content comes from, when it is not the index.
     pub(super) fn refuse_unchangeable(
         &mut self,
@@ -527,6 +594,7 @@ impl Room {
         ends: &Ends,
     ) -> Result<(), Vec<u8>> {
         self.judge(taken, planned, others)?;
+        self.refuse_made_links(taken.command().name, planned, ends)?;
         self.refuse_filtered(taken, &planned.written, source, ends)
     }
 
@@ -662,14 +730,17 @@ fn differences(output: &[u8]) -> Vec<Difference<'_>> {
     let pairs = texts.as_chunks::<2>().0.iter();
     pairs
         .map(|&[about, file]| {
-            // The two modes stand first, after a colon.
-            let mut modes = about.split(|&byte| byte == b' ' || byte == b':').skip(1);
-            let was_submodule = modes.next() == Some(SUBMODULE_MODE);
-            let is_now_submodule = modes.next() == Some(SUBMODULE_MODE);
+            // The two modes stand first, after a colon, and then the two objects.
+            let mut words = about.split(|&byte| byte == b' ' || byte == b':').skip(1);
+            let [old_mode, new_mode, id] =
+                std::array::from_fn(|_| words.next().unwrap_or_default());
+            let was_submodule = old_mode == SUBMODULE_MODE;
+            let is_now_submodule = new_mode == SUBMODULE_MODE;
             Difference {
                 status: about.last().copied().unwrap_or_default(),
                 is_submodule: was_submodule || is_now_submodule,
                 stays_submodule: was_submodule && is_now_submodule,
+                link: (old_mode == LINK_MODE).then_some(id),
                 file,
             }
         })

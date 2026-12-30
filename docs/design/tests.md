@@ -140,6 +140,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Open a place that tenter makes, such as `/etc` | Open a folder below it |
 | Rename or replace a file that is put in, or change one put in a closed folder | Change the tent's own copy, with the real file unchanged |
 | Make tenter wait on a pipe the agent left as a policy or a `.git` | Start the next tent |
+| Leave a link that leads out without its being named, or write an escape code to the terminal by the name of one | Make a link to a place that the tent opens, which is not named |
 
 Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as other names.
 
@@ -204,6 +205,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Change a branch, a setting or the history in any other way | `git status`, `git diff` and `git log`, and a line that says what to do instead |
 | Remove, move or restore a file that is closed or locked, also only in another running tent, that needs a filter or that lies in another repository | `git rm`, `git mv`, `git restore`, and the same with `git reset` and `git checkout`, on other files |
 | Change something outside the checkout, a hook or a setting: by a path, through a link, or with a folder swapped for a link while git works | Restore the same files right after |
+| Store or make a link that leads out: with every command that takes or makes files, by a swap while git works, or by a change of another link on its way | Commit a link that stays inside, and commit beside an old link that leads out |
 | Go to, take over, take back or reset to a commit that changes such a file, or that adds or removes a submodule | `git switch`, `git checkout`, `git reset`, `git cherry-pick`, `git revert`, `git merge --ff-only` and `git clean` over other files, also in a worktree |
 | Move, rename or delete the branch of another worktree, or change a setting with a new branch | `git branch` and `git tag`, also from a branch of a remote |
 | Use a command that the policy does not list, also with a request sent without the shim | Use one that it lists, on a file with the name of an option, such as `--cached` |
@@ -286,7 +288,7 @@ From step 2:
 - `tenter up` names what the machine lacks when `bwrap` is missing or too old,
   and prints the commands for Ubuntu 24.04 when the kernel lets `bwrap` make no tent.
   A `bwrap` that only says so stands in for the last two, so the commands themselves are run by no test.
-- A signal before or during the search for new protected names cuts it off.
+- A signal before or during the search for new protected names and links cuts it off.
   `tenter run` says so, removes the record of the tent, and ends with the exit code of the program.
 - The record of a tent is removed only by a process that has the tent's own lock.
 

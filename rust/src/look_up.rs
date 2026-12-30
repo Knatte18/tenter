@@ -116,6 +116,57 @@ pub fn look_up(path: &Path) -> io::Result<Found> {
     })
 }
 
+/// Returns where a link in the folder leads when it holds the target, with every link on the way followed.
+/// The folder must be looked up. `link_at` returns what the link at a path holds, when one is there.
+/// Any other path counts as a folder, also when it is missing, since one can be made there later.
+/// `depends_on_asker` tells whether what lies at a path is not the same for every process.
+/// Where such a path is followed by `..`, that path itself is returned, since nobody can tell where the way goes on.
+/// There is nothing for links that lead in a ring.
+pub fn follow(
+    folder: &[u8],
+    target: &[u8],
+    link_at: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
+    depends_on_asker: &dyn Fn(&[u8]) -> bool,
+) -> Option<Vec<u8>> {
+    let mut reached = folder.to_vec();
+    let mut names = VecDeque::new();
+    let mut next = Some(target.to_vec());
+    for _ in 0..MAX_LINKS {
+        let Some(target) = next.take() else {
+            break;
+        };
+        if target.starts_with(b"/") {
+            reached = b"/".to_vec();
+        }
+        let mut followed = parts(&target);
+        followed.append(&mut names);
+        names = followed;
+        while next.is_none()
+            && let Some(name) = names.pop_front()
+        {
+            if name == b".." {
+                if depends_on_asker(&reached) {
+                    return Some(reached);
+                }
+                reached = parent(&reached).to_vec();
+                continue;
+            }
+            let path = join(&reached, &name);
+            next = link_at(&path);
+            if next.is_none() {
+                reached = path;
+            }
+        }
+    }
+    next.is_none().then_some(reached)
+}
+
+/// Returns what the link at the path holds, and nothing when no link can be read there.
+pub fn read_target(path: &[u8]) -> Option<Vec<u8>> {
+    let target = fs::read_link(as_path(path)).ok()?;
+    Some(target.into_os_string().into_vec())
+}
+
 /// Returns where the first program with the name lies in the folders, before any link is followed.
 /// A program is an ordinary file that this user can start.
 pub fn find_program(folders: &[PathBuf], name: &OsStr) -> Option<PathBuf> {

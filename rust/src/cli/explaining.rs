@@ -130,7 +130,8 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
     }
     if let Some(changing) = named(&CHANGING_FILES) {
         lines.push(format!(
-            "  {changing} change nothing at all when one of the files is closed or locked, and name it."
+            "  {changing} change nothing at all when one of the files is closed or locked, \
+             or when a link that they would make leads out of what the tent opens, and name it."
         ));
     }
     if words.contains(&"restore") {

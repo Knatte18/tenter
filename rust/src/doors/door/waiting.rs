@@ -109,6 +109,8 @@ pub(crate) struct Input {
     to: Option<OwnedFd>,
     content: Vec<u8>,
     written: usize,
+    /// How much is written before the rest is held back, when some of it is.
+    held_at: Option<usize>,
 }
 
 impl Input {
@@ -120,7 +122,41 @@ impl Input {
             to: (!content.is_empty()).then_some(to),
             content,
             written: 0,
+            held_at: None,
         })
+    }
+
+    /// Returns what writes `first`, which is not empty, to `to`, and then holds `rest` back until it is let go on.
+    pub fn held_after(to: impl Into<OwnedFd>, mut first: Vec<u8>, rest: &[u8]) -> io::Result<Self> {
+        let held_at = Some(first.len());
+        first.extend_from_slice(rest);
+        Ok(Self {
+            held_at,
+            ..Self::new(to, first)?
+        })
+    }
+
+    /// Reports whether only what is held back is still to be written.
+    pub fn is_held(&self) -> bool {
+        self.to.is_some() && self.held_at == Some(self.written)
+    }
+
+    /// Lets what was held back be written.
+    pub fn go_on(&mut self) {
+        self.held_at = None;
+        self.end_when_written();
+    }
+
+    /// Closes the pipe or the socket without writing more.
+    pub fn end(&mut self) {
+        self.to = None;
+    }
+
+    /// Closes the pipe or the socket when all is written.
+    fn end_when_written(&mut self) {
+        if self.held_at.is_none() && self.written == self.content.len() {
+            self.to = None;
+        }
     }
 
     /// Reports whether nothing more is to be written.
@@ -133,14 +169,13 @@ impl Input {
         let Some(to) = &self.to else {
             return;
         };
-        match rustix::io::write(to, &self.content[self.written..]) {
+        let end = self.held_at.unwrap_or(self.content.len());
+        match rustix::io::write(to, &self.content[self.written..end]) {
             Ok(count) => self.written += count,
-            Err(Errno::AGAIN | Errno::INTR) => return,
-            Err(_) => self.written = self.content.len(),
+            Err(Errno::AGAIN | Errno::INTR) => {}
+            Err(_) => self.end(),
         }
-        if self.written == self.content.len() {
-            self.to = None;
-        }
+        self.end_when_written();
     }
 }
 
@@ -166,7 +201,8 @@ pub(crate) fn wait(
         files.push(PollFd::from_borrowed_fd(end, PollFlags::IN));
     }
     let pipes_at = files.len();
-    let to = input.as_ref().and_then(|input| input.to.as_ref());
+    let writing = input.as_ref().filter(|input| !input.is_held());
+    let to = writing.and_then(|input| input.to.as_ref());
     if let Some(to) = to {
         files.push(PollFd::new(to, PollFlags::OUT));
     }

@@ -95,6 +95,9 @@ impl Room {
             Err(unanswered) => return own_answer(unanswered),
         };
         self.refuse_unchangeable(taken, &step.planned, step.tree.as_deref(), others, ends)?;
+        if let (Work::Pick | Work::Revert, Some(tree)) = (command.work, &step.tree) {
+            self.refuse_links_in_tree(command.name, tree, ends)?;
+        }
         let needs_name = match command.work {
             Work::Tag => request.message.is_some(),
             _ => command.has_author() && !request.has("--no-commit") && !request.has("--quit"),

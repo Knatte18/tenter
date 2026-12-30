@@ -327,6 +327,8 @@ stops it, until you have run `tenter up`.
   such as a new `test/repo/.git`, so that you can look at them.
   It names a new `_tenter` too, and each folder it cannot search,
   as when the agent took the right away or put a link in its place.
+  It also names the [links that lead out](paths.md#links-that-lead-out) that are new or changed since the start,
+  where those that were there already are named.
   It does not look in [the caches of the packs](packs.md#caches).
   The search is a part of [the end of the tent](rust.md#the-end-of-a-tent).
   A signal such as `Ctrl-C` cuts it off, and tenter says so.

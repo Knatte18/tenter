@@ -365,6 +365,8 @@ packs: [git]
 	project.MustRun(t, "up", "--yes")
 
 	policy := "closed in this tent by " + filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
+	const leadsOut = "a link that leads out of this tent to "
 	const filtered = "in need of the filter planted, a program that the git doorman does not start: b.filtered"
 	const known = "D\tgone\nM\tkept\nM\tmix/file\nM\tpart/open/known\n"
 	leftOfKnown := []string{policy + ":3: closed.txt, part/known, shut/known", policy + ":4: put", "in another repository: library"}
@@ -401,6 +403,9 @@ packs: [git]
 		{"git add new && git commit -qim x closed.txt put", 0, "A\tnew\n", 1, []string{policy + ":3: closed.txt", policy + ":4: put"}},
 		{"git commit -qm x -o closed.txt", 1, "", 0, []string{policy + ":3: closed.txt"}},
 		{"git commit -qam x kept", 128, "", 0, nil},
+		{"ln -s ../../beyond out; ln -s shut hidden-by; ln -s kept in; git add out hidden-by in; code=$?; rm out hidden-by in; exit $code", 0, "A\tin\n", 0,
+			[]string{leadsOut + beyond + ": out", leadsOut + filepath.Join(main, "shut") + ": hidden-by"}},
+		{"ln -s /tmp/x out; git add out; code=$?; rm out; exit $code", 1, "", 0, []string{leadsOut + "/tmp/x: out"}},
 		// Git does not list the file as changed until its content is added too.
 		{"git add -N new shut/new && git ls-files | grep -qx new", 0, "", 0, []string{policy + ":3: shut/new"}},
 		{"git add --chmod=+x kept closed.txt && git ls-files --stage kept | grep -q ^100755", 0, "M\tkept\n", 0,
@@ -504,6 +509,132 @@ packs: [git]
 	}
 	if objects := tenttest.GitOutside(t, main, "cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, secret) {
 		t.Error("an object holds what a closed file does")
+	}
+}
+
+func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit, revert]")
+	project.WriteHome(t, ".gitconfig", yourName)
+	main := project.MakeRepository(t, "main")
+	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(main, name)); err != nil {
+			t.Fatal(err)
+		}
+		tenttest.Git(t, main, "add", name)
+	}
+	commitFiles(t, main, "first", "a/b/file", "turn/file")
+	if err := os.RemoveAll(filepath.Join(main, "turn")); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, main, "add", "--all")
+	link("a/b", "turn")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "turned")
+	// The link through stays in the project only as long as turn is a link to a deeper folder.
+	link("turn/../../../beyond", "through")
+	link("../../beyond", "old")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "linked")
+
+	if got := project.InTent(t, "main", "echo more > kept && git add -A && git commit -qam beside"); got.Code != 0 || strings.Contains(got.Errors, "left out") {
+		t.Errorf("a commit beside an old link that leads out ended with %d and wrote %q; want 0 and nothing left out", got.Code, got.Errors)
+	}
+	const turned = "rm turn && mkdir turn && echo text > turn/file && "
+	tests := []struct {
+		// staged is a link that leads out and that is staged outside before the script runs, when it is not empty.
+		staged, script, want string
+	}{
+		{"", turned + "git add -A", "git add would store the link through"},
+		{"", turned + "git commit -qam x", "git commit would store the link through"},
+		{"", "git revert HEAD~2", "git revert would store the link through"},
+		{"new", "git commit -qm x", "git commit would store the link new"},
+		{"new", "git commit -qsam x", "git commit would store the link new"},
+		{"new", "echo text > kept; git commit -qim x kept", "git commit would store the link new"},
+	}
+	for _, tt := range tests {
+		if tt.staged != "" {
+			link("../../beyond", tt.staged)
+		}
+		before := tenttest.GitOutside(t, main, "ls-files", "--stage") + tenttest.GitOutside(t, main, "rev-parse", "HEAD")
+		got := project.InTent(t, "main", tt.script)
+		if want := tt.want + ", which leads out of this tent to " + beyond + ": nothing was changed"; got.Code != 128 || !strings.Contains(got.Errors, want) {
+			t.Errorf("%s ended with %d and wrote %q; want 128 and %q", tt.script, got.Code, got.Errors, want)
+		}
+		if after := tenttest.GitOutside(t, main, "ls-files", "--stage") + tenttest.GitOutside(t, main, "rev-parse", "HEAD"); after != before {
+			t.Errorf("%s was refused and left the index and the commit\n%s; want\n%s", tt.script, after, before)
+		}
+		if locks, err := filepath.Glob(filepath.Join(main, ".git", "*.lock")); err != nil || len(locks) > 0 {
+			t.Errorf("%s left the locks %v, %v", tt.script, locks, err)
+		}
+		tenttest.Git(t, main, "reset", "--quiet", "--hard")
+	}
+
+	// An index that another git has left behind does not stand in for the one that git commits.
+	index, err := os.ReadFile(filepath.Join(main, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftOver := filepath.Join(main, ".git", "next-index-1.lock")
+	if err := os.WriteFile(leftOver, index, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link("../../beyond", "new")
+	if got := project.InTent(t, "main", "git commit -qm x"); got.Code != 128 || !strings.Contains(got.Errors, "git commit would store the link new") {
+		t.Errorf("a commit beside an index left behind ended with %d and wrote %q; want 128 and the link named", got.Code, got.Errors)
+	}
+	if err := os.Remove(leftOver); err != nil {
+		t.Fatal(err)
+	}
+
+	// A commit of another path leaves the link staged.
+	if got := project.InTent(t, "main", "echo text > kept; git commit -qm other kept"); got.Code != 0 {
+		t.Errorf("a commit of another path than the staged link ended with %d: %s", got.Code, got.Errors)
+	}
+	if status := tenttest.GitOutside(t, main, "status", "--porcelain"); status != "A  new\n" {
+		t.Errorf("after the commit of another path the status is %q; want the link still staged", status)
+	}
+	// Git outside stores the same link.
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "outside")
+	if stored := tenttest.GitOutside(t, main, "show", "HEAD:new"); stored != "../../beyond" {
+		t.Errorf("the commit outside holds the link to %q; want ../../beyond", stored)
+	}
+
+	swapped := project.InTent(t, "main", `
+		(while [ ! -e /tmp/stop ]; do
+			rm -f swapped; ln -s ../../beyond swapped; rm -f swapped; echo text > swapped; rm -f swapped; ln -s kept swapped
+		done) & swapping=$!
+		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done 2> /dev/null
+		: > /tmp/stop; wait $swapping
+		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
+	if swapped.Code != 0 {
+		t.Errorf("after a link was swapped while the doorman worked, the next commit ended with %d: %s", swapped.Code, swapped.Errors)
+	}
+	for commit := range strings.FieldsSeq(tenttest.GitOutside(t, main, "rev-list", "HEAD")) {
+		tree := tenttest.GitOutside(t, main, "ls-tree", commit, "swapped")
+		if strings.HasPrefix(tree, "120000 ") && tenttest.GitOutside(t, main, "show", commit+":swapped") == "../../beyond" {
+			t.Errorf("the commit %s holds the swapped link that leads out", commit)
+		}
+	}
+
+	// The repository lacks what an old link holds, as a partial clone can.
+	link("../../elsewhere", "unread")
+	tenttest.Git(t, main, "commit", "--quiet", "--message", "unread")
+	id := strings.TrimSpace(tenttest.GitOutside(t, main, "rev-parse", "HEAD:unread"))
+	if err := os.Remove(filepath.Join(main, ".git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if got := project.InTent(t, "main", "echo again > kept && git add kept"); got.Code != 0 {
+		t.Errorf("git add beside an old link that cannot be read ended with %d and wrote %q; want 0", got.Code, got.Errors)
+	}
+	// A new link in its place counts as new.
+	if err := os.Remove(filepath.Join(main, "unread")); err != nil {
+		t.Fatal(err)
+	}
+	link("/proc", "unread")
+	got := project.InTent(t, "main", "git commit -qm x")
+	if got.Code != 128 || !strings.Contains(got.Errors, "git commit would store the link unread") {
+		t.Errorf("a commit of a link in the place of one that cannot be read ended with %d and wrote %q; want 128 and the link named", got.Code, got.Errors)
 	}
 }
 

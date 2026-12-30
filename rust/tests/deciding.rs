@@ -475,6 +475,14 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
             "write: [., ~/cache/sub]", "cache: [~/cache]",
             &["write home/cache pack:1", "locked home/cache/sub/.git", "read project policy:2",
                 "write project/fix policy:2"], &[]),
+        ("links that lead out", &["project/out -> ../beside", "beside/", "project/in -> sub/x", "project/sub/",
+                "project/missing -> new/../../beside", "project/shut -> closed/x", "project/closed/",
+                "project/hooks -> .git/hooks", "project/.git/out -> /", "project/tmp -> /tmp/x",
+                "project/read -> ../library/x", "library/out -> ../beside", "home/cache/out -> ../../beside",
+                "project/proc -> /proc/self/cwd/x"],
+            "write: [.]\nread: [BASE/library]\nexclude: [./closed]", "cache: [~/cache]",
+            &["write home/cache pack:1", "read library policy:3", "write project policy:2", "locked project/.git",
+                "closed-folder project/closed policy:4"], &[]),
     ];
     // The caches of each row that are not searched, and what is searched in them though it is no place.
     let unsearched = |name| -> [&[&str]; 2] {
@@ -482,6 +490,7 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
             "caches" => [&["home/around/cache", "home/cache"], &["home/cache/mine", "home/cache/theirs"]],
             "camp in a cache" => [&["camp"], &[]],
             "--write beside a cache" => [&["home/cache"], &["home/cache/sub"]],
+            "links that lead out" => [&["home/cache"], &[]],
             _ => [&[], &[]],
         }
     };
@@ -497,6 +506,13 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
         for (field, want) in ["caches", "opened_in_caches"].into_iter().zip(unsearched(name)) {
             let got: Vec<String> = list[field].as_array().unwrap().iter().map(|path| machine.short(path)).collect();
             assert_eq!(got, want, "{name}: {field}");
+        }
+        if name == "links that lead out" {
+            let got = list["links_out"].as_array().unwrap().iter();
+            let got: Vec<_> = got.map(|link| (machine.short(&link["path"]), machine.short(&link["leads_to"]))).collect();
+            let want = [("project/hooks", "project/.git/hooks"), ("project/missing", "beside"), ("project/out", "beside"),
+                ("project/proc", "/proc/self/cwd/x"), ("project/shut", "project/closed/x"), ("project/tmp", "/tmp/x")];
+            assert_eq!(got, want.map(|(path, leads_to)| (path.to_owned(), leads_to.to_owned())));
         }
         let widest = list["widest"].as_array().unwrap().iter();
         for place in widest.filter(|place| place["kind"] == "put-in") {

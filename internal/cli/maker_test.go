@@ -92,7 +92,7 @@ exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder
 	leaveOldList := "base64 -d '" + filepath.Join(examples, "finished-list.base64") + `' > "$folder/list"`
 	for _, tt := range []struct{ script, said string }{
 		{"mkdir -p '" + made + "'\n" + leaveOutcome, made + " was not there when the tent started"},
-		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names, " +
+		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names and links, " +
 			"since another version of tenter wrote the list of the tent, or it is damaged: look yourself for new names such as .git"},
 	} {
 		endAfter(tt.script)
@@ -124,7 +124,7 @@ exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder
 			t.Error(err)
 		}
 		_ = run.Wait()
-		want := "tenter: warning: the search for new protected names was cut off by a signal: " + name + "\n"
+		want := "tenter: warning: the search for new protected names and links was cut off by a signal: " + name + "\n"
 		if run.ProcessState.ExitCode() != 7 || said.String() != want {
 			t.Errorf("tenter run ended with %v and said %q; want the program's own 7 and %q", run.ProcessState, said.String(), want)
 		}

@@ -14,6 +14,7 @@ mod hooks;
 mod index;
 pub mod judge;
 mod left_out;
+mod links;
 mod locks;
 mod made;
 pub mod maker;

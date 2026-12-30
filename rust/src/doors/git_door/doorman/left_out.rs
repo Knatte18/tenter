@@ -52,6 +52,12 @@ pub(super) fn closed_by(closed: &Place) -> Vec<u8> {
     [start, &decider_text(closed)].concat()
 }
 
+/// Returns the reason that says where a link leads that leads out.
+pub(super) fn leads_out(leads_to: &[u8]) -> Vec<u8> {
+    let start: &[u8] = b"a link that leads out of this tent to ";
+    [start, leads_to].concat()
+}
+
 /// Returns the reason that says that a file needs the filter with the name.
 pub(super) fn needs_filter(name: &[u8]) -> Vec<u8> {
     let parts: [&[u8]; 3] = [

@@ -170,6 +170,13 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 	tenttest.Git(t, main, "checkout", "--quiet", "-b", "to-module", start)
 	tenttest.Git(t, main, "submodule", "--quiet", "add", origin, "library")
 	commitFiles(t, main, "to-module", "a")
+	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
+	tenttest.Git(t, main, "checkout", "--quiet", "--force", "-b", "to-link", start)
+	if err := os.Symlink(beyond, filepath.Join(main, "away")); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, main, "add", "away")
+	commitFiles(t, main, "to-link", "a")
 	tenttest.Git(t, main, "checkout", "--quiet", "-b", "hollow", start)
 	tenttest.Git(t, main, "commit", "--quiet", "--allow-empty", "--message", "hollow")
 	tenttest.Git(t, main, "checkout", "--quiet", "--force", start)
@@ -212,6 +219,7 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 		"to-filtered": "the filter planted",
 		"to-held":     "held.txt, which is closed in another running tent by ",
 		"to-module":   "in another repository",
+		"to-link":     "would make the link away, which leads out of this tent to " + beyond,
 	} {
 		for _, command := range []string{
 			"git switch ", "git checkout ", "git checkout -f ", "git switch -c new ", "git switch --detach ", "git reset --hard ", "git cherry-pick ",

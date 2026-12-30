@@ -6,6 +6,7 @@ use std::mem;
 use super::closing::Closing;
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
+use super::links_out::links_out;
 use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
 use super::outside::outside_commands;
@@ -120,6 +121,7 @@ fn empty_list(input: &Input) -> List {
         policy_folders: Vec::new(),
         caches: Vec::new(),
         opened_in_caches: Vec::new(),
+        links_out: Vec::new(),
         network: Vec::new(),
         every_address: false,
         entries: Vec::new(),
@@ -202,6 +204,7 @@ impl Gathered<'_> {
             .iter()
             .map(|path| super::levels::full_path(path))
             .collect();
+        list.links_out = links_out(&list, &self.search.links);
         list.skipped = mem::take(&mut self.skipped);
         list.folders_to_make = mem::take(&mut self.folders_to_make);
         Ok(list)

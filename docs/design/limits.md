@@ -75,8 +75,12 @@ These hold with the limits listed under [Not promised](#not-promised).
   Read them first, or run Claude in a tent.
 - **A link the agent leaves in place of a file, in a folder it can write in, can lead a program outside astray.**
   Writing by the old name then changes the file the link leads to, also one that the agent cannot reach.
-  A Claude outside writes in the agent's transcript when it resumes the conversation;
-  whether it follows a link there has not been tried.
+  Tenter names [the links that lead out](paths.md#links-that-lead-out) when a tent starts and when it ends,
+  and does no more about them:
+  - Nothing is stopped while the tent runs, and nothing is named when `tenter run` is killed.
+  - A Claude outside writes in the agent's transcript when it resumes the conversation, and you are only warned.
+    Whether it follows a link there has not been tried.
+  - A link in [a cache of a pack](packs.md#caches) is not named.
 - **Tenter does not look for a second name on git's object files**, the ones that hold the history,
   since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
 - **A command under [`outside`](packs.md#commands-that-run-outside) runs with all your rights.**
@@ -106,8 +110,9 @@ These hold with the limits listed under [Not promised](#not-promised).
   Nobody should work in such a folder,
   and an agent that can write in it can already leave false packages and build files there.
   Never run git or start a camp in one.
-- **A commit can hold something the git doorman would have left out**, such as a new repository or a link,
+- **A commit can hold something the git doorman would have left out**, such as a new repository,
   when the agent changes files while git works. You see it in the commit before you push.
+  A new link that leads out is not among this, since the doorman judges links by what git has stored.
   It can also hold a file with a closed name that was made while the tent ran,
   and what an agent staged itself in a repository that it made in an earlier tent.
 - **What it commits can run on a build server** once it is pushed, such as a file in `.github/workflows`.
@@ -119,8 +124,12 @@ These hold with the limits listed under [Not promised](#not-promised).
   With an entry named `git` under `outside`, the commands that change a locked `.git` go to that program,
   and so does whatever the agent gives `tenter outside git`.
   The program runs with all your rights.
-  It can commit a closed file, start a hook or a program that an agent has named in a repository,
+  It can commit a closed file or a link that leads out, start a hook or a program that an agent has named in a repository,
   and change files that are locked in another tent.
+- **A link that the git door let through can lead out in another place.**
+  The doorman judges it by where the checkout lies and by what the asking tent opens.
+  In a checkout elsewhere, or for a policy that opens less, the same link can lead out.
+  So can one that goes through another link, once that one is changed on the disk.
 - **A new file in an open folder inside a closed one can be missed** by `git add`.
   Git finds it only when the command names that file and no other.
 - **The git doorman can remove a lock that is not its own**, after it has killed a git, when git itself crashes,

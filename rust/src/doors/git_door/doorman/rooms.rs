@@ -4,7 +4,7 @@
 //! When it can write in the files, no path that an agent can know leads to a git folder that it can write in.
 //! It also runs git in the room for the command, and notes it meanwhile.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -20,6 +20,7 @@ use rustix::process::{Signal, getgid, getuid, pidfd_send_signal};
 use super::attributes::take_attributes;
 use super::index::OwnIndex;
 use super::judge::NEW_TENT_ADVICE;
+use super::links::StoredLink;
 use super::maker::{Folder, Maker, could_not_run, how_it_went, random_name};
 use super::notes::{Broken, Noted};
 use super::questions::Questions;
@@ -39,6 +40,14 @@ use crate::tent::open::without_links;
 
 /// Where the message of a commit or tag lies in the room for the command.
 pub(super) const MESSAGE_FILE: &[u8] = b"/run/tenter/message";
+
+/// Where the paths of a commit lie in the room for the command.
+pub(super) const PATHS_FILE: &[u8] = b"/run/tenter/paths";
+
+/// How many empty lines stand before a message that git reads from its input. Git leaves them out of the commit.
+/// They are more than the pipes on the way hold, so git has begun to read once all are written,
+/// and it stores the files of the commit before it reads.
+const LINES_BEFORE_MESSAGE: usize = 1 << 20;
 
 /// Where the user's own ignore file lies in a room.
 pub(super) const IGNORE_FILE: &[u8] = b"/run/tenter/ignore";
@@ -91,6 +100,18 @@ pub enum Changes {
     FilesAndGitFolder,
 }
 
+/// Where a git stores files of the project, so that the links among them are judged before that counts.
+/// A git that stores nothing there has no such place.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stores {
+    #[default]
+    Nothing,
+    /// In the index. Git gets a copy of it to write in.
+    Index,
+    /// In a commit. Git gets its message on its input, and only once the links are judged.
+    Commit,
+}
+
 /// One git to run.
 #[derive(Default)]
 pub struct Run {
@@ -99,11 +120,15 @@ pub struct Run {
     /// Where git starts. Without it, that is the working folder.
     pub folder: Option<PathBuf>,
     pub input: Vec<u8>,
-    /// Is put in the room for the command as a file. It counts only for a git that changes something.
+    /// Is put in the room for the command as a file, but for a git that stores a commit, which reads it as its input.
+    /// It counts only for a git that changes something.
     pub message: Option<Vec<u8>>,
+    /// Is put in the room for the command as a file with paths, each of which ends with a zero byte.
+    pub paths: Option<Vec<u8>>,
     /// Every variable of git, each with its name and value.
     pub environment: Vec<(Vec<u8>, Vec<u8>)>,
     pub changes: Changes,
+    pub stores: Stores,
     /// The full names of the branches and tags that git makes, beside what it does with the checked-out branch.
     pub new_names: Vec<Vec<u8>>,
     /// The most bytes that are kept of each output.
@@ -169,6 +194,8 @@ pub struct Room {
     pub(super) known: Vec<Vec<u8>>,
     /// Those of them that are submodules, by their full paths.
     pub(super) submodules: Vec<Vec<u8>>,
+    /// Those of the known files that are links, as the index has them.
+    pub(super) links: BTreeSet<StoredLink>,
     /// What the `info/attributes` of the repository holds in the room for the command.
     attributes: Vec<u8>,
     /// The content of the user's own ignore file, when it counts.
@@ -213,6 +240,7 @@ impl Room {
             covers: Vec::new(),
             known: Vec::new(),
             submodules: Vec::new(),
+            links: BTreeSet::new(),
             attributes,
             ignored: None,
             own: Own::default(),
@@ -296,7 +324,9 @@ impl Room {
     }
 
     /// Runs git in a room of its own, notes it meanwhile, and returns when that room is gone.
-    fn run_the_command(&self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
+    /// It refuses what git would store when that holds a new link which leads out, and nothing is changed then.
+    fn run_the_command(&mut self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
+        let mut refused = None;
         let folder = self.maker.new_folder()?;
         let noted = Noted::begin(
             self.maker.camp_folder(),
@@ -305,30 +335,45 @@ impl Room {
             folder,
             &self.noting,
         )?;
-        noted.follow(|folder| {
-            if run.changes != Changes::ProjectFiles {
-                return self.start(folder, run, None, ends);
+        let done = noted.follow(|folder| {
+            if run.changes != Changes::ProjectFiles && run.stores != Stores::Index {
+                return self.start(folder, run, None, &mut refused, ends);
             }
-            let index = OwnIndex::take(&self.checkout.git_folder, folder)?;
-            let done = self.start(folder, run, Some(&index), ends)?;
-            index.put_back().map_err(Broken::AfterStart)?;
+            let mut index = OwnIndex::take(&self.checkout.git_folder, folder)?;
+            let done = self.start(folder, run, Some(&index), &mut refused, ends)?;
+            let filled = index.fill_lock().map_err(Broken::AfterStart)?;
+            if let Some(lock) = filled.filter(|_| run.stores == Stores::Index) {
+                refused = self.refuse_added_links(&lock, ends).err();
+            }
+            if refused.is_none() {
+                index.put_back().map_err(Broken::AfterStart)?;
+            }
             Ok(done)
-        })
+        })?;
+        refused.map_or(Ok(done), Err)
     }
 
     /// Runs git in the room for the command, which has the folder given, with the index when it gets one of its own.
+    /// `refused` gets the reason when git is kept from making its commit.
     fn start(
-        &self,
+        &mut self,
         folder: &Folder,
         run: &Run,
         index: Option<&OwnIndex>,
+        refused: &mut Option<Vec<u8>>,
         ends: &Ends,
     ) -> Result<Done, Broken> {
         let failed = |error: io::Error| could_not_run(error.to_string().as_bytes());
         let (their_input, to_git) = io::pipe().map_err(failed)?;
         let (from_git, their_output) = io::pipe().map_err(failed)?;
         let (errors_from_git, their_errors) = io::pipe().map_err(failed)?;
-        let mut input = Input::new(to_git, run.input.clone()).map_err(failed)?;
+        let mut input = match &run.message {
+            Some(message) if run.stores == Stores::Commit => {
+                Input::held_after(to_git, vec![b'\n'; LINES_BEFORE_MESSAGE], message)
+            }
+            _ => Input::new(to_git, run.input.clone()),
+        }
+        .map_err(failed)?;
         let mut output = Output::new(from_git, run.most).map_err(failed)?;
         let mut errors = Output::new(errors_from_git, run.most).map_err(failed)?;
         let mut holds = self.places_for(run);
@@ -350,10 +395,20 @@ impl Room {
             arguments: run.arguments.iter().map(|one| text(one)).collect(),
         });
         let stdio = [their_input.into(), their_output.into(), their_errors.into()];
+        // An index that is there before git starts was left by another git, or planted.
+        let left_over = match run.stores {
+            Stores::Commit => self.next_indexes()?,
+            Stores::Nothing | Stores::Index => BTreeSet::new(),
+        };
         let mut program = self
             .maker
             .start(folder, list, Vec::<OwnedFd>::new(), stdio)?;
-        let status = follow(&mut program, &mut input, [&mut output, &mut errors], ends)
+        let may_go_on = || {
+            *refused = self.refuse_committed_links(&left_over, ends).err();
+            refused.is_none()
+        };
+        let outputs = [&mut output, &mut errors];
+        let status = follow(&mut program, &mut input, outputs, ends, may_go_on)
             .map_err(|error| Broken::AfterStart(failed(error)))?;
         let went = how_it_went(folder, &errors.kept, Some(status))?;
         Ok(Done {
@@ -386,8 +441,13 @@ impl Room {
         if let Some(content) = &self.ignored {
             put(&mut places, put_in(IGNORE_FILE.to_vec(), content));
         }
-        if let Some(content) = &run.message {
+        if let Some(content) = &run.message
+            && run.stores != Stores::Commit
+        {
             put(&mut places, put_in(MESSAGE_FILE.to_vec(), content));
+        }
+        if let Some(content) = &run.paths {
+            put(&mut places, put_in(PATHS_FILE.to_vec(), content));
         }
         let mut holds = RoomPlaces {
             places,
@@ -549,11 +609,13 @@ impl Room {
 
 /// Carries the input and the outputs of the program that makes the room for the command, until it has ended.
 /// When one of the ends comes, the program is asked to end, and killed when it has not after a while.
+/// `may_go_on` is asked once all but the input that is held back is written, and tells whether the program gets that too.
 fn follow(
     program: &mut Running,
     input: &mut Input,
     [output, errors]: [&mut Output; 2],
     ends: &Ends,
+    mut may_go_on: impl FnMut() -> bool,
 ) -> io::Result<std::process::ExitStatus> {
     let mut ends = *ends;
     // When the program is killed, and when what is left in its pipes is given up.
@@ -566,6 +628,13 @@ fn follow(
         }
         if give_up_at.is_some_and(|at| Instant::now() >= at) {
             break;
+        }
+        if input.is_held() && !has_ended && kill_at.is_none() {
+            if may_go_on() {
+                input.go_on();
+            } else {
+                input.end();
+            }
         }
         let wake = {
             let others: &[_] = if has_ended {

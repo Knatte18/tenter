@@ -4,6 +4,7 @@
 //! Its look-ups tell what the list says about a path.
 //! What a user has settled is read here too, since the list holds the same logins and commands.
 
+mod links_out;
 mod network;
 mod settled;
 
@@ -20,12 +21,13 @@ use crate::list::{
     Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
 };
 use crate::look_up::{Found, find_program, look_up};
+pub use links_out::{HeldLinks, LinkOut};
 pub(crate) use network::Network;
 pub(crate) use settled::settled_form;
 pub use settled::{Agreement, read_settled};
 
 /// The version of the form that is written.
-pub(crate) const VERSION: u64 = 11;
+pub(crate) const VERSION: u64 = 12;
 
 /// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
@@ -83,6 +85,10 @@ pub struct List {
     pub caches: Vec<FullPath>,
     /// What another line opens for writing in `caches`, and that is searched though it is no place of its own.
     pub opened_in_caches: Vec<FullPath>,
+    /// Each link that led out when the list was made, in the folders that are searched for protected names
+    /// and that the list opens for writing.
+    #[serde(default, deserialize_with = "objects")]
+    pub links_out: Vec<LinkOut>,
     /// The open addresses. No two have the same host and port.
     #[serde(deserialize_with = "objects")]
     pub network: Vec<Address>,
@@ -328,6 +334,7 @@ impl List {
             policy_folders: Vec::new(),
             caches: Vec::new(),
             opened_in_caches: Vec::new(),
+            links_out: Vec::new(),
             network: Vec::new(),
             every_address: false,
             entries: Vec::new(),

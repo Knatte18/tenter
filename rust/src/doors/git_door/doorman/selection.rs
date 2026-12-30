@@ -7,7 +7,7 @@ use std::iter::once;
 use std::os::unix::ffi::OsStrExt;
 
 use super::covers::split_zero;
-use super::left_out::{IN_REPOSITORY, LeftOut, closed_by, needs_filter};
+use super::left_out::{IN_REPOSITORY, LeftOut, closed_by, leads_out, needs_filter};
 use super::pathspecs::{Pathspec, read_pathspec, written_of};
 use super::rooms::{Room, Unanswered, nearest};
 use super::settings::Purpose;
@@ -269,6 +269,13 @@ impl Room {
                 Skipped {
                     shown: self.seen_from_top(&path).to_vec(),
                     reason: IN_REPOSITORY.to_vec(),
+                    is_named: true,
+                    is_covered: false,
+                }
+            } else if let Some(leads_to) = self.way_out_on_disk(file) {
+                Skipped {
+                    shown: file.clone(),
+                    reason: leads_out(&leads_to),
                     is_named: true,
                     is_covered: false,
                 }

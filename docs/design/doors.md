@@ -82,6 +82,8 @@ A doorman that only passes the words on to `git` lets the agent run any program 
   and an agent may have made that repository.
 - An option can start a program or write a file, also one before the command, such as `-c core.fsmonitor=<program>`.
 - `git add` takes a file that the policy closes, and the agent then reads it in the history.
+- `git add` and `git commit` store a link that leads out of what the tent opens,
+  and a later checkout makes it on the real disk.
 
 So let through a few exact forms, such as `commit -m <text>`, in the repositories that you know,
 and turn off what starts programs, as with `-c core.hooksPath=/dev/null`.

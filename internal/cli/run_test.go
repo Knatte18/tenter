@@ -594,6 +594,17 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 		t.Errorf("the tent that made a .git in a cache and one beside it said %q; want only the second named", said)
 	}
 
+	const newLinks, oldLinks = "links that lead out of what the tent opened were made or changed while it ran", "links lead out of what the tent opens"
+	odd := filepath.Join(project.Folder, "a") + `\x1b[31m -> ` + filepath.Join(filepath.Dir(project.Folder), "beyond")
+	said = runTent(`ln -s ../beyond "$(printf 'a\033[31m')"; ln -s plain inside; for i in 1 2 3 4 5 6 7 8 9 10 11; do ln -s /tmp/x out-$i; done`)
+	if !strings.Contains(said, newLinks) || !strings.Contains(said, odd) || !strings.Contains(said, " and 2 more") || strings.Contains(said, "inside") {
+		t.Errorf("the tent that made links said %q; want %q, ten of the twelve that lead out and a count", said, odd)
+	}
+	said += runTent("true")
+	if strings.Count(said, newLinks) != 1 || strings.Count(said, oldLinks) != 1 || strings.Count(said, odd) != 2 || strings.Contains(said, "\x1b") {
+		t.Errorf("that tent and the next said %q; want the links named once at an end and once at a start, and no escape code", said)
+	}
+
 	// Whoever opens a pipe waits for a writer, who never comes.
 	runTent("mkdir -p pipes/_tenter && mkfifo pipes/_tenter/policy.yaml pipes/.git")
 	mustBeQuiet("after the one that made pipes")

@@ -15,7 +15,8 @@ use super::reach::TentPlaces;
 use super::read_list;
 use super::request::Taken;
 use super::rooms::{
-    Asking, Changes, Done, GRACE_AFTER_ASKING, MESSAGE_FILE, Noting, Report, Room, Run, Unanswered,
+    Asking, Changes, Done, GRACE_AFTER_ASKING, MESSAGE_FILE, Noting, PATHS_FILE, Report, Room, Run,
+    Stores, Unanswered,
 };
 use super::selection::Selection;
 use super::settings::Purpose;
@@ -156,7 +157,7 @@ impl Room {
         let mut options = request.options.clone();
         let mut chosen = Selection::default();
         let mut paths: Vec<Vec<u8>> = Vec::new();
-        let mut input = Vec::new();
+        let mut paths_file = None;
         let mut purpose = Purpose::TheCommand;
         let is_all = request.has("--all");
         if request.contradicts_itself() {
@@ -178,7 +179,9 @@ impl Room {
                 options.push("--include".into());
             }
             if !chosen.is_emptied {
-                (input, paths) = on_input(&chosen.paths);
+                let (content, from_file) = paths_from(PATHS_FILE, &chosen.paths);
+                paths_file = Some(content);
+                paths = from_file;
             } else if request.has("--include") {
                 options.retain(|option| option != "--include");
             } else {
@@ -187,13 +190,23 @@ impl Room {
         }
         let mut arguments = vec![b"commit".to_vec()];
         arguments.extend(options.into_iter().map(String::into_bytes));
+        let stores = if purpose == Purpose::Question || request.has("--dry-run") {
+            Stores::Nothing
+        } else {
+            Stores::Commit
+        };
         if request.message.is_some() {
-            arguments.push([b"--file=".as_slice(), MESSAGE_FILE].concat());
+            let file = match stores {
+                Stores::Commit => b"-",
+                _ => MESSAGE_FILE,
+            };
+            arguments.push([b"--file=", file].concat());
         }
         arguments.extend(paths);
         let mut run = self.git(purpose, arguments);
         run.environment.extend(identity);
-        run.input = input;
+        run.stores = stores;
+        run.paths = paths_file;
         run.message = request
             .message
             .as_ref()
@@ -230,6 +243,7 @@ impl Room {
         let (input, options) = on_input(&chosen.paths);
         arguments.extend(options);
         let mut run = self.git(Purpose::TheCommand, arguments);
+        run.stores = Stores::Index;
         run.input = input;
         self.run_own(taken, run, &chosen.left, ends)
     }
@@ -286,10 +300,15 @@ impl Room {
 
 /// Returns the input that gives git the paths, and the options that make it read them.
 pub(super) fn on_input(paths: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
-    let mut input = paths.join(&0);
-    input.push(0);
-    let options = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-    (input, options.map(|option| option.into()).into())
+    paths_from(b"-", paths)
+}
+
+/// Returns the content of a file that gives git the paths, and the options that make it read them from there.
+fn paths_from(file: &[u8], paths: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut content = paths.join(&0);
+    content.push(0);
+    let from_file = [b"--pathspec-from-file=", file].concat();
+    (content, vec![from_file, b"--pathspec-file-nul".to_vec()])
 }
 
 /// Returns the answer to a command of which all that was named is left out.

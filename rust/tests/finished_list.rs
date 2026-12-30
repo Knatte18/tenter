@@ -36,6 +36,7 @@ fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {
     list["policy_folders"] = json!([]);
     list["caches"] = json!([]);
     list["opened_in_caches"] = json!([]);
+    list["links_out"] = json!([]);
     list
 }
 
@@ -64,8 +65,10 @@ fn takes_the_finished_list_in_its_one_form() {
     let mut older = with("version", json!(8));
     older.as_object_mut().unwrap().remove("git_commands");
     older.as_object_mut().unwrap().remove("outside");
+    older.as_object_mut().unwrap().remove("links_out");
     let older: List = serde_json::from_value(older).unwrap();
     assert!(older.outside.is_empty());
+    assert!(older.links_out.is_empty() && !older.knows_links_out());
     let words: Vec<&[u8]> = older
         .git_commands
         .iter()
@@ -79,7 +82,7 @@ fn takes_the_finished_list_in_its_one_form() {
         ("missing field", missing),
         ("unknown field", with("new", json!(1))),
         ("older version", with("version", json!(7))),
-        ("newer version", with("version", json!(12))),
+        ("newer version", with("version", json!(13))),
         ("unknown kind", with("places", json!([place("/p", "new")]))),
         ("relative path", with("places", json!([place("p", "read")]))),
         (
@@ -243,9 +246,21 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "store/theirs",
     ];
     list["opened_in_caches"] = all_raw(around, &opened_in_caches);
+    let link = |target: &str, path: &str| symlink(target, around.join(path)).unwrap();
+    link("/nowhere/known", "project/known");
+    link("/nowhere/old", "project/changed");
+    let known = |path: &str, leads_to: &str| {
+        let path = around.join(path);
+        json!({"path": raw(path.as_os_str().as_bytes()), "leads_to": raw(leads_to)})
+    };
+    list["links_out"] = json!([
+        known("project/changed", "/nowhere/old"),
+        known("project/known", "/nowhere/known"),
+    ]);
     let list: List = serde_json::from_value(list).unwrap();
     let before = find_made_names(&list);
     assert_eq!((before.names, before.unsearched), (vec![], vec![]));
+    assert_eq!(before.links.len(), 0);
 
     let deep = format!("project/plain/{}.git", "d/".repeat(100));
     make(&[
@@ -278,6 +293,19 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
     fs::rename(around.join("store/linked"), around.join("store/moved")).unwrap();
     make(&["store/moved/.git", "store/moved/inner/.git"]);
     symlink("moved", around.join("store/linked")).unwrap();
+    fs::remove_file(around.join("project/changed")).unwrap();
+    link("/nowhere/new", "project/changed");
+    link("missing/../../../beside", "project/plain/climbs");
+    link("link/../../beside", "project/through-a-link");
+    link("main/.git/config", "project/to-a-lock");
+    link("shut/file", "project/to-a-closed-folder");
+    link("library/file", "project/to-an-open-folder");
+    // The kernel goes up from the working folder of whoever asks, not from the written path.
+    let beside_plain = around.join("project/plain");
+    let up_from_proc = format!("/proc/self/cwd/../../..{}", beside_plain.display());
+    link(&up_from_proc, "project/up-from-proc");
+    link("ring", "project/ring");
+    link("/nowhere", "cache/unsearched/unseen");
     let hidden = around.join("project/hidden");
     fs::set_permissions(&hidden, Permissions::from_mode(0o000)).unwrap();
     // Its names can be read, and nothing in it can be looked at.
@@ -312,4 +340,22 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
     want.sort();
     assert_eq!(got.names, want);
     assert_eq!(got.unsearched, in_folder(&unsearched));
+    let leading = [
+        ("project/changed", "/nowhere/new"),
+        ("project/plain/climbs", "beside"),
+        ("project/through-a-link", "beside"),
+        ("project/to-a-closed-folder", "project/shut/file"),
+        ("project/to-a-lock", "project/main/.git/config"),
+        ("project/up-from-proc", "/proc/self/cwd"),
+    ];
+    let want = leading.map(|(path, leads_to)| (around.join(path), around.join(leads_to)));
+    let links = got.links.iter();
+    let links: Vec<_> = links
+        .map(|link| (link.path.as_path(), link.leads_to.as_path()))
+        .collect();
+    let want: Vec<_> = want
+        .iter()
+        .map(|(a, b)| (a.as_path(), b.as_path()))
+        .collect();
+    assert_eq!(links, want);
 }

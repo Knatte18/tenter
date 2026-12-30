@@ -311,6 +311,8 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
 - The search for the locked and closed names goes through what the lines open,
   but not through [a cache](packs.md#caches) that the policy itself does not open.
   It puts a path together only for a folder and for a name that may get a rule.
+- The same search notes the links in the folders open for writing,
+  and those that [lead out](paths.md#links-that-lead-out) go in the list.
 - A folder that it cannot read stops the list, and the refusal names the folder.
   It passes over a folder that is gone, and one that a folder of another user's closes.
   A folder of yours that can be listed and not searched stops the list too, at the first folder in it,
@@ -328,10 +330,11 @@ when its tent is gone.
 It ends with the exit code that it was given.
 
 - **It tells what the user must know**: that output was lost, or why no program was started and what to do about that,
-  and else the [protected names](paths.md#names-tenter-protects) that were made in the tent.
+  and else the [protected names](paths.md#names-tenter-protects) that were made in the tent,
+  and the [links that lead out](paths.md#links-that-lead-out) that the list does not hold with the same target.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
 - **It removes the record**, also when it cannot read one of the two files.
-  Without the list it says that it could not look for new protected names, and asks the user to look.
+  Without the list it says that it could not look for new protected names and links, and asks the user to look.
 - **It changes nothing unless the open file is the tent's own lock file and holds the lock.**
 - The search goes through what the list opens for writing, but not through [its caches](packs.md#caches).
   It looks for no more in a protected name that was not there when the list was made.
@@ -342,7 +345,8 @@ It ends with the exit code that it was given.
   No signal keeps the record from being removed.
 
 **A tent that `v1.1.0` or an older version made** starts `tenter` with the same word and arguments.
-Its finished list has a form that is no longer read, so no protected names are looked for, and the user is asked to look.
+Its finished list has a form that is no longer read, so no protected names or links are looked for,
+and the user is asked to look.
 
 ## The renewal of a login
 
@@ -434,13 +438,15 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader takes the versions 8 to 11 and refuses any other.
+The reader takes the versions 8 to 12 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
 So a live tent from before an update keeps its network.
 The git shim of a tent with version 8, 9 or 10 asks the git doorman in an older form.
 The doorman does not listen for such a tent, and `tenter up` names it as one to start again.
 A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`.
 One without `outside`, as every one of version 8 or 9, has no commands that run outside.
+One without `links_out`, as every one before version 12, does not tell which links led out at the start,
+so the end of its tent names none.
 Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where `null` is written, it also takes an empty list, or an empty text that is no path.
@@ -450,7 +456,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 11 |
+| `version` | The number 12 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
@@ -464,6 +470,7 @@ The kinds are [the same words](#places).
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
 | `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
+| `links_out` | `path` and `leads_to` of each [link that leads out](paths.md#links-that-lead-out), sorted. `leads_to` is where it leads with every link followed |
 | `network` | `host`, `port` and `decider` of each open address |
 | `every_address` | Whether every address on the internet is open |
 | `entries` | The addresses with rules: `host`, `port`, `decider`, `variable`, `local_port`, `trust`, `allow` and `login` |
@@ -569,7 +576,8 @@ A field without a value is left out.
 This follows from the change of program:
 
 - A signal that comes in the moment of either exec ends the process.
-  Before the tent there is then no message, and after it no exit code of the program, no advice and no new protected names.
+  Before the tent there is then no message, and after it no exit code of the program, no advice,
+  and no new protected names or links.
   The next tent removes the record.
 - A signal that comes right before an exec can be lost instead, and before the tent the program then starts all the same.
 - A tent runs the `tenter` that is installed when it ends.
@@ -882,7 +890,7 @@ These pieces decide what a tent holds, and what git may do:
 | `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
 | `finished` | Holds the finished list and the look-ups in it, and reads what is settled |
-| `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, and why a program was not found. It also checks the program and the `PATH` of a `renew` |
+| `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, the links that lead out of it, and why a program was not found. It also checks the program and the `PATH` of a `renew` |
 | `doors/git_door/doorman` | Says which requests the git doorman takes and in which checkout, and finds each `.git` that a tent can see. It clears up after a camp daemon that was killed: reads the notes of its commands, ends their processes and removes their locks |
 
 These are the camp daemon, and renew a login:

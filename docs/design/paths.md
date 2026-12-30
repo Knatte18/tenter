@@ -121,6 +121,26 @@ A symbolic link is a file that points to another place.
 - A link put into the path while tenter makes the tent is not followed.
   Before the program starts, tenter checks that every folder and lock landed where it should, and stops when one did not.
 
+### Links that lead out
+
+A link in a folder that the agent can write in can lead to a place that the policy does not open.
+The agent gains nothing by it in the tent.
+But a program outside that later writes by the link's name changes what it leads to, with your rights.
+
+- **A link leads out unless its target, with every link on the way followed, lies in a place that the tent opens**,
+  for reading or for writing. The target need not be there.
+- A target that the policy closes, or that is [locked](#names-tenter-protects), counts as outside.
+- So does one in `/tmp`, `/dev` or `/proc`, unless a line opens a place there,
+  since outside the tent it is another folder or file than in it.
+- A target that goes through a path below `/proc` or `/dev` and then up with `..` counts as outside,
+  since where it goes on depends on who asks.
+- `tenter run` names the links that lead out when a tent starts, and when it ends those that are new or changed since then.
+  It names at most ten, and says how many more there are.
+- It looks in the folders that the tent can write in, but not in [the caches of the packs](packs.md#caches)
+  or in a git folder. It passes over a link that a line of the policy names.
+- **It changes and removes no link**, since you may have made it on purpose, as to share a folder between checkouts.
+- [The git door](git.md#links-that-lead-out) stores and makes no such link.
+
 ## Places no line can name
 
 Tenter makes some places for every tent. A line in any list that leads to one of them is refused, also through a link or a `*`:

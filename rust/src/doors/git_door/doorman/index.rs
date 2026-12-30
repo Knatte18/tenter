@@ -30,6 +30,8 @@ pub(super) struct OwnIndex {
     lock: File,
     /// Which file the copy is as the git finds it, when there is an index.
     before: Option<(u64, u64)>,
+    /// Whether the lock holds what git has written.
+    is_filled: bool,
     /// Whether the lock has become the real index.
     is_placed: bool,
 }
@@ -56,6 +58,7 @@ impl OwnIndex {
             git_folder: git_folder.to_path_buf(),
             lock,
             before: None,
+            is_filled: false,
             is_placed: false,
         };
         DirBuilder::new()
@@ -94,25 +97,35 @@ impl OwnIndex {
         self.folder.join(INDEX)
     }
 
-    /// Makes the copy the real index when git has written it anew, and unlocks the index.
-    pub fn put_back(mut self) -> Result<(), Vec<u8>> {
+    /// Copies to the lock what git has written, and returns the path of the lock.
+    /// It returns nothing when git has not written the index anew. It may be called once.
+    pub fn fill_lock(&mut self) -> Result<Option<PathBuf>, Vec<u8>> {
         let own = self.path();
         let now = file_at(&own);
         if now.is_none() || now == self.before {
-            return Ok(());
+            return Ok(None);
         }
-        let real = self.git_folder.join(INDEX);
         let lock_path = self.git_folder.join(LOCK);
-        let mut place = || -> io::Result<()> {
+        let mut fill = || -> io::Result<()> {
             let mut from = File::open(&own)?;
             // Git has given its file the rights that the repository's settings ask for.
             let rights = from.metadata()?.mode() & 0o777;
             self.lock.set_permissions(Permissions::from_mode(rights))?;
-            copy_with_time(&mut from, &mut self.lock)?;
-            fs::rename(&lock_path, &real)
+            copy_with_time(&mut from, &mut self.lock)
         };
-        place().map_err(|error| failure("write", &real, error))?;
-        self.is_placed = true;
+        fill().map_err(|error| failure("write", &lock_path, error))?;
+        self.is_filled = true;
+        Ok(Some(lock_path))
+    }
+
+    /// Makes the lock the real index when it holds what git has written, and unlocks the index.
+    pub fn put_back(mut self) -> Result<(), Vec<u8>> {
+        if self.is_filled {
+            let real = self.git_folder.join(INDEX);
+            fs::rename(self.git_folder.join(LOCK), &real)
+                .map_err(|error| failure("write", &real, error))?;
+            self.is_placed = true;
+        }
         Ok(())
     }
 }

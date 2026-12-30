@@ -1,5 +1,6 @@
 //! Makes the finished list from a policy and its packs.
-//! It also works out what a list means for the names that tenter protects, and for a program that a tent lacked.
+//! It also works out what a list means for the names that tenter protects, for the links that lead out of a tent,
+//! and for a program that a tent lacked.
 
 mod absent;
 mod caches;
@@ -8,6 +9,7 @@ mod folders;
 mod levels;
 mod lines;
 mod links;
+mod links_out;
 mod listed;
 mod logins;
 mod made;
@@ -26,6 +28,7 @@ mod sources;
 use crate::look_up;
 pub use absent::explain_absence;
 pub use closing::Closing;
+pub(crate) use links_out::describe_links_out;
 pub use listed::{Question as ListQuestion, Read as ReadList, read_list};
 pub use made::{Made, describe_made_names, find_made_names};
 pub use making::Refused;

@@ -1,8 +1,9 @@
-//! Finds the protected names that came into being in a tent, and that may start a program outside.
+//! Finds the protected names that came into being in a tent, and that may start a program outside,
+//! and the links made there that lead out of it.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::{self, DirEntry};
+use std::fs::{self, DirEntry, FileType};
 use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -10,33 +11,47 @@ use std::path::{Path, PathBuf};
 
 use rustix::process::geteuid;
 
-use crate::finished::{Kind, List};
+use super::links_out::{LinksIn, describe, links_out};
+use crate::finished::{Kind, LinkOut, List};
 use crate::policy;
 
 /// What a search for made names found, each sorted by path.
 #[derive(Default)]
 pub struct Made {
     pub names: Vec<PathBuf>,
+    /// The links that lead out of what the list opens.
+    pub links: Vec<LinkOut>,
     /// The folders that could not be searched to the end, as when a program in the tent took away the right.
     pub unsearched: Vec<PathBuf>,
 }
 
 /// Returns what the user must know about the protected names that were made since the list was, one text for each,
-/// and about each folder that could not be searched. A text can hold any bytes.
+/// about the links that lead out, and about each folder that could not be searched. A text can hold any bytes.
 pub fn describe_made_names(list: &List) -> Vec<Vec<u8>> {
     const IS_MADE: &[u8] =
         b" was not there when the tent started, and can start a program outside: look at it first";
     const IS_UNSEARCHED: &[u8] =
         b" cannot be searched, so tenter does not know whether a name it protects was made there";
-    let Made { names, unsearched } = find_made_names(list);
+    const ARE_MADE: &[u8] =
+        b"links that lead out of what the tent opened were made or changed while it ran";
+    let Made {
+        names,
+        links,
+        unsearched,
+    } = find_made_names(list);
     let about = |path: &PathBuf, words| [path.as_os_str().as_bytes(), words].concat();
     let names = names.iter().map(|path| about(path, IS_MADE));
     let unsearched = unsearched.iter().map(|path| about(path, IS_UNSEARCHED));
-    names.chain(unsearched).collect()
+    names
+        .chain(describe(ARE_MADE, &links))
+        .chain(unsearched)
+        .collect()
 }
 
 /// Goes through the folders that the list opens for writing, as they are now, but not through its caches.
 /// It returns the protected names there that were not there when the list was made, and does not look for more in those.
+/// It also returns the links that lead out and that did not lead there when the list was made,
+/// but none for a list that does not tell which did.
 /// A folder opened in a cache that now lies behind a link counts as one that could not be searched.
 pub fn find_made_names(list: &List) -> Made {
     let of_kind = |kind| list.places.iter().filter(move |place| place.kind == kind);
@@ -50,6 +65,7 @@ pub fn find_made_names(list: &List) -> Made {
         known: list.protected_names.iter().map(|p| p.as_path()).collect(),
         policy_folders: list.policy_folders.iter().map(|p| p.as_path()).collect(),
         waiting: Vec::new(),
+        links: Vec::new(),
         made: Made::default(),
     };
     let writable = of_kind(Kind::Write).map(|place| place.path.as_path());
@@ -80,6 +96,13 @@ pub fn find_made_names(list: &List) -> Made {
     while let Some(folder) = search.waiting.pop() {
         search.go_through(&folder);
     }
+    if list.knows_links_out() {
+        search.made.links = links_out(list, &search.links);
+        search
+            .made
+            .links
+            .retain(|link| list.links_out.binary_search(link).is_err());
+    }
     search.made.names.sort();
     search.made.unsearched.sort();
     search.made
@@ -100,6 +123,8 @@ struct Search<'a> {
     known: HashSet<&'a Path>,
     policy_folders: HashSet<&'a Path>,
     waiting: Vec<Folder>,
+    /// Every link in the folders that were gone through.
+    links: Vec<LinksIn>,
     made: Made,
 }
 
@@ -113,7 +138,7 @@ impl Search<'_> {
         decided.next().unwrap_or(false)
     }
 
-    /// Notes the made names in the folder, and the folders in it that are to be searched.
+    /// Notes the made names and the links in the folder, and the folders in it that are to be searched.
     /// It passes over a folder that is gone, and one of another user's that is closed to this one:
     /// no program in a tent can open that one either.
     fn go_through(&mut self, folder: &Folder) {
@@ -126,11 +151,23 @@ impl Search<'_> {
             }
         };
         let mut is_whole = true;
+        let mut links = Vec::new();
         for entry in entries {
             match entry.and_then(|entry| name_and_kind(&entry)) {
-                Ok((name, is_folder)) => self.look_at(folder, name, is_folder),
+                Ok((name, kind)) => {
+                    if kind.is_symlink() {
+                        links.push(name.as_bytes().to_vec());
+                    }
+                    self.look_at(folder, name, kind.is_dir());
+                }
                 Err(_) => is_whole = false,
             }
+        }
+        if !links.is_empty() {
+            self.links.push(LinksIn {
+                folder: folder.path.as_os_str().as_bytes().to_vec(),
+                names: links,
+            });
         }
         if !is_whole {
             self.made.unsearched.push(folder.path.clone());
@@ -160,9 +197,9 @@ impl Search<'_> {
     }
 }
 
-/// Returns the name of what the entry stands for, and whether it is a folder.
-fn name_and_kind(entry: &DirEntry) -> io::Result<(OsString, bool)> {
-    Ok((entry.file_name(), entry.file_type()?.is_dir()))
+/// Returns the name and the kind of what the entry stands for.
+fn name_and_kind(entry: &DirEntry) -> io::Result<(OsString, FileType)> {
+    Ok((entry.file_name(), entry.file_type()?))
 }
 
 /// Reports whether tenter protects the name in a folder that the policy opens, or that only a pack does.

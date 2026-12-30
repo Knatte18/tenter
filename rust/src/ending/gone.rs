@@ -32,8 +32,8 @@ const LIST_FILE: &str = "list";
 
 /// What the finished list of a tent that is gone is searched for, as the disk is now.
 pub struct Searches {
-    /// Returns what the user must know about the protected names that were made in the tent, one text for each.
-    /// A text can hold any bytes.
+    /// Returns what the user must know about the protected names, and the links that lead out, that were made
+    /// in the tent. A text can hold any bytes.
     pub made_names: fn(&List) -> Vec<Vec<u8>>,
     /// Returns why the tent did not have the program with the name, in words that are safe to print.
     pub absence: fn(&List, &[u8]) -> &'static str,
@@ -103,8 +103,8 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
         Err(reason) => {
             let words = if went.is_ok() {
                 format!(
-                    "tenter cannot look for new protected names, since {reason}: \
-                     look yourself for new names such as .git where the tent could write"
+                    "tenter cannot look for new protected names and links, since {reason}: \
+                     look yourself for new names such as .git, and for links, where the tent could write"
                 )
             } else {
                 format!("tenter cannot say what to do about the error below, since {reason}")
@@ -133,17 +133,19 @@ fn read_list(file: &Path) -> Result<List, String> {
     })
 }
 
-/// Names the protected names that came into being while the tent of the list was live.
+/// Names the protected names, and the links that lead out, that came into being while the tent of the list was live.
 fn tell_made_names(list: List, signals: io::Result<Signals>, searches: &Searches) {
     let made_names = searches.made_names;
     match search(signals, move || made_names(&list)) {
         Ok(texts) => texts.iter().for_each(|text| warn(text)),
         Err(Unfinished::Signal(number)) => {
-            let start = "the search for new protected names was cut off by a signal";
+            let start = "the search for new protected names and links was cut off by a signal";
             warn(format!("{start}: {}", name_of(number)).as_bytes());
         }
         Err(Unfinished::Failed(error)) => {
-            warn(format!("tenter cannot look for new protected names: {error}").as_bytes());
+            warn(
+                format!("tenter cannot look for new protected names and links: {error}").as_bytes(),
+            );
         }
     }
 }

@@ -9,6 +9,7 @@ use super::levels::{Level, strongest};
 use super::lines::{
     GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, Starred, TENTER_NAME, is_always_locked, matches,
 };
+use super::links_out::LinksIn;
 use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
 use super::made::{is_guarded, is_out_of_reach};
 use super::making::Refused;
@@ -66,6 +67,8 @@ pub struct Search<'a> {
     pub git_paths: Vec<Vec<u8>>,
     /// Each link that has the place of a protected name.
     pub linked_names: Vec<Vec<u8>>,
+    /// Every link in the folders that the search went through.
+    pub links: Vec<LinksIn>,
     pub protected_names: Vec<Vec<u8>>,
     pub checkouts: Vec<Checkout>,
     /// The git folder of each repository that a worktree among `checkouts` belongs to.
@@ -159,6 +162,7 @@ impl Gathered<'_> {
         search.searched.clear();
         search.git_paths.clear();
         search.linked_names.clear();
+        search.links.clear();
         search.protected_names.clear();
         search.ruled.clear();
         for path in self.rules.keys() {
@@ -268,14 +272,15 @@ impl Gathered<'_> {
     }
 
     /// Returns a step for each thing in the folder that matters, in the order of their names.
-    /// Every folder matters, and of the rest only what a rule or a name may cover.
-    fn steps_in(&self, folder: &[u8], by_policy: bool) -> Result<Vec<Step>, Refused> {
+    /// Every folder matters, and of the rest only what a rule or a name may cover. It notes the links there.
+    fn steps_in(&mut self, folder: &[u8], by_policy: bool) -> Result<Vec<Step>, Refused> {
         let entries = entries(folder).map_err(|error| {
             let start = b"tenter cannot look for names to lock and close: ";
             Refused::without_line(&[start, explain(&error, folder).as_slice()].concat())
         })?;
         let ruled = self.search.ruled.get(folder);
         let mut steps = Vec::new();
+        let mut links = Vec::new();
         for (name, kind) in entries {
             let is_held = name == RECORDS_NAME || is_guarded(&name, by_policy);
             if kind.is_symlink() {
@@ -285,6 +290,7 @@ impl Gathered<'_> {
                         is_in_policy_folder: by_policy,
                     });
                 }
+                links.push(name);
                 continue;
             }
             let is_named = || {
@@ -299,6 +305,12 @@ impl Gathered<'_> {
                     is_in_policy_folder: by_policy,
                 });
             }
+        }
+        if !links.is_empty() {
+            self.search.links.push(LinksIn {
+                folder: folder.to_vec(),
+                names: links,
+            });
         }
         Ok(steps)
     }

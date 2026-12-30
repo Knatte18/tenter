@@ -32,7 +32,7 @@ use crate::camp::{
 use crate::camp_path::POLICY_NAME;
 use crate::daemon::{self, NotAsked, ask_to_serve};
 use crate::decide::renewal::{Unfit, Writer, check_program};
-use crate::decide::{PROXY_PORT, is_unmatched_exclude};
+use crate::decide::{PROXY_PORT, describe_links_out, is_unmatched_exclude};
 use crate::doors::outside_door;
 use crate::ending;
 use crate::finished::{List, OutsideCommand};
@@ -450,7 +450,8 @@ fn check_started_programs(camps: &Camps, list: &List) -> Result<(), Refusal> {
     check_outside_programs(list, &writers)
 }
 
-/// Tells the user what the list says about itself, and which lines of the policy open and close nothing.
+/// Tells the user what the list says about itself, which links lead out of what it opens,
+/// and which lines of the policy open and close nothing.
 /// It leaves out a bare name under `exclude`, and also says so when every address is open.
 fn note_list(list: &List) {
     for note in &list.notes {
@@ -458,6 +459,9 @@ fn note_list(list: &List) {
     }
     for warning in &list.warnings {
         warn(warning.as_bytes());
+    }
+    if let Some(words) = describe_links_out(list) {
+        warn(&words);
     }
     let skipped = list.skipped.iter();
     // Closing a name in case it turns up is no mistake, and a warning at every start would hide the others.

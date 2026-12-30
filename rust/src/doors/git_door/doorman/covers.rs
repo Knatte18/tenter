@@ -9,6 +9,7 @@ use std::thread;
 use rustix::fs::{CWD, FileType, fstat};
 
 use super::git_names::names_in;
+use super::links::StoredLink;
 use super::rooms::{Room, nearest, plain, put_in};
 use super::settings::Purpose;
 use crate::doors::door::waiting::Ends;
@@ -45,6 +46,7 @@ impl Room {
         let done = answer?;
         self.known.clear();
         self.submodules.clear();
+        self.links.clear();
         self.covers.clear();
         for entry in split_zero(&done.output) {
             let file = entry
@@ -52,6 +54,7 @@ impl Room {
                 .position(|&byte| byte == b'\t')
                 .map_or(&b""[..], |at| &entry[at + 1..]);
             self.known.push(file.to_vec());
+            self.links.extend(StoredLink::of_entry(entry, 1));
             if !entry.starts_with(SUBMODULE) {
                 continue;
             }

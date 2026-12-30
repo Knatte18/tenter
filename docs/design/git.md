@@ -174,6 +174,7 @@ The rest of its rules:
 - **It follows a `.git` that points to another place only for [a real worktree](#worktrees)** or submodule.
 - **It never adds a closed file or a new repository.** It leaves it out, adds the rest, and names it.
   A file that `files` puts in the checkout counts as closed there.
+- **It stores and makes no new link that leads out** of what the tent opens, as [below](#links-that-lead-out).
 - **It refuses an option it does not know**, and [a list](#options-the-door-takes) holds those it knows.
 - **It refuses a commit, and every [command on branches and commits](#commands-on-branches-and-commits)
   but `git branch` and `git tag`, when a merge has set changes aside**, since git would start a program to bring them back.
@@ -227,8 +228,10 @@ The notes stay for a later `tenter up` to try again, but `tenter down` removes t
 
 ### What the doorman leaves out
 
-`git add`, and `git commit` with `-a`, `-i`, `-o` or paths, leave out closed files, files that need a filter and other repositories.
-The rest is taken, and the answer names what is left out, with the line that closes it or the name of the filter.
+`git add`, and `git commit` with `-a`, `-i`, `-o` or paths, leave out closed files, files that need a filter,
+[links that lead out](#links-that-lead-out) and other repositories.
+The rest is taken, and the answer names what is left out,
+with the line that closes it, the name of the filter or where the link leads.
 
 - What tenter closes by a rule of its own, such as `.tenter`, is named only when the command names it.
 - A closed file that git ignores too, such as an `.env` in `.gitignore`, is named only when the command names it or has `-f`.
@@ -239,10 +242,41 @@ The rest is taken, and the answer names what is left out, with the line that clo
 - The answer names at most 50 files for each reason, and then how many more there are.
 - When all that the command names is left out, nothing is added or committed, and the exit code is 1.
   `git commit -i` then still commits what is staged.
-- What is staged already is committed as it is.
+- What is staged already is committed as it is, but a new link that leads out stops the commit.
   With paths and without `-i`, git reads the named files again,
   so a staged file that would be left out is not committed, and stays staged.
 - In an open folder inside a closed one, git finds a new file only when the command names that file and no other.
+
+### Links that lead out
+
+A link leads out when it leads to a place that the asking tent does not open, by [the rule for paths](paths.md#links-that-lead-out).
+Such a link in a commit would be made on the real disk by a later checkout.
+The doorman therefore refuses a command that would store or make a new one.
+The answer names the link and where it leads, and the files, the index and the branch are as before.
+
+| Command | What is judged |
+| --- | --- |
+| `git add` | The links in the index that git has written, before that becomes the real one |
+| `git commit` | The links in the index that git makes the commit from, before git gets the message |
+| `git cherry-pick`, `git revert` | The links in the files that come of it, before git does the command |
+| `git mv`, and what writes files, such as `git restore` and `git switch` | Each link that git would make, from its new place |
+
+- **For the first three rows, what git has stored counts**, and not what lies in the checkout.
+  An agent that swaps a file for a link while git works gains nothing.
+- A link that led out before the command, in the index for `add` and in the last commit for the others, stops nothing.
+  One that did not, and leads out when the command has changed another link on its way, stops it.
+- A link that lies in the checkout already, and that git would write the same again, stops nothing.
+- `git mv` judges both what the index has and what lies on the disk before git moves it.
+  A swap on the disk while git works is not caught.
+- A command that changes only the index from a commit, such as `git restore --staged` or `git reset` without `--hard`,
+  is not judged, and the commit that would store the link is.
+- A merge that was begun outside and brings such a link must be concluded outside.
+- The answer follows only the links that the tent can see, so it tells nothing about those outside.
+
+The git that commits stores its files first, and then reads the message.
+The doorman sends it more empty lines than the pipes on the way can hold, which git leaves out of the message.
+Once git has taken them, the files are stored, and the doorman looks at the links.
+Then it sends the message, or none, and without a message git makes no commit and removes its locks.
 
 ### Commands that change files
 
@@ -265,7 +299,8 @@ The answer names the file, and nothing is changed. It is refused over a file tha
 - lies behind a link, when the command would remove or move it;
 - would be moved by `mv` between two folders that the policy opens for writing apart,
   as when one of them lies in a closed or read-only folder;
-- lies outside the repository.
+- lies outside the repository;
+- would become a [link that leads out](#links-that-lead-out).
 
 `add` and `commit` [leave such files out](#what-the-doorman-leaves-out) instead.
 

@@ -208,9 +208,11 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   The proxy puts the real one in the requests that the pack allows.
 - **Commits go through the git door.** Its part outside the tent, the git doorman, checks each command and carries it out.
   `git add` and `git commit -m` work as usual, but skip git hooks.
-  `git add` leaves out closed files, other repositories, and files that need a filter, as with Git LFS.
+  `git add` leaves out closed files, other repositories, links that lead out of what the tent opens,
+  and files that need a filter, as with Git LFS.
   Others, such as `git restore`, `git switch` and `git cherry-pick`, work when the policy lists them under `git`,
-  and change nothing at all when one of the files is closed or locked.
+  and change nothing at all when one of the files is closed or locked,
+  or when a link that they would make leads out of what the tent opens.
   Commands that only look, such as `git status` and `git log`, work too.
   The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
   [Git](docs/design/git.md) says more.
@@ -257,6 +259,9 @@ This is how an agent gets more with `tenter ask`:
   It does not look in the [caches](docs/design/packs.md#caches) of the packs, such as `~/go/pkg/mod`,
   where a `.git` is not locked either.
   Look at it before you use the project.
+- **The agent can leave a link that leads out of the folders you open.**
+  A program outside that writes by the link's name then changes what the link leads to.
+  `tenter run` names such links when a tent starts and when it ends, and the git door stores and makes none.
 - **What the agent writes can do harm when you run it outside the tent**, such as a build script or a test.
   Look at its changes first.
 - **A fault in the Linux kernel** can open a tent. Only a virtual machine protects against that.
