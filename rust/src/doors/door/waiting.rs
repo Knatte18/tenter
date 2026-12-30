@@ -1,27 +1,18 @@
-//! The one wait of the camp daemon: it moves what the pipes of a program hold, and watches for what can end the wait,
-//! so that one thread carries a command of git from its start to its end.
+//! The one wait of a door: it moves what the pipes of a program hold, and watches for what can end the wait,
+//! so that one thread carries a command from its start to its end.
 
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{Errno, ioctl_fionbio};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
-/// The most bytes that the agent gets of each output.
-pub const MOST_PASSED_ON: usize = 1 << 20;
-
-/// The most bytes of an answer that the doorman itself reads.
-pub const MOST_ANSWERED: usize = 32 << 20;
-
 /// The most bytes that are kept of what a program of tenter's own writes to its errors.
 pub(crate) const MOST_SAID: usize = 64 << 10;
-
-/// How long a git that may write has to end by itself after it was asked to.
-pub(super) const GRACE_AFTER_ASKING: Duration = Duration::from_secs(2);
 
 /// How many bytes are read at a time.
 const CHUNK: usize = 8 << 10;
@@ -42,7 +33,7 @@ pub struct Ends<'a> {
 impl Ends<'_> {
     /// Reports whether the one who asked is gone, or the tent or the door has ended.
     /// The time for the command does not count.
-    pub(super) fn is_abandoned(&self) -> bool {
+    pub(crate) fn is_abandoned(&self) -> bool {
         let watched = Ends {
             deadline: None,
             ..*self
@@ -281,13 +272,13 @@ impl Drop for Running {
 }
 
 /// Returns the words that tell how a program ended that did not end well, and nothing when it did.
-pub(super) fn how_it_ended(status: ExitStatus) -> Option<String> {
+pub(crate) fn how_it_ended(status: ExitStatus) -> Option<String> {
     let signal = status.signal().map(|signal| format!("signal {signal}"));
     signal.or_else(|| (!status.success()).then(|| status.to_string()))
 }
 
 /// Reads what can be read now from the socket into `line`, and reports whether the line is whole.
-pub(super) fn read_line(mut socket: impl Read, line: &mut Vec<u8>) -> io::Result<bool> {
+pub(crate) fn read_line(mut socket: impl Read, line: &mut Vec<u8>) -> io::Result<bool> {
     let mut chunk = [0; CHUNK];
     match socket.read(&mut chunk) {
         Ok(0) => Err(ErrorKind::UnexpectedEof.into()),

@@ -11,7 +11,7 @@ use super::left_out::{IN_REPOSITORY, LeftOut, closed_by, needs_filter};
 use super::pathspecs::{Pathspec, read_pathspec, written_of};
 use super::rooms::{Room, Unanswered, nearest};
 use super::settings::Purpose;
-use super::waiting::Ends;
+use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::shim::request::Request;
 use crate::finished::{Kind, Place};
 use crate::list::is_covered;

@@ -12,15 +12,22 @@ use super::judge::find_checkout;
 use super::left_out::LeftOut;
 use super::maker::Maker;
 use super::reach::TentPlaces;
+use super::read_list;
 use super::request::Taken;
-use super::rooms::{Asking, Changes, Done, MESSAGE_FILE, Noting, Report, Room, Run, Unanswered};
+use super::rooms::{
+    Asking, Changes, Done, GRACE_AFTER_ASKING, MESSAGE_FILE, Noting, Report, Room, Run, Unanswered,
+};
 use super::selection::Selection;
-use super::settings::{Purpose, Variables};
-use super::waiting::{Ends, GRACE_AFTER_ASKING, MOST_PASSED_ON};
+use super::settings::Purpose;
 use super::your_settings::Reader;
-use super::{failure, read_list};
+use crate::doors::door::doorway::Variables;
+use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::table::{Command, Work, joined};
+use crate::faults::failure;
 use crate::finished::List;
+
+/// The most bytes that the agent gets of each output.
+pub const MOST_PASSED_ON: usize = 1 << 20;
 
 /// The file in a git folder that holds the changes that a merge set aside.
 const AUTOSTASH: &str = "MERGE_AUTOSTASH";

@@ -24,8 +24,9 @@ use rustix::process::Pid;
 use serde_json::{Value, from_value, json};
 use tenter::camp::process::start_time;
 use tenter::doors::door::calling::{Call, Failed, Input};
+use tenter::doors::door::waiting::Ends;
 use tenter::doors::git_door::doorman::clear_killed;
-use tenter::doors::git_door::doorman::commands::{Tent, carry_out};
+use tenter::doors::git_door::doorman::commands::{MOST_PASSED_ON, Tent, carry_out};
 use tenter::doors::git_door::doorman::git_names::git_names;
 use tenter::doors::git_door::doorman::judge::find_checkout;
 use tenter::doors::git_door::doorman::maker::Maker;
@@ -33,7 +34,6 @@ use tenter::doors::git_door::doorman::pathspecs::{read_pathspec, written_of};
 use tenter::doors::git_door::doorman::request::read_request;
 use tenter::doors::git_door::doorman::rooms::{Asking, Changes, Noting, Room, Run};
 use tenter::doors::git_door::doorman::settings::Purpose;
-use tenter::doors::git_door::doorman::waiting::{Ends, MOST_PASSED_ON};
 use tenter::doors::git_door::doorman::your_settings::Reader;
 use tenter::repositories::repository;
 

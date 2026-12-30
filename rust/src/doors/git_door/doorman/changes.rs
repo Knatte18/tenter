@@ -14,7 +14,7 @@ use super::request::{LONGEST_ARGUMENTS, Taken, argument_size};
 use super::rooms::{Done, Room, Unanswered};
 use super::selection::in_groups;
 use super::settings::Purpose;
-use super::waiting::Ends;
+use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::shim::request::Request;
 use crate::doors::git_door::table::Work;
 use crate::finished::Kind;

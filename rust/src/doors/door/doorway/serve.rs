@@ -17,7 +17,7 @@ use rustix::io::Errno;
 use super::group::{Group, NotStarted, begin_marks};
 use crate::doors::door::calling::pass::{Theirs, send};
 use crate::doors::door::calling::{Call, Outcome};
-use crate::doors::git_door::doorman::waiting::Ends;
+use crate::doors::door::waiting::Ends;
 use crate::faults::catch;
 use crate::listening::{Arriving, next_connection, reply};
 

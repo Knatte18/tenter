@@ -9,8 +9,8 @@ use rustix::fs::{CWD, OFlags};
 
 use crate::camp::HeldTent;
 use crate::doors::door::calling::Call;
+use crate::doors::door::doorway::Variables;
 use crate::doors::door::doorway::serve::{Doorman, Programs, Work};
-use crate::doors::git_door::doorman::settings::Variables;
 use crate::finished::{List, OutsideCommand};
 use crate::list::{FullPath, Text};
 use crate::tent::open::without_links_as;

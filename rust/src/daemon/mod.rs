@@ -26,9 +26,9 @@ use signal_hook::iterator::Signals;
 
 use crate::ask::serve::Desk;
 use crate::camp::{CampProcess, Camps, HeldCamp};
+use crate::doors::door::doorway::Variables;
 use crate::doors::git_door::doorman;
 use crate::doors::git_door::doorman::serve::GitDoorman;
-use crate::doors::git_door::doorman::settings::Variables;
 use crate::faults::{EXIT_FAILED, Faults, note_panics};
 use crate::helper::{Helper, Undone, Waits};
 use crate::list::{Object, Text};

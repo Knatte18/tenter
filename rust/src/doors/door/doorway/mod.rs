@@ -10,3 +10,6 @@ mod group;
 pub mod serve;
 
 pub use group::stop_left;
+
+/// Environment variables, such as those that a camp was started with, each with its name and value.
+pub type Variables = Vec<(Vec<u8>, Vec<u8>)>;

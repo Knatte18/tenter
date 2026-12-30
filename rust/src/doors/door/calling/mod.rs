@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind, PipeReader, PipeWriter, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use rustix::event::{PollFd, PollFlags, poll};
@@ -20,6 +20,9 @@ use crate::kernel::{self, Action};
 use crate::list::{Object, Text};
 use crate::terminal::{CHUNK, copy, write_all};
 use pass::{First, Theirs, receive};
+
+/// The folder in a tent with the sockets that lead out of it.
+const SOCKETS_FOLDER: &str = "/run/tenter/sockets";
 
 /// The version of the form that calls have.
 const VERSION: u64 = 1;
@@ -141,6 +144,22 @@ impl Call {
             Err(error) => Err(error.into()),
         }
     }
+
+    /// Does as `make`, for a caller that stands in the place of a command:
+    /// the exit code of work that ended is returned also when a part of its output could not be written.
+    pub(crate) fn make_in_place(&self, socket: &Path, input: Input) -> Result<u8, Failed> {
+        match self.make(socket, input) {
+            Err(Failed::NotCarried {
+                code: Some(code), ..
+            }) => Ok(code),
+            made => made,
+        }
+    }
+}
+
+/// Returns where a tent sees the socket that has the name in its socket folder.
+pub(crate) fn socket_in_tent(name: &str) -> PathBuf {
+    Path::new(SOCKETS_FOLDER).join(name)
 }
 
 /// Reads what came of a call to the end of the connection, after the bytes that have come already.

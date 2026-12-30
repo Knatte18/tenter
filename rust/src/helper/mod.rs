@@ -20,7 +20,7 @@ use rustix::process::{Signal, pidfd_send_signal};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::doors::git_door::doorman::waiting::{Ends, MOST_SAID, Output, Running, wait};
+use crate::doors::door::waiting::{Ends, MOST_SAID, Output, Running, wait};
 use crate::finished::Network;
 use crate::kernel;
 use crate::list::{Bytes, Object};

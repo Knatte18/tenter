@@ -8,12 +8,11 @@ use std::thread;
 
 use rustix::fs::{CWD, FileType, fstat};
 
-use super::failure;
 use super::git_names::names_in;
 use super::rooms::{Room, nearest, plain, put_in};
 use super::settings::Purpose;
-use super::waiting::Ends;
-use crate::faults::{hold_panic, resume_panic};
+use crate::doors::door::waiting::Ends;
+use crate::faults::{failure, hold_panic, resume_panic};
 use crate::finished::{Kind, Place};
 use crate::list::is_covered;
 use crate::look_up::{as_path, join, parent};

@@ -1,5 +1,5 @@
 //! The doors, the only ways for an agent to have something done outside its tent:
-//! what every door shares, and a folder for each kind of door.
+//! the general parts of a door, and a folder for each kind of door.
 
 pub mod door;
 pub mod git_door;

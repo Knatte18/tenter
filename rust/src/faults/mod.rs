@@ -1,11 +1,13 @@
 //! Tells what goes wrong in the processes that a camp has in the background, in the file of faults in `.tenter`,
-//! and catches panics.
+//! puts what failed with a path in words, and catches panics.
 
 use std::any::Any;
 use std::cell::Cell;
+use std::fmt::Display;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -86,6 +88,18 @@ fn escape_lines(words: &[u8]) -> String {
         })
         .collect();
     lines.join(&format!("\n{INDENT}"))
+}
+
+/// Returns the words that say what could not be done with the path, and why. A path need not be valid text.
+pub(crate) fn failure(doing: &str, path: &Path, error: impl Display) -> Vec<u8> {
+    let start = format!("{doing} ");
+    let reason = format!(": {error}");
+    [
+        start.as_bytes(),
+        path.as_os_str().as_bytes(),
+        reason.as_bytes(),
+    ]
+    .concat()
 }
 
 thread_local! {

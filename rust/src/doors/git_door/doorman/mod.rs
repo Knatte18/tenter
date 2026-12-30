@@ -26,17 +26,15 @@ pub mod rooms;
 mod selection;
 pub mod serve;
 pub mod settings;
-mod turns;
-pub mod waiting;
 pub mod your_settings;
 
-use std::fmt::Display;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
 
+use crate::faults::failure;
 use crate::finished::List;
 
 /// The name of the folder in the camp's that holds the notes.
@@ -112,16 +110,4 @@ fn clear_killed_by(camp_folder: &Path, by: Option<Instant>) -> Result<(), Vec<u8
 fn read_list(content: &[u8]) -> Result<List, Vec<u8>> {
     serde_json::from_slice(content)
         .map_err(|error| format!("the finished list cannot be read: {error}").into_bytes())
-}
-
-/// Returns the words that say what could not be done with the path, and why. A path need not be valid text.
-pub(crate) fn failure(doing: &str, path: &Path, error: impl Display) -> Vec<u8> {
-    let start = format!("{doing} ");
-    let reason = format!(": {error}");
-    [
-        start.as_bytes(),
-        path.as_os_str().as_bytes(),
-        reason.as_bytes(),
-    ]
-    .concat()
 }

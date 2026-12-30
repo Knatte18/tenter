@@ -7,10 +7,11 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::attributes::read_ordinary_file;
 use super::covers::split_zero;
-use super::failure;
 use super::rooms::{Changes, IGNORE_FILE, Room, Run};
-use super::waiting::Ends;
 use super::your_settings::Reader;
+use crate::doors::door::doorway::Variables;
+use crate::doors::door::waiting::Ends;
+use crate::faults::failure;
 use crate::look_up::{as_path, look_up};
 
 /// The setting that names an ignore file, as git writes it.
@@ -60,9 +61,6 @@ const FILTER_OFF: [(&str, &str); 3] = [("clean", ""), ("process", ""), ("require
 /// The settings of one hook that has a name, each with its key and value, in the order git gives them.
 /// A setting without a value has none.
 pub(super) type HookSettings = Vec<(Vec<u8>, Option<Vec<u8>>)>;
-
-/// Variables of git, each with its name and value.
-pub type Variables = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// What the repository itself sets, of what the doorman asks for.
 #[derive(Default)]

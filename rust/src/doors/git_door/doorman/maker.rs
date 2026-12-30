@@ -11,9 +11,10 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use rustix::fs::{FlockOperation, flock};
 
-use super::waiting::{Running, how_it_ended};
-use super::{ROOMS_FOLDER, failure, read_list};
+use super::{ROOMS_FOLDER, read_list};
+use crate::doors::door::waiting::{Running, how_it_ended};
 use crate::ending::{Outcome, read_outcome};
+use crate::faults::failure;
 use crate::finished::List;
 use crate::list::{ForRoom, FullPath};
 use crate::look_up::{as_path, look_up};

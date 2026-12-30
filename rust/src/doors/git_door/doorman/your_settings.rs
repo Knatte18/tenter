@@ -15,7 +15,8 @@ use rustix::event::PollFlags;
 use rustix::fs::{Access, access};
 use rustix::io::Errno;
 
-use super::waiting::{Ends, MOST_ANSWERED, Output, Running, how_it_ended, wait};
+use super::rooms::MOST_ANSWERED;
+use crate::doors::door::waiting::{Ends, Output, Running, how_it_ended, wait};
 use crate::look_up::{as_path, clean};
 use crate::repositories::around;
 

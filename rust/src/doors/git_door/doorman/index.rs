@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{CWD, OFlags};
 use rustix::io::Errno;
 
-use super::failure;
 use super::maker::Folder;
+use crate::faults::failure;
 use crate::tent::open::without_links_as;
 
 /// The name of the index in a git folder, and in the folder of the copy.

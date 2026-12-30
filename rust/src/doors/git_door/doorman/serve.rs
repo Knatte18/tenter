@@ -10,25 +10,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::clear_killed_by;
 use super::commands::{self, carry_out};
 use super::judge::find_checkout;
 use super::reach::TentPlaces;
 use super::request::{Taken, read_request};
 use super::rooms::{Done, Report};
-use super::settings::Variables;
-use super::turns::Turns;
-use super::waiting::{Ends, Input, wait};
-use super::{clear_killed_by, failure};
 use crate::camp::process::HeldProcess;
 use crate::doors::door::calling::Call;
+use crate::doors::door::doorway::Variables;
 use crate::doors::door::doorway::serve::{Doorman, Ended, Streams, Work, take_calls};
+use crate::doors::door::turns::Turns;
+use crate::doors::door::waiting::{Ends, Input, wait};
+use crate::doors::git_door::shim::request::SOCKET_NAME;
 use crate::escape;
-use crate::faults::Faults;
+use crate::faults::{Faults, failure};
 use crate::finished::List;
 use crate::listening::listen;
-
-/// The name of the doorman's socket in the socket folder of each tent whose git it answers.
-const SOCKET_NAME: &str = "door";
 
 /// How many commands a tent may have at once, those that wait for their turn included.
 const MOST_WAITING: usize = 16;

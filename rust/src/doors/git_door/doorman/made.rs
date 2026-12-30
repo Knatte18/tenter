@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::rooms::{Room, Unanswered};
 use super::settings::Purpose;
-use super::waiting::Ends;
+use crate::doors::door::waiting::Ends;
 
 /// How long git may take to say what the last commit is, after a commit that failed or was stopped.
 const LONGEST_CHECK: Duration = Duration::from_secs(5);

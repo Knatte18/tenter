@@ -6,12 +6,12 @@ use std::path::PathBuf;
 
 use rustix::fs::{Access, access};
 
-use super::failure;
 use super::rooms::Room;
 use super::settings::{HookSettings, Purpose};
-use super::waiting::Ends;
+use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::shim::request::Request;
 use crate::doors::git_door::table::{Command, Work};
+use crate::faults::failure;
 use crate::look_up::{as_path, clean, join, look_up};
 
 /// The setting that names the folder with the hooks, as git writes it.

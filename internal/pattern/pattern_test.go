@@ -310,8 +310,10 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 	building := []string{"make", "tent"}
 	// These are all that each may reach in the doors.
 	decidingDoors := []string{"doors/git_door/table"}
-	buildingDoors := []string{"doors/door/calling", "doors/git_door/table", "doors/git_door/shim", "doors/outside_door/caller"}
-	keptFromBuilding := []string{"decide", "policy", "packs", "repositories", "camp_path", "helper", "daemon"}
+	buildingDoors := []string{
+		"doors/door/beside", "doors/door/calling", "doors/git_door/table", "doors/git_door/shim", "doors/outside_door/caller",
+	}
+	keptFromBuilding := []string{"decide", "policy", "packs", "repositories", "camp_path", "helper", "daemon", "listening"}
 	const startsPrograms = "kernel"
 	for _, module := range slices.Concat(decidingDoors, buildingDoors, keptFromBuilding, []string{startsPrograms}) {
 		if fileOf(texts, module) == "" {

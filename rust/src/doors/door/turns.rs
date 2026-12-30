@@ -1,4 +1,4 @@
-//! Has what must not run at once wait for its turn: the commands in one git folder, and those of the whole camp.
+//! Has what must not run at once wait for its turn, such as the commands that work in one folder.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -12,7 +12,7 @@ use rustix::event::PollFlags;
 use super::waiting::{Ends, wait};
 
 /// Lets a number of holders at a time have a turn for each key, and the others wait in the order they came.
-pub(super) struct Turns<Key> {
+pub(crate) struct Turns<Key> {
     most: usize,
     lines: Mutex<HashMap<Key, Line>>,
     next: AtomicU64,
@@ -27,7 +27,7 @@ struct Line {
 }
 
 /// A turn, which the next one gets when this is dropped.
-pub(super) struct Turn<'a, Key: Eq + Hash> {
+pub(crate) struct Turn<'a, Key: Eq + Hash> {
     turns: &'a Turns<Key>,
     key: Key,
 }
@@ -45,7 +45,7 @@ impl<Key: Clone + Eq + Hash> Turns<Key> {
     /// Waits for a turn of the key, unless one of the ends comes first.
     pub fn take(&self, key: Key, ends: &Ends) -> Result<Turn<'_, Key>, Vec<u8>> {
         let failed = |error: std::io::Error| {
-            format!("the git doorman cannot wait for its turn: {error}").into_bytes()
+            format!("the command cannot wait for its turn: {error}").into_bytes()
         };
         let (number, woken) = {
             let mut lines = self.lines();

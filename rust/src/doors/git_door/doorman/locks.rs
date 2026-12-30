@@ -12,8 +12,8 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 
-use super::failure;
 use super::notes::Note;
+use crate::faults::failure;
 use crate::tent::open::without_links_as;
 
 // The patterns of the locks that the commands of the door take, by the folder that they lie in.

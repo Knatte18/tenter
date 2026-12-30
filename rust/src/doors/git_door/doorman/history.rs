@@ -6,10 +6,10 @@ use super::commands::own_answer;
 use super::left_out::LeftOut;
 use super::reach::TentPlaces;
 use super::request::Taken;
-use super::rooms::{Done, MESSAGE_FILE, Room, Unanswered};
+use super::rooms::{Done, MESSAGE_FILE, MOST_ANSWERED, Room, Unanswered};
 use super::settings::Purpose;
-use super::waiting::{Ends, MOST_ANSWERED};
 use super::your_settings::Reader;
+use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::shim::request::Request;
 use crate::doors::git_door::table::Work;
 

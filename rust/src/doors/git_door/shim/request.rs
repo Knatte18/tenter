@@ -1,16 +1,14 @@
 //! The form of a request to the git doorman, and the call that has the doorman do it.
 
-use std::path::Path;
-
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::doors::door::calling::{Call, Failed, Input};
+use crate::doors::door::calling::{Call, Failed, Input, socket_in_tent};
 use crate::escape::readable;
 use crate::list::{Bytes, Text};
 use crate::refusal::Refusal;
 
-/// Where the doorman's socket lies in a tent.
-const SOCKET: &str = "/run/tenter/sockets/door";
+/// The name of the doorman's socket in the socket folder of each tent whose git it answers.
+pub(crate) const SOCKET_NAME: &str = "door";
 
 /// The version of the form that requests have.
 pub(crate) const FORM_VERSION: u64 = 1;
@@ -75,13 +73,8 @@ pub fn ask(request: &Request) -> Result<u8, Refusal> {
         Text::new(bytes.to_vec()).expect("no path and no text in JSON holds a zero byte")
     };
     let call = Call::new(vec![text(&content)], text(request.folder.as_bytes()));
-    match call.make(Path::new(SOCKET), Input::Nothing) {
-        // What the command did stands, also when a part of what it said could not be written.
-        Err(Failed::NotCarried {
-            code: Some(code), ..
-        }) => Ok(code),
-        made => made.map_err(explain),
-    }
+    call.make_in_place(&socket_in_tent(SOCKET_NAME), Input::Nothing)
+        .map_err(explain)
 }
 
 /// Returns the refusal for a call that did not end by itself.

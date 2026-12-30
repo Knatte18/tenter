@@ -8,7 +8,7 @@ use std::path::Path;
 use rustix::fs::{CWD, Mode, OFlags, mkdirat, openat};
 use rustix::io::Errno;
 
-use super::failure;
+use crate::faults::failure;
 use crate::tent::open::{without_links, without_links_as};
 
 /// The names of the folder and the file in a git folder.

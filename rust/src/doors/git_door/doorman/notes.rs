@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use super::maker::{Folder, random_name};
 use super::rooms::{Done, Noting, Report};
-use super::{NOTES_FOLDER, UNFINISHED, failure, locks};
+use super::{NOTES_FOLDER, UNFINISHED, locks};
 use crate::camp::process::kill_started;
 use crate::camp::{read_first_process, wait_until_free};
 use crate::escape;
+use crate::faults::failure;
 use crate::list::{Bytes, Object};
 use crate::repositories::Checkout;
 

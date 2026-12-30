@@ -11,7 +11,6 @@ mod command;
 mod paths;
 pub(crate) mod request;
 mod sending;
-mod wait;
 mod words;
 
 use std::ffi::{OsStr, OsString};
@@ -22,6 +21,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+use crate::doors::door::beside::{end_by_signal, run_beside};
 use crate::kernel;
 use crate::list::List;
 use crate::refusal::Refusal;
@@ -88,9 +88,9 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
             sending::send(&for_doorman, &asked)
         });
     }
-    let status = wait::run_git(arguments)?;
+    let status = run_beside(real_git(arguments))?;
     if let Some(signal) = status.signal() {
-        wait::end_by_signal(signal);
+        end_by_signal(signal);
     } else if asked.has_failed(status) && asked.is_locked() {
         say(&asked.advice(&taken));
     }

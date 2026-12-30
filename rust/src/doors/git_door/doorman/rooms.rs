@@ -23,9 +23,10 @@ use super::judge::NEW_TENT_ADVICE;
 use super::maker::{Folder, Maker, could_not_run, how_it_went, random_name};
 use super::notes::{Broken, Noted};
 use super::questions::Questions;
+use super::read_list;
 use super::settings::Own;
-use super::waiting::{Ends, GRACE_AFTER_ASKING, Input, MOST_ANSWERED, Output, Running, wait};
-use super::{failure, read_list};
+use crate::doors::door::waiting::{Ends, Input, Output, Running, wait};
+use crate::faults::failure;
 use crate::filter::Made;
 use crate::finished::{Kind, List, Place};
 use crate::list::{
@@ -41,6 +42,12 @@ pub(super) const MESSAGE_FILE: &[u8] = b"/run/tenter/message";
 
 /// Where the user's own ignore file lies in a room.
 pub(super) const IGNORE_FILE: &[u8] = b"/run/tenter/ignore";
+
+/// The most bytes of an answer that the doorman itself reads.
+pub(super) const MOST_ANSWERED: usize = 32 << 20;
+
+/// How long a git that may write has to end by itself after it was asked to.
+pub(super) const GRACE_AFTER_ASKING: Duration = Duration::from_secs(2);
 
 /// The name that git is started by.
 const GIT_NAME: &[u8] = b"git";

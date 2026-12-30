@@ -717,16 +717,34 @@ A mark in `outside-commands` in the camp's folder names each command that runs,
 by its process id, its start time and the session of the door process.
 The next door process and `tenter down` end what is marked, when the one that made the marks was killed.
 
-What every door shares lies in `rust/src/doors/door`, which knows neither the policy nor the list:
+What a door gets from the general one lies in `rust/src/doors/door`, which knows neither the policy nor the list,
+and names no single door:
 
 - `calling` holds the form of a call and the side in the tent.
-  It lies apart from the rest, since the git shim uses it
-  and is a part of [what makes a tent](#what-may-reach-what-in-the-doors).
 - `doorway` takes calls on a listener and hands each to a doorman, which refuses it, names a program to start,
   or gives code of `tenter` itself to run with the three streams, as [the git doorman](#the-camp-daemon) does.
+- `waiting.rs` is the one wait of a thread that carries a command: for its pipes, its end, and the one who asked.
+- `turns.rs` is the queue for what must not run at once.
+- `beside.rs` runs the real program beside the one that stands in its place, and passes the signals on.
+
+`calling` and `beside.rs` need nothing of the other three, since the git shim uses them
+and is a part of [what makes a tent](#what-may-reach-what-in-the-doors).
 
 What only this door has lies in `rust/src/doors/outside_door`: `caller.rs` makes the call for `tenter outside`,
 `process.rs` is the process of a camp, and `doorman.rs` is the doorman that goes by the list.
+
+The git door keeps what is special to git, in `rust/src/doors/git_door`:
+
+- **The table and the reading of words**, since each option has a purpose that is git's own.
+  The door process hands its words on unread.
+- **Standing in the place of a program**, since the list has a field for that for git alone.
+  The mounting itself is general, in `rust/src/tent`.
+- **The git rooms**, since they go by the list of the asking tent.
+  The making of a small tent is general, in `rust/src/tent` and `rust/src/rooms`.
+- **The notes and the clearing up**, since a note tells which git folders a command worked in, for the locks that git leaves.
+  For a program that runs outside, the marks of `doorway` do this work.
+- **The serving of tents**, since the git doorman forgets one tent at a time, knows what every tent holds in place,
+  and stops with a deadline. The door process does none of these.
 
 ## The proxy as a helper
 
@@ -845,6 +863,7 @@ and for who may remove a tent's record,
 `doors/git_door/doorman`, for the rules of the git doorman and the clearing up after it,
 `ask`, for what can be asked for, the numbers of the proposals and the change of the policy,
 `calling` and `doorway` in `doors/door`, for a call that is made and answered without a tent,
+`waiting` there, for what can end a command that a test has the git doorman carry out,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
 
 These pieces decide what a tent holds, and what git may do:
@@ -868,7 +887,7 @@ These are the camp daemon, and renew a login:
 | `doors/git_door/doorman` | Also [answers the calls for git](#the-camp-daemon), which `doorway` hands it |
 | `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
-| `faults` | Writes the file of faults in `.tenter`, and catches panics |
+| `faults` | Writes the file of faults in `.tenter`, puts what failed with a path in words, and catches panics |
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
@@ -880,6 +899,9 @@ These carry the calls out of the tents, and run commands outside for them:
 | --- | --- |
 | `doors/door/calling` | Holds the form of a call, and makes one from a tent, for `tenter outside` and the git shim |
 | `doors/door/doorway` | Takes the calls of one tent, has each judged by a doorman, runs the program or the code that the doorman names, and stops it when the caller is gone |
+| `doors/door/waiting.rs` | Moves what the pipes of a program hold, and waits for its end or for what ends the wait. The camp daemon, the proxy's helper, `listening.rs` and `ask` use it too |
+| `doors/door/turns.rs` | Gives turns for each key in the order they were asked for, for the git doorman |
+| `doors/door/beside.rs` | Runs a program with the signals passed on to it, for the git shim |
 | `doors/outside_door` | [The door process](#the-door-process) of a camp: decides which tents are served, and judges each call by the list of its tent. It also has the caller in the tent |
 
 ### What may reach what in the doors
@@ -889,7 +911,7 @@ The folder `doors` holds code for both sides of the tent, so what decides and wh
 | Who | What it may reach in `doors` |
 | --- | --- |
 | What decides, such as `decide` and `policy` | `git_door/table.rs` |
-| What makes a tent: `make` and `tent` | `door/calling`, `git_door/table.rs`, `git_door/shim` and `outside_door/caller.rs` |
+| What makes a tent: `make` and `tent` | `door/beside.rs`, `door/calling`, `git_door/table.rs`, `git_door/shim` and `outside_door/caller.rs` |
 
 A test in `internal/pattern` follows the paths in the source from both, and fails on every other file there.
 So that no path is hidden from it, it also fails in the files that it reads, and in `lib.rs`,
