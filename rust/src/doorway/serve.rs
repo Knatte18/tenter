@@ -288,7 +288,7 @@ fn run_program(
     let started = Group::start(&mut command, &programs.marks, programs.grace);
     // It holds the ends of the pipes that only the program is to have.
     drop(command);
-    let group = match started {
+    let mut group = match started {
         Ok(group) => group,
         Err(NotStarted::Spawn(error)) => {
             return Some(refused(format!("it cannot be started: {error}")));

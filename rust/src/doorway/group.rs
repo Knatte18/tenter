@@ -6,16 +6,16 @@ use std::fs::{self, DirBuilder, File};
 use std::io::{self, ErrorKind};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, getsid, kill_process_group, waitid};
+use rustix::process::{Pid, Signal, getsid, kill_process_group, test_kill_process_group};
 
-use crate::camp::process::{HeldProcess, has_live_member, has_live_member_of, start_time};
+use crate::camp::process::{HeldProcess, has_live_member_of, start_time};
 
 /// The time between two looks at whether a group has ended, since nothing tells when it does.
 const LOOK_PAUSE: Duration = Duration::from_millis(20);
@@ -25,12 +25,12 @@ const ENDED_BY_SIGNAL: i32 = 128;
 
 /// A program that leads a process group of its own. The group is ended when this is dropped.
 pub(super) struct Group {
-    /// Is not waited for before the last signal to the group, so that the number stays that of the group.
     leader: Child,
     held: HeldProcess,
-    number: Pid,
     grace: Duration,
-    mark: PathBuf,
+    mark: Mark,
+    /// The file that stands for the mark.
+    mark_file: PathBuf,
 }
 
 /// Why there is no group.
@@ -52,12 +52,13 @@ impl Group {
             .spawn()
             .map_err(NotStarted::Spawn)?;
         let number = Pid::from_child(&leader);
-        let held = HeldProcess::hold(leader.id().into()).and_then(|held| {
+        let watched = HeldProcess::hold(leader.id().into()).and_then(|held| {
             // The child is not waited for yet, so its number still stands for it.
-            held.ok_or_else(|| ErrorKind::NotFound.into())
+            let held = held.ok_or(ErrorKind::NotFound)?;
+            Ok((held, start_time(number)?))
         });
-        let held = match held {
-            Ok(held) => held,
+        let (held, started) = match watched {
+            Ok(watched) => watched,
             Err(error) => {
                 signal_group(number, Signal::KILL)
                     .and_then(|()| leader.wait().map(drop))
@@ -65,20 +66,19 @@ impl Group {
                 return Err(NotStarted::Watch(error));
             }
         };
-        let mut group = Self {
-            leader,
-            held,
-            number,
-            grace,
-            mark: PathBuf::new(),
-        };
         let mark = Mark {
             group: number,
-            started: start_time(number).map_err(NotStarted::Watch)?,
+            started,
             session,
         };
-        group.mark = marks.join(mark.file_name());
-        File::create(&group.mark).map_err(NotStarted::Watch)?;
+        let group = Self {
+            leader,
+            held,
+            grace,
+            mark_file: marks.join(mark.file_name()),
+            mark,
+        };
+        File::create(&group.mark_file).map_err(NotStarted::Watch)?;
         Ok(group)
     }
 
@@ -88,35 +88,37 @@ impl Group {
     }
 
     /// Returns the exit code of the leader, which must have ended. After a signal it is 128 and the signal's number.
-    pub fn exit_code(&self) -> io::Result<u8> {
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-        let status = waitid(WaitId::Pid(self.number), options)?;
-        let code = status.as_ref().and_then(|status| {
-            let signal = status.terminating_signal();
-            let by_signal = signal.map(|signal| ENDED_BY_SIGNAL + signal);
-            status.exit_status().or(by_signal)
-        });
+    pub fn exit_code(&mut self) -> io::Result<u8> {
+        let status = self.leader.wait()?;
+        let by_signal = status.signal().map(|signal| ENDED_BY_SIGNAL + signal);
+        let code = status.code().or(by_signal);
         code.and_then(|code| u8::try_from(code).ok())
             .ok_or_else(|| io::Error::other("how the program ended is not known"))
     }
 
     /// Reports whether nothing of the group is left. It reports false when that cannot be found out.
-    pub fn is_empty(&self) -> bool {
-        let has_ended = self.held.has_ended().unwrap_or(false);
-        has_ended && has_live_member(self.number).is_ok_and(|is_left| !is_left)
+    pub fn is_empty(&mut self) -> bool {
+        // The kernel counts a leader that has ended as a part of the group until it is waited for.
+        if !matches!(self.leader.try_wait(), Ok(Some(_))) {
+            return false;
+        }
+        // Another group can have the number by now, or the rest can have ended without being waited for.
+        // Only a look at every process tells, which takes longer the more of them the machine has.
+        test_kill_process_group(self.mark.group) == Err(Errno::SRCH)
+            || self.mark.is_left().is_ok_and(|is_left| !is_left)
     }
 
     /// Asks what still runs in the group to end, and kills it when the time for that is over.
-    fn end(&mut self) -> io::Result<()> {
-        ask_group_to_end(self.number)?;
+    fn end(&self) -> io::Result<()> {
+        ask_group_to_end(self.mark.group)?;
         let deadline = Instant::now() + self.grace;
-        while has_live_member(self.number)? {
+        while self.mark.is_left()? {
             if Instant::now() >= deadline {
-                return signal_group(self.number, Signal::KILL);
+                return signal_group(self.mark.group, Signal::KILL);
             }
             // Most groups end with their leader.
             self.held.has_ended_within(LOOK_PAUSE)?;
-            if self.held.has_ended()? && has_live_member(self.number)? {
+            if self.held.has_ended()? && self.mark.is_left()? {
                 thread::sleep(LOOK_PAUSE);
             }
         }
@@ -128,11 +130,11 @@ impl Drop for Group {
     fn drop(&mut self) {
         if !self.is_empty() && self.end().is_err() {
             // The leader is waited for below, so nothing of the group may be left that keeps it.
-            let _ = signal_group(self.number, Signal::KILL);
+            let _ = signal_group(self.mark.group, Signal::KILL);
         }
         let _ = self.leader.wait();
-        // Without the leader, a mark that is left stands for nothing.
-        let _ = fs::remove_file(&self.mark);
+        // Without the group, a mark that is left stands for nothing.
+        let _ = fs::remove_file(&self.mark_file);
     }
 }
 

@@ -194,14 +194,6 @@ pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
     done
 }
 
-/// Reports whether a process of the group has not ended yet.
-pub(crate) fn has_live_member(group: Pid) -> io::Result<bool> {
-    let group = group.as_raw_nonzero().get();
-    let mut is_live = false;
-    look_at_all(|_, stat| is_live |= stat.group == group && !stat.has_ended)?;
-    Ok(is_live)
-}
-
 /// Reports whether a process has not ended yet that is in the group and the session given.
 /// The group is the one of the process with its number that started at the time given, which may have ended:
 /// when another process has that number now, nothing of the group is left.
