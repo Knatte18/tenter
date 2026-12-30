@@ -480,7 +480,7 @@ and its SHA-256 checksum in `~/.tenter/agreed-checksums`, in a file named by the
 It reads them only for a camp that has nothing settled of its own.
 When one of the two files is missing, nothing counts as settled.
 The same holds when they do not fit together or the form is another, and `tenter up` then says so.
-`tenter down` removes both files, and so does a `tenter up` whose policy needs no yes.
+`tenter down` removes both files, [also without a camp](network.md#settling-a-login), and so does a `tenter up` whose policy needs no yes.
 
 `v1.1.0` and older versions wrote both with Go's `encoding/gob`, which nothing reads any longer.
 Such settled logins count as none, so `tenter up` asks about each login again, and says nothing when there is none.

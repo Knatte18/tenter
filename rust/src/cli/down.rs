@@ -1,5 +1,5 @@
 //! Does `tenter down`, which stops the tents and the camp of the current folder,
-//! and takes back the yes to its logins and commands.
+//! and takes back the yes to its logins and commands, also when the camp is gone after a reboot.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -8,8 +8,11 @@ use std::path::Path;
 
 use super::ask::{ask, can_ask};
 use super::output::{readable, tell, warn};
-use super::{current_camp, kept_agreement, unread};
-use crate::camp::{Camp, CampProcess, CampTent, Camps, Failure, StopWaits, lock_records};
+use super::up::TENTER_NAME;
+use super::{kept_agreement, looked_up_folder, no_camp, unread};
+use crate::camp::{
+    Camp, CampProcess, CampTent, Camps, Failure, KeptAgreement, StopWaits, lock_records,
+};
 use crate::guard::clear_killed;
 use crate::outside::stop_left_commands;
 use crate::refusal::Refusal;
@@ -17,8 +20,13 @@ use crate::refusal::Refusal;
 /// Stops the camp that covers the current folder, with its live tents and its processes.
 /// Every login and every command for outside of the camp counts as new after that.
 /// It asks before it stops a tent, unless `is_sure` is true.
+/// Without such a camp, it takes back what is kept for the nearest project around the current folder that has something.
 pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusal> {
-    let found = current_camp(camps, "")?;
+    let folder = looked_up_folder()?;
+    let found = camps.find(&folder).map_err(|failure| unread(&failure))?;
+    let Some(found) = found else {
+        return take_back_kept(camps, &folder);
+    };
     mark_stopping(camps, &found, is_sure)?;
     camps
         .stop_tents(&found, waits)
@@ -61,17 +69,81 @@ pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusa
     Ok(())
 }
 
+/// Takes back what is kept for the nearest `_tenter` folder in or above the folder that has something kept and no camp.
+/// It is a refusal when there is none. No camp may cover the folder, whose path must be looked up.
+fn take_back_kept(camps: &Camps, folder: &Path) -> Result<(), Refusal> {
+    let mut with_camp = None;
+    for around in folder.ancestors() {
+        let tenter_folder = around.join(TENTER_NAME);
+        let kept = kept_agreement(&tenter_folder)?;
+        if !kept.may_count().map_err(|failure| unread(&failure))? {
+            continue;
+        }
+        // A tenter up holds this lock until its camp is there, and would otherwise keep the yes again.
+        let _lock = lock_records(&tenter_folder).map_err(|failure| unread(&failure))?;
+        // The policy can name another folder than the one around it, and that camp keeps its yes.
+        if camps
+            .has_camp(&tenter_folder)
+            .map_err(|failure| unread(&failure))?
+        {
+            with_camp.get_or_insert(tenter_folder);
+            continue;
+        }
+        take_back(&kept).map_err(|failure| {
+            let reason = readable(&failure.text());
+            Refusal::new(format!(
+                "{reason}, so the next tenter up may not ask about the logins and commands again: \
+                 put that right, and run tenter down again"
+            ))
+        })?;
+        let words: [&[u8]; 5] = [
+            b"no camp covers ",
+            folder.as_os_str().as_bytes(),
+            b", and the yes that was kept for the logins and commands of ",
+            tenter_folder.as_os_str().as_bytes(),
+            b" is taken back",
+        ];
+        tell(&words.concat());
+        return Ok(());
+    }
+    if let Some(tenter_folder) = with_camp {
+        let tenter_folder = readable(tenter_folder.as_os_str().as_bytes());
+        return Err(Refusal::new(format!(
+            "{tenter_folder} has a camp: to take back the yes to its logins and commands, \
+             run tenter down in the folder that tenter camps shows for it"
+        )));
+    }
+    Err(no_camp(
+        folder,
+        ": if its _tenter lies elsewhere, a yes from before a reboot can still count, \
+         and tenter up and then tenter down take it back",
+    ))
+}
+
 /// Takes back what the user said yes to for the camp, and tells the user when that cannot be done.
 fn forget_logins(camp: &Camp) {
     let tenter_folder = Path::new(OsStr::from_bytes(&camp.tenter_folder));
     let forgotten = kept_agreement(tenter_folder)
         .map_err(|refusal| refusal.to_string().into_bytes())
-        .and_then(|kept| kept.forget().map_err(|failure| failure.text()));
+        .and_then(|kept| take_back(&kept).map_err(|failure| failure.text()));
     if let Err(reason) = forgotten {
         let end = b", so the next tenter up may not ask about the logins and commands again: \
             put that right, and run tenter up and then tenter down";
         warn(&[&reason, end.as_slice()].concat());
     }
+}
+
+/// Takes back what is kept. It fails only when a yes can still count, and warns of every other failure.
+fn take_back(kept: &KeptAgreement) -> Result<(), Failure> {
+    let Err(failure) = kept.forget() else {
+        return Ok(());
+    };
+    // The checksum is removed also when the other file cannot be, and without it nothing counts.
+    if matches!(kept.may_count(), Ok(false)) {
+        warn(&failure.text());
+        return Ok(());
+    }
+    Err(failure)
 }
 
 /// Returns the refusal for a camp that is stopping, and that is not stopped yet.

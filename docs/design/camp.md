@@ -94,6 +94,7 @@ The camp runs the proxy and the git guard, one of each, however many tents there
 - Without a camp, `tenter run` stops and says to run `tenter up`.
 - The camp runs in the background, and lives on when the terminal is closed.
 - After a reboot there is no camp until `tenter up` is run.
+  `tenter down` then only takes back [the yes that is kept](network.md#settling-a-login).
 
 ### The camp daemon
 

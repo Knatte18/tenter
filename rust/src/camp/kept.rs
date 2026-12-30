@@ -71,6 +71,13 @@ impl KeptAgreement {
         })
     }
 
+    /// Reports whether a yes can still count. An agent that can write only in the project cannot make this true.
+    pub fn may_count(&self) -> Result<bool, Failure> {
+        read_file(self.open_checksums(), &self.checksum_name)
+            .map(|checksum| checksum.is_some())
+            .map_err(Failure::at(&self.checksum_file()))
+    }
+
     /// Keeps the agreement in place of all that was kept before. The project's `.tenter` must be locked.
     pub fn replace(&self, agreement: &Agreement) -> Result<(), Failure> {
         // Nothing old may still count when a write below fails.

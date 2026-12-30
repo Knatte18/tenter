@@ -3,9 +3,11 @@
 mod lists;
 mod tents;
 
+use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
@@ -48,7 +50,10 @@ impl Filter for InProcess {
 #[test]
 fn a_call_is_done_by_code_in_the_process() {
     let project = Project::new("doorway");
-    let socket = project.around.join("socket");
+    // The path of a socket has a short limit, which the folder of the build can pass.
+    // So the socket is made and reached through an open folder.
+    let folder = File::open(&project.around).unwrap();
+    let socket = PathBuf::from(format!("/proc/self/fd/{}/socket", folder.as_raw_fd()));
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let rules = Rules {

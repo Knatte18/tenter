@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::{daemon, limit, look_up, outside};
 
 /// The name of the folder that holds the policy of a project.
-const TENTER_NAME: &str = "_tenter";
+pub(super) const TENTER_NAME: &str = "_tenter";
 
 /// The variable that names the `_tenter` folder, or the folder around it, when no argument does.
 const CONFIG_VARIABLE: &str = "TENTER_CONFIG_DIR";

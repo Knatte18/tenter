@@ -293,14 +293,14 @@ fn looked_up_folder() -> Result<PathBuf, Refusal> {
     env::current_dir().map_err(|error| Refusal::because("the current folder is not known", error))
 }
 
-/// Returns the camp that covers the current folder. The advice ends the refusal when none does, and may be empty.
+/// Returns the camp that covers the current folder. The advice ends the refusal when none does.
 fn current_camp(camps: &Camps, advice: &str) -> Result<Camp, Refusal> {
     let folder = looked_up_folder()?;
     let found = camps.find(&folder).map_err(|failure| unread(&failure))?;
     found.ok_or_else(|| no_camp(&folder, advice))
 }
 
-/// Returns the refusal for a folder that no camp covers. The advice ends it, and may be empty.
+/// Returns the refusal for a folder that no camp covers. The advice ends it.
 fn no_camp(folder: &Path, advice: &str) -> Refusal {
     let folder = output::readable(folder.as_os_str().as_bytes());
     Refusal::new(format!("no camp covers {folder}{advice}"))

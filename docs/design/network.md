@@ -325,8 +325,10 @@ Where there is no terminal to ask in, it ends with [an exit code of its own](cam
     but neither can say yes for you. [limits.md](limits.md#what-runs-outside-later) says what is left.
   - A project that is moved or copied has another path, so `tenter up` asks there.
 - **`tenter down` takes every yes in the camp back**, and is the one way to do so.
-  When there is no camp, as after a reboot, run `tenter up` first. It starts no tent, so no login is used meanwhile.
-  When it asks about a new or changed entry, only a yes starts the camp,
+  When no camp covers the folder you stand in, as after a reboot, it takes back what is kept for a project:
+  the nearest one, in that folder or above it, whose `_tenter` has a kept yes and no camp.
+  When the `_tenter` lies elsewhere, run `tenter up` first. It starts no tent, so no login is used meanwhile.
+  When `tenter up` asks about a new or changed entry, only a yes starts the camp,
   and the `tenter down` after it takes that yes back together with the older ones.
 - `tenter run` stops when an entry or an `env` line beside it is not as it was settled, and says to run `tenter up`.
   An entry that is gone stops nothing.

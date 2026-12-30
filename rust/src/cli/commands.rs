@@ -313,7 +313,8 @@ Without a terminal to ask in, it prints the proposals and changes nothing.",
         about: "Stops the camp and its tents.
 The camp is the one that covers the folder you stand in.
 tenter down asks before it stops running tents.
-It takes back every yes to the camp's logins and commands, so the next tenter up asks about them again.",
+It takes back every yes to the camp's logins and commands, so the next tenter up asks about them again.
+After a reboot there is no camp, and it then takes back the yes kept for the project around the folder you stand in.",
         examples: &["tenter down", "tenter down --yes"],
         takes: Takes::Nothing,
         options: &[Choice {

@@ -171,4 +171,15 @@ network:
 	mustNotAsk()
 	project.MustRun(t, "down")
 	mustAsk()
+
+	project.MustRun(t, "up", "--yes")
+	reboot()
+	project.Write(t, "inner/file", "")
+	down := project.Command("down")
+	down.Dir = filepath.Join(project.Folder, "inner")
+	if got := tenttest.Run(t, down); got.Code != 0 || !strings.Contains(got.Errors, "is taken back") {
+		t.Errorf("tenter down without a camp ended with %d: %s; want the kept yes taken back", got.Code, got.Errors)
+	}
+	mustAsk()
+	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
 }

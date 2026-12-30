@@ -116,6 +116,12 @@ impl Camps {
         Lock::wait_for(&path).map_err(Failure::at(&path))
     }
 
+    /// Reports whether the `_tenter` folder, which must be looked up, has a camp, in whatever state it is.
+    pub fn has_camp(&self, tenter_folder: &Path) -> Result<bool, Failure> {
+        let lock = self.lock()?;
+        Ok(lock.is_some() && is_camp(&self.folder_of(tenter_folder))?)
+    }
+
     /// Returns the live tents of every camp.
     pub fn live_tents(&self) -> Result<Vec<LiveTent>, Failure> {
         let Some(_lock) = self.lock()? else {
