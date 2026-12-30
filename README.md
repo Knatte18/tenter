@@ -37,9 +37,14 @@ When you update tenter, build both again, and run `tenter up` in each project wh
 `tenter up` says so when the two files are not from the same version.
 `go install` cannot install tenter, since `tenter` itself is written in Rust.
 
-**Coming from an earlier version** that had a file `tenter-tent`: start your tents again after the update.
-Once `tenter up` has been run for each camp and no tent of the old version is left, you can delete `tenter-tent`.
-`tenter camps` lists your camps, and `tenter up` names each tent of another version.
+**Coming from an earlier version** that had a file `tenter-tent`: `tenter camps` lists your camps.
+Once `tenter up` has been run for each of them, you can delete `tenter-tent`.
+
+- `tenter up` names the running tents that you must start again.
+  They are of `v1.1.0` or older, and have no network and no commits after the update.
+- Tents of `v1.2.0` keep both, and `tenter up` does not name them.
+  `tenter ask` works only in tents that are started after the update.
+- `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
 
 The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
 Build both from a clone of the release you want, here `v1.2.0`:
