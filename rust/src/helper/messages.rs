@@ -9,7 +9,7 @@ use crate::list::{Bytes, nullable};
 use crate::login::timing::Outcome;
 
 /// The version of the messages.
-pub(super) const VERSION: u64 = 1;
+pub(super) const VERSION: u64 = 2;
 
 /// The first message of the daemon.
 #[derive(Serialize)]
@@ -49,6 +49,9 @@ pub(super) struct Head {
 pub(super) struct Ready {
     #[serde(rename = "version")]
     _version: IgnoredAny,
+    /// The commit that the helper was built from, when it knows that.
+    #[serde(deserialize_with = "nullable")]
+    pub commit: Option<Bytes>,
     /// Why the helper is not ready.
     #[serde(deserialize_with = "nullable")]
     pub refusal: Option<Bytes>,

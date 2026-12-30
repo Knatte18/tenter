@@ -14,7 +14,7 @@ use std::slice;
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::getpid;
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpid, waitid};
 use serde_json::{Value, json};
 use tenter::camp::process::start_time;
 use tenter::camp::{Camp, Camps, Lock, StopWaits};
@@ -66,9 +66,12 @@ fn be_daemon(camp_folder: &Path, started: u64) -> File {
 
 /// Reports whether the child of this process with the number still runs.
 fn runs(number: i64) -> bool {
-    // A process that has ended has no arguments left, also when nobody has waited for it.
-    let arguments = fs::read(format!("/proc/{number}/cmdline"));
-    arguments.is_ok_and(|arguments| !arguments.is_empty())
+    let child = i32::try_from(number).ok().and_then(Pid::from_raw);
+    let child = child.expect("a child has a number above 0");
+    // The child is left to be waited for by the one who started it.
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let ended = waitid(WaitId::Pid(child), options).expect("the process is a child of this one");
+    ended.is_none()
 }
 
 #[test]

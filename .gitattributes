@@ -1,2 +1,3 @@
-# git archive writes the version in this file, for a build from a source folder without git.
+# git archive writes the version and the commit in these files, for a build from a source folder without git.
 /rust/archived-version export-subst
+/internal/program/archived-commit export-subst

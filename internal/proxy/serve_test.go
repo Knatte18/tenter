@@ -31,6 +31,9 @@ type playedDaemon struct {
 	code    int
 }
 
+// builtFrom is the commit that the proxy of the example was built from.
+const builtFrom = "58f9cf7a1c0d4e5b6a798f0e1d2c3b4a59687766"
+
 // startProxy starts a proxy in the world w for the camp at place, which ends with the test.
 func startProxy(t *testing.T, w *world, at program.Place) *playedDaemon {
 	t.Helper()
@@ -38,7 +41,7 @@ func startProxy(t *testing.T, w *world, at program.Place) *playedDaemon {
 	daemon := &playedDaemon{socket: ours, lines: bufio.NewReader(ours), stopped: make(chan struct{})}
 	go func() {
 		defer close(daemon.stopped)
-		daemon.code = proxy.Run(theirs, at, w.outside())
+		daemon.code = proxy.Run(theirs, at, w.outside(), builtFrom)
 	}()
 	t.Cleanup(func() {
 		ours.Close()
@@ -138,7 +141,7 @@ func TestProxyServesATentUntilTheDaemonForgetsIt(t *testing.T) {
 	at := program.Place{CampFolder: t.TempDir(), Records: filepath.Join(home, ".tenter")}
 
 	other := startProxy(t, w, at)
-	other.say(t, strings.Replace(message("proxy", "first"), `"version":1`, `"version":2`, 1))
+	other.say(t, strings.Replace(message("proxy", "first"), `"version":2`, `"version":3`, 1))
 	if said := other.next(t); said != message("helper", "not_ready") {
 		t.Errorf("to a daemon of another version, the proxy said %s; want %s", said, message("helper", "not_ready"))
 	}

@@ -24,7 +24,8 @@ import (
 const (
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
-	// answerWaitFile is for each answer of the proxy to its daemon. Without it, the wait is that of a released tenter.
+	// answerWaitFile is for each answer of the proxy, to tenter up and to its daemon.
+	// Without it, the wait is that of a released tenter.
 	answerWaitFile = "answer-wait"
 )
 
@@ -45,11 +46,13 @@ func runProxyWhenAsked(arguments []string, machine string) {
 	if err != nil {
 		panic(err)
 	}
-	os.Exit(proxy.Run(socket, program.Place{CampFolder: arguments[2], Records: arguments[3]}, outside(machine)))
+	place := program.Place{CampFolder: arguments[2], Records: arguments[3]}
+	os.Exit(proxy.Run(socket, place, outside(machine), program.Commit()))
 }
 
 // AnswerWithin gives each answer of the proxy only the time wait.
-// It holds for the daemons that the project's camps start from now on.
+// It holds for each later tenter up, which tries the proxy.
+// It also holds for the daemons that the project's camps start from now on.
 func (project *Project) AnswerWithin(t *testing.T, wait time.Duration) {
 	t.Helper()
 	project.writeWait(t, answerWaitFile, wait)

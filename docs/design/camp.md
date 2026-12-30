@@ -124,6 +124,12 @@ Each camp has one program in the background, the camp daemon, which is [`tenter`
   - It speaks with the proxy [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
   - The proxy ends with it. When it is asked to end, the proxy gets eight seconds, and is then killed.
     When it is killed, the kernel kills the proxy.
+  - `tenter up` starts the proxy once by itself first, and ends it again when it has said that it is ready.
+    A `tenter-proxy` that cannot start, or that speaks another version of the messages, stops `tenter up` there.
+    So the old daemon lives on, and the refusal says why.
+    For another version, it also says to install all of tenter's files from the same version.
+    When the proxy was built from another commit than `tenter`, `tenter up` starts the camp and warns.
+    It says nothing when one of the two does not [know its commit](rust.md#the-version-of-a-build).
   - The proxy holds the daemon's lock too, so the lock is free only when both are gone.
   - When the proxy ends by itself, or does not answer within 20 seconds, the daemon ends as well,
     and writes why in `faults`. The camp has then crashed.
@@ -153,7 +159,8 @@ and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-
 It makes every check and asks about logins first.
 Before it asks, it names the live tents with an old login,
 and those of any camp that keep logins from [being renewed](network.md#renewing-a-login).
-A policy with a fault, or a no, leaves the old daemon running and the settled logins as they were.
+A policy with a fault, a proxy that does not fit, or a no,
+leaves the old daemon running and the settled logins as they were.
 The packs may have been updated by then.
 The old daemon is asked to end, and is killed after ten seconds.
 `tenter up` and `tenter down` wait for its lock too, which the proxy holds until it ends, also when the daemon is gone.
@@ -171,7 +178,7 @@ A camp daemon of the older version may not be able to read the record of a new t
 and then renews no login while that tent lives.
 When a live tent was made by a version that does not fit together with the new one, it goes on without network and commits.
 A tent of `v1.1.0` or an older version is such a tent.
-`tenter up` names it, and says to start it again.
+`tenter up` names it, says that it has neither, and says to start it again.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
 It asks each program to end, and kills the tents that are left after ten seconds.

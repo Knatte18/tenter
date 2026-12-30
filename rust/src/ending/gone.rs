@@ -100,10 +100,16 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
     }
     let list = match read_list(&folder.join(LIST_FILE)) {
         Ok(list) => list,
-        Err(error) => {
-            let start =
-                "tenter cannot look for new protected names, or say what to do about an error";
-            warn(format!("{start}: {error}").as_bytes());
+        Err(reason) => {
+            let words = if went.is_ok() {
+                format!(
+                    "tenter cannot look for new protected names, since {reason}: \
+                     look yourself for new names such as .git where the tent could write"
+                )
+            } else {
+                format!("tenter cannot say what to do about the error below, since {reason}")
+            };
+            warn(words.as_bytes());
             return went.err();
         }
     };
@@ -117,10 +123,14 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
     })
 }
 
-/// Returns the finished list that the file holds.
-fn read_list(file: &Path) -> io::Result<List> {
-    let Object(list) = serde_json::from_slice(&fs::read(file)?)?;
-    Ok(list)
+/// Returns the finished list that the file holds, or why there is none.
+fn read_list(file: &Path) -> Result<List, String> {
+    let content =
+        fs::read(file).map_err(|error| format!("the list of the tent cannot be read: {error}"))?;
+    let read = serde_json::from_slice(&content).map(|Object(list)| list);
+    read.map_err(|_| {
+        "another version of tenter wrote the list of the tent, or it is damaged".to_owned()
+    })
 }
 
 /// Names the protected names that came into being while the tent of the list was live.

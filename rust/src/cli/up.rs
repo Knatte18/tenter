@@ -1,5 +1,5 @@
-//! Does `tenter up`, which checks the policy, brings its packs up to date, tries a tent, settles the logins,
-//! and gives the camp a new daemon.
+//! Does `tenter up`, which checks the policy, brings its packs up to date, tries a tent and the proxy,
+//! settles the logins, and gives the camp a new daemon.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -18,9 +18,10 @@ use super::sources::{pack_folders, tell_copied};
 use super::starting::{
     Makers, Outside, check_own_places, full_path, list_for, list_question, tent_from,
 };
-use super::{Machine, refuse_stopping, settling, trial, unread, user};
+use super::{COMMIT, Machine, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
-    Camps, Lock, NotStarted, Replacement, State, lock_records, records_folder, settled_logins,
+    Camps, Lock, NotStarted, Replacement, State, TriedTent, lock_records, records_folder,
+    settled_logins,
 };
 use crate::camp_path::{self, POLICY_NAME, words_at};
 use crate::decide::{ReadList, Unread};
@@ -96,6 +97,8 @@ struct Ready {
     settled: Vec<WrittenLogin>,
     /// Those of the logins that are not settled as they are.
     changed: Vec<WrittenLogin>,
+    /// The words that tell the user that the proxy was built from another commit, when it was.
+    other_proxy: Option<Vec<u8>>,
 }
 
 impl Start<'_> {
@@ -116,9 +119,11 @@ impl Start<'_> {
         }
         let makers = outside.check(self.machine)?;
         self.try_tent(&read, &makers, &found)?;
-        let settled = self.settled_logins();
+        let other_proxy = self.try_proxy(&found)?;
+        let settled = self.settled_logins(&read.logins);
         let changed = settling::not_in(&read.logins, &settled);
         Ok(Ready {
+            other_proxy,
             changed: changed.into_iter().cloned().collect(),
             logins: read.logins,
             settled,
@@ -207,20 +212,45 @@ impl Start<'_> {
         let nothing = List::that_opens_nothing(full_path(found.path.clone())?);
         let policy = self.tenter_folder.join(OsStr::from_bytes(POLICY_NAME));
         let tent = tent_from(self.machine, makers, nothing, &policy)?;
+        self.in_tried_folder(found, |tried| {
+            trial::try_tent(&self.machine.programs.maker, tent, &tried.folder)
+        })
+    }
+
+    /// Starts the proxy and ends it again, since the old daemon must live on when the new one could not start it.
+    /// It returns the words that tell the user that the proxy was built from another commit, when it was.
+    fn try_proxy(&self, found: &camp_path::Settled) -> Result<Option<Vec<u8>>, Refusal> {
+        let records = records_folder(&self.tenter_folder);
+        let commit = self.in_tried_folder(found, |tried| {
+            trial::try_proxy(self.machine, tried, &records)
+        })?;
+        Ok(commit.and_then(|commit| words_on_other_commit(&self.machine.programs.proxy, &commit)))
+    }
+
+    /// Does the work with a folder that belongs to no camp, and removes the folder after it.
+    fn in_tried_folder<Done>(
+        &self,
+        found: &camp_path::Settled,
+        work: impl FnOnce(&TriedTent) -> Result<Done, Refusal>,
+    ) -> Result<Done, Refusal> {
         let tried = self
             .camps
             .add_tried_tent(&process::id().to_string())
             .map_err(|reason| self.explain(reason, found))?;
-        let went = trial::try_tent(&self.machine.programs.maker, tent, &tried.folder);
+        let went = work(&tried);
         let removed = self.camps.remove_tried_tent(tried);
-        went.and(removed.map_err(|failure| unread(&failure)))
+        let done = went?;
+        removed.map_err(|failure| unread(&failure))?;
+        Ok(done)
     }
 
-    /// Returns the settled logins of the camp.
+    /// Returns the settled logins of the camp, where `logins` are those that the policy and the packs have now.
     /// Those that cannot be read count as none, so that the user is asked about all of them again.
-    fn settled_logins(&self) -> Vec<WrittenLogin> {
+    fn settled_logins(&self, logins: &[WrittenLogin]) -> Vec<WrittenLogin> {
         settled_logins(&self.camps.folder_of(&self.tenter_folder)).unwrap_or_else(|failure| {
-            warn(&[&failure.text(), b", so each login counts as new".as_slice()].concat());
+            if !logins.is_empty() {
+                warn(&[&failure.text(), b", so each login counts as new".as_slice()].concat());
+            }
             Vec::new()
         })
     }
@@ -245,8 +275,11 @@ impl Start<'_> {
         say(&[b"the camp of ", bytes_of(&self.tenter_folder), state, path].concat());
         for tent in &replacement.unserved {
             let reason = b", was made by another version of tenter, \
-                so it has no network until you start it again";
+                so it has no network and no commits until you start it again";
             warn(&[tent.as_slice(), reason].concat());
+        }
+        if let Some(words) = &ready.other_proxy {
+            warn(words);
         }
         self.note_linger();
         note_open_files();
@@ -362,6 +395,26 @@ impl Start<'_> {
             Ok(_) => {}
         }
     }
+}
+
+/// Returns the words that tell the user that the proxy at the path was built from the commit, and tenter from another.
+/// There are none when the two are the same, or when the commit of tenter is not known.
+fn words_on_other_commit(proxy: &Path, commit: &[u8]) -> Option<Vec<u8>> {
+    const SHOWN: usize = 12;
+    let own = COMMIT.as_bytes();
+    if own.is_empty() || own == commit {
+        return None;
+    }
+    let short = |commit: &[u8]| commit[..commit.len().min(SHOWN)].to_vec();
+    let words: [&[u8]; 6] = [
+        bytes_of(proxy),
+        b" was built from commit ",
+        &short(commit),
+        b", and tenter from ",
+        &short(own),
+        b": install both from the same version, and run tenter up again",
+    ];
+    Some(words.concat())
 }
 
 /// Says so when the camp's proxy cannot have the open files that several busy tents take.

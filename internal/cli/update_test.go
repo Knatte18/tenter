@@ -120,14 +120,15 @@ network:
 		t.Fatal(err)
 	}
 	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
-	mustRefuse(t, project, "the settled logins cannot be read: "+settledFile+": invalid type: integer `0`, expected an object at line 1 column 1: "+
-		"run tenter up to look at it and settle it", "run", "true")
+	const ofOtherVersion = " was written by another version of tenter, or is damaged"
+	mustRefuse(t, project, "the settled logins cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
+		"run", "true")
 	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
-		"so each login counts as new",
+		settledFile + ofOtherVersion + ", so each login counts as new",
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
-		"was made by another version of tenter, so it has no network until you start it again",
+		"was made by another version of tenter, so it has no network and no commits until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",
 	} {
 		if !strings.Contains(said, want) {
@@ -141,6 +142,11 @@ network:
 		t.Errorf("the tent of v1.1.0 got %s; want no network", got)
 	}
 	project.MustRun(t, "run", "true")
+	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]")
+	if said := project.MustRun(t, "up"); strings.Contains(said, settledFile) {
+		t.Errorf("tenter up of a camp without a login said %q; want nothing about the settled logins", said)
+	}
 	project.MustRun(t, "down", "--yes")
 	_ = tent.Wait()
 	if tent.ProcessState == nil || tent.ProcessState.Success() {

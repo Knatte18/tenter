@@ -60,6 +60,14 @@ So after a change elsewhere, such as in a doc, or after its undoing,
 `-dirty` can be wrong until the next such change;
 a build in a fresh clone is always right.
 
+`rust/build.rs` also hands `tenter` the full name of the commit.
+`tenter-proxy` finds its own in what the Go compiler notes about a build in a clone,
+or in `internal/program/archived-commit`, which `git archive` fills in.
+[It tells `tenter up`](#the-proxy-as-a-helper), which warns when the two are not the same.
+A change that is not committed does not count.
+Neither knows its commit when it is built without git, and Go notes none in a linked worktree.
+Then nothing is compared.
+
 ## Which module does what
 
 The code that decides what a tent holds and the code that builds it lie in modules apart.
@@ -310,7 +318,7 @@ It ends with the exit code that it was given.
   and else the [protected names](paths.md#names-tenter-protects) that were made in the tent.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
 - **It removes the record**, also when it cannot read one of the two files.
-  It then says that it could not look for new protected names.
+  Without the list it says that it could not look for new protected names, and asks the user to look.
 - **It changes nothing unless the open file is the tent's own lock file and holds the lock.**
 - The search goes through what the list opens for writing, but not through [its caches](packs.md#caches).
   It looks for no more in a protected name that was not there when the list was made.
@@ -321,7 +329,7 @@ It ends with the exit code that it was given.
   No signal keeps the record from being removed.
 
 **A tent that `v1.1.0` or an older version made** starts `tenter` with the same word and arguments.
-Its finished list has a form that is no longer read, so no protected names are looked for.
+Its finished list has a form that is no longer read, so no protected names are looked for, and the user is asked to look.
 
 ## The renewal of a login
 
@@ -375,6 +383,7 @@ The names lead to the end of the key in the file, one for each level.
     A `tenter make` of its own makes that tent, and the kernel kills it when `tenter up` ends.
     The files of the try lie in a folder of its own beside the camps, with a lock.
     The next `tenter up` removes such a folder when nobody holds the lock.
+  - It then tries [the proxy](#the-proxy-as-a-helper) in such a folder, as the camp daemon would start it.
 - **`tenter down` stops the tents and the daemon of every version** that writes the records of a camp and of a daemon
   in [the forms below](#the-finished-list-in-its-file), and `version`, `process_id`, `first_process`
   and `first_process_start` in that of a tent.
@@ -451,7 +460,7 @@ They have `version`, which is the number 2, and `logins`, as in the finished lis
 A camp with nothing settled has no such file, or an empty one.
 
 `v1.1.0` and older versions wrote both with Go's `encoding/gob`, which nothing reads any longer.
-Such settled logins count as none, so `tenter up` asks about each login again.
+Such settled logins count as none, so `tenter up` asks about each login again, and says nothing when there is none.
 A tent's record has form 4 when its list is JSON.
 Form 3 counts as that of another version, so its tent [gets no network](camp.md#the-camp-daemon).
 
@@ -625,6 +634,7 @@ It works only outside a tent, where they could make those commits themselves.
 until the camp daemon ends it.
 It is a program in Go, in `cmd/tenter-proxy` and `internal/proxy`.
 The daemon starts the file `tenter-proxy` beside the path that the daemon itself was started by.
+Before that, `tenter up` [tries the file](#the-commands): it takes the place of the daemon until the first answer.
 The proxy gets a socket to the daemon as number 3 and the daemon's lock as number 4.
 It turns off core dumps, and ends when its parent is not the process that made the socket pair.
 Before it answers that it is ready, it opens the camp's private key, or makes it,
@@ -637,8 +647,8 @@ The daemon also refuses a field that is there twice, which the proxy, in Go, doe
 
 | From | Message | Fields |
 | --- | --- | --- |
-| Daemon | the first | `version`, which is 1, and `environment`, which is always empty: the proxy is not to know the variables |
-| Proxy | its answer | `version`, and `refusal`: why it is not ready, or `null` |
+| Daemon | the first | `version`, which is 2, and `environment`, which is always empty: the proxy is not to know the variables |
+| Proxy | its answer | `version`, `commit`: what it was built from, or `null` when it does not know, and `refusal`: why it is not ready, or `null` |
 | Daemon | `serve` | `tent`, `socket_folder` and `network` |
 | Proxy | `serves` | `tent`, and `refusal`: why it does not listen, or `null` |
 | Daemon | `forget` | `tent` |
@@ -707,7 +717,7 @@ The crate is a library and a main file.
 `rust/src/main.rs` only hands the library's function `run` what differs between a release and a test,
 beside the arguments of the process: how long the command that renews a login may take,
 how long the git guard waits for a command and for your settings, what makes its rooms,
-what the camp daemon starts as the proxy and how long it waits for that,
+what `tenter up` and the camp daemon start as the proxy and how long they wait for that,
 the user, the folder of the camps, the mark of a tent, the folder that says whose programs outlive the last login,
 and the paths of tenter's own programs, which the commands go by,
 and how long `tenter up` and `tenter down` wait for what they stop.
@@ -872,7 +882,7 @@ in place of the process that renews.
 It also hands the library the user and the folder of the camps of that project,
 which stand before the word in its arguments.
 For `tenter up`, it takes the folder `linger` there in place of the one of the system,
-and names itself as the program of the camp daemon.
+tries that same proxy with the same wait, and names itself as the program of the camp daemon.
 The commands, the camp daemon, the renewal of a login and the end of a tent are started from it,
 and the released program makes every tent and git room.
 One test in `internal/roomtest` starts [the two released files](tests.md#the-proxy-in-a-test) beside each other.

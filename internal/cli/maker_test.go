@@ -92,7 +92,8 @@ exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder
 	leaveOldList := "base64 -d '" + filepath.Join(examples, "finished-list.base64") + `' > "$folder/list"`
 	for _, tt := range []struct{ script, said string }{
 		{"mkdir -p '" + made + "'\n" + leaveOutcome, made + " was not there when the tent started"},
-		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names"},
+		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names, " +
+			"since another version of tenter wrote the list of the tent, or it is damaged: look yourself for new names such as .git"},
 	} {
 		endAfter(tt.script)
 		got := tenttest.Run(t, project.Command("run", "true"))

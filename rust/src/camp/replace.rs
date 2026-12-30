@@ -189,18 +189,20 @@ impl Replacement {
     }
 }
 
-/// The name that the folder of each tried tent begins with.
+/// The name that each folder for a try begins with.
 const TRY_PREFIX: &str = "try-";
 
-/// The folder of a tent that is only tried, and belongs to no camp. It lasts until it is removed or this process ends.
+/// A folder in which a tent or the proxy is only tried, and which belongs to no camp.
+/// It lasts until it is removed or this process ends.
 pub struct TriedTent {
     pub folder: PathBuf,
-    _lock: Lock,
+    /// Keeps the folder from being taken for one that was left behind.
+    pub lock: Lock,
 }
 
 impl Camps {
-    /// Makes a folder for a tent that is only tried, and removes those that ended processes left behind.
-    /// `name` must differ from those of all other tried tents.
+    /// Makes a folder in which a tent or the proxy is only tried, and removes those that ended processes left behind.
+    /// `name` must differ from those of all other such folders.
     pub fn add_tried_tent(&self, name: &str) -> Result<TriedTent, NotStarted> {
         self.make_folder()?;
         // Nobody may take the new folder for one that was left behind before it is locked.
@@ -213,19 +215,16 @@ impl Camps {
             .map_err(Failure::at(&folder))?;
         let file = folder.join(super::LOCK_FILE);
         let lock = Lock::wait_for(&file).map_err(Failure::at(&file))?;
-        Ok(TriedTent {
-            folder,
-            _lock: lock,
-        })
+        Ok(TriedTent { folder, lock })
     }
 
-    /// Removes the folder of the tried tent, which must be gone.
+    /// Removes the folder. The tent or the proxy that was tried in it must be gone.
     pub fn remove_tried_tent(&self, tried: TriedTent) -> Result<(), Failure> {
         let _all = self.lock()?;
         fs::remove_dir_all(&tried.folder).map_err(Failure::at(&tried.folder))
     }
 
-    /// Removes the folders of tried tents whose process has ended. The caller must hold the lock on all camps.
+    /// Removes the folders for a try whose process has ended. The caller must hold the lock on all camps.
     fn remove_left_tries(&self) -> Result<(), Failure> {
         for folder in super::folders_in(&self.folder)? {
             let name = folder.file_name().unwrap_or_default().as_bytes();

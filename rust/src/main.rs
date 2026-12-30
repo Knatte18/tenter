@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use tenter::cli::Machine;
 use tenter::guard::serve;
-use tenter::helper::Waits;
 use tenter::login::Limits;
 use tenter::{Settings, daemon};
 
 /// Does what the arguments of this process ask for, and gives the exit code.
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().collect();
+    let machine = Machine::real();
     let settings = Settings {
         renewal: Limits {
             asked_after: Duration::from_mins(5),
@@ -26,12 +26,9 @@ fn main() -> ExitCode {
                 maker: None,
             },
             proxy: None,
-            waits: Waits {
-                answer: Duration::from_secs(20),
-                end: Duration::from_secs(8),
-            },
+            waits: machine.proxy_waits,
         },
-        machine: Machine::real(),
+        machine,
     };
     tenter::run(&arguments, &settings)
 }

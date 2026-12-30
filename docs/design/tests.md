@@ -252,7 +252,9 @@ From step 2:
 From step 3:
 
 - A camp whose daemon was killed takes no tent until `tenter up`, and `tenter down` still removes all of it.
-- `tenter up` leaves the old daemon running when a check fails, and otherwise replaces it while the tents live on.
+- `tenter up` leaves the old daemon running when a check fails, also when the proxy is of another version,
+  and otherwise replaces it while the tents live on.
+  It names a proxy that was built from another commit.
   A `tenter run` started meanwhile waits.
 - The camp daemon ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
   but never through a link or in a pipe.

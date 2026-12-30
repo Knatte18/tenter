@@ -1,5 +1,6 @@
 //! Finds the version of the source that `tenter` is built from, and hands it to the compiler as `TENTER_VERSION`.
 //! It is the release tag, or the last one with the commit after it, and `-dirty` ends it when a file was changed.
+//! `TENTER_COMMIT` gets the full name of the commit, and is empty when that is not known.
 
 use std::env;
 use std::fs;
@@ -48,9 +49,14 @@ fn main() {
         "--dirty",
     ];
     let version = ask_git(&top, &describe)
-        .or_else(|| archived_version(&top))
+        .or_else(|| archived(&top, |_| true))
         .unwrap_or_else(|| UNKNOWN_VERSION.to_owned());
     println!("cargo::rustc-env=TENTER_VERSION={version}");
+    // Git can name the commit of another repository that an archive was committed to.
+    let commit = archived(&top, is_full_commit)
+        .or_else(|| ask_git(&top, &["rev-parse", "HEAD"]))
+        .unwrap_or_default();
+    println!("cargo::rustc-env=TENTER_COMMIT={commit}");
 }
 
 /// Returns the line that git answers about the repository in the folder, and nothing when it gives none.
@@ -66,11 +72,19 @@ fn ask_git(top: &Path, arguments: &[&str]) -> Option<String> {
     (answer.status.success() && !line.is_empty()).then_some(line)
 }
 
-/// Returns the version that `git archive` wrote in the source, and nothing when the source comes from elsewhere.
-fn archived_version(top: &Path) -> Option<String> {
+/// Returns the first line that `git archive` wrote in the source and that `is_wanted` takes,
+/// and nothing when the source comes from elsewhere.
+fn archived(top: &Path, is_wanted: fn(&str) -> bool) -> Option<String> {
     let written = fs::read_to_string(top.join(ARCHIVED_VERSION)).ok()?;
     // A line that git did not fill in begins with `$`, or with `%` when git does not know what it asks for.
     let mut lines = written.lines().map(str::trim);
-    let version = lines.find(|line| !line.is_empty() && !line.starts_with(['$', '%']));
-    version.map(str::to_owned)
+    let line =
+        lines.find(|line| !line.is_empty() && !line.starts_with(['$', '%']) && is_wanted(line));
+    line.map(str::to_owned)
+}
+
+/// Reports whether the line is the full name of a commit.
+fn is_full_commit(line: &str) -> bool {
+    const SHORTEST: usize = 40;
+    line.len() >= SHORTEST && line.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

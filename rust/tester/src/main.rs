@@ -47,16 +47,16 @@ const USUAL_GIT_WAIT: Duration = Duration::from_mins(10);
 /// The file that holds the path of the program that makes the tents and the git rooms.
 const MAKER_FILE: &str = "tent-maker";
 
-/// The file that holds the path of the program that the camp daemon starts as its proxy.
+/// The file that holds the path of the program that `tenter up` tries and the camp daemon starts as its proxy.
 const PROXY_FILE: &str = "proxy";
 
 /// The argument that asks that program to be the proxy.
 const PROXY_WORD: &str = "run-as-proxy";
 
-/// The file that holds how many milliseconds the camp daemon waits for an answer of the proxy.
+/// The file that holds how many milliseconds `tenter up` and the camp daemon wait for an answer of the proxy.
 const ANSWER_WAIT_FILE: &str = "answer-wait";
 
-/// How long the camp daemon waits for an answer when the test has set nothing.
+/// How long they wait for an answer when the test has set nothing.
 const USUAL_ANSWER_WAIT: Duration = Duration::from_secs(20);
 
 /// How long the camp daemon waits for the end of the proxy and of git.
@@ -117,6 +117,8 @@ fn take_machine(arguments: &mut Vec<OsString>) -> Option<Machine> {
             proxy: set(PROXY_FILE),
         },
         own_arguments: arguments[1..4].to_vec(),
+        proxy_arguments: vec![PROXY_WORD.into()],
+        proxy_waits: proxy_waits(Some(folder)),
         stop_waits: StopWaits {
             asked: STOP_WAIT,
             killed: STOP_WAIT,
@@ -143,10 +145,15 @@ fn daemon_settings(arguments: &[OsString]) -> daemon::Settings {
             maker: set(MAKER_FILE).map(PathBuf::from),
         },
         proxy: set(PROXY_FILE).map(|program| vec![program.into(), PROXY_WORD.into()]),
-        waits: Waits {
-            answer: wait_set(machine, ANSWER_WAIT_FILE, USUAL_ANSWER_WAIT),
-            end: END_WAIT,
-        },
+        waits: proxy_waits(machine),
+    }
+}
+
+/// Returns how long the proxy of the machine is waited for.
+fn proxy_waits(machine: Option<&Path>) -> Waits {
+    Waits {
+        answer: wait_set(machine, ANSWER_WAIT_FILE, USUAL_ANSWER_WAIT),
+        end: END_WAIT,
     }
 }
 

@@ -196,7 +196,7 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
 
 #[test]
 fn ends_and_says_why_when_the_proxy_fails() {
-    const READY: &str = r#"{"version":1,"refusal":null}"#;
+    const READY: &str = r#"{"version":2,"commit":null,"refusal":null}"#;
     let unready = messages()["helper"]["not_ready"].to_string();
     let ends = "#!/bin/sh\necho no such word >&2\nexit 1\n";
     // The proxy, its answer to the first message, what it says once a tent is served, and what is told of it.
@@ -213,14 +213,14 @@ fn ends_and_says_why_when_the_proxy_fails() {
         (
             "has another version",
             RELAY,
-            Some(r#"{"version":2,"refusal":null,"new":1}"#),
+            Some(r#"{"version":3,"refusal":null,"new":1}"#),
             None,
-            "it is of another version of tenter",
+            "it is of another version of tenter: install all of tenter's files from the same version",
         ),
         (
             "says a field twice",
             RELAY,
-            Some(r#"{"version":1,"refusal":null,"refusal":null}"#),
+            Some(r#"{"version":2,"commit":null,"refusal":null,"refusal":null}"#),
             None,
             "it said what cannot be read",
         ),

@@ -150,12 +150,14 @@ fn a_build_gets_the_release_tag_or_what_else_tells_it_apart() {
             .arg(&script)
             .arg(repository.join("rust/build.rs")),
     );
-    let version_of = |top: &Path| {
+    let told_of = |top: &Path, start: &str| {
         let told = printed_by(shielded(&script).env("CARGO_MANIFEST_DIR", top.join("rust")));
         let mut lines = told.lines();
-        let version = lines.find_map(|line| line.strip_prefix("cargo::rustc-env=TENTER_VERSION="));
-        version.unwrap().to_owned()
+        let value = lines.find_map(|line| line.strip_prefix(start));
+        value.unwrap().to_owned()
     };
+    let version_of = |top: &Path| told_of(top, "cargo::rustc-env=TENTER_VERSION=");
+    let commit_of = |top: &Path| told_of(top, "cargo::rustc-env=TENTER_COMMIT=");
     let git = |arguments: &[&str]| {
         printed_by(
             shielded("git")
@@ -180,6 +182,7 @@ fn a_build_gets_the_release_tag_or_what_else_tells_it_apart() {
         version_of(&source),
         "of an unknown version, built without git"
     );
+    assert_eq!(commit_of(&source), "");
 
     git(&["init", "--quiet"]);
     git(&["add", "."]);
@@ -187,6 +190,9 @@ fn a_build_gets_the_release_tag_or_what_else_tells_it_apart() {
     let first = git(&["rev-parse", "--short", "HEAD"]);
     assert_eq!(version_of(&source), first);
     assert_eq!(version_of_archive(), first);
+    let whole = git(&["rev-parse", "HEAD"]);
+    assert_eq!(commit_of(&source), whole);
+    assert_eq!(commit_of(&unpacked), whole);
 
     git(&["tag", "--annotate", "--message=release", "v1.3.0"]);
     assert_eq!(version_of(&source), "v1.3.0");

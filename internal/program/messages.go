@@ -10,7 +10,7 @@ import (
 )
 
 // HelperVersion is the version of the messages.
-const HelperVersion = 1
+const HelperVersion = 2
 
 // The kinds of messages, but for the first of each side, which have none.
 const (
@@ -45,6 +45,8 @@ type FirstMessage struct {
 // ReadyMessage is a helper's answer to the first message.
 type ReadyMessage struct {
 	Version int `json:"version"`
+	// Commit is the one that the helper was built from, and nil when that is not known.
+	Commit *form.Bytes `json:"commit"`
 	// Refusal says why the helper is not ready, and is nil when it is.
 	Refusal *form.Bytes `json:"refusal"`
 }

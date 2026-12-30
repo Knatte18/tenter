@@ -89,6 +89,8 @@ type Refusal = Option<Vec<u8>>;
 struct State {
     /// The answer to the first message, once it has come.
     ready: Option<Refusal>,
+    /// The commit that the helper says it was built from.
+    commit: Option<Vec<u8>>,
     /// The tents that the helper was asked to serve, by name, each with the answer once that has come.
     asked: HashMap<Vec<u8>, Option<Refusal>>,
     failure: Option<Vec<u8>>,
@@ -168,6 +170,11 @@ impl Helper {
     /// Waits until the helper is ready.
     pub fn wait_until_ready(&self) -> Result<(), Undone> {
         self.wait_for_answer(|state| state.ready.take())
+    }
+
+    /// Returns the commit that a ready helper says it was built from, and nothing when it does not know that.
+    pub fn commit(&self) -> Option<Vec<u8>> {
+        self.lock_state().commit.clone()
     }
 
     /// Asks the helper to serve the tent with the name, and returns once it does.
@@ -307,11 +314,11 @@ impl Helper {
         let head: Head = parse(line)?;
         if head.message.is_none() {
             if head.version != Some(VERSION) {
-                return Err(b"it is of another version of tenter".to_vec());
+                let words = b"it is of another version of tenter: \
+                    install all of tenter's files from the same version";
+                return Err(words.to_vec());
             }
-            let answer: Ready = parse(line)?;
-            let refusal = answer.refusal.map(|reason| reason.as_bytes().to_vec());
-            return self.take_ready(refusal);
+            return self.take_ready(parse(line)?);
         }
         match parse(line)? {
             FromHelper::Serves { tent, refusal } => {
@@ -340,12 +347,14 @@ impl Helper {
     }
 
     /// Takes the answer to the first message, of which there is only one.
-    fn take_ready(&self, refusal: Refusal) -> Result<(), Vec<u8>> {
+    fn take_ready(&self, answer: Ready) -> Result<(), Vec<u8>> {
+        let bytes = |text: Bytes| text.as_bytes().to_vec();
         self.change(|state| {
             if state.ready.is_some() {
                 return Err(b"it answered the first message twice".to_vec());
             }
-            state.ready = Some(refusal);
+            state.commit = answer.commit.map(bytes);
+            state.ready = Some(answer.refusal.map(bytes));
             Ok(())
         })
     }

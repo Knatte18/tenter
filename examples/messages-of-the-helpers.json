@@ -1,7 +1,7 @@
 {
   "proxy": {
     "arguments": ["/run/user/1000/tenter/0123456789ab", "/home/me/Code/webshop/.tenter"],
-    "first": {"version": 1, "environment": []},
+    "first": {"version": 2, "environment": []},
     "serve": {
       "message": "serve",
       "tent": "c2hvcA==",
@@ -42,8 +42,8 @@
     "waited": {"message": "waited", "number": 1, "result": "renewed"}
   },
   "helper": {
-    "ready": {"version": 1, "refusal": null},
-    "not_ready": {"version": 1, "refusal": "dGhlIGNhbXAgZGFlbW9uIGlzIG9mIGFub3RoZXIgdmVyc2lvbiBvZiB0ZW50ZXIgdGhhbiB0aGUgcHJvZ3JhbSB0aGF0IGhlbHBzIGl0"},
+    "ready": {"version": 2, "commit": "NThmOWNmN2ExYzBkNGU1YjZhNzk4ZjBlMWQyYzNiNGE1OTY4Nzc2Ng==", "refusal": null},
+    "not_ready": {"version": 2, "commit": "NThmOWNmN2ExYzBkNGU1YjZhNzk4ZjBlMWQyYzNiNGE1OTY4Nzc2Ng==", "refusal": "dGhlIGNhbXAgZGFlbW9uIGlzIG9mIGFub3RoZXIgdmVyc2lvbiBvZiB0ZW50ZXIgdGhhbiB0aGUgcHJvZ3JhbSB0aGF0IGhlbHBzIGl0"},
     "serves": {"message": "serves", "tent": "c2hvcA==", "refusal": null},
     "refused": {"message": "serves", "tent": "c2hvcA==", "refusal": "dGhlIHNvY2tldCBmb2xkZXIgaXMgZ29uZQ=="},
     "wait": {"message": "wait", "number": 1, "tent": "c2hvcA==", "entry": 0},

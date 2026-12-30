@@ -1,15 +1,22 @@
-//! Tries whether this machine can make tents, with a tent that has no program.
+//! Tries whether this machine can make tents, with a tent that has no program,
+//! and whether the program that carries the network traffic fits together with this one.
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::Instant;
 
+use super::Machine;
 use super::output::readable;
 use super::starting::full_path;
+use crate::camp::TriedTent;
 use crate::ending::{OUTCOME_FILE, advice_for_machine, read_outcome};
+use crate::helper::{Helper, Undone};
 use crate::list::ForTent;
 use crate::refusal::Refusal;
 use crate::{kernel, make};
@@ -40,6 +47,42 @@ pub fn try_tent(maker: &Path, tent: ForTent, folder: &Path) -> Result<(), Refusa
             let path = readable(outcome_file.as_os_str().as_bytes());
             Err(Refusal::because(&path, error))
         }
+    }
+}
+
+/// Starts the program that carries the network traffic, waits until it is ready, and ends it again.
+/// It returns the commit that the program says it was built from, when it says one.
+/// The program gets the folder given as that of its camp, and leaves its files there. `records` is the `.tenter` folder.
+/// The kernel must keep the exit statuses of this process's children.
+pub fn try_proxy(
+    machine: &Machine,
+    tried: &TriedTent,
+    records: &Path,
+) -> Result<Option<Vec<u8>>, Refusal> {
+    let program = &machine.programs.proxy;
+    let refuse = |reason: &[u8]| {
+        let program = readable(program.as_os_str().as_bytes());
+        let what = format!("{program} cannot carry the network traffic of the tents");
+        Refusal::because(&what, readable(reason.trim_ascii_end()))
+    };
+    let failed = |error: io::Error| refuse(error.to_string().as_bytes());
+    let mut command = vec![program.clone().into_os_string()];
+    command.extend(machine.proxy_arguments.iter().cloned());
+    command.extend([tried.folder.clone().into(), records.into()]);
+    let waits = machine.proxy_waits;
+    let started = Helper::start(&command, tried.lock.as_fd(), waits, |_| {});
+    let (proxy, voice) = started.map_err(failed)?;
+    let answered = thread::scope(|scope| {
+        // It serves no tent here, so nothing that it asks needs an answer.
+        thread::Builder::new().spawn_scoped(scope, || voice.follow(&proxy, |_| Ok(())))?;
+        let answered = proxy.wait_until_ready();
+        proxy.end(Instant::now() + waits.end);
+        Ok(answered)
+    });
+    match answered.map_err(failed)? {
+        Ok(()) => Ok(proxy.commit()),
+        Err(Undone::Because(reason)) => Err(refuse(&reason)),
+        Err(Undone::CalledOff) => unreachable!("nothing here calls the waits off"),
     }
 }
 

@@ -172,7 +172,10 @@ pub fn settled_logins(camp_folder: &Path) -> Result<Vec<WrittenLogin>, Failure> 
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         read => read.map_err(Failure::at(&path))?,
     };
-    read_settled(&content).map_err(|error| Failure::at(&path)(error.into()))
+    read_settled(&content).map_err(|_| {
+        let words = " was written by another version of tenter, or is damaged";
+        Failure::about(&path, words)
+    })
 }
 
 /// Adds the live tents of the camp with the folder given. The caller must hold the lock on all camps.

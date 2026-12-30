@@ -50,8 +50,9 @@ func (camp *daemon) say(message any) {
 }
 
 // answerFirst says that the proxy is ready, or why it is not when err is not nil.
-func (camp *daemon) answerFirst(err error) {
-	camp.say(program.ReadyMessage{Version: program.HelperVersion, Refusal: refusalOf(err)})
+// commit is the one that the proxy was built from, and empty when that is not known.
+func (camp *daemon) answerFirst(commit string, err error) {
+	camp.say(program.ReadyMessage{Version: program.HelperVersion, Commit: form.OrNull(form.Bytes(commit)), Refusal: refusalOf(err)})
 }
 
 // answerServe says that the proxy serves the tent, or why it does not when err is not nil.

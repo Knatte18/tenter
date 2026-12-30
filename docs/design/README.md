@@ -86,3 +86,4 @@ There is no weaker mode for a machine that cannot make tents.
 Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
 Its two files, `tenter` and `tenter-proxy`, are built from the same commit and lie side by side there.
 Without `tenter-proxy`, `tenter up` and `tenter run` say so.
+`tenter up` also says when the two files do not fit together, or are built from different commits.

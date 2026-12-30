@@ -1,5 +1,5 @@
 // Command tenter-proxy carries the network traffic of the tents of one camp.
-// Only the camp daemon of tenter starts it, with the paths of the camp's folder and of .tenter as arguments.
+// Only tenter itself starts it, with the paths of the camp's folder and of .tenter as arguments.
 package main
 
 import (
@@ -25,5 +25,6 @@ func main() {
 	if err != nil {
 		refuse(err)
 	}
-	os.Exit(proxy.Run(socket, program.Place{CampFolder: os.Args[1], Records: os.Args[2]}, proxy.Real()))
+	place := program.Place{CampFolder: os.Args[1], Records: os.Args[2]}
+	os.Exit(proxy.Run(socket, place, proxy.Real(), program.Commit()))
 }

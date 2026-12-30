@@ -208,7 +208,7 @@ func serveList(t *testing.T, w *world, list place.List) servedTent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon.say(t, `{"version":1,"environment":[]}`)
+	daemon.say(t, `{"version":2,"environment":[]}`)
 	daemon.say(t, fmt.Sprintf(`{"message":"serve","tent":"b25l","socket_folder":%q,"network":%s}`,
 		inBase64(tent.sockets), network))
 	// The proxy listens once it takes the next message.

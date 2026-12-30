@@ -34,6 +34,7 @@ CGO_ENABLED=0 go build -o ~/.local/bin/ ./cmd/tenter-proxy
 ```
 
 When you update tenter, build both again, and run `tenter up` in each project whose camp is started.
+`tenter up` says so when the two files are not from the same version.
 `go install` cannot install tenter, since `tenter` itself is written in Rust.
 
 **Coming from an earlier version** that had a file `tenter-tent`: start your tents again after the update.

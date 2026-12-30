@@ -52,6 +52,16 @@ func waitUntilEnded(t *testing.T, number int) {
 	}
 }
 
+// answerInPlaceOfProxy has a program called name be the proxy of the project from now on, and returns its path.
+// The program gives the answer to the first message, and does nothing more until its socket is closed.
+func answerInPlaceOfProxy(t *testing.T, project *tenttest.Project, name, answer string) string {
+	t.Helper()
+	path := filepath.Join(project.Machine, name)
+	writeProgram(t, path, "read -r first <&3\necho '"+answer+"' >&3\ncat <&3 >/dev/null")
+	project.CarryTrafficWith(t, path)
+	return path
+}
+
 func TestCampNeedsItsDaemon(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]")
@@ -85,6 +95,18 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		t.Errorf("a refused tenter up left the daemon %d; want %d live", after, first)
 	}
 	project.Write(t, "_tenter/policy.yaml", string(policy))
+	otherVersion := answerInPlaceOfProxy(t, project, "other-version", `{"version":99,"refusal":null}`)
+	mustRefuse(t, project, otherVersion+" cannot carry the network traffic of the tents: it is of another version of tenter: "+
+		"install all of tenter's files from the same version", "up")
+	if after := project.ProgramID(t); after != first || isFree(t, filepath.Join(campFolder, "program.lock")) {
+		t.Errorf("with a proxy that does not fit, tenter up left the daemon %d; want %d live", after, first)
+	}
+	project.MustRun(t, "run", "true")
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.CarryTrafficWith(t, own)
 
 	project.MustRun(t, "up")
 	if project.ProgramID(t) == first {
@@ -178,7 +200,16 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 		time.AfterFunc(time.Second, func() { ending.Close() })
 		project.MustRun(t, command)
 	}
-	project.MustRun(t, "up")
+	otherCommit := answerInPlaceOfProxy(t, project, "other-commit",
+		`{"version":2,"commit":"NThmOWNmN2ExYzBkNGU1YjZhNzk4ZjBlMWQyYzNiNGE1OTY4Nzc2Ng==","refusal":null}`)
+	want := "tenter: warning: " + otherCommit + " was built from commit 58f9cf7a1c0d, and tenter from "
+	if said := project.MustRun(t, "up"); !strings.Contains(said, want) {
+		t.Errorf("with a proxy of another commit, tenter up said %q; want %q", said, want)
+	}
+	project.CarryTrafficWith(t, own)
+	if said := project.MustRun(t, "up"); strings.Contains(said, "was built from") {
+		t.Errorf("with a proxy that does not know its commit, tenter up said %q; want nothing about that", said)
+	}
 	proxy = project.ProxyID(t)
 	last, err := os.Open(filepath.Join(campFolder, "program.lock"))
 	if err != nil {

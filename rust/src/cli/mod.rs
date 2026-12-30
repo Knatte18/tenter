@@ -44,6 +44,7 @@ use rustix::process::{Signal, geteuid};
 
 use crate::TENT_MARK;
 use crate::camp::{Camp, Camps, Failure, StopWaits};
+use crate::helper::Waits;
 use crate::kernel::{self, Action};
 use crate::refusal::Refusal;
 use arguments::Asked;
@@ -58,6 +59,9 @@ const UNKNOWN: &str = "unknown";
 
 /// The line that says which version this is.
 const VERSION_LINE: &str = concat!("tenter ", env!("TENTER_VERSION"), "\n");
+
+/// The full name of the commit that this program was built from, which is empty when that is not known.
+const COMMIT: &str = env!("TENTER_COMMIT");
 
 /// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
 pub struct OwnPrograms {
@@ -96,6 +100,10 @@ pub struct Machine {
     pub programs: OwnPrograms,
     /// What goes before all other arguments when `tenter` is started again at the end of a tent.
     pub own_arguments: Vec<OsString>,
+    /// What goes before all other arguments when the program that carries the network traffic is tried.
+    pub proxy_arguments: Vec<OsString>,
+    /// How long that program gets to answer and to end.
+    pub proxy_waits: Waits,
     /// How long the tents and the daemon of a camp get to end.
     pub stop_waits: StopWaits,
 }
@@ -116,6 +124,11 @@ impl Machine {
                 tenter: own,
             },
             own_arguments: Vec::new(),
+            proxy_arguments: Vec::new(),
+            proxy_waits: Waits {
+                answer: Duration::from_secs(20),
+                end: Duration::from_secs(8),
+            },
             stop_waits: StopWaits {
                 asked: Duration::from_secs(10),
                 killed: Duration::from_secs(10),

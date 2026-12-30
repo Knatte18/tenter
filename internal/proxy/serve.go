@@ -31,9 +31,10 @@ type servedTent struct {
 }
 
 // Run is the proxy of the camp at place, which reaches the world through outside.
+// commit is the one that the program was built from, and empty when that is not known.
 // socket leads to the camp's daemon. Run returns the exit code of the process once the daemon has closed it,
 // and every tent is served no longer.
-func Run(socket net.Conn, at program.Place, outside Outside) int {
+func Run(socket net.Conn, at program.Place, outside Outside, commit string) int {
 	defer socket.Close()
 	proxy := &campProxy{outside: outside, daemon: &daemon{socket: socket, waiting: map[int]loginWait{}},
 		tents: map[string]servedTent{}}
@@ -45,10 +46,10 @@ func Run(socket net.Conn, at program.Place, outside Outside) int {
 		return exitFailed
 	}
 	if err := proxy.start(first, at); err != nil {
-		proxy.daemon.answerFirst(err)
+		proxy.daemon.answerFirst(commit, err)
 		return exitFailed
 	}
-	proxy.daemon.answerFirst(nil)
+	proxy.daemon.answerFirst(commit, nil)
 	failure := proxy.follow(lines)
 	for name := range proxy.tents {
 		proxy.forget(name)
