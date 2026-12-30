@@ -21,11 +21,11 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
 use crate::lists::raw;
-use crate::tents::{Project, TENTER_TENT};
+use crate::tents::{Project, TENTER};
 
-const REQUEST: &str = include_str!("../../../examples/request-to-serve-a-tent.json");
+const REQUEST: &str = include_str!("../kept/request-to-serve-a-tent.json");
 const MESSAGES: &str = include_str!("../../../examples/messages-of-the-helpers.json");
-const TENT_RECORD: &str = include_str!("../../../examples/record-of-a-tent.json");
+const TENT_RECORD: &str = include_str!("../kept/record-of-a-tent.json");
 
 /// The longest that a test waits for the daemon to say something.
 const LONGEST: Duration = Duration::from_secs(60);
@@ -51,7 +51,7 @@ pub fn some_variables() -> Value {
     json!({"environment": [raw("HOME=/home/me"), raw(b"A=\xff")]})
 }
 
-/// Returns a request to serve a tent and its answers as both sides know them.
+/// Returns a request to serve a tent and its answers in their agreed forms.
 pub fn request_example() -> Value {
     serde_json::from_str(REQUEST).unwrap()
 }
@@ -63,7 +63,7 @@ pub fn start_program(program: &Path, project: &Project, variables: &Value) -> Ch
     let mut process = Command::new("sh")
         .args(["-c", script, "sh"])
         .arg(program)
-        .arg(tenter_tent::daemon::WORD)
+        .arg(tenter::daemon::WORD)
         .arg(project.around.join("camp"))
         .arg(project.around.join(".tenter"))
         .stdin(Stdio::piped())
@@ -157,8 +157,8 @@ impl<'a> Daemon<'a> {
         let programs = project.around.join("programs");
         fs::create_dir(&programs).unwrap();
         // The daemon starts the proxy that lies beside its own file.
-        let program = programs.join("tenter-tent");
-        fs::hard_link(TENTER_TENT, &program).unwrap();
+        let program = programs.join("tenter");
+        fs::hard_link(TENTER, &program).unwrap();
         install_script(&programs.join("tenter-proxy"), proxy_script);
         let proxy = Proxy::new(&camp);
         let mut process = start_program(&program, project, variables);

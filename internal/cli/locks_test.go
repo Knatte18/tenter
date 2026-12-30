@@ -383,6 +383,30 @@ func TestLinkPutInWhileTheTentIsMadeStopsTheStart(t *testing.T) {
 			}
 		})
 	}
+	t.Run("folder that tenter makes", func(t *testing.T) {
+		t.Parallel()
+		project := tenttest.NewCamp(t, "write: [., ./out/deep]")
+		project.Write(t, "elsewhere/file", "")
+		// The daemon is asked after the paths are looked up, and before the missing folders are made.
+		answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(int) bool {
+			if err := os.Symlink("elsewhere", filepath.Join(project.Folder, "out")); err != nil {
+				t.Error(err)
+			}
+			return true
+		})
+		policy := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+		mustRefuse(t, project, policy+":2: the folder cannot be made: Not a directory", "run", "true")
+		behind := filepath.Join(project.Folder, "elsewhere", "deep")
+		if _, err := os.Lstat(behind); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("tenter made a folder behind the link: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(project.Folder, "out", "deep"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(behind); err != nil {
+			t.Errorf("making the folder in the ordinary way does not follow the link: %v", err)
+		}
+	})
 }
 
 func TestFilesPutInAreCopies(t *testing.T) {

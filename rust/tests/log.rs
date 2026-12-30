@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::Value;
 
-use tenter_tent::log::{Line, read};
+use tenter::log::{Line, read};
 
 const LOG: &str = include_str!("../../examples/network-log.json");
 

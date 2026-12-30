@@ -8,16 +8,14 @@ What is not tried is gathered here.
 
 ## How a tent is made
 
-[`tenter-tent`](rust.md), the program in Rust, makes the tent, and does it with `bwrap`.
-It also works out what the tent holds, when `tenter`, the program in Go that you run,
-[asks it for that](rust.md#what-go-asks-for), and does most of the commands.
+`tenter` [works out what the tent holds](rust.md#the-making-of-the-finished-list), and makes the tent with `bwrap`.
 The reasons for `bwrap`, and what was tried, stand in
 [the study of what covers each requirement](../research/tent-coverage-study.md).
 Tenter itself adds:
 
 1. **One finished list** of what is open, made from the policy, its packs and `--write`, with every path looked up.
    `bwrap` gets its mounts, the folders it puts into the tent, from it.
-   The git guard, which is in `tenter-tent`, judges by it and makes its rooms from it,
+   The git guard judges by it and makes its rooms from it,
    and `tenter show` prints what it would be without `--write`.
    Tenter opens each path it has looked up with `openat2` and `RESOLVE_NO_SYMLINKS`, and mounts what that call opened.
    A file from [`files`](packs.md#files-a-pack-puts-in-the-tent) is an ordinary file made with `--file`,
@@ -26,7 +24,7 @@ Tenter itself adds:
    since `--file` would write in a real file if the folder became a link while the tent is made.
 2. **A clean start of `bwrap`**, with an empty environment and no open files passed on.
 3. **The filter for system calls**, one for a tent and a stricter one for git in a room.
-   `tenter-tent` picks it by [the kind](rust.md#kinds) of what it makes. It begins with the list in the study.
+   The program picks it by [the kind](rust.md#kinds) of what it makes. It begins with the list in the study.
    A call is taken off only when the risk of it is written down.
 4. **A terminal for each tent.**
 5. **[The check before the start](camp.md#the-check-before-the-start).**
@@ -89,18 +87,8 @@ It cannot lock `.git` inside a folder that is open for writing, so it replaces n
 
 ## Built in this order
 
-Tenter is written in Go, but for [a program in Rust](rust.md), which makes the tents, reads the policy and its packs,
-makes the finished list and brings the shipped packs up to date.
-It is also the camp daemon, which guards git and renews logins,
-does every command but `run`,
-and does what is left when a tent is gone.
-In Go there are two programs: `tenter`, which does `run` and hands on the other commands,
-and `tenter-proxy`, which the daemon starts.
-For a tent or a git room, Go hands it the finished list and the facts of the start,
-and Rust adds all that follows from them.
-In `v1.0.0` all of it is one program in Go.
-All the rest but the proxy moves to Rust, [part by part](rust.md#from-go-to-rust).
-Parts 1, 2 and 3 are done, and all of part 4 but `run`.
+Tenter is [a program in Rust](rust.md), `tenter`, but for the proxy, which is a program in Go, `tenter-proxy`.
+In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](rust.md#from-go-to-rust).
 
 1. **A tent with Claude in it**, by hand, to see that the ground holds.
    Done in [the trial of Claude in a tent](../research/trial-claude-in-tent.md).

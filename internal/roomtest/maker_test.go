@@ -22,7 +22,7 @@ func TestNoAgentCanReplaceTheProgramThatMakesTheRooms(t *testing.T) {
 		t.Helper()
 		waitUntil(t, "the tent writes "+name, func() bool { _, err := os.Lstat(filepath.Join(project.Folder, name)); return err == nil })
 	}
-	first := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "first", "tenter-tent"))
+	first := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "first", "tenter"))
 	project.MakeTentsWith(t, first)
 	early := project.Command("run", "sh", "-c", `cd main; touch ../ready
 while [ ! -e ../go ]; do sleep 0.01; done; git commit --quiet --allow-empty -m early; touch ../committed
@@ -36,8 +36,8 @@ while [ ! -e ../again ]; do sleep 0.01; done; git commit --quiet --allow-empty -
 
 	// The file that made the tent is gone. The guard's own program is a link that no tent can change,
 	// and the file it leads to lies at first where no tent can change it either.
-	second := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "second", "tenter-tent"))
-	maker := filepath.Join(project.Machine, "tenter-tent")
+	second := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "second", "tenter"))
+	maker := filepath.Join(project.Machine, "tenter")
 	if err := errors.Join(os.Remove(first), os.Symlink(second, maker)); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ while [ ! -e ../again ]; do sleep 0.01; done; git commit --quiet --allow-empty -
 	waitFor("committed")
 
 	// The link now leads to a file that the first tent can write, and that those after the new policy cannot.
-	replaceable := tenttest.CopyTentMaker(t, filepath.Join(project.Folder, "tools", "tenter-tent"))
+	replaceable := tenttest.CopyTentMaker(t, filepath.Join(project.Folder, "tools", "tenter"))
 	if err := errors.Join(os.Remove(maker), os.Symlink(replaceable, maker)); err != nil {
 		t.Fatal(err)
 	}

@@ -19,12 +19,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use tenter_tent::camp::StopWaits;
-use tenter_tent::cli::{Machine, OwnPrograms};
-use tenter_tent::guard::serve;
-use tenter_tent::helper::Waits;
-use tenter_tent::login::{self, Limits};
-use tenter_tent::{Settings, daemon};
+use tenter::camp::StopWaits;
+use tenter::cli::{Machine, OwnPrograms};
+use tenter::guard::serve;
+use tenter::helper::Waits;
+use tenter::login::{self, Limits};
+use tenter::{Settings, daemon};
 
 /// The argument that the number of the user and the folder of the machine follow.
 const MACHINE_WORD: &str = "on-machine";
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
         machine,
     };
     play_renewal_when_set(&arguments);
-    tenter_tent::run(&arguments, &settings)
+    tenter::run(&arguments, &settings)
 }
 
 /// Replaces this process by the script that the test has set, when the arguments are those of a process
@@ -112,11 +112,11 @@ fn take_machine(arguments: &mut Vec<OsString>) -> Option<Machine> {
         tent_mark: folder.join("tent-mark"),
         linger_folder: folder.join("linger"),
         programs: OwnPrograms {
-            tenter: own.clone(),
+            tenter: own,
             maker: set(MAKER_FILE),
             proxy: set(PROXY_FILE),
-            daemon: own,
         },
+        own_arguments: arguments[1..4].to_vec(),
         stop_waits: StopWaits {
             asked: STOP_WAIT,
             killed: STOP_WAIT,

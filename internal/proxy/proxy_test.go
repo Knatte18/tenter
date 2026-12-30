@@ -204,33 +204,16 @@ func serveList(t *testing.T, w *world, list place.List) servedTent {
 		defer close(answered)
 		answerProxy(t, daemon, w.waited)
 	}()
-	daemon.say(t, `{"version":1,"environment":[]}`)
-	daemon.say(t, fmt.Sprintf(`{"message":"serve","tent":"b25l","socket_folder":%q,"network":%s}`,
-		inBase64(tent.sockets), networkOf(t, list)))
-	// The proxy listens once it takes the next message.
-	daemon.say(t, `{"message":"forget","tent":"b3RoZXI="}`)
-	return tent
-}
-
-// networkOf returns the part of the list that is about the network, as the camp daemon tells it.
-func networkOf(t *testing.T, list place.List) []byte {
-	t.Helper()
-	content, err := list.Encode()
+	network, err := json.Marshal(list)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all map[string]json.RawMessage
-	if err := json.Unmarshal(content, &all); err != nil {
-		t.Fatal(err)
-	}
-	part := map[string]json.RawMessage{}
-	for _, name := range []string{"start_folder", "project_folder", "network", "every_address", "entries", "false_key"} {
-		part[name] = all[name]
-	}
-	if content, err = json.Marshal(part); err != nil {
-		t.Fatal(err)
-	}
-	return content
+	daemon.say(t, `{"version":1,"environment":[]}`)
+	daemon.say(t, fmt.Sprintf(`{"message":"serve","tent":"b25l","socket_folder":%q,"network":%s}`,
+		inBase64(tent.sockets), network))
+	// The proxy listens once it takes the next message.
+	daemon.say(t, `{"message":"forget","tent":"b3RoZXI="}`)
+	return tent
 }
 
 // answerProxy answers each question of the proxy about a login with waited, until the proxy ends.

@@ -25,7 +25,7 @@ use crate::stay::Signals;
 pub const WORD: &str = "end-of-the-tent";
 
 /// The file in a tent's folder that tells how the tent went.
-const OUTCOME_FILE: &str = "outcome";
+pub const OUTCOME_FILE: &str = "outcome";
 
 /// The file in a tent's folder with its finished list.
 const LIST_FILE: &str = "list";

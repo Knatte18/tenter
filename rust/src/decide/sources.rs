@@ -4,8 +4,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use serde::Serialize;
-
 use super::look_up::{as_path, join};
 use crate::camp_path::{POLICY_NAME, Reason, read_ordinary_file};
 use crate::packs::{self, Collection, DEFAULT_PACK};
@@ -31,8 +29,7 @@ pub struct PackInUse {
 }
 
 /// How the copy of a pack stands to what tenter has shipped.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
     /// It is some shipped version of the pack.
     AsShipped,

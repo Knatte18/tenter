@@ -1,7 +1,7 @@
 //! Tests which policies and packs are refused and on which line, and what the others become.
 
 use serde_json::Value;
-use tenter_tent::policy::{
+use tenter::policy::{
     AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, Path, PathForm,
     PathLine, Position, Request, Variable, read_pack, read_policy,
 };

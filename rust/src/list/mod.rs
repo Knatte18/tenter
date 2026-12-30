@@ -23,7 +23,7 @@ use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
 pub use files::CERTIFICATES_FILE;
-pub(crate) use give::{ForRoom, ForTent, GitOfTent};
+pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
@@ -187,7 +187,7 @@ pub struct Relay {
 }
 
 /// A program outside the tent.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
     pub path: FullPath,
@@ -201,8 +201,8 @@ impl List {
         let Versioned { version } = serde_json::from_slice(content).map_err(malformed)?;
         if version != VERSION {
             return Err(Refusal::new(format!(
-                "the list has version {version} and not {VERSION}, so tenter and tenter-tent are not from one release: \
-                 install both from the same one, and run tenter up"
+                "the list has version {version} and not {VERSION}, so another version of tenter wrote it: \
+                 run tenter up, and then the command again"
             )));
         }
         let list = serde_json::from_slice(content).map_err(malformed)?;

@@ -23,6 +23,27 @@ func TestMain(m *testing.M) {
 	tenttest.Main(m)
 }
 
+// readFile returns the content of a file that must be there.
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+// commandsIn returns the names of the commands that overview lists, which is the help of tenter itself.
+func commandsIn(overview string) []string {
+	_, listed, _ := strings.Cut(overview, "\nAvailable Commands:\n")
+	listed, _, _ = strings.Cut(listed, "\n\n")
+	var names []string
+	for line := range strings.Lines(listed) {
+		names = append(names, strings.Fields(line)[0])
+	}
+	return names
+}
+
 // mustRefuse runs a command that must be refused, and checks that its last line is an error that begins with reason.
 func mustRefuse(t *testing.T, project *tenttest.Project, reason string, arguments ...string) {
 	t.Helper()
@@ -313,13 +334,7 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 		return first
 	}
 
-	overview := sameHelp([]string{"--help"}, []string{"-h"}, []string{"help"})
-	_, listed, _ := strings.Cut(overview, "\nAvailable Commands:\n")
-	listed, _, _ = strings.Cut(listed, "\n\n")
-	var names []string
-	for line := range strings.Lines(listed) {
-		names = append(names, strings.Fields(line)[0])
-	}
+	names := commandsIn(sameHelp([]string{"--help"}, []string{"-h"}, []string{"help"}))
 	if !slices.Contains(names, "run") {
 		t.Fatalf("tenter --help names the commands %q; want run among them", names)
 	}
@@ -380,14 +395,6 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			arguments: []string{"completion", "bassh"},
 			reason:    "unknown command bassh: did you mean bash? tenter completion --help lists the commands",
 		},
-		{
-			name: "no program that does the command",
-			prepare: func(t *testing.T, project *tenttest.Project) {
-				project.HandCommandsTo(t, "/none/tenter-tent")
-			},
-			arguments: []string{"init"},
-			reason:    "tenter needs /none/tenter-tent for this, and there is no such file",
-		},
 		{name: "command after the end of the options", arguments: []string{"--", "init"}, reason: "unknown command init: tenter --help lists the commands"},
 		{
 			name:      "combining mark in an argument",
@@ -411,7 +418,7 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			reason:    "PROJECT/_tenter is already there",
 		},
 		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime"},
-		{name: "unknown option of a command in Rust", arguments: []string{"camps", "--jsn"}, reason: "tenter camps has no option --jsn"},
+		{name: "option with a letter too few", arguments: []string{"camps", "--jsn"}, reason: "tenter camps has no option --jsn"},
 		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "tenter has no option --yes"},
 		{name: "option taken as another's value", arguments: []string{"--yes", "--yes", "down"}, reason: "tenter has no option --yes"},
 		{

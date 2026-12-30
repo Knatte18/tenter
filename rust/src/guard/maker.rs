@@ -17,7 +17,7 @@ use crate::ending::{Outcome, read_outcome};
 use crate::finished::List;
 use crate::list::{ForRoom, FullPath};
 use crate::look_up::{as_path, look_up};
-use crate::{escape, kernel};
+use crate::{escape, kernel, make};
 
 /// The exit code of a program that `KILL` ended.
 const EXIT_KILLED: u8 = 128 + 9;
@@ -141,7 +141,7 @@ impl Maker {
         files.push(lock);
         let mut command = Command::new(&self.path);
         command
-            .arg("make")
+            .arg(make::WORD)
             .arg(&list_file)
             .env_clear()
             .stdin(input)

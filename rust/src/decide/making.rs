@@ -3,8 +3,6 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use serde::Serialize;
-
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
 use super::logins::written_logins;
@@ -32,6 +30,8 @@ pub struct Input<'a> {
     pub user: &'a [u8],
     /// The value of `PATH` outside.
     pub outside_path: &'a [u8],
+    /// Returns the value of an environment variable outside, when it is set.
+    pub variable: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// What the tent gets in place of every real key. It is empty when no tent is made.
     pub false_key: &'a [u8],
     /// The folders given with `--write`, as full paths that may hold `.` and `..`.
@@ -42,7 +42,6 @@ pub struct Input<'a> {
 }
 
 /// Why the lines give no finished list.
-#[derive(Serialize)]
 pub struct Refused {
     /// The line that is refused, when one is to blame.
     position: Option<WrittenPosition>,

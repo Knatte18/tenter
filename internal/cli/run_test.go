@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -79,6 +80,10 @@ func TestFirstTentOfANewProject(t *testing.T) {
 	if got.Code != 0 || !strings.Contains(got.Errors, "every address on the internet is open") || !strings.Contains(got.Errors, "skipped no-such-tool") {
 		t.Errorf("tenter run ended with %d and said %q; want 0, and a note on the open addresses and the skipped program", got.Code, got.Errors)
 	}
+	copied := "tenter: copied the pack go to " + filepath.Join(project.Folder, "_tenter", "packs", "go.yaml") + "\n"
+	if !strings.Contains(got.Errors, copied) {
+		t.Errorf("tenter run said %q; want %q in it", got.Errors, copied)
+	}
 	for _, made := range []string{"out/deep", "_tenter/packs/go.yaml"} {
 		if _, err := os.Stat(filepath.Join(project.Folder, made)); err != nil {
 			t.Error(err)
@@ -114,6 +119,11 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 		{name: "option of the program", arguments: []string{"sh", "--write", "-c", "exit 0"}, code: 2},
 		{name: "options of tenter after the program", code: 9,
 			arguments: []string{"sh", "-c", `test "$*" = "--help -- --write docs" && exit 9`, "sh", "--help", "--", "--write", "docs"}},
+		{name: "option of tenter right after the program", arguments: []string{"false", "--help"}, code: 1},
+		{name: "arguments that are no text", code: 9,
+			arguments: []string{"sh", "-c", `test $# = 2 && test "$1" = "$(printf 'a\377\n b')" && test -z "$2" && exit 9`, "sh", "a\xff\n b", ""}},
+		{name: "program whose name is no text", policy: "write: [.]", arguments: []string{"./odd\xff"}, code: 9,
+			prepare: `odd=$(printf 'odd\377') && printf '#!/bin/sh\nexit 9\n' > "$odd" && chmod +x "$odd"`},
 		{name: "not listed", arguments: []string{"bwrap"}, code: 125, reason: "on this machine, but no line under commands lists it"},
 		{name: "listed but missing", arguments: []string{"no-such-tool"}, code: 125, reason: "but it was skipped"},
 		{name: "unknown", arguments: []string{"no-such-program"}, code: 125, reason: "neither listed"},
@@ -321,7 +331,7 @@ func processTree(t *testing.T, root int) []string {
 
 func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\nenv: [SHOWN]\nnetwork: all")
+	project := tenttest.NewCamp(t, "write: [.]\nenv: [SHOWN]\nnetwork: all", tenttest.Tester(t))
 	inVariable, inFile, inOutsider, inOtherTent := rand.Text(), rand.Text(), rand.Text(), rand.Text()
 	project.Variables = []string{"HIDDEN=" + inVariable, "SHOWN=yes"}
 	openFile, err := os.Create(filepath.Join(project.Machine, "open-file"))
@@ -381,45 +391,41 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 		t.Error("the signal from outside did nothing; want it to end the process")
 	}
 
-	// The first program in a tent is the file that makes the tents, and does nothing else there that it does outside.
-	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "maker"))
-	tenterFolder := inBase64(filepath.Join(project.Folder, "_tenter"))
-	// These words need no more than a question and an open file, so outside they are shown to work.
-	answered := map[string]struct{ question, output string }{
-		packsWord: {`{"tenter_folder":"` + tenterFolder + `","packs":[]}`, `"error":null`},
-		listWord: {`{"tenter_folder":"` + tenterFolder + `","project_folder":"` + inBase64(project.Folder) +
-			`","start_folder":"` + inBase64(project.Folder) + `","runtime_folder":"` + inBase64(project.Machine) +
-			`","user":"` + inBase64("me") + `","only_write":null,"own_programs":[],"false_key":null,"with_uncopied":true}`,
-			`"refusal":null`},
+	// The first program in a tent is the released file, which does nothing there that it does outside but print help.
+	const isTent, daemonWord = "this is a tent", "camp-daemon"
+	releasedInTent := func(arguments ...string) tenttest.Finished {
+		t.Helper()
+		script := []string{"run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh"}
+		return tenttest.Run(t, project.Command(append(script, arguments...)...))
 	}
-	const daemonWord = "camp-daemon"
-	for _, word := range []string{
-		"make", packsWord, "end-of-the-tent", listWord, daemonWord, "renew-a-login", "command-line", "unknown",
-	} {
-		const isTent = "this is a tent"
-		got := tenttest.Run(t, project.Command("run", "sh", "-c", `exec /run/tenter/tenter "$@"`, "sh", word, "/none"))
-		if got.Code != 125 || !strings.Contains(got.Errors, isTent) {
-			t.Errorf("tenter-tent %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, isTent)
+	commands := commandsIn(releasedInTent("--help").Output)
+	if !slices.Contains(commands, "run") {
+		t.Errorf("in a tent, tenter --help names the commands %q; want run among them", commands)
+	}
+	own := []string{"make", "end-of-the-tent", daemonWord, "renew-a-login", "unknown"}
+	for _, word := range append(commands, own...) {
+		if word == "help" || word == "completion" {
+			continue
 		}
-		outside := exec.Command(maker, word, "/none")
-		wantCode, wantOutput, wantError := 125, "", ""
+		if got := releasedInTent(word, "/none"); got.Code != 125 || !strings.Contains(got.Errors, isTent) {
+			t.Errorf("tenter %s in a tent ended with %d and said %q; want 125 and %q", word, got.Code, got.Errors, isTent)
+		}
+	}
+	// The commands work outside in every other test. The words that tenter starts itself with get past the check there.
+	released := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "released"))
+	for _, word := range own {
+		outside, want := exec.Command(released, word, "/none"), ""
 		if word == daemonWord {
 			// Without an open file to answer in, the daemon does not start.
-			outside, wantError = exec.Command(maker, word, "/none", "/none"), "the camp daemon is started by tenter up"
+			outside, want = exec.Command(released, word, "/none", "/none"), "the camp daemon is started by tenter up"
 		}
-		if asked, isAnswered := answered[word]; isAnswered {
-			outside = exec.Command(maker, word, "3")
-			outside.ExtraFiles = []*os.File{openFile}
-			outside.Stdin = strings.NewReader(asked.question)
-			wantCode, wantOutput = 0, asked.output
-		}
-		got = tenttest.Run(t, outside)
-		if got.Code != wantCode || !strings.Contains(got.Output, wantOutput) || !strings.Contains(got.Errors, wantError) || strings.Contains(got.Errors, isTent) {
-			t.Errorf("tenter-tent %s outside ended with %d and said %q and %q; want %d, %q, %q and no tent", word, got.Code, got.Output, got.Errors, wantCode, wantOutput, wantError)
+		got := tenttest.Run(t, outside)
+		if got.Code != 125 || !strings.Contains(got.Errors, want) || strings.Contains(got.Errors, isTent) {
+			t.Errorf("tenter %s outside ended with %d and said %q; want 125, %q and no tent", word, got.Code, got.Errors, want)
 		}
 	}
 
-	// The built program refuses every command in a tent. Here it gets past that, and still finds no camp.
+	// The released file refuses every command in a tent. The one for tests gets past that, and still finds no camp.
 	nested := project.Command("run", "true")
 	got = tenttest.Run(t, project.Command(append([]string{"run"}, nested.Args...)...))
 	if got.Code != 125 || !strings.Contains(got.Errors, "no camp covers") {
@@ -649,8 +655,7 @@ func TestProgramsAreFoundWhereNoAgentPutThem(t *testing.T) {
 			writeProgram(t, proxy, `exec '`+own+`' "$@"`)
 			project.CarryTrafficWith(t, proxy)
 		case "planted-maker":
-			// tenter asks this program before it knows that an agent could replace it, but makes no tent then.
-			project.MakeTentsWith(t, tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter-tent")))
+			project.MakeTentsWith(t, tenttest.CopyTentMaker(t, filepath.Join(folder, "tenter")))
 		}
 		project.MustRun(t, "up")
 		for _, arguments := range [][]string{{"run", "true"}, {"run", "--write", "docs", "true"}, {"show"}} {

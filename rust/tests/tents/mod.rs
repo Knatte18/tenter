@@ -1,4 +1,4 @@
-//! Makes tents of throwaway folders, and leaves no `tenter-tent` behind, also when the test run is killed.
+//! Makes tents of throwaway folders, and leaves no `tenter` behind, also when the test run is killed.
 
 // Each test file is built as a program of its own, and each uses a different part of these helpers.
 #![allow(dead_code)]
@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 use crate::lists::{place, raw, right_list};
 
 /// The program that makes the tents.
-pub const TENTER_TENT: &str = env!("CARGO_BIN_EXE_tenter-tent");
+pub const TENTER: &str = env!("CARGO_BIN_EXE_tenter");
 
-/// The soft and the hard limit on open files that `tenter-tent` is started with, unless a test needs others.
+/// The soft and the hard limit on open files that `tenter` is started with, unless a test needs others.
 pub const USUAL_LIMITS: &str = "300:4096";
 
 /// The variable that says what a test does when it runs as a program of its own.
@@ -87,13 +87,13 @@ impl Project {
             .args(["env", "--ignore-signal=CHLD"])
             .args(["prlimit", &format!("--nofile={limits}")])
             .args(["setpriv", "--pdeathsig", "KILL"])
-            .args([TENTER_TENT, "make"])
+            .args([TENTER, "make"])
             .arg(file);
         command
     }
 
-    /// Has the `tenter-tent` at `program` make a tent that writes "started", and returns how it ended.
-    /// It calls `meanwhile` while `tenter-tent` runs and waits for its list.
+    /// Has the `tenter` at `program` make a tent that writes "started", and returns how it ended.
+    /// It calls `meanwhile` while `tenter` runs and waits for its list.
     pub fn tent_with_a_late_list(&self, program: &Path, meanwhile: impl FnOnce(&Child)) -> Output {
         let list = self.around.join("pipe");
         let made = Command::new("mkfifo").arg(&list).status();
@@ -167,7 +167,7 @@ pub fn reason_of(ended: &Output) -> String {
     let written = String::from_utf8(ended.stderr.clone()).expect("the program writes only ASCII");
     assert_eq!(ended.status.code(), Some(125), "{written}");
     let reason = written.strip_prefix("tenter: error: ");
-    reason.expect("tenter-tent says who refuses").to_owned()
+    reason.expect("tenter says who refuses").to_owned()
 }
 
 /// A link to a folder, with a path short enough for the sockets in the folder. It is gone when this is dropped.

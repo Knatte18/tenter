@@ -16,7 +16,7 @@ use crate::messages::warn;
 use crate::refusal::Refusal;
 use crate::{NOT_STARTED, escape, kernel, limit};
 pub use bwrap::advice_for_machine;
-pub use gone::{Searches, WORD, end};
+pub use gone::{OUTCOME_FILE, Searches, WORD, end};
 pub(crate) use told::read_outcome;
 pub use told::write_first_process;
 

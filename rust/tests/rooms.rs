@@ -25,7 +25,7 @@ const ORDER_OF_GO: &str = concat!(
     "\n"
 );
 
-/// The number of the open socket for orders in `tenter-tent`.
+/// The number of the open socket for orders in `tenter`.
 const SOCKET: u32 = 8;
 
 /// A shell script that opens its input as `SOCKET`, and becomes the command in its arguments.

@@ -14,7 +14,7 @@ type Case = (&'static str, fn(&mut Value), &'static str);
 
 /// Returns what the program writes about a list that it makes no tent from.
 fn refusal_of(list: &str) -> String {
-    let mut program = Command::new(env!("CARGO_BIN_EXE_tenter-tent"))
+    let mut program = Command::new(env!("CARGO_BIN_EXE_tenter"))
         .args(["make", "/dev/stdin"])
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -354,9 +354,8 @@ fn takes_every_right_list() {
         "{refusal}"
     );
 
-    // The tests of the Go side pin that it writes this one.
-    let written_by_go = include_str!("../../internal/handover/testdata/program.json");
-    let refusal = refusal_of(written_by_go);
+    // This is the list of a tent as tenter writes it, with something in each field.
+    let refusal = refusal_of(include_str!("kept/program.json"));
     assert!(
         refusal.contains("the place /run/user/1000/tenter/s cannot be opened"),
         "{refusal}"

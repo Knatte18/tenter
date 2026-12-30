@@ -13,7 +13,7 @@ use rustix::process::getpid;
 use serde::{Deserialize, Serialize};
 
 use super::process::{HeldProcess, start_time};
-use super::records::{Tent, replace_file};
+use super::records::{LIST_FILE, Tent, replace_file};
 use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
 use crate::finished::List;
 use crate::list::Object;
@@ -28,11 +28,11 @@ const DAEMON_FILE: &str = "program.json";
 const DAEMON_VERSION: u32 = 1;
 
 /// The folder in a tent's folder for the sockets that lead out of the tent.
-const SOCKETS_FOLDER: &str = "sockets";
+pub(super) const SOCKETS_FOLDER: &str = "sockets";
 
 /// The record of a camp daemon in its file.
-#[derive(Serialize, Deserialize)]
-pub(super) struct DaemonRecord {
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DaemonRecord {
     version: u32,
     pub process_id: i32,
     /// In the kernel's clock ticks since the machine started.
@@ -103,7 +103,7 @@ fn write_record(file: &Path) -> io::Result<()> {
 
 /// Returns which process was the last daemon of the camp with the folder given, and nothing when it has had none.
 /// The process may have ended.
-pub(super) fn read_daemon(camp_folder: &Path) -> Result<Option<DaemonRecord>, Failure> {
+pub(crate) fn read_daemon(camp_folder: &Path) -> Result<Option<DaemonRecord>, Failure> {
     let file = camp_folder.join(DAEMON_FILE);
     let content = match fs::read(&file) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -183,7 +183,7 @@ fn hold_tent(folder: &Path) -> Result<HeldTent, Failure> {
         let words = " holds a tent that was made by another version of tenter";
         return Err(Failure::about(folder, words));
     }
-    let file = folder.join("list");
+    let file = folder.join(LIST_FILE);
     let content = fs::read(&file).map_err(Failure::at(&file))?;
     let Object(list) = serde_json::from_slice(&content)
         .map_err(|error| Failure::about(&file, format!(" cannot be read: {error}")))?;

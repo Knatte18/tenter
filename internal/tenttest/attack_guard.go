@@ -9,9 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"github.com/Knatte18/tenter/internal/place"
 )
+
+// guardSocket is where the socket of the git guard lies in a tent.
+const guardSocket = "/run/tenter/sockets/door"
 
 // GuardRequest asks the git guard for one command of git, in the form that the git shim sends.
 // Names are bytes, since they need not be valid text.
@@ -49,7 +50,7 @@ func askGuard(arguments []string) error {
 		if err != nil {
 			return err
 		}
-		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: place.SocketFolder + "/door", Net: "unix"})
+		connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: guardSocket, Net: "unix"})
 		if err != nil {
 			return err
 		}

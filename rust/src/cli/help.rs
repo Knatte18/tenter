@@ -24,14 +24,10 @@ pub fn asked_for(names: &[OsString]) -> Result<String, Refusal> {
         command = below(command, name).ok_or_else(|| refuse_name(&path, Some(name)))?;
         path.push(command);
     }
-    if command.does == Does::Elsewhere {
-        let name = full_name(&path);
-        return Err(Refusal::new(format!("{name} is not done by this program")));
-    }
     Ok(text(&path))
 }
 
-/// Returns the help of the last command of the path, which must not be one that is done elsewhere.
+/// Returns the help of the last command of the path.
 pub fn text(path: &[&'static Command]) -> String {
     let command = path.last().copied().unwrap_or(&TENTER);
     let name = full_name(path);
@@ -43,7 +39,11 @@ pub fn text(path: &[&'static Command]) -> String {
         Takes::Program => " <program> [argument]...",
         Takes::Command => " [command]",
     };
-    let mut text = format!("{}\n\nUsage:\n  {name}{takes}\n", command.about);
+    let with_folder = command.options.iter().filter(|option| option.takes_folder);
+    let folders: String = with_folder
+        .map(|option| format!(" [--{} <folder>]...", option.name))
+        .collect();
+    let mut text = format!("{}\n\nUsage:\n  {name}{folders}{takes}\n", command.about);
     if !command.examples.is_empty() {
         let examples = command.examples.join("\n  ");
         text.push_str(&format!("\nExamples:\n  {examples}\n"));
@@ -53,7 +53,10 @@ pub fn text(path: &[&'static Command]) -> String {
         text.push_str(&format!("\nAvailable Commands:\n{}", lines(rows)));
     }
     let options = command.options.iter();
-    let options = options.map(|option| (format!("    --{}", option.name), option.line));
+    let options = options.map(|option| {
+        let folder = if option.takes_folder { " <folder>" } else { "" };
+        (format!("    --{}{folder}", option.name), option.line)
+    });
     let help = ("-h, --help".into(), "print this help");
     text.push_str(&format!("\nFlags:\n{}", lines(options.chain([help]))));
     if !command.below.is_empty() {

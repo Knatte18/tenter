@@ -4,7 +4,6 @@
 package form
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -74,24 +73,6 @@ func CheckFields(content []byte, read any) error {
 	}
 	if !reflect.DeepEqual(written, wanted) {
 		return errors.New("a field is unknown or missing, or has a value of a wrong form")
-	}
-	return nil
-}
-
-// Check refuses content that is anything else than read as JSON, but for the space between its parts.
-// read must be what was read from content, in a type that has one way to be written.
-// A field that is unknown, missing or there twice shows here, and encoding/json takes each without a word.
-func Check(content []byte, read any) error {
-	again, err := json.Marshal(read)
-	if err != nil {
-		return err
-	}
-	var written bytes.Buffer
-	if err := json.Compact(&written, content); err != nil {
-		return err
-	}
-	if !bytes.Equal(written.Bytes(), again) {
-		return errors.New("a field is unknown, missing, there twice or out of its order, or has a value of a wrong form")
 	}
 	return nil
 }

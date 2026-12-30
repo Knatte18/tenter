@@ -1,8 +1,9 @@
-//! Takes over the record of a tent in the process that its maker has become, and removes it when the tent is gone.
+//! Holds the record of a tent in the process that makes the tent and in the one that this has become,
+//! and removes it when the tent is gone.
 
 use std::fs::{self, File};
 use std::io::ErrorKind;
-use std::os::fd::RawFd;
+use std::os::fd::{AsFd, BorrowedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,7 +14,7 @@ use crate::kernel;
 /// The record of a tent that this process cleans up after. The tent counts as live until this is dropped.
 pub struct OwnTent {
     folder: PathBuf,
-    _lock: Lock,
+    lock: Lock,
 }
 
 impl Camps {
@@ -45,7 +46,7 @@ impl Camps {
         };
         Ok(OwnTent {
             folder: folder.to_path_buf(),
-            _lock: lock.ok_or_else(|| refused("does not hold"))?,
+            lock: lock.ok_or_else(|| refused("does not hold"))?,
         })
     }
 
@@ -64,6 +65,21 @@ impl Camps {
 }
 
 impl OwnTent {
+    /// Returns the record in the folder, which must hold the file that the lock is on.
+    pub(super) fn new(folder: PathBuf, lock: Lock) -> Self {
+        Self { folder, lock }
+    }
+
+    /// Returns the path of the tent's own folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Returns the open lock, for the program that this process becomes.
+    pub fn lock(&self) -> BorrowedFd<'_> {
+        self.lock.as_fd()
+    }
+
     /// Removes the record, when the tent is gone.
     pub fn remove(self, camps: &Camps) -> Result<(), Failure> {
         let _all = camps.lock()?;

@@ -40,7 +40,7 @@ fn run_before_bwrap(project: &Project, list: &mut Value, script: &str) {
 /// Listens on a new socket at the relative path `below` the folder, which must stay open for as long as a tent is made.
 /// The kernel lists the socket by a path that ends in `below`.
 fn listen_in_open(folder: &File, below: &Path) -> UnixListener {
-    // A socket has a short limit on its path, and tenter-tent must be able to look up the one that the kernel lists.
+    // A socket has a short limit on its path, and tenter must be able to look up the one that the kernel lists.
     let open = format!("/proc/{}/fd/{}", process::id(), folder.as_raw_fd());
     UnixListener::bind(Path::new(&open).join(below)).unwrap()
 }

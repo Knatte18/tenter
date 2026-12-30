@@ -1,11 +1,14 @@
 //! Reads what is written about the camps of one user and their live tents, and takes the locks that go with it.
 //! It starts a camp and marks it while it gets a new daemon, stops a camp with its tents and its daemon,
-//! and removes the record of a tent that is gone.
+//! records a tent that is to be made, and removes the record of one that is gone.
 //!
 //! `docs/design/camp.md` says where it all lies.
-//! It also knows a process that is written down from another one that has got its number.
+//! It also knows a process that is written down from another one that has got its number,
+//! and keeps a copy of what the last tent of a camp was made from.
 
+mod added;
 mod held;
+mod last;
 mod listed;
 mod lock;
 pub mod process;
@@ -23,14 +26,17 @@ use std::path::{Path, PathBuf};
 
 use crate::finished::{List, WrittenLogin, read_settled};
 use crate::sha256;
-pub(crate) use held::{HeldCamp, HeldTent};
+pub use added::NotAdded;
+pub(crate) use held::{HeldCamp, HeldTent, read_daemon};
+pub use last::{Files, read_last, replace_last};
 pub use listed::{Camp, CampTent, ListedCamp, State};
 pub use lock::Lock;
 use lock::is_locked;
 pub(crate) use lock::wait_until_free;
 pub use project::{lock_records, records_folder};
-pub(crate) use records::read_first_process;
-use records::{CAMP_FILE, CampRecord, Tent, read_camp, read_object};
+pub use records::NewTent;
+use records::{CAMP_FILE, CampRecord, LIST_FILE, Tent, read_camp, read_object};
+pub(crate) use records::{FIRST_PROCESS_FILE, read_first_process};
 pub use replace::{NotStarted, Replacement, TriedTent};
 pub use stop::StopWaits;
 pub use taken::OwnTent;
@@ -191,7 +197,7 @@ fn add_live_tents(camp_folder: &Path, live: &mut Vec<LiveTent>) -> Result<(), Fa
             Tent::describe,
         );
         let is_known = tent.as_ref().is_some_and(|tent| !tent.has_other_form);
-        let list = is_known.then(|| fs::read(folder.join("list")).ok());
+        let list = is_known.then(|| fs::read(folder.join(LIST_FILE)).ok());
         live.push(LiveTent {
             camp_folder: camp_folder.to_path_buf(),
             started: tent.as_ref().map_or(0, Tent::started),

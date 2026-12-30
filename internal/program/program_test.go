@@ -1,5 +1,4 @@
-// program_test.go tests how the camp daemon is asked, with a stand-in for the daemon.
-// It also tests which files in .tenter are opened. The tests of the daemon read the same examples.
+// program_test.go tests which files in .tenter are opened. The tests of the camp daemon read the same example.
 
 package program_test
 
@@ -8,10 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,77 +25,6 @@ func readExample(t *testing.T, name string, into any) {
 	}
 	if err := json.Unmarshal(content, into); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// mustBeSameJSON fails the test unless got and want hold the same JSON value.
-func mustBeSameJSON(t *testing.T, what string, got, want []byte) {
-	t.Helper()
-	var gotValue, wantValue any
-	if err := errors.Join(json.Unmarshal(got, &gotValue), json.Unmarshal(want, &wantValue)); err != nil {
-		t.Fatalf("%s: %v", what, err)
-	}
-	if !reflect.DeepEqual(gotValue, wantValue) {
-		t.Errorf("%s is %s; want %s", what, got, want)
-	}
-}
-
-func TestTheDaemonIsAskedToServeATentInTheAgreedForm(t *testing.T) {
-	t.Parallel()
-	var example struct {
-		Request json.RawMessage `json:"request"`
-		Answers struct {
-			Serves, Refused json.RawMessage
-		} `json:"answers"`
-	}
-	readExample(t, "request-to-serve-a-tent", &example)
-	var asked struct{ Tent string }
-	var refused struct{ Reason string }
-	if err := errors.Join(json.Unmarshal(example.Request, &asked), json.Unmarshal(example.Answers.Refused, &refused)); err != nil {
-		t.Fatal(err)
-	}
-	campFolder := t.TempDir()
-	listener, err := net.Listen("unix", filepath.Join(campFolder, "socket"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	for _, tt := range []struct {
-		name   string
-		answer []byte
-		// check reports whether AskToServe gave the right error.
-		check func(error) bool
-	}{
-		{"serves", example.Answers.Serves, func(err error) bool { return err == nil }},
-		{"refused", example.Answers.Refused, func(err error) bool {
-			var notServed *program.NotServedError
-			return errors.As(err, &notServed) && notServed.Reason == refused.Reason
-		}},
-		{"no answer", nil, func(err error) bool { return err != nil && !errors.As(err, new(*program.NotServedError)) }},
-	} {
-		got := make(chan json.RawMessage, 1)
-		go func() {
-			defer close(got)
-			connection, err := listener.Accept()
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer connection.Close()
-			var request json.RawMessage
-			if err := json.NewDecoder(connection).Decode(&request); err != nil {
-				t.Error(err)
-				return
-			}
-			got <- request
-			if _, err := connection.Write(tt.answer); err != nil {
-				t.Error(err)
-			}
-		}()
-		if err := program.AskToServe(campFolder, asked.Tent); !tt.check(err) {
-			t.Errorf("%s: AskToServe gave %v", tt.name, err)
-		}
-		mustBeSameJSON(t, tt.name+": the request", <-got, example.Request)
 	}
 }
 

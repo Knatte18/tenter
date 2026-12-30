@@ -1,11 +1,9 @@
-// pattern_test.go reads the imports of every Go package, the source of the program in Rust, the names of the examples,
+// pattern_test.go reads the source of the program in Rust, the names of the examples,
 // and the direct libraries in Go and in Rust.
 
 package pattern_test
 
 import (
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,31 +11,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-const (
-	// top is the top folder of the repository, seen from this package.
-	top   = "../.."
-	cobra = "github.com/spf13/cobra"
-)
+// top is the top folder of the repository, seen from this package.
+const top = "../.."
 
-// sourceFile is one Go file of the repository.
-type sourceFile struct {
-	// name and folder are paths seen from the top folder.
-	name, folder string
-	isTest       bool
-	// paths holds the path of every import.
-	paths []string
-}
-
-// readSource returns every Go file of the repository, but for those in folders that the go command passes over.
-// It passes over the folder that Cargo builds in too.
-func readSource(t *testing.T) []sourceFile {
+// goTests returns the path of each Go test file of the repository, seen from the top folder.
+// It passes over the folders that the go command passes over, and the one that Cargo builds in.
+func goTests(t *testing.T) []string {
 	t.Helper()
-	var files []sourceFile
+	var names []string
 	err := filepath.WalkDir(top, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -51,32 +36,17 @@ func readSource(t *testing.T) []sourceFile {
 			}
 			return nil
 		}
-		if filepath.Ext(name) != ".go" {
+		if !strings.HasSuffix(name, "_test.go") {
 			return nil
 		}
-		syntax, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
 		seen, err := filepath.Rel(top, name)
-		if err != nil {
-			return err
-		}
-		file := sourceFile{name: seen, folder: filepath.Dir(seen), isTest: strings.HasSuffix(seen, "_test.go")}
-		for _, one := range syntax.Imports {
-			imported, err := strconv.Unquote(one.Path.Value)
-			if err != nil {
-				return err
-			}
-			file.paths = append(file.paths, imported)
-		}
-		files = append(files, file)
-		return nil
+		names = append(names, seen)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return files
+	return names
 }
 
 // readFile returns the text of the file at name, which is a path seen from the top folder.
@@ -206,26 +176,6 @@ func walkModules(t *testing.T, texts map[string]string, from ...string) map[stri
 	return read
 }
 
-func TestOnlyTheCommandLineImportsCobra(t *testing.T) {
-	t.Parallel()
-	const home = "internal/cli"
-	isUsed := false
-	for _, file := range readSource(t) {
-		for _, imported := range file.paths {
-			if imported != cobra && !strings.HasPrefix(imported, cobra+"/") {
-				continue
-			}
-			isUsed = true
-			if file.folder != home {
-				t.Errorf("%s imports %s; only %s may", file.name, imported, home)
-			}
-		}
-	}
-	if !isUsed {
-		t.Errorf("no file imports %s, so this test looks for the wrong name", cobra)
-	}
-}
-
 func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 	t.Parallel()
 	texts := rustModules(t)
@@ -271,10 +221,10 @@ func TestTheListIsDecidedBeforeTheTentIsBuilt(t *testing.T) {
 func TestExamplesAreReadOnBothSides(t *testing.T) {
 	t.Parallel()
 	var inGo, inRust strings.Builder
-	for _, file := range readSource(t) {
+	for _, name := range goTests(t) {
 		// The source of this package names examples itself, and reads none.
-		if file.isTest && file.folder != "internal/pattern" {
-			inGo.WriteString(readFile(t, file.name))
+		if filepath.Dir(name) != "internal/pattern" {
+			inGo.WriteString(readFile(t, name))
 		}
 	}
 	for _, name := range rustFiles(t, "rust/tests") {
@@ -305,11 +255,7 @@ func TestDirectLibrariesAreTheListedOnes(t *testing.T) {
 		read   func(content string) []string
 		listed []string
 	}{
-		{"go.mod", goLibraries, []string{
-			"github.com/spf13/cobra",
-			"github.com/spf13/pflag",
-			"golang.org/x/sys",
-		}},
+		{"go.mod", goLibraries, []string{"golang.org/x/sys"}},
 		{"rust/Cargo.toml", rustLibraries, []string{
 			"base64",
 			"jiff",
@@ -321,7 +267,7 @@ func TestDirectLibrariesAreTheListedOnes(t *testing.T) {
 			"serde_json",
 			"signal-hook",
 		}},
-		{"rust/tester/Cargo.toml", rustLibraries, []string{"tenter-tent"}},
+		{"rust/tester/Cargo.toml", rustLibraries, []string{"tenter"}},
 		// A build of a release must leave the program for the tests out.
 		{"Cargo.toml", rustWorkspace, []string{`default-members = ["rust"]`, `members = ["rust", "rust/tester"]`}},
 	}

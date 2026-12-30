@@ -1,4 +1,4 @@
-//! Looks at what `tenter-tent` tells about a tent in files, and at the command that it becomes at the end.
+//! Looks at what `tenter` tells about a tent in files, and at the command that it becomes at the end.
 
 mod lists;
 mod tents;

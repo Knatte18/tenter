@@ -14,25 +14,25 @@ use rustix::process::Signal;
 
 use super::init::current_folder;
 use super::output::{readable, tell, warn};
-use super::starting::{Makers, Outside, check_own_places, full_path, list_question, tent_from};
-use super::{Machine, settling, trial, unread, user};
+use super::sources::{pack_folders, tell_copied};
+use super::starting::{
+    Makers, Outside, check_own_places, full_path, list_for, list_question, tent_from,
+};
+use super::{Machine, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
     Camps, Lock, NotStarted, Replacement, State, lock_records, records_folder, settled_logins,
 };
 use crate::camp_path::{self, POLICY_NAME, words_at};
-use crate::decide::{ListAnswer, ReadList, answer_list};
+use crate::decide::{ReadList, Unread};
 use crate::finished::{List, WrittenLogin};
 use crate::kernel::{self, Action};
 use crate::list::Text;
-use crate::packs::{Collection, Folders, Scope, Updated};
+use crate::packs::{Collection, Scope, Updated};
 use crate::refusal::Refusal;
 use crate::{daemon, limit, look_up};
 
 /// The name of the folder that holds the policy of a project.
 const TENTER_NAME: &str = "_tenter";
-
-/// The name of the folder in it that holds the packs.
-const PACKS_NAME: &str = "packs";
 
 /// The variable that names the `_tenter` folder, or the folder around it, when no argument does.
 const CONFIG_VARIABLE: &str = "TENTER_CONFIG_DIR";
@@ -110,7 +110,7 @@ impl Start<'_> {
         let outside = Outside::find();
         let read = self.read_list(&outside, &found)?;
         // The lock binds only tenter, so an editor can have saved the policy since the path was settled from it.
-        if read.content_of(POLICY_NAME) != Some(&found.policy) {
+        if read.files.get(POLICY_NAME) != Some(&found.policy) {
             let reason = "the policy was changed while tenter up read it, so run tenter up again";
             return Err(refuse_at(&found, reason.into()));
         }
@@ -129,26 +129,12 @@ impl Start<'_> {
 
     /// Finishes a copying that was cut off, brings the shipped packs in use up to date, and tells the user about it.
     fn update_packs(&self, found: &camp_path::Settled) -> Result<(), Refusal> {
-        let folders = Folders {
-            packs: self.tenter_folder.join(PACKS_NAME),
-            records: records_folder(&self.tenter_folder),
-        };
+        let folders = pack_folders(&self.tenter_folder);
         let names: Vec<&[u8]> = found.packs.iter().map(String::as_bytes).collect();
         let mut done = Updated::default();
         let result =
             Collection::shipped().bring_up_to_date(&names, Scope::Old, &folders, &mut done);
-        for name in &done.copied {
-            let file = folders.copy_of(name);
-            tell(
-                &[
-                    b"copied the pack ",
-                    name.as_bytes(),
-                    b" to ",
-                    bytes_of(&file),
-                ]
-                .concat(),
-            );
-        }
+        tell_copied(&done, &folders);
         for name in &done.replaced {
             let words: [&[u8]; 5] = [
                 b"replaced the pack ",
@@ -188,18 +174,12 @@ impl Start<'_> {
             &found.path,
             &found.path,
         )?;
-        match answer_list(question) {
-            ListAnswer {
-                refusal: Some(reason),
-                ..
-            } => Err(Refusal::new(readable(&reason.words()))),
-            ListAnswer {
-                read: Some(read), ..
-            } => Ok(read),
-            _ => Err(Refusal::new(
+        list_for(&question).map_err(|unread| match unread {
+            Unread::Refused(reason) => Refusal::new(readable(&reason.words())),
+            Unread::Unready { .. } => Refusal::new(
                 "the packs were changed while tenter up copied them, so run tenter up again",
-            )),
-        }
+            ),
+        })
     }
 
     /// Makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
@@ -211,14 +191,17 @@ impl Start<'_> {
         found: &camp_path::Settled,
     ) -> Result<(), Refusal> {
         // The list is made only for its checks: no program may be started from where an agent can write.
-        if let Some(refused) = &read.refused {
-            let start = b"tenter has not tried whether this machine can make tents, \
-                since this policy gives none here: ";
-            warn(&[start.as_slice(), &refused.words()].concat());
-            return Ok(());
-        }
+        let list = match &read.list {
+            Ok(list) => list,
+            Err(refused) => {
+                let start = b"tenter has not tried whether this machine can make tents, \
+                    since this policy gives none here: ";
+                warn(&[start.as_slice(), &refused.words()].concat());
+                return Ok(());
+            }
+        };
         // Such a line stops every program, but says nothing about where bwrap lies, so the machine is still tried.
-        if let Some(Err(words)) = read.list.as_ref().map(check_own_places) {
+        if let Err(words) = check_own_places(list) {
             warn(&words);
         }
         let nothing = List::that_opens_nothing(full_path(found.path.clone())?);
@@ -299,7 +282,7 @@ impl Start<'_> {
             Text::new(variable.into_vec())
         });
         daemon::start(
-            &self.machine.programs.daemon,
+            &self.machine.programs.tenter,
             &replacement.folder,
             &records_folder(&self.tenter_folder),
             environment.collect(),
@@ -352,12 +335,7 @@ impl Start<'_> {
                 ];
                 refuse_at(found, words.concat())
             }
-            NotStarted::Stopping => {
-                let folder = readable(bytes_of(&self.tenter_folder));
-                Refusal::new(format!(
-                    "the camp of {folder} is stopping: run tenter down to finish that, and then tenter up"
-                ))
-            }
+            NotStarted::Stopping => refuse_stopping(bytes_of(&self.tenter_folder)),
             NotStarted::Failed(failure) => unread(&failure),
         }
     }

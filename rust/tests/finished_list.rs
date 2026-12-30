@@ -10,15 +10,17 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use lists::{place, raw};
-use tenter_tent::decide::find_made_names;
-use tenter_tent::finished::{Kind, List};
+use tenter::decide::find_made_names;
+use tenter::finished::{Kind, List};
 use tents::Project;
 
-/// A finished list as Go writes it, but for the space between its parts.
-const LIST: &str = include_str!("../../examples/finished-list.json");
+/// A finished list with something in every field, as it is written but for the space between its parts.
+const LIST: &str = include_str!("kept/finished-list.json");
 
 /// Returns a finished list with these places, each of which is a path in the folder and a kind.
 fn list_of(folder: &Path, places: &[(&str, &str)]) -> Value {
@@ -67,9 +69,25 @@ fn takes_the_finished_list_in_its_one_form() {
             "place that is an array",
             with("places", json!([[raw("/p"), "read", null, null, null]])),
         ),
+        ("null for a list", with("warnings", Value::Null)),
+        ("text that is not in base64", with("home", json!("A=x"))),
     ];
     for (name, wrong) in cases {
         let read = serde_json::from_value::<List>(wrong);
+        assert!(read.is_err(), "{name}");
+    }
+    let old = include_str!("../../examples/v1.1.0/finished-list.base64");
+    let cut_off = &without_space[..without_space.len() - 1];
+    let cases = [
+        ("cut off", cut_off.into()),
+        (
+            "field that is there twice",
+            LIST.replacen('{', "{\"notes\": [],", 1).into_bytes(),
+        ),
+        ("form of v1.1.0", STANDARD.decode(old.trim()).unwrap()),
+    ];
+    for (name, wrong) in cases {
+        let read = serde_json::from_slice::<List>(&wrong);
         assert!(read.is_err(), "{name}");
     }
 }

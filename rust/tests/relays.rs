@@ -19,7 +19,7 @@ use serde_json::json;
 
 use lists::raw;
 use tents::{
-    PART, Project, TENTER_TENT, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
+    PART, Project, TENTER, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
 };
 
 /// The port in the tent that leads to a server.
@@ -125,7 +125,7 @@ fn signals_reach_the_program_and_its_stops_come_out() {
         assert!(status.stopped(), "{status:?}");
     };
 
-    // The program stops itself, and tenter-tent gets no signal.
+    // The program stops itself, and tenter gets no signal.
     wait_for_stop();
     send(Signal::CONT);
     let mut line = String::new();
@@ -139,7 +139,7 @@ fn signals_reach_the_program_and_its_stops_come_out() {
     send(Signal::TERM);
     assert_eq!(tent.wait().unwrap().code(), Some(5));
 
-    let ended = project.tent_with_a_late_list(Path::new(TENTER_TENT), |waiting| {
+    let ended = project.tent_with_a_late_list(Path::new(TENTER), |waiting| {
         kill_process(Pid::from_child(waiting), Signal::TERM).unwrap();
     });
     let reason = reason_of(&ended);

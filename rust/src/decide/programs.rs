@@ -1,9 +1,8 @@
 //! Finds the listed programs, settles the `PATH` and the variables of the tent,
 //! and checks where the programs lie that tenter itself starts.
 
-use std::env;
 use std::ffi::OsStr;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::levels::{Decisions, Level, full_path};
@@ -218,8 +217,8 @@ impl Gathered<'_> {
             .into_iter()
             .map(|(name, value)| variable(name.as_bytes(), value))
             .collect();
-        if let Some(terminal) = env::var_os("TERM") {
-            variables.push(variable(b"TERM", &terminal.into_vec()));
+        if let Some(terminal) = (self.input.variable)("TERM") {
+            variables.push(variable(b"TERM", &terminal));
         }
         self.add_line_variables(&mut variables)?;
         for entry in &self.entries {
@@ -284,7 +283,7 @@ impl Gathered<'_> {
     /// Returns the value of the variable in the tent, and nothing when it is not set there.
     pub fn value_of(&self, variable: &policy::Variable) -> Option<Vec<u8>> {
         let Some(value) = &variable.value else {
-            return env::var_os(&variable.name).map(OsStringExt::into_vec);
+            return (self.input.variable)(&variable.name);
         };
         let value = super::lines::replace(
             value.as_bytes(),

@@ -108,7 +108,7 @@ fn a_program_has_a_terminal_of_its_own_and_goes_on_when_nobody_could_continue_it
     let before = settings(&window);
 
     let command = project.tent(&list, USUAL_LIMITS);
-    // In a session of its own, no shell could continue tenter-tent.
+    // In a session of its own, no shell could continue tenter.
     let mut tent = Command::new("setsid")
         .arg("--ctty")
         .arg(command.get_program())

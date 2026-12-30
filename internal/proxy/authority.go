@@ -105,12 +105,6 @@ func writeWhole(path string, content []byte) error {
 	return os.Rename(unfinished, path)
 }
 
-// CampCertificate returns the certificate of the authority of the camp in campFolder, as text.
-// The camp daemon must have been started. The private key is not read.
-func CampCertificate(campFolder string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(campFolder, certificateFile))
-}
-
 // certificateFor returns a new certificate for the server called host.
 func (camp *authority) certificateFor(host string) (*tls.Certificate, error) {
 	const daysValid = 30

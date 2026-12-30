@@ -1,4 +1,4 @@
-//! Writes lists by hand, in the form that Go writes them in.
+//! Writes lists by hand, in the form that tenter writes them in.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;

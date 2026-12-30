@@ -3,7 +3,6 @@
 //! A copy that nobody has changed is replaced by a newer version, and any other is kept.
 //! A pack is a file, and often a folder of the same name beside it. The two count as one.
 
-mod asked;
 mod files;
 mod moving;
 mod shipped;
@@ -13,8 +12,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::look_up::explain;
-
-pub(crate) use asked::{WORD, answer};
 
 /// The pack that is always in, without being listed.
 pub(crate) const DEFAULT_PACK: &str = "default";

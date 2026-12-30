@@ -1,6 +1,6 @@
 [package]
-name = "tenter-tent"
-description = "Makes the finished list of a tent and the tent itself, answers what tenter asks about policy and packs, cleans up after a tent that is gone, is the daemon of a camp and guards git for its tents, clears up after git, and does the commands that tenter hands on"
+name = "tenter"
+description = "Runs programs on Linux in tents, where they see only what a policy opens"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"

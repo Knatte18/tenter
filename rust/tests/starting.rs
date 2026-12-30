@@ -1,5 +1,5 @@
-//! Tests how a camp is started and marked while it gets a daemon, where tents are tried,
-//! and who may write in the `.tenter` folder of a project.
+//! Tests how a camp is started and marked while it gets a daemon, when it takes a tent, where tents are tried,
+//! who may write in the `.tenter` folder of a project, and the files that are kept there of the last tent.
 
 mod lists;
 mod tents;
@@ -7,22 +7,30 @@ mod tents;
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::{Value, json};
-use tenter_tent::camp::{Camps, NotStarted, Replacement, State, lock_records, settled_logins};
+use tenter::camp::{
+    Camps, Files, NewTent, NotAdded, NotStarted, Replacement, State, lock_records, read_last,
+    replace_last, settled_logins,
+};
 
 use tents::Project;
 
-const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
-const SETTLED: &str = include_str!("../../examples/settled-logins.json");
+const CAMP_RECORD: &str = include_str!("kept/record-of-a-camp.json");
+const TENT_RECORD: &str = include_str!("kept/record-of-a-tent.json");
+const LIST: &str = include_str!("kept/finished-list.json");
+
+/// The one login that the finished list has, as the user has settled it.
+const SETTLED: &str = include_str!("kept/settled-logins.json");
 
 /// The path that the camp of the example covers, and its `_tenter` folder.
 const COVERED: &str = "/home/me/Code/webshop";
 const TENTER_FOLDER: &str = "/home/me/Code/webshop/_tenter";
 
-/// The name of the folder of the camp of the example, which both sides work out from its `_tenter` folder.
+/// The name of the folder of the camp of the example, which is worked out from its `_tenter` folder.
 const FOLDER_NAME: &str = "0469a0824539";
 
 /// When the camp of the example was started, in seconds since 1970.
@@ -120,6 +128,67 @@ fn a_camp_is_started_once_and_has_crashed_until_it_has_a_daemon() {
 }
 
 #[test]
+fn a_running_camp_takes_a_tent_once_its_logins_are_settled() {
+    let project = Project::new("adding");
+    let camps = no_camps(&project);
+    let list = serde_json::from_str(LIST).unwrap();
+    let tent = NewTent {
+        program: b"claude",
+        start_folder: COVERED.as_bytes(),
+        started: STARTED,
+        bwrap: b"/usr/bin/bwrap",
+        git: b"/usr/bin/git",
+        maker: b"/usr/local/bin/tenter",
+    };
+    let begun = replace(&camps, STARTED);
+    let folder = begun.folder.clone();
+    let camp = camps.find(Path::new(COVERED)).unwrap().unwrap();
+    let add = || camps.add_tent(&camp, &tent, &list);
+    let logins = folder.join("logins");
+    let daemon = File::create(folder.join("program.lock")).unwrap();
+    daemon.lock().unwrap();
+    let added = thread::scope(|scope| {
+        // The camp takes the tent only once the mark is gone, and what was settled meanwhile counts.
+        let waiting = scope.spawn(add);
+        fs::write(&logins, SETTLED).unwrap();
+        drop(begun);
+        waiting.join().unwrap()
+    });
+    let Ok(own) = added else {
+        panic!("the camp takes the tent");
+    };
+    let mut record: Value = serde_json::from_str(TENT_RECORD).unwrap();
+    record["process_id"] = json!(process::id());
+    // Nothing has made the tent, so it has no first process.
+    record["first_process"] = json!(0);
+    record["first_process_start"] = json!(0);
+    assert_eq!(read(&own.folder().join("tent.json")), record);
+    let written: Value = serde_json::from_str(LIST).unwrap();
+    assert_eq!(read(&own.folder().join("list")), written);
+    assert_eq!(camps.live_tents().unwrap().len(), 1);
+
+    fs::write(&logins, "{").unwrap();
+    assert!(matches!(add(), Err(NotAdded::SettledUnread(_))));
+    fs::remove_file(&logins).unwrap();
+    assert!(
+        matches!(add(), Err(NotAdded::Unsettled(login)) if login.address.as_bytes() == b"api.example.com:443")
+    );
+    fs::write(&logins, SETTLED).unwrap();
+    drop(daemon);
+    assert!(matches!(add(), Err(NotAdded::Crashed)));
+    let file = folder.join("camp.json");
+    let mut stopping = read(&file);
+    stopping["state"] = json!("stopping");
+    fs::write(&file, stopping.to_string()).unwrap();
+    assert!(matches!(add(), Err(NotAdded::Stopping)));
+    fs::remove_file(&file).unwrap();
+    assert!(matches!(add(), Err(NotAdded::NoCamp)));
+    let own_folder = own.folder().to_path_buf();
+    own.remove(&camps).unwrap();
+    assert!(!own_folder.exists());
+}
+
+#[test]
 fn only_one_of_overlapping_camps_starts() {
     let project = Project::new("overlapping");
     let camps = no_camps(&project);
@@ -199,4 +268,34 @@ fn records_have_one_writer_and_follow_no_link() {
     symlink(&target, linked.join(".tenter")).unwrap();
     assert!(lock_records(&linked.join("_tenter")).is_err());
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+/// Returns files with these names and contents.
+fn files(pairs: &[(&str, &[u8])]) -> Files {
+    let pairs = pairs.iter();
+    pairs
+        .map(|(name, content)| (name.as_bytes().to_vec(), content.to_vec()))
+        .collect()
+}
+
+#[test]
+fn the_files_of_the_last_tent_are_there_whatever_cuts_the_replacing_off() {
+    let project = Project::new("last");
+    let records = &project.folder;
+    assert_eq!(read_last(records).unwrap(), None);
+    let newest = files(&[("policy.yaml", b"c")]);
+    for want in [
+        files(&[
+            ("policy.yaml", b"a\xff"),
+            ("packs/go.yaml", b"b"),
+            ("files/deep/x", b""),
+        ]),
+        newest.clone(),
+    ] {
+        replace_last(records, &want).unwrap();
+        assert_eq!(read_last(records).unwrap(), Some(want));
+    }
+    // This is what is left when the replacing stops between its two moves.
+    fs::rename(records.join("last"), records.join("last.old")).unwrap();
+    assert_eq!(read_last(records).unwrap(), Some(newest));
 }

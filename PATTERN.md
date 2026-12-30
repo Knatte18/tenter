@@ -4,12 +4,12 @@
 
 ## Commands
 
-- `PATTERN-cobra` — every command: it is in the one table in `rust/src/cli/commands.rs`, and has a one-line help text, as `rust/tests/commands.rs` tests. The help and the completion scripts are made from that table. A command that Go still does is also in the one Cobra tree in `internal/cli`, the only package that imports Cobra, with the same line and options, as `examples/commands.json` holds both sides to. What tenter is started for in a camp, or when a tent is gone, runs before Cobra. Errors are plain text. (test)
+- `PATTERN-one-command-table` — every command: it stands in the one table of the Rust module `cli`, and has a one-line help text. What tenter is started for in a camp, or when a tent is gone, runs before that table is read. Errors are plain text. (test)
 
 ## What a tent opens
 
 - `PATTERN-closed-until-opened` — anything a tent of a camp can reach: only the policy and the packs it uses open it. Code opens nothing on its own beyond [what every tent has](docs/design/camp.md#what-every-tent-has) and [the camp's `_tenter`](docs/design/paths.md#tenters-own-folders).
-- `PATTERN-general` — code outside the tests, in Go and in Rust: what one program needs, such as Claude, lies in a pack. Code may know only git, the programs tenter itself starts, the protected names in `rust/src/policy`, the list of shipped packs in `rust/src/packs`, and names in help and examples.
+- `PATTERN-general` — code outside the tests: what one program needs, such as Claude, lies in a pack. The code may know only git, the programs tenter itself starts, the protected names, the list of shipped packs, and names in help and examples.
 - `PATTERN-decide-then-build` — making a tent of a camp: the Rust module `decide` makes the finished list from the policy and its packs, and starts no program. The module `tent` builds what the list says, never reads the policy, and decides nothing about what is open. (test)
 - `PATTERN-one-form` — what Go and Rust both read or decide: it stands in `docs/design/rust.md`, with examples in one folder that the tests of both languages read. Nothing else is kept in both. (test)
 
@@ -19,7 +19,7 @@
 
 ## Secrets and text
 
-- `PATTERN-secrets-and-text` — real keys and text from an agent: a real key that the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through `internal/escape` before it stands in what tenter itself prints or writes in a file for someone to read, and through `rust/src/escape.rs` before the program in `rust/` prints it. The network log instead has a question mark for each sign that is not visible ASCII or a space.
+- `PATTERN-secrets-and-text` — a real key the proxy puts in is never written to a log, a screen or a tent. Text from an agent goes through the Rust module `escape` before tenter prints it or writes it in a file to be read. The network log has a question mark for each sign that is not visible ASCII or a space.
 
 ## Tests
 

@@ -41,16 +41,16 @@ Without it, a misspelled path would look like a lock that holds.
 | **Claude** | [The real Claude](#with-the-real-claude) in real tents, with your own login and a throwaway account folder | When the pack `claude`, the proxy, the logins or the git door changes, and before a release |
 
 The group **Rules** has tests in both languages.
-The program in Rust, which reads the policy and makes every tent and git room,
-has [tests of its own](rust.md#tests), written in Rust.
-They ask it questions, hand it lists, and look at what it answers or refuses and at the real tents that it makes.
+Those of the proxy are written in Go, and those of `tenter` [in Rust](rust.md#tests).
+The latter also hand `tenter` lists, and look at what it refuses and at the real tents that it makes.
 They also check that each command has its line of help and stands in every completion script,
 and try the script for bash in a real bash. Those for zsh and fish are run in no shell.
-The commands that Rust does are otherwise tested in Go, through `tenter`.
-The tests in Go that make a project build it with `cargo build --release --locked --workspace`,
+The commands are otherwise tested in Go, on real camps.
+The tests in Go that make a project build `tenter` with `cargo build --release --locked --workspace`,
 so they fail on a machine without Cargo.
-That also builds [the program that renews logins and does those commands in the tests](rust.md#tests),
+That also builds [the second small program](rust.md#tests), which does the commands in those tests,
 with times that a test can shorten and a renewal that a test can play.
+Every tent and git room there is made by the released `tenter`.
 
 A rule with many cases, such as which line wins, is tested in the first group.
 The second then needs only one test for each kind of lock.
@@ -63,9 +63,9 @@ The tests start tents, so they run outside the tents.
   Only the tests with the real Claude use a file of yours, the login, and they never write in it.
 - Its servers get a free port from the system.
 - A test run leaves no tent and no camp daemon, also when it is killed or runs out of time.
-  A process beside it waits for its end, and then kills those that work for its projects, also a `tenter-tent`,
+  A process beside it waits for its end, and then kills those that work for its projects: a tent maker,
   which it knows by the path of the list, and the camp daemon and the proxy, which it knows by the camp's folder.
-  In the tests in Rust, the kernel kills each `tenter-tent` when the test that started it ends.
+  In the tests in Rust, the kernel kills each `tenter` when the test that started it ends.
 - Nothing waits for time to pass, with thirteen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
@@ -101,7 +101,8 @@ The camp daemon of a test is [the second small program](rust.md#tests), and star
 That runs the same code as `tenter-proxy`,
 where the part that looks up names, the part that connects and the certificates it trusts are replaced.
 `tenter-proxy` has no setting for this, since such a setting would be a way out.
-A test in `internal/roomtest` lays `tenter-tent` and `tenter-proxy` side by side as they are released, and starts a camp daemon.
+A test in `internal/roomtest` lays `tenter` and `tenter-proxy` side by side as they are released, and starts a camp daemon.
+It also has both say what they are, and `tenter up` name `tenter-proxy` when that is missing.
 The refusal of local addresses is tested with only the lookup replaced, so that a name leads to `127.0.0.1`.
 
 ### A change while a tent is made
@@ -154,7 +155,8 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
-| Run a command of tenter in a tent, or have [`tenter-tent`](rust.md#what-go-asks-for) make a tent, do a command or answer a question there, such as the one for the finished list | Run it outside, and print its `--help` in both places |
+| Run a command of tenter in a tent, or start it there with [a word of its own](rust.md), such as the one that makes a tent | Run it outside, and print its `--help` in both places |
+| Change what follows the program's name in `tenter run`, such as `--help`, `--`, or bytes that are no text | Start a program whose own name is no text |
 
 ### Network and logins, step 3
 
@@ -231,16 +233,14 @@ From step 2:
 - `tenter down` never kills a process that has got the number of a tent's first process, which it knows by its start time.
 - A `tenter down` that was killed is finished by the next one, and until then the camp takes no tent.
 - The folder of a `tenter run` that was killed is removed.
-- When `tenter-tent` is killed after `bwrap` has made the tent and before the start message,
+- When `tenter run` is killed after `bwrap` has made the tent and before the start message,
   the program has never run and no process of the tent is left.
-  A pipe in the place of the first process file holds `tenter-tent` at that moment.
+  A pipe in the place of the first process file holds it at that moment.
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
-- `tenter run` and the `tenter-tent` that it asks to copy a missing pack end together,
-  whichever of them a signal reaches.
-  `Ctrl-Z` and `fg` in a terminal stop and continue both.
-  Another `tenter run` waits meanwhile. A stand-in that never answers takes the place of `tenter-tent`.
+- A signal while `tenter run` waits to read the policy refuses the start, and tenter names the signal.
+  `Ctrl-Z` and `fg` in a terminal stop and continue it there. The test holds the lock on `.tenter` meanwhile.
 - `tenter up` names what the machine lacks when `bwrap` is missing or too old,
   and prints the commands for Ubuntu 24.04 when the kernel lets `bwrap` make no tent.
   A `bwrap` that only says so stands in for the last two, so the commands themselves are run by no test.

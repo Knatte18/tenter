@@ -5,8 +5,8 @@
 // It can change files between the moment a tent's files are opened and the moment they are mounted.
 // A test gets a network whose names lead to its own servers, or asks for the real network,
 // and a terminal that it types in and reads.
-// The Rust program that makes the tents and git rooms is built for the tests.
-// So is the one that is the camp daemon there, renews logins, and does the commands that are done in Rust.
+// The released Rust program, which makes the tents and git rooms, is built for the tests.
+// So is the one that does the commands there, is the camp daemon and renews logins.
 package tenttest
 
 import (
@@ -22,16 +22,11 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Knatte18/tenter/internal/cli"
 	_ "github.com/Knatte18/tenter/internal/static"
 )
 
-// tenterWord is the first argument that makes a test binary run a command of tenter.
-const tenterWord = "run-as-tenter"
-
 // Main runs the tests, unless the name or the first argument makes the test binary something else.
-// It is then tenter itself, or the proxy of a camp.
-// It can also be a false git or the attacking program.
+// It is then the proxy of a camp, a false git or the attacking program.
 // Once the test run is over, also when it is killed, no tent or camp daemon of a Project is left.
 // A package that runs tenter on a Project must call it from its TestMain.
 func Main(m *testing.M) {
@@ -46,26 +41,7 @@ func Main(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == attackWord {
 		os.Exit(attack(os.Args[2], os.Args[3:]))
 	}
-	if len(os.Args) > 3 && os.Args[1] == tenterWord {
-		userNumber, err := strconv.Atoi(os.Args[2])
-		if err != nil {
-			panic(err)
-		}
-		os.Exit(cli.Run(settings(userNumber, os.Args[3]), os.Args[4:], os.Stdout, os.Stderr))
-	}
 	os.Exit(runTests(m))
-}
-
-// settings returns the settings of a tenter whose machine lies in the folder machine.
-func settings(userNumber int, machine string) cli.Settings {
-	return cli.Settings{
-		UserNumber:    userNumber,
-		RuntimeFolder: filepath.Join(machine, "run", "tenter"),
-		TentMark:      filepath.Join(machine, "tent-mark"),
-		TentMaker:     programPathIn(machine, makerFile),
-		Proxy:         programPathIn(machine, proxyFile),
-		CommandLine:   []string{programPathIn(machine, renewerFile), machineWord, strconv.Itoa(userNumber), machine},
-	}
 }
 
 // Project is a throwaway project, with a machine of its own around it.
@@ -80,6 +56,8 @@ type Project struct {
 	UserNumber int
 	// Variables are added to the environment of tenter, each as NAME=value.
 	Variables []string
+	// tester is the full path of the program that does the commands.
+	tester string
 }
 
 // NewProject returns an empty project that is gone when the test ends, with the daemons of its camps.
@@ -105,6 +83,7 @@ func NewProject(t *testing.T) *Project {
 		Home:       filepath.Join(base, "home"),
 		Machine:    filepath.Join(base, "machine"),
 		UserNumber: os.Getuid(),
+		tester:     Tester(t),
 	}
 	for _, folder := range []string{project.Folder, project.Home, filepath.Join(project.Machine, "run")} {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -117,7 +96,6 @@ func NewProject(t *testing.T) *Project {
 	// A daemon that finds its camp gone writes in the project, which could then not be removed.
 	t.Cleanup(func() { project.endPrograms(t) })
 	project.MakeTentsWith(t, tentMaker(t))
-	project.HandCommandsTo(t, rustProgramsOf(t).renewer)
 	own, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +135,8 @@ func SearchPath() string {
 
 // Command returns a command of tenter that starts in the project's folder.
 func (project *Project) Command(arguments ...string) *exec.Cmd {
-	command := exec.Command(os.Args[0],
-		append([]string{tenterWord, strconv.Itoa(project.UserNumber), project.Machine}, arguments...)...)
+	command := exec.Command(project.tester,
+		append([]string{machineWord, strconv.Itoa(project.UserNumber), project.Machine}, arguments...)...)
 	command.Dir = project.Folder
 	command.Env = append([]string{"HOME=" + project.Home, "PATH=" + SearchPath()}, project.Variables...)
 	return command

@@ -1,39 +1,11 @@
-// Package place holds the finished list: everything one tent opens, closes and is started with.
-// It also gives the list its form in a file, where every name is kept byte for byte.
+// Package place holds what the finished list of a tent says about the network: the addresses that the tent opens.
+// It also reads the form that this part of the list has, where every name is kept byte for byte.
 package place
 
 import (
 	"slices"
 	"strings"
 )
-
-// Kind says what a tent does with a place.
-type Kind int
-
-// The kinds of a place.
-const (
-	// Read is a file or folder that can be read.
-	Read Kind = iota + 1
-	// Write is a file or folder that can be read and changed.
-	Write
-	ClosedFolder
-	ClosedFile
-	// Locked is a name that tenter protects, which can be read whatever lies around it, and not changed.
-	Locked
-	// Link is a symbolic link that is made in the tent as it is outside.
-	Link
-	// PutIn is a ready-made file, of which each tent has a copy of its own.
-	PutIn
-	// EmptyFolder is an empty folder that can be read, in the place of the real one. No line gives this kind.
-	EmptyFolder
-	// Sockets is a folder that can be read, and whose sockets can be used.
-	Sockets
-)
-
-// IsReadable reports whether what lies in a place of the kind can be read.
-func (kind Kind) IsReadable() bool {
-	return kind == Read || kind == Write || kind == Locked || kind == PutIn || kind == EmptyFolder || kind == Sockets
-}
 
 // Position is a line of a policy or a pack.
 // The zero value stands for a rule of tenter's own.
@@ -42,72 +14,6 @@ type Position struct {
 	// Line counts from 1, and is 0 when only the file is known.
 	Line int
 }
-
-// Place is a path that differs from what lies around it.
-// It decides for everything below it, down to the next place.
-type Place struct {
-	// Path is looked up, so no part of it is a link, but for the last part of a Link.
-	Path string
-	Kind Kind
-	// Decider is the line that decided the kind.
-	Decider Position
-	// Target is what a Link holds, as it stands on the disk.
-	Target string
-	// Content is what a PutIn holds.
-	Content []byte
-}
-
-// Skipped is a line, or a name in one, that opens and closes nothing.
-type Skipped struct {
-	Position
-	// InPolicy is true for a line of the policy itself, and false for one of a pack.
-	InPolicy bool
-	// Key is the key the line stands under, such as read.
-	Key string
-	// Text is the line as written.
-	Text   string
-	Reason string
-}
-
-// Folder is a folder that must be made before the tent is.
-// The folders above it may be missing too.
-type Folder struct {
-	Path    string
-	Decider Position
-}
-
-// Repository is a git repository, or a worktree or submodule of one, that was found in the open folders.
-type Repository struct {
-	// Folder is the top folder of the checked-out files, and empty when there are none.
-	Folder string
-	// GitFolder is the git folder of this checkout. For a worktree it lies in CommonFolder.
-	GitFolder string
-	// CommonFolder is the git folder that holds the history, and equals GitFolder but for a worktree.
-	CommonFolder string
-	// NarrowedByWrite is true when the lines open Folder for writing, and --write is why the list does not.
-	NarrowedByWrite bool
-}
-
-// Variable is an environment variable of the tent.
-type Variable struct {
-	Name  string
-	Value string
-}
-
-// Program is a program that a line lists by name, and that the tent holds.
-type Program struct {
-	Name string
-	// Path is where the name was found, before any link is followed.
-	Path string
-}
-
-// ProxyPort is the port of the tent's own address 127.0.0.1 that leads to the proxy.
-// It lies below the range that the kernel takes ports from by itself.
-const ProxyPort = 28128
-
-// CertificatesFile is where the certificates that a variable under trust leads to lie in the tent.
-// They are those of the machine and that of the camp.
-const CertificatesFile = "/run/tenter/certificates.pem"
 
 // Address is an open network address, which covers the names below it too.
 type Address struct {
@@ -131,7 +37,7 @@ type Entry struct {
 	// LocalPort is the port of the tent's own address 127.0.0.1 that leads to the proxy for this entry alone.
 	// It is 0 for an entry with Trust.
 	LocalPort int
-	// Trust is the variable of the tent that holds the path of the CertificatesFile.
+	// Trust is the variable of the tent that holds the path of the certificates that programs trust there.
 	// When it is set, programs connect to the address itself through the proxy, which ends the encryption.
 	Trust string
 	// Allow holds the only requests that are let through.
@@ -160,8 +66,6 @@ type Login struct {
 	Expires []string
 	// Renew is the command that renews the file outside the tents, one text for each word. It is nil when there is none.
 	Renew []string
-	// RenewEnvironment holds the variables that Renew gets beside HOME and PATH.
-	RenewEnvironment []Variable
 }
 
 // AddedHeader is a header that gets a text from the login file.
@@ -172,37 +76,12 @@ type AddedHeader struct {
 	Field []string
 }
 
-// List is the finished list of one tent.
+// List is what the finished list of one tent says about the network.
 type List struct {
-	// Places are in any order. No two may have the same path.
-	Places        []Place
-	Skipped       []Skipped
-	FoldersToMake []Folder
-	Repositories  []Repository
-	// Warnings are told to the user when the tent is started, each as one line. They are what the user should look at.
-	Warnings []string
-	// Notes are told in the same way, and are about what is as it should be.
-	Notes []string
-	// Environment holds every variable of the tent but PATH.
-	Environment []Variable
-	// SearchPath holds the folders of PATH in the tent.
-	SearchPath []string
-	Programs   []Program
-	// StartFolder is the looked-up path of the folder the program starts in. The tent need not open it.
+	// StartFolder is the looked-up path of the folder the program starts in.
 	StartFolder string
-	// ProjectFolder is the looked-up path of the folder that the camp covers. It is empty in a list of form 1 or 2.
+	// ProjectFolder is the looked-up path of the folder that the camp covers.
 	ProjectFolder string
-	// ProtectedNames holds the path of each protected name that was found in what the list opens, locked or not.
-	ProtectedNames []string
-	// PolicyFolders holds the path of everything that the policy itself opens, and not only a pack.
-	// What lies in such a folder is not named by itself.
-	PolicyFolders []string
-	// Caches holds the path of each folder that a pack opens as a cache, and that is not searched for protected names.
-	// One that the policy itself opens is not among them. It is empty in a list of an older form.
-	Caches []string
-	// OpenedInCaches holds what another line opens for writing in Caches, and that is searched though it is no place.
-	// It is empty in a list of an older form.
-	OpenedInCaches []string
 	// Network holds the open addresses, and no two have the same host and port.
 	Network []Address
 	// EveryAddress is true when every address on the internet is open, whatever Network holds.
@@ -210,17 +89,8 @@ type List struct {
 	// Entries holds the addresses with rules. No two have the same host and port.
 	// No two without Trust have the same Variable or the same LocalPort.
 	Entries []Entry
-	// Logins holds each entry with a login as it is written, once for every file that has it.
-	Logins WrittenLogins
 	// FalseKey is what the tent has in place of every real key. It is empty when no entry has a Login.
 	FalseKey string
-	// Home is the full path of the home folder outside.
-	Home string
-	// OutsidePath is the value that PATH had outside when the tent was started.
-	OutsidePath string
-	// Widest holds what the lines open and close when --write narrows nothing. It holds no Link and no Content.
-	// It has at least one place, but is empty in a list of an older form.
-	Widest []Place
 }
 
 // EntryFor returns the entry for a port of host, which must be in small letters, and false when there is none.
@@ -238,34 +108,4 @@ func (list List) OpensAddress(host string, port int) bool {
 	return list.EveryAddress || slices.ContainsFunc(list.Network, func(open Address) bool {
 		return port == open.Port && (host == open.Host || strings.HasSuffix(host, "."+open.Host))
 	})
-}
-
-// Decide returns the place that decides for path, and false when nothing opens or closes it.
-// The path must be looked up.
-func (list List) Decide(path string) (Place, bool) {
-	return nearestOf(list.Places, path)
-}
-
-// OpenForWriting returns the place that lets an agent write at path when --write narrows nothing.
-// It reports false when none does. The path must be looked up, and need not exist.
-func (list List) OpenForWriting(path string) (Place, bool) {
-	nearest, isDecided := nearestOf(list.Widest, path)
-	return nearest, isDecided && nearest.Kind == Write
-}
-
-// nearestOf returns the one of places that decides for path, and false when none does.
-func nearestOf(places []Place, path string) (Place, bool) {
-	var nearest Place
-	for _, place := range places {
-		if len(place.Path) > len(nearest.Path) && Covers(place.Path, path) {
-			nearest = place
-		}
-	}
-	return nearest, nearest.Path != ""
-}
-
-// Covers reports whether inner is outer or lies in it.
-// Both must be full paths without a slash at the end.
-func Covers(outer, inner string) bool {
-	return inner == outer || strings.HasPrefix(inner, strings.TrimSuffix(outer, "/")+"/")
 }

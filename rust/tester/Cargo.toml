@@ -1,13 +1,13 @@
 [package]
-name = "tenter-tent-tester"
-description = "The program tenter-tent with times that a test can shorten and a renewal that a test can play, which is in no release"
+name = "tenter-tester"
+description = "The program tenter with times that a test can shorten and a renewal that a test can play, which is in no release"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
 [dependencies]
-tenter-tent = { path = ".." }
+tenter = { path = ".." }
 
 [lints.rust]
 unsafe_code = "deny"

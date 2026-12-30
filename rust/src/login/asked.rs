@@ -13,7 +13,7 @@ use crate::{NOT_STARTED, escape, kernel};
 const RUNNING_FILE: &str = "/proc/self/exe";
 
 /// The name that the process is started by.
-const NAME: &str = "tenter-tent";
+const NAME: &str = "tenter";
 
 /// Renews the file for the live tents of the camp, and returns when the process that does it has ended.
 /// `expires` leads to the end of the key in the file, with one name for each level.

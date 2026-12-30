@@ -9,17 +9,20 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use super::output::readable;
 use super::starting::full_path;
-use crate::ending::{advice_for_machine, read_outcome};
-use crate::kernel;
+use crate::ending::{OUTCOME_FILE, advice_for_machine, read_outcome};
 use crate::list::ForTent;
 use crate::refusal::Refusal;
+use crate::{kernel, make};
+
+/// The file in a tent's folder with the list that the tent is made from.
+pub const HANDED_LIST_FILE: &str = "handed-list";
 
 /// Has the program at the path make the tent and end it again, and says what the machine lacks when that fails.
 /// The folder is that of the tent, and must be empty but for its lock.
 /// The kernel must keep the exit statuses of this process's children.
 pub fn try_tent(maker: &Path, tent: ForTent, folder: &Path) -> Result<(), Refusal> {
-    let outcome_file = folder.join("outcome");
-    let list_file = folder.join("handed-list");
+    let outcome_file = folder.join(OUTCOME_FILE);
+    let list_file = folder.join(HANDED_LIST_FILE);
     let content = tent.written_to_try(&full_path(outcome_file.as_os_str().as_bytes().to_vec())?);
     write_new(&list_file, &content).map_err(|error| {
         let path = readable(list_file.as_os_str().as_bytes());
@@ -41,7 +44,7 @@ pub fn try_tent(maker: &Path, tent: ForTent, folder: &Path) -> Result<(), Refusa
 }
 
 /// Puts the content in a new file at the path, which only the user can read.
-fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
+pub fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut options = File::options();
     let mut file = options
         .write(true)
@@ -57,7 +60,7 @@ fn run_maker(maker: &Path, list_file: &Path) -> io::Result<(Vec<u8>, ExitStatus)
     let (mut said, errors) = io::pipe()?;
     let mut command = Command::new(maker);
     command
-        .arg("make")
+        .arg(make::WORD)
         .arg(list_file)
         .stdin(Stdio::null())
         .stdout(errors.try_clone()?)

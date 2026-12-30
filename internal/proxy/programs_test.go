@@ -40,17 +40,20 @@ func programsList(t *testing.T, homeFiles map[string]string) place.List {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var example struct {
-		Answers struct {
-			Made struct {
-				Read struct{ List json.RawMessage }
-			}
-		}
-	}
+	var example struct{ List map[string]json.RawMessage }
 	if err := json.Unmarshal(written, &example); err != nil {
 		t.Fatal(err)
 	}
-	list, err := place.Decode(example.Answers.Made.Read.List)
+	// The proxy gets only what the list says about the network.
+	network := map[string]json.RawMessage{}
+	for _, name := range []string{"start_folder", "project_folder", "network", "every_address", "entries", "false_key"} {
+		network[name] = example.List[name]
+	}
+	content, err := json.Marshal(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := place.DecodeNetwork(content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +70,7 @@ func encrypt(t *testing.T, tent servedTent, connection net.Conn, host, name stri
 	if code, text := ask(t, connection, bufio.NewReader(connection), "CONNECT "+host+":443 HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); code != 200 {
 		t.Fatalf("the tunnel gave %d %q; want 200", code, text)
 	}
-	certificate, err := proxy.CampCertificate(tent.campFolder)
+	certificate, err := os.ReadFile(filepath.Join(tent.campFolder, "certificate.pem"))
 	if err != nil {
 		t.Fatal(err)
 	}

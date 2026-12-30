@@ -5,11 +5,11 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tenter_tent::cli::Machine;
-use tenter_tent::guard::serve;
-use tenter_tent::helper::Waits;
-use tenter_tent::login::Limits;
-use tenter_tent::{Settings, daemon};
+use tenter::cli::Machine;
+use tenter::guard::serve;
+use tenter::helper::Waits;
+use tenter::login::Limits;
+use tenter::{Settings, daemon};
 
 /// Does what the arguments of this process ask for, and gives the exit code.
 fn main() -> ExitCode {
@@ -33,5 +33,5 @@ fn main() -> ExitCode {
         },
         machine: Machine::real(),
     };
-    tenter_tent::run(&arguments, &settings)
+    tenter::run(&arguments, &settings)
 }

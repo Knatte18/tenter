@@ -3,14 +3,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
-use tenter_tent::filter::{Made, to_bytes, without_processes};
+use tenter::filter::{Made, to_bytes, without_processes};
 
 /// The filter of a tent, in base64.
-const ORDINARY: &str = include_str!("../../internal/handover/testdata/filter.base64");
+const ORDINARY: &str = include_str!("kept/filter.base64");
 
 /// The filter that every git in a room runs under, in base64.
-const WITHOUT_PROCESSES: &str =
-    include_str!("../../internal/handover/testdata/order-filter.base64");
+const WITHOUT_PROCESSES: &str = include_str!("kept/order-filter.base64");
 
 const ALLOWED: u32 = 0x7fff_0000;
 const REFUSED: u32 = 0x0005_0001;

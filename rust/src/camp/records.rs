@@ -1,10 +1,11 @@
-//! The files that say what a camp and a tent are. Another program writes them too, and `docs/design/rust.md` tells
-//! their forms.
+//! The files that say what a camp and a tent are. Another version of tenter can have written them,
+//! and `docs/design/rust.md` tells their forms.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,12 @@ pub(super) const CAMP_FILE: &str = "camp.json";
 
 /// The name of a tent's record in the tent's folder.
 pub(super) const TENT_FILE: &str = "tent.json";
+
+/// The name of the file with a tent's finished list in the tent's folder.
+pub(super) const LIST_FILE: &str = "list";
+
+/// The name of the file about a tent's first process in the tent's folder.
+pub(crate) const FIRST_PROCESS_FILE: &str = "first-process";
 
 /// The word in a camp's record for one that was started.
 const STARTED: &str = "started";
@@ -75,7 +82,7 @@ pub struct FirstProcess {
 
 /// Returns what the file about the first process in the folder of a tent says, and nothing when there is none.
 pub fn read_first_process(folder: &Path) -> io::Result<Option<FirstProcess>> {
-    let content = match fs::read(folder.join("first-process")) {
+    let content = match fs::read(folder.join(FIRST_PROCESS_FILE)) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         read => read?,
     };
@@ -95,6 +102,56 @@ struct ShownForm {
     bwrap: Bytes,
     #[serde(default)]
     git: Bytes,
+}
+
+/// What is written down about a tent that is about to be made. The paths are full.
+pub struct NewTent<'a> {
+    /// The name of the program as the user gave it.
+    pub program: &'a [u8],
+    /// The looked-up path of the folder that the program starts in.
+    pub start_folder: &'a [u8],
+    /// When the tent was asked for, in seconds since 1970.
+    pub started: i64,
+    /// The `bwrap` that makes the tent.
+    pub bwrap: &'a [u8],
+    /// The real git outside, which is empty when the machine has none.
+    pub git: &'a [u8],
+    /// The program that makes the tent.
+    pub maker: &'a [u8],
+}
+
+/// The form in which a tent's record is written.
+#[derive(Serialize)]
+struct TentForm {
+    version: i64,
+    process_id: u32,
+    first_process: i64,
+    first_process_start: u64,
+    program: Bytes,
+    start_folder: Bytes,
+    started: i64,
+    bwrap: Bytes,
+    git: Bytes,
+    maker: Bytes,
+}
+
+/// Writes the record of a tent that this process makes in the tent's folder.
+pub(super) fn write_tent(folder: &Path, tent: &NewTent) -> io::Result<()> {
+    let bytes = |text: &[u8]| Bytes::from(text.to_vec());
+    let form = TentForm {
+        version: TENT_VERSION,
+        process_id: process::id(),
+        // The first process is not known before the tent is made, and a file of its own then tells it.
+        first_process: 0,
+        first_process_start: 0,
+        program: bytes(tent.program),
+        start_folder: bytes(tent.start_folder),
+        started: tent.started,
+        bwrap: bytes(tent.bwrap),
+        git: bytes(tent.git),
+        maker: bytes(tent.maker),
+    };
+    replace_file(&folder.join(TENT_FILE), &form)
 }
 
 /// What the record of a tent says.

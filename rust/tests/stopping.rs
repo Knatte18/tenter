@@ -16,14 +16,14 @@ use std::time::Duration;
 
 use rustix::process::getpid;
 use serde_json::{Value, json};
-use tenter_tent::camp::process::start_time;
-use tenter_tent::camp::{Camp, Camps, Lock, StopWaits};
+use tenter::camp::process::start_time;
+use tenter::camp::{Camp, Camps, Lock, StopWaits};
 
 use daemons::LiveTent;
 use tents::Project;
 
-const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
-const DAEMON_RECORD: &str = include_str!("../../examples/record-of-a-daemon.json");
+const CAMP_RECORD: &str = include_str!("kept/record-of-a-camp.json");
+const DAEMON_RECORD: &str = include_str!("kept/record-of-a-daemon.json");
 
 /// The path that the camp of the example covers.
 const COVERED: &str = "/home/me/Code/webshop";

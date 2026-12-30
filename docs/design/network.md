@@ -259,7 +259,7 @@ The five minutes count only time in which the machine was awake.
 The proxy keeps no idle connection to a server, so none is left over from before a sleep.
 
 **A small process of tenter's own runs the command**, in a session of its own.
-It is [`tenter-tent`](rust.md#the-renewal-of-a-login), which the camp daemon starts.
+The camp daemon starts it, from [its own file](rust.md#the-renewal-of-a-login).
 
 - It lives on when the camp daemon ends or is replaced, and when the camp is stopped.
   A command that is killed between fetching a new login and writing it loses the login.

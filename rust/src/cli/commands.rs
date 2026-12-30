@@ -5,7 +5,7 @@ pub struct Command {
     pub name: &'static str,
     /// What the command is for, in one line that begins with a small letter and has no period at the end.
     pub line: &'static str,
-    /// What its help says first. It is empty for a command that is done elsewhere, whose help is printed there.
+    /// What its help says first.
     pub about: &'static str,
     pub examples: &'static [&'static str],
     pub takes: Takes,
@@ -44,6 +44,7 @@ pub enum Takes {
 pub enum Does {
     Init,
     Up,
+    Run,
     Show,
     List,
     Camps,
@@ -53,8 +54,6 @@ pub enum Does {
     Script(Shell),
     /// Nothing, since one of the commands below it must be named.
     Group,
-    /// Nothing here, since another program does it.
-    Elsewhere,
 }
 
 /// A shell that tenter has a script for.
@@ -121,8 +120,16 @@ tenter up asks before it lets the tents use a login that is new or changed.",
     Command {
         name: "run",
         line: "run the program in a new tent",
-        about: "",
-        examples: &[],
+        about: "Runs the program in a new tent.
+The program starts in the folder you stand in, which the camp must cover.
+tenter run first copies a shipped pack in use that is missing in _tenter/packs.
+Everything after the program's name goes to the program, also --help.
+The exit code is the program's own, or 128 and the signal's number when a signal ended it.
+It is 125 when tenter could not start the program.",
+        examples: &[
+            "tenter run bash",
+            "tenter run --write ./docs claude --resume",
+        ],
         takes: Takes::Program,
         options: &[Choice {
             name: "write",
@@ -130,7 +137,7 @@ tenter up asks before it lets the tents use a login that is new or changed.",
             line: "let the program change only this folder of the project; can be given several times",
         }],
         below: &[],
-        does: Does::Elsewhere,
+        does: Does::Run,
     },
     Command {
         name: "show",

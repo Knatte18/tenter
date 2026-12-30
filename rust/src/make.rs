@@ -11,6 +11,9 @@ use crate::rooms::Orders;
 use crate::stay::Signals;
 use crate::{kernel, limit, tent};
 
+/// The first argument that has this program make a tent. The path of the list follows it.
+pub const WORD: &str = "make";
+
 /// Makes the tent that the list in `file` describes,
 /// runs its program or has it take orders when the list asks for either, and tells how that went.
 /// The program gets the soft limit on open files that this process was started with, and the signals that come.

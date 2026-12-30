@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
 use rustix::fs::{CWD, Mode, mkfifoat};
-use tenter_tent::repositories::{
+use tenter::repositories::{
     Checkout, around, checkouts, repository, submodule, top_folder, worktree,
 };
 

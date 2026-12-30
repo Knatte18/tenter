@@ -38,10 +38,10 @@ func mustWrite(t *testing.T, path string, content []byte) {
 	}
 }
 
-// answerAsOldDaemon takes the place of the camp's daemon at its socket.
-// It answers as an older daemon does, which takes only requests of the version given.
+// answerInPlaceOfDaemon takes the place of the camp's daemon at its socket.
+// It says that it serves a tent when serves is true for the version of the request.
 // It ends when the listener is closed, which removes the socket.
-func answerAsOldDaemon(t *testing.T, socket string, version int) net.Listener {
+func answerInPlaceOfDaemon(t *testing.T, socket string, serves func(version int) bool) net.Listener {
 	t.Helper()
 	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func answerAsOldDaemon(t *testing.T, socket string, version int) net.Listener {
 				Version int `json:"version"`
 			}
 			answer := `{"serves":true,"reason":""}`
-			if err := json.NewDecoder(connection).Decode(&asked); err != nil || asked.Version != version {
+			if err := json.NewDecoder(connection).Decode(&asked); err != nil || !serves(asked.Version) {
 				answer = `{"serves":false,"reason":"it is of another version of tenter, so run tenter up"}`
 			}
 			_, _ = connection.Write([]byte(answer + "\n"))
@@ -105,9 +105,9 @@ network:
 	mustWrite(t, record, content)
 	mustWrite(t, filepath.Join(filepath.Dir(record), "list"), readOldForm(t, "finished-list"))
 
-	// These are the versions of v1.1.0, of a daemon that carries the network traffic itself, and of the last one in Go.
+	// These are the versions of v1.1.0, of a daemon that carries the network traffic itself, and of the last daemon in Go.
 	for _, version := range []int{1, 3, 4} {
-		daemon := answerAsOldDaemon(t, filepath.Join(project.CampFolder(t), "socket"), version)
+		daemon := answerInPlaceOfDaemon(t, filepath.Join(project.CampFolder(t), "socket"), func(asked int) bool { return asked == version })
 		mustRefuse(t, project, "the camp daemon does not serve the tent: it is of another version of tenter, so run tenter up", "run", "true")
 		daemon.Close()
 	}
@@ -119,7 +119,7 @@ network:
 		t.Fatal(err)
 	}
 	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
-	mustRefuse(t, project, "the settled logins cannot be read: invalid character 'ÿ' after top-level value: "+
+	mustRefuse(t, project, "the settled logins cannot be read: "+settledFile+": invalid type: integer `0`, expected an object at line 1 column 1: "+
 		"run tenter up to look at it and settle it", "run", "true")
 	mustRefuse(t, project, "the logins above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")

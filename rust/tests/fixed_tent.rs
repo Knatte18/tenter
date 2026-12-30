@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use lists::{link, place, raw};
 use tents::{
-    PART, Project, TENTER_TENT, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
+    PART, Project, TENTER, USUAL_LIMITS, listen_in, own_program, reason_of, run_test_in_tent,
 };
 
 /// How long a process gets to be gone after it was killed.
@@ -384,9 +384,12 @@ fn wait_for_first_program(maker: u32) -> Vec<OwnedFd> {
     loop {
         let below = processes_below(maker);
         // `bwrap` has another name than the file that it becomes in the tent.
+        // A child of the maker has the maker's name and arguments until it becomes `bwrap`.
         let is_there = below.iter().any(|process| {
-            let name = fs::read_to_string(format!("/proc/{process}/comm"));
-            name.is_ok_and(|name| name == "tenter\n")
+            let read = |file: &str| fs::read(format!("/proc/{process}/{file}")).unwrap_or_default();
+            let arguments = read("cmdline");
+            let mut arguments = arguments.split(|&byte| byte == 0);
+            read("comm") == b"tenter\n" && arguments.all(|one| one != b"make")
         });
         if is_there {
             let held = below.into_iter().map(|process| {
@@ -519,16 +522,16 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
 #[test]
 fn a_tent_is_refused_when_the_program_was_replaced() {
     let project = Project::new("replaced");
-    let own = project.around.join("tenter-tent");
+    let own = project.around.join("tenter");
     // A second name takes no writing, which would keep the file from being started meanwhile.
-    fs::hard_link(TENTER_TENT, &own).unwrap();
+    fs::hard_link(TENTER, &own).unwrap();
     let unchanged = project.tent_with_a_late_list(&own, |_| {});
     assert_eq!(unchanged.stdout, b"started\n", "{unchanged:?}");
     let replaced = project.tent_with_a_late_list(&own, |_| {
         fs::remove_file(&own).unwrap();
         fs::write(&own, "another program").unwrap();
     });
-    let want = "tenter-tent was replaced since this command started: run the command again\n";
+    let want = "tenter was replaced since this command started: run the command again\n";
     let reason = reason_of(&replaced);
     assert!(reason.ends_with(want), "{reason}");
 }

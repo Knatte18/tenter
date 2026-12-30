@@ -1,6 +1,5 @@
 // Package login reads the files that programs keep their real logins in.
 // It gives the texts that a login needs and the end of its key, and no error of its own holds any part of a file.
-// It also checks that no agent could replace the program that renews a login.
 package login
 
 import (

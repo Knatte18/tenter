@@ -2,53 +2,106 @@
 
 #[expect(dead_code, reason = "this file uses only a part of it")]
 mod lists;
-#[expect(dead_code, reason = "this file uses only a part of it")]
-mod questions;
 mod tents;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions, Permissions};
-use std::io::{ErrorKind, Write};
-use std::os::fd::AsRawFd;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process::{self, Command};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::geteuid;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use lists::raw;
-use questions::in_project;
+use tenter::decide::{ListQuestion, PackState, Unread, read_list};
 use tents::Project;
 
+/// The policy and the finished list that both sides know.
 const EXAMPLE: &str = include_str!("../../examples/list-of-the-camp.json");
 
-/// Asks the program for a finished list with only the variables given, and returns what it answers.
-fn answer_to(question: &Value, variables: &[(&str, &OsStr)]) -> Value {
-    // Any open file can stand for the lock, once the program that is started gets it.
-    let lock = fs::File::open("/dev/null").unwrap();
-    fcntl_setfd(&lock, FdFlags::empty()).unwrap();
-    let mut program = Command::new(env!("CARGO_BIN_EXE_tenter-tent"))
-        .arg("finished-list")
-        .arg(lock.as_raw_fd().to_string())
-        .env_clear()
-        .envs(variables.iter().copied())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = program.stdin.take().unwrap();
-    input.write_all(question.to_string().as_bytes()).unwrap();
-    drop(input);
-    let ended = program.wait_with_output().unwrap();
-    assert!(ended.status.success(), "{ended:?}");
-    serde_json::from_slice(&ended.stdout).unwrap()
+/// The folder of the project in the example.
+const IN_EXAMPLE: &[u8] = b"/home/me/Code/webshop";
+
+/// What the lines of a machine gave, in the form that the files of tenter have it in.
+/// All that there is none of is null.
+#[derive(Debug, Default)]
+struct Answer {
+    list: Value,
+    /// Why the policy or a pack cannot be read.
+    unread: Value,
+    /// Why the lines that were read give no list.
+    refused: Value,
+    logins: Value,
+    /// The path in the `_tenter` folder of each file that was read.
+    files: Vec<String>,
+}
+
+/// Returns the value that a list holds in this form.
+fn taken<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Returns what the lines give with only the variables given.
+fn answer_to(question: &ListQuestion, variables: &BTreeMap<&str, String>) -> Answer {
+    let variable = |name: &str| variables.get(name).map(|value| value.clone().into_bytes());
+    let read = match read_list(question, &variable) {
+        Ok(read) => read,
+        Err(Unread::Refused(reason)) => {
+            return Answer {
+                unread: raw(reason.words()),
+                ..Answer::default()
+            };
+        }
+        Err(Unread::Unready { missing, .. }) => panic!("no copy of {missing:?}"),
+    };
+    let files = read.files.into_keys();
+    let answer = Answer {
+        logins: json!(read.logins),
+        files: files.map(|path| String::from_utf8(path).unwrap()).collect(),
+        ..Answer::default()
+    };
+    match read.list {
+        Ok(list) => Answer {
+            list: json!(list),
+            ..answer
+        },
+        Err(refused) => Answer {
+            refused: raw(refused.words()),
+            ..answer
+        },
+    }
+}
+
+/// Returns the value with the folder of the example replaced by that of the project in every text in base64.
+/// Every other value stays as it is.
+fn in_project(value: &Value, project: &Project) -> Value {
+    match value {
+        Value::String(text) => match STANDARD.decode(text) {
+            Ok(decoded) => match decoded.strip_prefix(IN_EXAMPLE) {
+                Some(rest) => raw([project.folder.as_os_str().as_bytes(), rest].concat()),
+                None => value.clone(),
+            },
+            // A word, such as the kind of a place, is written as it is.
+            Err(_) => value.clone(),
+        },
+        Value::Array(values) => values
+            .iter()
+            .map(|value| in_project(value, project))
+            .collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.clone(), in_project(value, project)))
+            .collect(),
+        other => other.clone(),
+    }
 }
 
 /// Runs git in the folder, with no settings of the machine.
@@ -133,14 +186,14 @@ impl Machine {
         text.replace("BASE", self.base.to_str().unwrap())
     }
 
-    /// Returns a path in the machine in the form that a question has it in.
+    /// Returns a path in the machine in the form that a list has it in.
     fn raw(&self, path: &str) -> Value {
-        json!(STANDARD.encode(self.base.join(path).as_os_str().as_bytes()))
+        raw(self.base.join(path).as_os_str().as_bytes())
     }
 
-    /// Writes the policy and the pack, and returns what the program answers.
+    /// Writes the policy and the pack.
     /// The policy starts on line 2, after its path line, and names the packs in `packs` on its last line.
-    fn ask(&self, asked: &Asked) -> Value {
+    fn write(&self, asked: &Asked) {
         let tenter_folder = self.base.join("camp/_tenter");
         for (name, content) in asked.files {
             let file = tenter_folder.join(name);
@@ -160,23 +213,26 @@ impl Machine {
             Err(_) => asked.pack.to_vec(),
         };
         fs::write(tenter_folder.join("packs/pack.yaml"), pack).unwrap();
-        let only_write = asked.only_write.map(|folder| vec![self.raw(folder)]);
-        let own_programs: Vec<Value> = asked.own.iter().map(|own| self.raw(own)).collect();
+    }
+
+    /// Writes the policy and the pack, and returns what they give.
+    fn ask(&self, asked: &Asked) -> Answer {
+        self.write(asked);
         let start_folder = match asked.start {
             Some(start) => self.raw(start),
             None => raw("/home/me/Søk_1"),
         };
-        let question = json!({
-            "tenter_folder": self.raw("camp/_tenter"),
-            "project_folder": self.raw("project"),
-            "start_folder": start_folder,
-            "runtime_folder": self.raw("run/tenter"),
-            "user": STANDARD.encode("me"),
-            "only_write": only_write,
-            "own_programs": own_programs,
-            "false_key": asked.false_key.map(|key| STANDARD.encode(key)),
-            "with_uncopied": asked.with_uncopied,
-        });
+        let question = ListQuestion {
+            tenter_folder: taken(self.raw("camp/_tenter")),
+            project_folder: taken(self.raw("project")),
+            start_folder: taken(start_folder),
+            runtime_folder: taken(self.raw("run/tenter")),
+            user: taken(raw("me")),
+            only_write: asked.only_write.map(|folder| vec![taken(self.raw(folder))]),
+            own_programs: asked.own.iter().map(|own| taken(self.raw(own))).collect(),
+            false_key: asked.false_key.map(|key| taken(raw(key))),
+            with_uncopied: asked.with_uncopied,
+        };
         let folders = [
             "guard/first",
             "bin2/shut",
@@ -187,23 +243,13 @@ impl Machine {
             "none",
         ];
         let folders = folders.map(|folder| format!("BASE/{folder}"));
-        let path = self.filled(&format!("relative::{}", folders.join(":")));
-        let home = self.base.join("home");
-        let filled: Vec<(&str, String)> = asked
-            .variables
-            .iter()
+        let path = format!("relative::{}", folders.join(":"));
+        let usual = [("HOME", "BASE/home"), ("PATH", &path), ("EDITOR", "vi")];
+        // One that is given takes the place of a usual one.
+        let variables = usual.iter().chain(asked.variables);
+        let variables = variables
             .map(|&(name, value)| (name, self.filled(value)))
             .collect();
-        let mut variables = vec![
-            ("HOME", home.as_os_str()),
-            ("PATH", OsStr::new(&path)),
-            ("EDITOR", OsStr::new("vi")),
-        ];
-        variables.extend(
-            filled
-                .iter()
-                .map(|(name, value)| (*name, OsStr::new(value))),
-        );
         let set_rights = |rights| {
             if let Some(folder) = asked.unsearchable {
                 let folder = self.base.join(folder);
@@ -440,8 +486,8 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
         let machine = Machine::new(&format!("precise-{number}"), tree);
         let only_write = name.starts_with("--write").then_some("project/fix");
         let answer = machine.ask(&Asked { policy, pack: pack.as_bytes(), only_write, ..ASKED });
-        let list = &answer["read"]["list"];
-        assert!(!list.is_null(), "{name}: {answer}");
+        let list = &answer.list;
+        assert!(!list.is_null(), "{name}: {answer:?}");
         let own = "locked camp/_tenter";
         let want = if places.contains(&own) { places.to_vec() } else { [&[own], places].concat() };
         assert_eq!(machine.describe(list), want, "{name}");
@@ -479,8 +525,8 @@ fn makes_or_skips_missing_folders() {
         pack: b"write: [~/shut-cache]\ncache: [~/fetched]",
         ..ASKED
     });
-    let list = &answer["read"]["list"];
-    assert!(!list.is_null(), "{answer}");
+    let list = &answer.list;
+    assert!(!list.is_null(), "{answer:?}");
     let places = [
         "locked camp/_tenter",
         "write home/cache policy:2",
@@ -535,8 +581,8 @@ fn settles_programs_and_variables() {
         files: &[("packs/second.yaml", "commands: [shared]")],
         ..ASKED
     });
-    let list = &answer["read"]["list"];
-    assert!(!list.is_null(), "{answer}");
+    let list = &answer.list;
+    assert!(!list.is_null(), "{answer:?}");
     let places = [
         "read bin1/shared pack:1", "link bin1/tool policy:4", "read bin2 policy:2", "closed-folder bin2/shut policy:7",
         "locked camp/_tenter", "read guard/first/only policy:4", "read opt/tool policy:4", "read scripts policy:3",
@@ -610,8 +656,8 @@ fn takes_addresses_with_rules_and_their_logins() {
         only_write: Some("project/fix"),
         ..ASKED
     });
-    let list = &answer["read"]["list"];
-    assert!(!list.is_null(), "{answer}");
+    let list = &answer.list;
+    assert!(!list.is_null(), "{answer:?}");
 
     // The entries of `open.` have no login, and are checked on their own below.
     let entries: Vec<String> = list["entries"].as_array().unwrap().iter()
@@ -703,7 +749,7 @@ fn takes_addresses_with_rules_and_their_logins() {
             "key: token", "header: Authorization", "expires: b", "renew: no-renewer -x"]),
     ];
     assert_eq!(logins, want);
-    assert_eq!(answer["read"]["logins"], list["logins"]);
+    assert_eq!(answer.logins, list["logins"]);
 
     let put_in: Vec<(String, String)> = list["places"].as_array().unwrap().iter()
         .filter(|place| place["kind"] == "put-in")
@@ -712,8 +758,7 @@ fn takes_addresses_with_rules_and_their_logins() {
     let settings = "http://127.0.0.1:28129/v1 http://127.0.0.1:28130 http://127.0.0.1:28129 ${other}";
     let want = [("home/settings", settings), ("real/login.json", r#"{"token": "a.b.FALSE"}"#)];
     assert_eq!(put_in, want.map(|(path, content)| (path.to_owned(), content.to_owned())));
-    let files: Vec<String> = answer["read"]["files"].as_array().unwrap().iter().map(|file| read(&file["path"])).collect();
-    assert!(files.ends_with(&["files/false".to_owned(), "files/settings".to_owned()]), "{files:?}");
+    assert_eq!(answer.files, ["files/false", "files/settings", "packs/default.yaml", "packs/pack.yaml", "policy.yaml"]);
 
     let warnings: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
     let parts = ["the login file home/gone/login.json is missing", "login.example.com is not renewed (pack:10): no-renewer"];
@@ -760,8 +805,8 @@ fn opens_only_its_own_account_for_the_pack_claude() {
             with_uncopied: true,
             ..ASKED
         });
-        let list = &answer["read"]["list"];
-        assert!(!list.is_null(), "{name}: {answer}");
+        let list = &answer.list;
+        assert!(!list.is_null(), "{name}: {answer:?}");
         let entries = list["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 1, "{name}: {entries:?}");
         assert_eq!(machine.short(&entries[0]["login"]["file"]), login, "{name}");
@@ -1040,16 +1085,14 @@ fn refuses_lines_with_file_and_line() {
         let answer = machine.ask(&Asked { files: &files, ..asked });
         // What cannot be read stands beside what was read, and not in it.
         let unread = ["pack that is not there", "U+2028 before a line of a pack", "pack in UTF-16"].contains(&name);
-        let refused = if unread { &answer["refusal"] } else { &answer["read"]["refused"] };
-        assert!(!refused.is_null(), "{name}: {answer}");
-        let said = machine.short(&refused["text"]);
+        let refused = if unread { &answer.unread } else { &answer.refused };
+        assert!(!refused.is_null(), "{name}: {answer:?}");
+        let said = machine.short(refused);
         assert!(said.contains(reason), "{name}: {said}");
-        let position = &refused["position"];
         if line == 0 {
-            assert!(position.is_null(), "{name}: {position}");
+            assert!(!said.starts_with("policy") && !said.starts_with("pack"), "{name}: {said}");
         } else {
-            assert_eq!(machine.short(&position["file"]), file, "{name}: {said}");
-            assert_eq!(position["line"], line, "{name}: {said}");
+            assert!(said.starts_with(&format!("{file}:{line}: ")), "{name}: {said}");
         }
     }
 }
@@ -1091,15 +1134,13 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     let asked = |policy, packs| Asked { policy, packs, files: &files, ..ASKED };
     let list_of = |asked: Asked| {
         let answer = machine.ask(&asked);
-        let list = answer["read"]["list"].clone();
-        assert!(!list.is_null(), "{}: {answer}", asked.policy);
-        list
+        assert!(!answer.list.is_null(), "{}: {answer:?}", asked.policy);
+        answer.list
     };
     let refusal_of = |asked: Asked| {
         let answer = machine.ask(&asked);
-        let refused = answer["read"]["refused"].clone();
-        assert!(!refused.is_null(), "{}: {answer}", asked.policy);
-        (refused["position"]["line"].as_u64(), machine.short(&refused["text"]))
+        assert!(!answer.refused.is_null(), "{}: {answer:?}", asked.policy);
+        machine.short(&answer.refused)
     };
 
     let policy = "write: [., ./shop.git/inner]\nexclude: [.env, '*.pem']\nfiles: {~/start.json: start.json}";
@@ -1147,7 +1188,8 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     assert_eq!(put_in, Some(machine.filled(r#"{"BASE/project/main": 1}"#)));
 
     // A line that opens the hooks of a locked repository is refused.
-    assert_eq!(refusal_of(asked("write: [., ./shop.git/hooks]", "pack")).0, Some(2));
+    let said = refusal_of(asked("write: [., ./shop.git/hooks]", "pack"));
+    assert!(said.starts_with("policy:2: "), "{said}");
     // The .git of the worktree in the bare folder is not open, and the line opens only a part of that worktree.
     list_of(asked("write: [., BASE/far/bare/other/src]", "pack"));
     let closed_git = list_of(asked("write: [.]\nexclude: [.git]", "pack"));
@@ -1156,54 +1198,76 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     // The login file lies in a repository that only the pack git opens.
     let login = "write: [.]\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /], \
                  login: {file: BASE/far/bare/login.json, key: token}}]";
-    let (line, said) = refusal_of(asked(login, "git"));
-    assert_eq!(line, Some(3), "{said}");
+    let said = refusal_of(asked(login, "git"));
+    assert!(said.starts_with("policy:3: "), "{said}");
     assert!(said.contains("which tenter opens"), "{said}");
 
     fs::hard_link(at("far/main/.git/config"), at("project/copy")).unwrap();
     // A file put in over it leaves the file outside as it is.
     for policy in ["write: [.]", "write: [.]\nfiles: {BASE/far/main/.git/config: start.json}"] {
-        let (_, said) = refusal_of(asked(policy, "git"));
+        let said = refusal_of(asked(policy, "git"));
         assert!(said.contains("project/copy"), "{policy}: {said}");
     }
 }
 
 #[test]
-fn answers_with_the_list_in_the_agreed_form() {
+fn gives_the_agreed_list_once_every_pack_in_use_is_copied() {
     let example: Value = serde_json::from_str(EXAMPLE).unwrap();
-    let policy = example["policy"].as_str().unwrap();
-    // Each row holds the name of an answer and what stands after the policy.
-    let cases = [
-        ("made", ""),
-        ("no list", "exclude: [/proc]\n"),
-        ("not copied", ""),
-        ("cut off", ""),
-        ("refused at a line", "colour: red\n"),
-    ];
-    for (name, added) in cases {
-        let project = Project::new(&format!("list-of-the-camp-{}", name.replace(' ', "-")));
-        let at = |path: &str| project.folder.join(path);
-        for folder in ["_tenter/packs", "app", "home", "run/tenter"] {
-            fs::create_dir_all(at(folder)).unwrap();
-        }
-        for login in ["home/one.json", "home/two.json", "home/three.json"] {
-            fs::write(at(login), "{}").unwrap();
-        }
-        fs::write(at("_tenter/policy.yaml"), format!("{policy}{added}")).unwrap();
-        if name != "not copied" {
-            fs::write(at("_tenter/packs/default.yaml"), "commands: []\n").unwrap();
-        }
-        if name == "cut off" {
-            fs::create_dir_all(at(".tenter/move")).unwrap();
-        }
-        let question = in_project(&example["question"], &project);
-        let (home, path) = (at("home"), at("bin"));
-        let variables = [("HOME", home.as_os_str()), ("PATH", path.as_os_str())];
-        let answer = answer_to(&question, &variables);
-        assert_eq!(
-            answer,
-            in_project(&example["answers"][name], &project),
-            "{name}"
-        );
+    let project = Project::new("list-of-the-camp");
+    let at = |path: &str| project.folder.join(path);
+    for folder in ["_tenter/packs", "app", "home", "run/tenter"] {
+        fs::create_dir_all(at(folder)).unwrap();
     }
+    for login in ["home/one.json", "home/two.json", "home/three.json"] {
+        fs::write(at(login), "{}").unwrap();
+    }
+    fs::write(
+        at("_tenter/policy.yaml"),
+        example["policy"].as_str().unwrap(),
+    )
+    .unwrap();
+    let full = |path: &str| raw(at(path).as_os_str().as_bytes());
+    let question = ListQuestion {
+        tenter_folder: taken(full("_tenter")),
+        project_folder: taken(raw(project.folder.as_os_str().as_bytes())),
+        start_folder: taken(full("app")),
+        runtime_folder: taken(full("run/tenter")),
+        user: taken(raw("me")),
+        only_write: None,
+        own_programs: Vec::new(),
+        false_key: Some(taken(raw("false-key"))),
+        with_uncopied: false,
+    };
+    let variable = |name: &str| {
+        let folder = match name {
+            "HOME" => at("home"),
+            "PATH" => at("bin"),
+            _ => return None,
+        };
+        Some(folder.as_os_str().as_bytes().to_vec())
+    };
+    let unready = || match read_list(&question, &variable) {
+        Err(Unread::Unready {
+            is_cut_off,
+            missing,
+        }) => (is_cut_off, missing),
+        _ => panic!("a pack without a copy was read"),
+    };
+
+    assert_eq!(unready(), (false, vec!["default".to_owned()]));
+    fs::write(at("_tenter/packs/default.yaml"), "commands: []\n").unwrap();
+    fs::create_dir_all(at(".tenter/move")).unwrap();
+    assert_eq!(unready(), (true, Vec::new()));
+    fs::remove_dir(at(".tenter/move")).unwrap();
+
+    let Ok(read) = read_list(&question, &variable) else {
+        panic!("the policy and its pack are not read");
+    };
+    let Ok(list) = read.list else {
+        panic!("the lines give no list");
+    };
+    assert_eq!(json!(list), in_project(&example["list"], &project));
+    let packs: Vec<_> = read.packs.iter().map(|pack| pack.name.as_str()).collect();
+    assert_eq!(packs, ["default"]);
+    assert!(read.packs[0].state == PackState::Changed);
 }

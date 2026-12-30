@@ -17,7 +17,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |
 | [plan.md](plan.md) | What is built first, what must be tried, and what is not settled |
-| [rust.md](rust.md) | `tenter-tent`, the program in Rust that makes the tents, the making of the finished list, the list that Go hands it, what Go asks it for, the end of a tent, the camp daemon, the renewal of a login, and the commands that Go hands on |
+| [rust.md](rust.md) | The program in Rust, which is all of tenter but the proxy: its modules, the forms of its files and messages, its libraries and its tests, and what Go and Rust both know |
 | [tests.md](tests.md) | How each promise is tested |
 | [glossary.md](glossary.md) | What each word means |
 
@@ -56,10 +56,8 @@ tenter down                         # stops every tent, and the camp
 
 ![A camp with one tent: the agent reads and writes real folders, reaches the network through the proxy, and commits through the git door](figures/tent.svg)
 
-Tenter is three programs: `tenter`, which you run,
-[`tenter-tent`](rust.md), which decides what a tent holds and makes it,
-and `tenter-proxy`, which carries the network traffic of the tents.
-`tenter-tent` is also the camp daemon, which runs in the background for each camp, and does every command for `tenter` but `run`.
+Tenter is two programs: [`tenter`](rust.md), which you run, and `tenter-proxy`, which carries the network traffic of the tents.
+`tenter` decides what a tent holds and makes it, and is also the camp daemon, which runs in the background for each camp.
 It makes a tent with `bwrap`, a small program that most Linux systems have a package for.
 `bwrap` gives the agent a file system that holds only what the policy opens, and a network that leads nowhere.
 
@@ -86,6 +84,5 @@ The agent has two ways out of the tent:
 There is no weaker mode for a machine that cannot make tents.
 
 Tenter itself is installed in a folder you own, such as `~/.local/bin`, so an update takes no `sudo`.
-Its three files, `tenter`, `tenter-tent` and `tenter-proxy`, are built from the same commit and lie side by side there.
-Without `tenter-tent`, every command says that it is missing.
+Its two files, `tenter` and `tenter-proxy`, are built from the same commit and lie side by side there.
 Without `tenter-proxy`, `tenter up` and `tenter run` say so.

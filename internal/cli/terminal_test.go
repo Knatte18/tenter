@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -261,4 +262,61 @@ func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	if err := early.Wait(); early.ProcessState.ExitCode() != 125 || !strings.Contains(said.String(), "a signal came first") {
 		t.Errorf("TERM before the start gave %v and %q; want exit status 125 and the signal named", err, said.String())
 	}
+}
+
+func TestSignalWhileTheListIsMadeRefusesTheStart(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewCamp(t, "")
+	// No tenter run reads the policy while the test holds this lock.
+	held, err := os.Open(filepath.Join(project.Folder, ".tenter"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Close() })
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	for signal, name := range map[syscall.Signal]string{syscall.SIGTERM: "SIGTERM", syscall.SIGINT: "SIGINT"} {
+		run := project.Command("run", "true")
+		var said strings.Builder
+		run.Stderr = &said
+		if err := run.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waitForBlockedProcess(t, run.Process.Pid)
+		if err := run.Process.Signal(signal); err != nil {
+			t.Fatal(err)
+		}
+		_ = run.Wait()
+		want := "tenter: error: the program was not started, since a signal came first: " + name + "\n"
+		if run.ProcessState.ExitCode() != 125 || said.String() != want {
+			t.Errorf("tenter run ended with %v and said %q; want 125 and %q", run.ProcessState, said.String(), want)
+		}
+	}
+
+	terminal := tenttest.NewTerminal(t, 40, 100)
+	command := project.Command("run", "true")
+	shell := exec.Command("sh", "-c", "exec "+plainBash)
+	shell.Dir, shell.Env = command.Dir, append(command.Env, "TENTER="+strings.Join(command.Args, " "))
+	terminal.Start(t, shell)
+	project.Write(t, "start.sh", "echo $$ > number.new; mv number.new number; exec $TENTER")
+	terminal.Type(t, "sh start.sh\r")
+	written := filepath.Join(project.Folder, "number")
+	waitForFile(t, written)
+	number, err := strconv.Atoi(strings.TrimSpace(readFile(t, written)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForBlockedProcess(t, number)
+	terminal.Type(t, "\x1a")
+	terminal.WaitFor(t, "Stopped")
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "fg\r")
+	// A process that is stopped waits for no lock, so this returns once it goes on.
+	waitForBlockedProcess(t, number)
+	terminal.Type(t, "\x03")
+	terminal.WaitFor(t, "a signal came first: SIGINT")
+	terminal.WaitFor(t, "$ ")
+	terminal.Type(t, "echo code $?\r")
+	terminal.WaitFor(t, "code 125")
 }

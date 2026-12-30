@@ -1,9 +1,11 @@
 //! The command line of `tenter`: the one table of its commands, the reading of what a user wrote, the help,
-//! the scripts for completion, and those commands that are done here.
+//! the scripts for completion, and what each command does.
 
 mod arguments;
 mod ask;
 mod camps;
+mod certificates;
+mod changes;
 mod columns;
 pub mod commands;
 mod completion;
@@ -11,12 +13,15 @@ mod down;
 mod help;
 mod init;
 mod list;
+mod missing_folders;
 mod one_path;
 mod output;
 mod refused;
 mod requests;
+mod run;
 mod settling;
 mod show;
+mod sources;
 mod starting;
 mod trial;
 mod up;
@@ -43,9 +48,6 @@ use arguments::Asked;
 use commands::Does;
 use output::Output;
 
-/// The first argument that has this program do a command of `tenter`. The whole command line of the user follows it.
-pub const WORD: &str = "command-line";
-
 /// What a cell shows when it has no value.
 const NO_VALUE: &str = "-";
 
@@ -54,14 +56,12 @@ const UNKNOWN: &str = "unknown";
 
 /// The full paths of the programs that tenter consists of, where they are to lie. One can be missing.
 pub struct OwnPrograms {
-    /// The program that a user starts.
+    /// The program that a user starts, and that is the camp daemon too.
     pub tenter: PathBuf,
-    /// The program that makes the tents.
+    /// The program that makes the tents, which is `tenter` itself in a release.
     pub maker: PathBuf,
     /// The program that carries the network traffic of the tents.
     pub proxy: PathBuf,
-    /// The program that is the camp daemon.
-    pub daemon: PathBuf,
 }
 
 impl OwnPrograms {
@@ -71,9 +71,8 @@ impl OwnPrograms {
             tenter,
             maker,
             proxy,
-            daemon,
         } = self;
-        let all = [tenter, maker, proxy, daemon].into_iter();
+        let all = [tenter, maker, proxy].into_iter();
         all.filter(|path| path.is_absolute() && path.exists())
             .collect()
     }
@@ -90,6 +89,8 @@ pub struct Machine {
     /// Holds a file with the name of each user whose processes live on when they log out.
     pub linger_folder: PathBuf,
     pub programs: OwnPrograms,
+    /// What goes before all other arguments when `tenter` is started again at the end of a tent.
+    pub own_arguments: Vec<OsString>,
     /// How long the tents and the daemon of a camp get to end.
     pub stop_waits: StopWaits,
 }
@@ -105,11 +106,11 @@ impl Machine {
             tent_mark: TENT_MARK.into(),
             linger_folder: "/var/lib/systemd/linger".into(),
             programs: OwnPrograms {
-                tenter: own.with_file_name("tenter"),
-                maker: own.with_file_name("tenter-tent"),
                 proxy: own.with_file_name("tenter-proxy"),
-                daemon: own.with_file_name("tenter-tent"),
+                maker: own.clone(),
+                tenter: own,
             },
+            own_arguments: Vec::new(),
             stop_waits: StopWaits {
                 asked: Duration::from_secs(10),
                 killed: Duration::from_secs(10),
@@ -117,7 +118,8 @@ impl Machine {
         }
     }
 
-    /// Refuses a user and a place that tenter does not run for.
+    /// Refuses a user and a place that tenter does not run for, and a machine that does not hold the full path
+    /// of the file of `tenter`.
     fn check(&self) -> Result<(), Refusal> {
         if self.user_number == 0 {
             return Err(Refusal::new(
@@ -125,19 +127,28 @@ impl Machine {
             ));
         }
         match fs::symlink_metadata(&self.tent_mark) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(Refusal::because(
-                "tenter cannot tell whether this is a tent",
-                error,
-            )),
-            Ok(_) => Err(Refusal::new(
-                "this is a tent, and tenter's commands work only outside the tents",
-            )),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Refusal::because(
+                    "tenter cannot tell whether this is a tent",
+                    error,
+                ));
+            }
+            Ok(_) => {
+                return Err(Refusal::new(
+                    "this is a tent, and tenter's commands work only outside the tents",
+                ));
+            }
         }
+        if !self.programs.tenter.is_absolute() {
+            return Err(Refusal::new("tenter cannot tell where its own file lies"));
+        }
+        Ok(())
     }
 }
 
 /// Does what the command line asks for, and gives the exit code of the process.
+/// It does not return when this process becomes the program that makes a tent.
 /// The command line does not hold the name of the program.
 /// Where tenter may not run, only a help or a script is printed, and all else is refused for that reason.
 pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
@@ -153,12 +164,6 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         folder: machine.runtime_folder.clone(),
     };
     match asked.command().does {
-        Does::Elsewhere => {
-            let name = help::full_name(&asked.path);
-            return Err(checked
-                .err()
-                .unwrap_or_else(|| Refusal::new(format!("{name} is not done by this program"))));
-        }
         _ if asked.wants_help => print(&help::text(&asked.path))?,
         Does::Help => match help::asked_for(&asked.arguments) {
             Ok(text) => print(&text)?,
@@ -176,6 +181,18 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
             checked?;
             let folder = asked.arguments.first().map(OsString::as_os_str);
             up::up(&camps, machine, folder, asked.is_on("yes"))?;
+        }
+        Does::Run => {
+            checked?;
+            let [program, arguments @ ..] = asked.arguments.as_slice() else {
+                unreachable!("a line that names no program is refused");
+            };
+            let asked = run::Asked {
+                program,
+                arguments,
+                only_write: asked.folders_for("write"),
+            };
+            match run::run(&camps, machine, &asked)? {}
         }
         Does::List => {
             checked?;
@@ -234,10 +251,21 @@ fn looked_up_folder() -> Result<PathBuf, Refusal> {
 fn current_camp(camps: &Camps, advice: &str) -> Result<Camp, Refusal> {
     let folder = looked_up_folder()?;
     let found = camps.find(&folder).map_err(|failure| unread(&failure))?;
-    found.ok_or_else(|| {
-        let folder = output::readable(folder.as_os_str().as_bytes());
-        Refusal::new(format!("no camp covers {folder}{advice}"))
-    })
+    found.ok_or_else(|| no_camp(&folder, advice))
+}
+
+/// Returns the refusal for a folder that no camp covers. The advice ends it, and may be empty.
+fn no_camp(folder: &Path, advice: &str) -> Refusal {
+    let folder = output::readable(folder.as_os_str().as_bytes());
+    Refusal::new(format!("no camp covers {folder}{advice}"))
+}
+
+/// Returns the refusal for the camp of the `_tenter` folder, which is stopping.
+fn refuse_stopping(tenter_folder: &[u8]) -> Refusal {
+    let folder = output::readable(tenter_folder);
+    Refusal::new(format!(
+        "the camp of {folder} is stopping: run tenter down to finish that, and then tenter up"
+    ))
 }
 
 /// Returns the folder as it is printed for a camp that covers `camp_path`: from the name of that path on.

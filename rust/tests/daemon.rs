@@ -12,16 +12,16 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
-use tenter_tent::camp::process::start_time;
+use tenter::camp::process::start_time;
 
 use daemons::{
     Daemon, LiveTent, RELAY, answer_on, ask_to_serve, messages, request_example, some_variables,
     start_program,
 };
 use lists::{raw, right_list};
-use tents::{Project, TENTER_TENT};
+use tents::{Project, TENTER};
 
-const DAEMON_RECORD: &str = include_str!("../../examples/record-of-a-daemon.json");
+const DAEMON_RECORD: &str = include_str!("kept/record-of-a-daemon.json");
 const FILES: &str = include_str!("../../examples/files-in-the-records.json");
 
 const GIT: &str = "/usr/bin/git";
@@ -78,7 +78,7 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     record["process_start"] = json!(start_time(daemon.number()).unwrap());
     let written = fs::read_to_string(camp.join("program.json")).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), record);
-    let second = start_program(Path::new(TENTER_TENT), &project, &some_variables());
+    let second = start_program(Path::new(TENTER), &project, &some_variables());
     let second = second.wait_with_output().unwrap();
     assert_eq!(second.status.code(), Some(1));
     let refused: Value = serde_json::from_slice(&second.stdout).unwrap();
@@ -286,7 +286,7 @@ fn writes_faults_only_in_an_ordinary_file_in_the_records() {
 
         // There is no camp, so the daemon has a fault to write.
         let variables = json!({"environment": []});
-        let daemon = start_program(Path::new(TENTER_TENT), &project, &variables);
+        let daemon = start_program(Path::new(TENTER), &project, &variables);
         let ended = daemon.wait_with_output().unwrap();
         assert_eq!(ended.status.code(), Some(1), "{name}: {ended:?}");
 

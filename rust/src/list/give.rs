@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::{Bytes, FullPath, Program, User, VERSION, Variable};
+use super::{Bytes, Command, FullPath, Program, Relay, User, VERSION, Variable};
 use crate::filter::Made;
 use crate::finished;
 
@@ -41,7 +41,22 @@ pub(crate) struct GitOfTent {
     pub settings: Vec<u8>,
 }
 
-/// A list as it is written. What is always absent has the type that is written as `null` or an empty list.
+/// What a tent has when a program runs in it, and its way out.
+pub(crate) struct ForProgram {
+    pub program: Program,
+    /// The certificates that programs in the tent trust, when an entry needs them.
+    pub certificates: Option<Vec<u8>>,
+    /// The folder with the sockets that lead out of the tent.
+    pub socket_folder: FullPath,
+    /// No two have the same port.
+    pub relays: Vec<Relay>,
+    /// Where the tent's first process is written before the program starts.
+    pub first_process_file: FullPath,
+    /// What the process that made the tent becomes when the tent is gone. It gets the exit code as its last argument.
+    pub at_end: Command,
+}
+
+/// A list as it is written.
 #[derive(Serialize)]
 struct Form<'a> {
     version: u64,
@@ -50,15 +65,15 @@ struct Form<'a> {
     bwrap: &'a FullPath,
     user: &'a User,
     explanation: Bytes,
-    certificates: Option<()>,
+    certificates: Option<Bytes>,
     git: Option<&'a FullPath>,
     git_settings: Option<Bytes>,
     program: Option<&'a Program>,
-    socket_folder: Option<()>,
-    relays: [(); 0],
+    socket_folder: Option<&'a FullPath>,
+    relays: &'a [Relay],
     outcome_file: &'a FullPath,
     first_process_file: Option<&'a FullPath>,
-    at_end: Option<()>,
+    at_end: Option<&'a Command>,
     orders: Option<u32>,
 }
 
@@ -82,7 +97,7 @@ impl ForRoom {
             git_settings: None,
             program: self.program.as_ref(),
             socket_folder: None,
-            relays: [],
+            relays: &[],
             outcome_file,
             first_process_file: Some(first_process_file),
             at_end: None,
@@ -95,6 +110,18 @@ impl ForTent {
     /// Returns the list of a tent without a program, which is made, checked and ended.
     /// How that went is written in the file given.
     pub fn written_to_try(self, outcome_file: &FullPath) -> Vec<u8> {
+        self.written_with(outcome_file, None)
+    }
+
+    /// Returns the list of a tent that runs a program. How that went is written in the file given.
+    pub fn written(self, outcome_file: &FullPath, run: ForProgram) -> Vec<u8> {
+        self.written_with(outcome_file, Some(run))
+    }
+
+    /// Returns the list, with what the tent has for its program when it runs one.
+    fn written_with(self, outcome_file: &FullPath, mut run: Option<ForProgram>) -> Vec<u8> {
+        let certificates = run.as_mut().and_then(|run| run.certificates.take());
+        let run = run.as_ref();
         let (git, git_settings) = match self.git {
             // Without settings, the tent has no file for them.
             Some(GitOfTent { path, settings }) => {
@@ -109,15 +136,15 @@ impl ForTent {
             bwrap: &self.bwrap,
             user: &self.user,
             explanation: self.explanation.into(),
-            certificates: None,
+            certificates: certificates.map(Bytes::from),
             git: git.as_ref(),
             git_settings,
-            program: None,
-            socket_folder: None,
-            relays: [],
+            program: run.map(|run| &run.program),
+            socket_folder: run.map(|run| &run.socket_folder),
+            relays: run.map_or(&[], |run| &run.relays),
             outcome_file,
-            first_process_file: None,
-            at_end: None,
+            first_process_file: run.map(|run| &run.first_process_file),
+            at_end: run.map(|run| &run.at_end),
             orders: None,
         })
     }

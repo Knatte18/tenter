@@ -1,7 +1,6 @@
 // maker.go builds the Rust programs, and says which programs a project has.
 // The released one makes the tents and git rooms.
-// One that takes its times and its machine from a test is the camp daemon, renews logins,
-// and does the commands that are done in Rust and the end of a tent.
+// The other takes its times and its machine from a test, and does all else that tenter does.
 
 package tenttest
 
@@ -23,9 +22,6 @@ import (
 const (
 	// makerFile is for the program that makes the tents.
 	makerFile = "tent-maker"
-	// renewerFile is for the program from rust/tester, which is the camp daemon, renews logins,
-	// and does the commands that are done in Rust.
-	renewerFile = "renewer"
 	// proxyFile is for the program that carries the network traffic of the tents.
 	proxyFile = "proxy"
 )
@@ -36,9 +32,8 @@ const machineWord = "on-machine"
 
 // rustPrograms holds the full paths of the programs in Rust, as they are in this repository.
 type rustPrograms struct {
-	// maker is the released program, and renewer the one that is only for tests,
-	// which is the camp daemon, renews logins, and does the commands that are done in Rust.
-	maker, renewer string
+	// maker is the released program, and tester the one that is only for tests.
+	maker, tester string
 }
 
 // rustProgramsOf returns the programs in Rust, which are built when they are not yet.
@@ -57,17 +52,17 @@ func tentMaker(t *testing.T) string {
 	return rustProgramsOf(t).maker
 }
 
+// Tester returns the full path of the program that does the commands of every Project, as it is in this repository.
+// It takes the times and the machine from the test, and is in no release.
+func Tester(t *testing.T) string {
+	t.Helper()
+	return rustProgramsOf(t).tester
+}
+
 // MakeTentsWith has the program at path, which must be a full path, make the tents of the project from now on.
 func (project *Project) MakeTentsWith(t *testing.T, path string) {
 	t.Helper()
 	project.writeProgramPath(t, makerFile, path)
-}
-
-// HandCommandsTo has the program at path, which must be a full path, do the project's commands that are done in Rust.
-// It is also the daemon of the camps that are started from now on, and renews their logins.
-func (project *Project) HandCommandsTo(t *testing.T, path string) {
-	t.Helper()
-	project.writeProgramPath(t, renewerFile, path)
 }
 
 // CarryTrafficWith has the program at path, which must be a full path, be the proxy of the project.
@@ -115,16 +110,6 @@ func CheckTentMaker(t *testing.T, process int) {
 	}
 }
 
-// programPathIn returns the path of a program that the file name holds in machine, the folder of a project.
-// It returns nothing when machine is the folder of no project.
-func programPathIn(machine, name string) string {
-	path, err := os.ReadFile(filepath.Join(machine, name))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		panic(err)
-	}
-	return string(path)
-}
-
 // builtRustPrograms builds the programs in Rust as a release does, once in each process.
 var builtRustPrograms = sync.OnceValues(func() (rustPrograms, error) {
 	root, err := repositoryFolder()
@@ -160,8 +145,8 @@ var builtRustPrograms = sync.OnceValues(func() (rustPrograms, error) {
 			return rustPrograms{}, err
 		}
 	}
-	built := rustPrograms{maker: paths["tenter-tent"], renewer: paths["tenter-tent-tester"]}
-	if built.maker == "" || built.renewer == "" {
+	built := rustPrograms{maker: paths["tenter"], tester: paths["tenter-tester"]}
+	if built.maker == "" || built.tester == "" {
 		return rustPrograms{}, fmt.Errorf("cargo named only the programs %v", paths)
 	}
 	return built, nil
@@ -188,7 +173,7 @@ func repositoryFolder() (string, error) {
 // lookAtRustFiles looks at each file that the Rust programs are built from.
 // Go keeps the result of a test run until a file changes that the run has looked at, and does not see what Cargo reads.
 func lookAtRustFiles(root string) error {
-	for _, name := range []string{"rust", ".cargo", "Cargo.toml", "Cargo.lock", "internal/cli/explanation.txt"} {
+	for _, name := range []string{"rust", ".cargo", "Cargo.toml", "Cargo.lock"} {
 		err := filepath.WalkDir(filepath.Join(root, name), func(path string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err

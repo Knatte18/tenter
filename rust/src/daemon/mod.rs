@@ -34,6 +34,7 @@ use crate::list::{Object, Text};
 use crate::listening::listen;
 use crate::refusal::Refusal;
 use crate::{kernel, limit};
+pub(crate) use asking::{NotAsked, ask_to_serve};
 use renewals::Renewals;
 use serving::Serving;
 pub(crate) use starting::start;

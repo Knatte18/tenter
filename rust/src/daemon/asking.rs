@@ -1,13 +1,15 @@
-//! Holds the camp's own socket, where a `tenter run` asks the camp daemon to serve its tent.
+//! Holds the camp's own socket, where a `tenter run` asks the camp daemon to serve its tent, and both sides of that.
 //! The socket is never mounted in a tent.
 
 use std::ffi::OsStr;
-use std::io::{self, BufRead, BufReader, PipeReader, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, PipeReader, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 use serde::{Deserialize, Serialize};
 
 use super::serving::{NotServed, Serving};
@@ -19,12 +21,13 @@ use crate::listening::next_connection;
 pub(super) const SOCKET: &str = "socket";
 
 /// The form of a request, which changes with the form of the answer too.
+/// It also changes when an older daemon does not give what a new tent needs, such as the camp's certificate in a file.
 const VERSION: u64 = 5;
 
 /// More bytes than a request has.
 const LONGEST_REQUEST: u64 = 4096;
 
-/// How long a request may take to come, and its answer to be taken.
+/// How long a request may take to come, and its answer to come and to be taken.
 const LONGEST_SENDING: Duration = Duration::from_secs(30);
 
 /// The version of a request, whose rest can have any form when it is another one than this program's.
@@ -34,11 +37,10 @@ struct Version {
 }
 
 /// Asks the daemon to serve a tent.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
-    #[serde(rename = "version")]
-    _version: u64,
+    version: u64,
     /// The name that the tent has in its camp.
     tent: String,
 }
@@ -50,6 +52,57 @@ pub(super) struct Answer {
     pub serves: bool,
     /// Why the daemon does not serve, and empty when it does.
     pub reason: String,
+}
+
+/// Why a tent is not served.
+pub(crate) enum NotAsked {
+    /// The daemon does not serve the tent, for this reason.
+    Refused(Vec<u8>),
+    /// The daemon gave no answer, as when another one is taking its place.
+    /// The error is `WouldBlock` when the time ran out.
+    NoAnswer(io::Error),
+}
+
+impl From<io::Error> for NotAsked {
+    fn from(error: io::Error) -> Self {
+        Self::NoAnswer(error)
+    }
+}
+
+/// Asks the daemon of the camp with the folder to serve the tent with the name, and returns when it does.
+/// A tent that is served already stays so. `SIGPIPE` must do nothing to this process.
+pub(crate) fn ask_to_serve(camp_folder: &Path, tent: &OsStr) -> Result<(), NotAsked> {
+    let file = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .map_err(io::Error::from)?;
+    let mut connection = UnixStream::from(file);
+    // This bounds the wait for the connection too.
+    connection.set_write_timeout(Some(LONGEST_SENDING))?;
+    connection.set_read_timeout(Some(LONGEST_SENDING))?;
+    let address = SocketAddrUnix::new(camp_folder.join(SOCKET)).map_err(io::Error::from)?;
+    connect(&connection, &address).map_err(io::Error::from)?;
+    let request = Request {
+        version: VERSION,
+        tent: tent.to_string_lossy().into_owned(),
+    };
+    let mut line = serde_json::to_vec(&request).map_err(io::Error::from)?;
+    line.push(b'\n');
+    connection.write_all(&line)?;
+    line.clear();
+    BufReader::new(connection).read_until(b'\n', &mut line)?;
+    if line.is_empty() {
+        let reason = "it closed the connection";
+        return Err(io::Error::new(ErrorKind::UnexpectedEof, reason).into());
+    }
+    let Object(answer): Object<Answer> = serde_json::from_slice(&line).map_err(io::Error::from)?;
+    if !answer.serves {
+        return Err(NotAsked::Refused(answer.reason.into_bytes()));
+    }
+    Ok(())
 }
 
 /// Writes that the daemon serves, or the reason why it does not.

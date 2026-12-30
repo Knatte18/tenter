@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
+use std::slice;
 
 use super::commands::{Command, Does, TENTER, Takes};
 use super::help::full_name;
@@ -18,26 +19,27 @@ pub struct Asked {
     pub wants_help: bool,
     /// The switches that are on.
     on: Vec<&'static str>,
+    /// Each folder that came with an option, after the name of that option. None is empty.
+    folders: Vec<(&'static str, OsString)>,
     /// What the command got beside its options. It is right for the command, unless a help is wanted.
     pub arguments: Vec<OsString>,
 }
 
 impl Asked {
     /// Reads the command line, which does not hold the name of the program.
-    /// Nothing after the name of a command that is done elsewhere is read.
+    /// Everything after a program to run is taken as it is.
     pub fn read(line: &[OsString]) -> Result<Self, Refusal> {
         let mut asked = Self {
             path: vec![&TENTER],
             wants_help: false,
             on: Vec::new(),
+            folders: Vec::new(),
             arguments: Vec::new(),
         };
         let mut are_options_over = false;
-        for word in line {
+        let mut words = line.iter();
+        while let Some(word) = words.next() {
             let text = word.as_bytes();
-            if asked.command().does == Does::Elsewhere {
-                break;
-            }
             if are_options_over {
                 // What follows -- names no command.
                 asked.arguments.push(word.to_owned());
@@ -46,7 +48,11 @@ impl Asked {
             } else if text == b"--" {
                 are_options_over = true;
             } else {
-                asked.take_option(text)?;
+                asked.take_option(text, &mut words)?;
+            }
+            if asked.command().takes == Takes::Program && !asked.arguments.is_empty() {
+                asked.arguments.extend(words.cloned());
+                break;
             }
         }
         if !asked.wants_help {
@@ -65,6 +71,12 @@ impl Asked {
         self.on.contains(&name)
     }
 
+    /// Returns the folders that came with the option, in the order they were given.
+    pub fn folders_for(&self, name: &str) -> Vec<&OsStr> {
+        let folders = self.folders.iter().filter(|(option, _)| *option == name);
+        folders.map(|(_, folder)| folder.as_os_str()).collect()
+    }
+
     /// Takes a word that is no option: the name of a command, or else an argument.
     fn take_word(&mut self, word: &OsStr) {
         let named = below(self.command(), word).filter(|_| self.arguments.is_empty());
@@ -74,8 +86,13 @@ impl Asked {
         }
     }
 
-    /// Turns a switch on or off. The text begins with a dash.
-    fn take_option(&mut self, text: &[u8]) -> Result<(), Refusal> {
+    /// Turns a switch on or off, or takes the folder of an option. The text begins with a dash.
+    /// A folder that does not stand in the text is taken from the words that follow.
+    fn take_option(
+        &mut self,
+        text: &[u8],
+        following: &mut slice::Iter<OsString>,
+    ) -> Result<(), Refusal> {
         let command = full_name(&self.path);
         let unknown = |option: &[u8]| {
             let option = readable(option);
@@ -105,8 +122,24 @@ impl Asked {
         };
         let mut parts = long.splitn(2, |&byte| byte == b'=');
         let name = parts.next().unwrap_or_default();
-        let options = self.command().options.iter();
+        let options = self.command().options;
+        let mut with_folder = options.iter().filter(|option| option.takes_folder);
+        if let Some(option) = with_folder.find(|option| option.name.as_bytes() == name) {
+            let value = parts
+                .next()
+                .map(|value| OsStr::from_bytes(value).to_owned());
+            let folder = value.or_else(|| following.next().cloned());
+            let folder = folder.filter(|folder| !folder.is_empty()).ok_or_else(|| {
+                let name = option.name;
+                Refusal::new(format!(
+                    "--{name} needs a folder, as in {command} --{name} ./docs claude"
+                ))
+            })?;
+            self.folders.push((option.name, folder));
+            return Ok(());
+        }
         let known = options
+            .iter()
             .map(|option| option.name)
             .chain(["help"])
             .find(|known| known.as_bytes() == name)
@@ -148,6 +181,9 @@ impl Asked {
             }
             Takes::Folder | Takes::Path if self.arguments.iter().any(|path| path.is_empty()) => {
                 Err(Refusal::new(format!("{name} got an empty path")))
+            }
+            Takes::Program if self.arguments.first().is_none_or(|name| name.is_empty()) => {
+                Err(Refusal::new(format!("name a program, as in {name} bash")))
             }
             _ => Ok(()),
         }

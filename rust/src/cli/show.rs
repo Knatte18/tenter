@@ -8,10 +8,10 @@ use std::path::Path;
 
 use super::init::current_folder;
 use super::output::{Output, readable};
-use super::starting::{Outside, check_own_places, decider_text, list_question};
+use super::starting::{Outside, check_own_places, decider_text, list_for, list_question};
 use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten};
 use crate::camp::{Camp, Camps};
-use crate::decide::{ListAnswer, PackState, ReadList, answer_list};
+use crate::decide::{PackState, ReadList, Refused, Unread};
 use crate::finished::{Entry, Kind, List, Position, Repository};
 use crate::list::{FullPath, Text};
 use crate::look_up::{clean, parent};
@@ -29,13 +29,8 @@ pub fn show(camps: &Camps, machine: &Machine, path: Option<&OsStr>) -> Result<()
     // Without a .tenter, nothing holds back another tenter.
     let _lock = found.share_records().map_err(|failure| unread(&failure))?;
     let read = read_list(machine, &found, &folder)?;
-    if let Some(refused) = &read.refused {
-        return Err(Refusal::new(readable(&refused.words())));
-    }
-    let list = read
-        .list
-        .as_ref()
-        .expect("a list that is not refused is there");
+    let refuse = |refused: &Refused| Refusal::new(readable(&refused.words()));
+    let list = read.list.as_ref().map_err(refuse)?;
     check_own_places(list).map_err(|words| Refusal::new(readable(&words)))?;
     let covered = sockets_outside(|path| {
         let around = list.decide(path).map(|place| place.kind);
@@ -89,18 +84,12 @@ fn read_list(machine: &Machine, found: &Camp, folder: &Path) -> Result<ReadList,
         &found.path,
         folder.as_os_str().as_bytes(),
     )?;
-    match answer_list(question) {
-        ListAnswer {
-            refusal: Some(reason),
-            ..
-        } => Err(Refusal::new(readable(&reason.words()))),
-        ListAnswer {
-            read: Some(read), ..
-        } => Ok(read),
-        _ => Err(Refusal::new(
-            "the copying of a pack was cut off: run tenter up to finish it",
-        )),
-    }
+    list_for(&question).map_err(|unread| match unread {
+        Unread::Refused(reason) => Refusal::new(readable(&reason.words())),
+        Unread::Unready { .. } => {
+            Refusal::new("the copying of a pack was cut off: run tenter up to finish it")
+        }
+    })
 }
 
 /// Returns which line would open the socket at the path in the tent of the list, or that no line would.

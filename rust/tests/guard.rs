@@ -23,23 +23,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::Pid;
 use serde_json::{Value, json};
-use tenter_tent::camp::process::start_time;
-use tenter_tent::guard::clear_killed;
-use tenter_tent::guard::commands::{Tent, carry_out};
-use tenter_tent::guard::git_names::git_names;
-use tenter_tent::guard::judge::find_checkout;
-use tenter_tent::guard::maker::Maker;
-use tenter_tent::guard::pathspecs::{read_pathspec, written_of};
-use tenter_tent::guard::request::read_request;
-use tenter_tent::guard::rooms::{Asking, Noting, Room, Run};
-use tenter_tent::guard::settings::Purpose;
-use tenter_tent::guard::waiting::{Ends, MOST_PASSED_ON};
-use tenter_tent::guard::your_settings::Reader;
-use tenter_tent::repositories::repository;
+use tenter::camp::process::start_time;
+use tenter::guard::clear_killed;
+use tenter::guard::commands::{Tent, carry_out};
+use tenter::guard::git_names::git_names;
+use tenter::guard::judge::find_checkout;
+use tenter::guard::maker::Maker;
+use tenter::guard::pathspecs::{read_pathspec, written_of};
+use tenter::guard::request::read_request;
+use tenter::guard::rooms::{Asking, Noting, Room, Run};
+use tenter::guard::settings::Purpose;
+use tenter::guard::waiting::{Ends, MOST_PASSED_ON};
+use tenter::guard::your_settings::Reader;
+use tenter::repositories::repository;
 
 use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect, install_script};
 use lists::{place, raw, right_list};
-use tents::{Project, TENTER_TENT};
+use tents::{Project, TENTER};
 
 /// Returns a request of the form that is taken, with these fields.
 fn request(fields: Value) -> Vec<u8> {
@@ -492,7 +492,7 @@ fn rooms_in(
     list["widest"] = json!([place(project.folder.as_os_str().as_bytes(), "write")]);
     let list = list.to_string();
     let camp = project.around.join("camp");
-    let maker = Maker::for_tent(Path::new(TENTER_TENT), list.as_bytes(), &camp).map_err(text)?;
+    let maker = Maker::for_tent(Path::new(TENTER), list.as_bytes(), &camp).map_err(text)?;
     let asking = Asking {
         list: list.as_bytes(),
         git,
@@ -650,7 +650,7 @@ fn tells_why_a_room_was_not_made() {
         let want = format!("tenter: error: the git guard could not run git: {want}\n");
         assert_eq!(answer["errors"], raw(&want), "want {want}");
     };
-    let program = project.around.join("programs/tenter-tent");
+    let program = project.around.join("programs/tenter");
     fs::remove_file(&program).unwrap();
     refuses_with(&format!(
         "tenter makes the git rooms with {}, and there is no such file: \
@@ -688,7 +688,7 @@ fn refuses_a_closed_place_that_has_become_a_link() {
 fn refuses_a_maker_that_an_agent_could_replace() {
     let project = Project::new("guard-maker");
     let base = &project.around;
-    let program = Path::new(TENTER_TENT).canonicalize().unwrap();
+    let program = Path::new(TENTER).canonicalize().unwrap();
     fs::create_dir(base.join("links")).unwrap();
     let link = base.join("links/tent");
     symlink(&program, &link).unwrap();
@@ -1252,7 +1252,7 @@ fn takes_of_an_add_and_a_commit_only_what_it_can() {
             list: list.as_bytes(),
             git: Path::new("/usr/bin/git"),
             bwrap: Path::new("/usr/bin/bwrap"),
-            maker: Path::new(TENTER_TENT),
+            maker: Path::new(TENTER),
             camp_folder: &camp,
             variables: &[],
             settings_limit: Duration::from_secs(60),

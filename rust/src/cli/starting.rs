@@ -13,7 +13,7 @@ use rustix::process::getgid;
 
 use super::output::{readable, warn};
 use super::{Machine, user};
-use crate::decide::ListQuestion;
+use crate::decide::{ListQuestion, ReadList, Unread, read_list};
 use crate::finished::{List, Position};
 use crate::guard::your_settings::Reader;
 use crate::list::{ForTent, FullPath, GitOfTent, Text, User, hides_own_place};
@@ -27,7 +27,7 @@ const GIT_NAME: &str = "git";
 const LONGEST_READING: Duration = Duration::from_secs(5);
 
 /// What an agent can read about its tent. It has `%s` where the path of the policy goes.
-const EXPLANATION: &str = include_str!("../../../internal/cli/explanation.txt");
+const EXPLANATION: &str = include_str!("explanation.txt");
 
 /// The programs in `PATH` that tenter starts outside the tents. One is missing when no folder there has it.
 pub struct Outside {
@@ -37,9 +37,9 @@ pub struct Outside {
 
 /// The programs that make a tent, all of which were found.
 pub struct Makers {
-    bwrap: FullPath,
+    pub bwrap: FullPath,
     /// The real git, which a machine can lack.
-    git: Option<PathBuf>,
+    pub git: Option<PathBuf>,
 }
 
 impl Outside {
@@ -53,18 +53,14 @@ impl Outside {
         }
     }
 
-    /// Returns what makes a tent, and refuses when `bwrap` or a program of tenter's own is missing.
+    /// Returns what makes a tent, and refuses when `bwrap` or the program that carries the network traffic is missing.
     pub fn check(self, machine: &Machine) -> Result<Makers, Refusal> {
         let bwrap = self.bwrap.ok_or_else(|| {
             Refusal::new(
                 "tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap",
             )
         })?;
-        check_own_program(&machine.programs.maker, "makes tents")?;
-        check_own_program(
-            &machine.programs.proxy,
-            "carries the network traffic of tents",
-        )?;
+        check_proxy(&machine.programs.proxy)?;
         Ok(Makers {
             bwrap: full_path(bwrap.into_os_string().into_vec())?,
             git: self.git,
@@ -72,12 +68,13 @@ impl Outside {
     }
 }
 
-/// Refuses when a program of tenter's own does not lie at the path. `does` says what tenter does with it.
-fn check_own_program(path: &Path, does: &str) -> Result<(), Refusal> {
+/// Refuses when the program that carries the network traffic of the tents does not lie at the path.
+fn check_proxy(path: &Path) -> Result<(), Refusal> {
     let shown = readable(path.as_os_str().as_bytes());
     match fs::metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Err(Refusal::new(format!(
-            "tenter {does} with {shown}, and there is no such file: install it from the same version as tenter"
+            "tenter carries the network traffic of tents with {shown}, and there is no such file: \
+             install it from the same version as tenter"
         ))),
         found => found
             .map(drop)
@@ -86,7 +83,7 @@ fn check_own_program(path: &Path, does: &str) -> Result<(), Refusal> {
 }
 
 /// Returns the question for the finished list of a tent that starts in the folder, and that no `--write` narrows.
-/// The three folders must be looked up. The question changes nothing on the disk.
+/// The three folders must be looked up. The list has no false key, and a pack without a copy is read all the same.
 pub fn list_question(
     machine: &Machine,
     outside: &Outside,
@@ -111,6 +108,13 @@ pub fn list_question(
             .collect::<Result<_, _>>()?,
         false_key: None,
         with_uncopied: true,
+    })
+}
+
+/// Returns what the policy and its packs give for the question, with the variables of this process.
+pub fn list_for(question: &ListQuestion) -> Result<ReadList, Unread> {
+    read_list(question, &|name| {
+        env::var_os(name).map(OsStringExt::into_vec)
     })
 }
 
@@ -214,6 +218,17 @@ pub fn check_own_places(list: &List) -> Result<(), Vec<u8>> {
         b", where each tent has files of its own: open only what you need in it",
     ];
     Err(words.concat())
+}
+
+/// Returns the refusal with the reason after the line at the position, or after the file alone when the line is unknown.
+/// A rule of tenter's own gives the reason alone. The reason can hold any bytes.
+pub fn refuse_at(position: Option<&Position>, reason: &[u8]) -> Refusal {
+    let place = match position {
+        None => Vec::new(),
+        Some(Position { file, line: 0 }) => [file.as_bytes(), b": "].concat(),
+        Some(_) => [&decider_text(position), b": ".as_slice()].concat(),
+    };
+    Refusal::new(readable(&[&place, reason].concat()))
 }
 
 /// Returns the line at the position, or tenter itself for a rule of its own.

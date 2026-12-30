@@ -18,18 +18,19 @@ use rustix::process::{Pid, Signal};
 use serde_json::{Value, json};
 
 use lists::raw;
-use tenter_tent::camp::process::{signal_started, start_time};
-use tenter_tent::finished::read_settled;
-use tenter_tent::login::timing::{Key, Outcome, Timing};
-use tenter_tent::login::{LoginFile, Unusable};
-use tents::{Project, TENTER_TENT};
+use tenter::camp::process::{signal_started, start_time};
+use tenter::decide::renewal::{Unfit, Writer, check_program};
+use tenter::finished::{List, read_settled};
+use tenter::login::timing::{Key, Outcome, Timing};
+use tenter::login::{LoginFile, Unusable};
+use tents::{Project, TENTER};
 
-const LIST: &str = include_str!("../../examples/finished-list.json");
-const SETTLED: &str = include_str!("../../examples/settled-logins.json");
+const LIST: &str = include_str!("kept/finished-list.json");
+const SETTLED: &str = include_str!("kept/settled-logins.json");
 const LOGIN_FILES: &str = include_str!("../../examples/login-files.json");
 const ENDS: &str = include_str!("../../examples/ends-of-keys.json");
-const TENT_RECORD: &str = include_str!("../../examples/record-of-a-tent.json");
-const CAMP_RECORD: &str = include_str!("../../examples/record-of-a-camp.json");
+const TENT_RECORD: &str = include_str!("kept/record-of-a-tent.json");
+const CAMP_RECORD: &str = include_str!("kept/record-of-a-camp.json");
 
 /// The record of a tent that v1.1.0 made.
 const OLD_RECORD: &str = include_str!("../../examples/v1.1.0/tent.json");
@@ -119,7 +120,7 @@ impl Machine {
 
     /// Has the login file renewed, and returns the answer.
     fn renew(&self) -> Value {
-        let asked = Command::new(TENTER_TENT)
+        let asked = Command::new(TENTER)
             .arg("renew-a-login")
             .arg(&self.camp)
             .arg(self.at("login.json"))
@@ -470,6 +471,65 @@ fn says_why_a_login_is_not_renewed() {
 }
 
 #[test]
+fn starts_no_program_that_an_agent_could_replace() {
+    const BY_AGENT: &str = "which the tent of shop, opens for writing (policy.yaml:3)";
+    let machine = Machine::new("replaceable");
+    let here = machine.project.folder.to_str().unwrap();
+    for folder in ["agent/deep", "safe"] {
+        fs::create_dir_all(machine.at(folder)).unwrap();
+    }
+    for (path, content) in [
+        ("safe/plain", "#! /bin/sh -e\n"),
+        ("safe/by-agent", "#!HERE/agent/run -x\n"),
+        ("agent/run", ""),
+        ("safe/by-script", "#!HERE/safe/by-agent"),
+        ("safe/run", ""),
+        ("safe/relative", "#!sh\n"),
+        ("safe/by-none", "#!HERE/none\n"),
+    ] {
+        fs::write(machine.at(path), content.replace("HERE", here)).unwrap();
+        fs::set_permissions(machine.at(path), Permissions::from_mode(0o755)).unwrap();
+    }
+    // An agent can replace `agent/deep` by a link, and then decides where the way goes on.
+    let through = machine.at("agent/deep").join("../../safe/run");
+    symlink(through, machine.at("safe/through")).unwrap();
+    symlink("../safe/run", machine.at("agent/to-safe")).unwrap();
+
+    let search_path = format!("relative:{here}/safe");
+    // The reason is empty for a program that can be started.
+    for (program, reason) in [
+        ("plain", ""),
+        ("HERE/safe/run", ""),
+        ("by-agent", BY_AGENT),
+        ("by-script", BY_AGENT),
+        ("through", BY_AGENT),
+        ("HERE/agent/to-safe", BY_AGENT),
+        ("relative", "names no program by its full path"),
+        ("by-none", "which is not on this machine"),
+        ("gone", "gone is not a program on this machine"),
+    ] {
+        let mut list = machine.list("right");
+        list["entries"][0]["login"]["renew"][0] = raw(program.replace("HERE", here));
+        let list: List = serde_json::from_value(list).unwrap();
+        let login = list.entries[0].login.as_ref().unwrap();
+        let writer = Writer {
+            list: &list,
+            tent: Some(b"the tent of shop"),
+        };
+        let renew = login.renew.as_ref().unwrap();
+        let (is_replaceable, said) = match check_program(renew, search_path.as_bytes(), &[writer]) {
+            Ok(_) => (false, Vec::new()),
+            Err(Unfit::Replaceable { reason, .. }) => (true, reason),
+            Err(Unfit::Unstartable(reason)) => (false, reason),
+        };
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(said.is_empty(), reason.is_empty(), "{program}: {said}");
+        assert!(said.contains(reason), "{program}: {said}");
+        assert_eq!(is_replaceable, reason == BY_AGENT, "{program}: {said}");
+    }
+}
+
+#[test]
 fn takes_folders_that_lead_to_an_agent_out_of_the_search_path() {
     let mut machine = Machine::new("search-path");
     machine.write_program("agent/helper", "true");
@@ -625,6 +685,9 @@ fn takes_the_settled_logins_in_their_one_form() {
         with("new", json!(1)),
         with("logins", Value::Null),
         "{\"version\": 2}".to_owned(),
+        SETTLED.replacen('{', "{\"version\": 2,", 1),
+        SETTLED.replace("YXBpLmV4YW1wbGUuY29tOjQ0Mw==", "api.example.com"),
+        SETTLED.replace("[\"a2V5OiBhLmI=\"]", "null"),
     ] {
         assert!(read_settled(wrong.as_bytes()).is_err(), "{wrong}");
     }

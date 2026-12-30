@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::held::{DAEMON_LOCK_FILE, read_tent};
-use super::lock::is_locked;
+use super::lock::{is_locked, wait_while_locked};
 use super::project::{records_folder, share_records};
 use super::records::{CampRecord, read_camp};
 use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live};
@@ -46,6 +46,8 @@ pub struct Camp {
     /// The looked-up path of the folder that the camp covers.
     pub path: Vec<u8>,
     pub state: State,
+    /// Whether the camp was getting a new daemon.
+    is_replaced: bool,
 }
 
 impl Camp {
@@ -113,11 +115,24 @@ impl Camps {
             return Ok(None);
         };
         Ok(Some(Camp {
+            is_replaced: !record.is_stopping && is_replaced(&folder)?,
             state: state_of(&folder, &record)?,
             folder,
             tenter_folder: record.tenter_folder,
             path: record.path,
         }))
+    }
+
+    /// Returns what `find` does, but waits while the camp is getting a new daemon.
+    pub fn find_settled(&self, folder: &Path) -> Result<Option<Camp>, Failure> {
+        loop {
+            let found = self.find(folder)?;
+            let Some(replaced) = found.as_ref().filter(|camp| camp.is_replaced) else {
+                return Ok(found);
+            };
+            let replacing = replaced.folder.join(REPLACING_FILE);
+            wait_while_locked(&replacing).map_err(Failure::at(&replacing))?;
+        }
     }
 
     /// Returns the live tents of the camp, those that were started first before the others.
@@ -174,11 +189,16 @@ fn state_of(folder: &Path, record: &CampRecord) -> Result<State, Failure> {
     if record.is_stopping {
         return Ok(State::Stopping);
     }
-    let replacing = folder.join(REPLACING_FILE);
-    if is_locked(&replacing).map_err(Failure::at(&replacing))? {
+    if is_replaced(folder)? {
         return Ok(State::Running);
     }
     state_without_mark(folder)
+}
+
+/// Reports whether the camp in the folder is getting a new daemon.
+pub(super) fn is_replaced(folder: &Path) -> Result<bool, Failure> {
+    let replacing = folder.join(REPLACING_FILE);
+    is_locked(&replacing).map_err(Failure::at(&replacing))
 }
 
 /// Returns the state that the camp in the folder has by its daemon alone, when it is not stopping.

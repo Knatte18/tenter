@@ -1,10 +1,8 @@
 //! Turns the lines under `write`, `cache`, `read`, `sockets`, `exclude` and `scripts` into rules for looked-up paths.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 
@@ -354,11 +352,11 @@ impl<'a> Gathered<'a> {
         }
     }
 
-    /// Returns the path that the line names, with the home folder and the variables of this process.
+    /// Returns the path that the line names, with the home folder and the variables outside.
     fn resolve(&self, line: &PathLine) -> Result<policy::Path, Refused> {
         let environment = Environment {
             home: self.input.home,
-            variable: &|name| env::var_os(name).map(OsStringExt::into_vec),
+            variable: self.input.variable,
         };
         Ok(line.resolve(&environment)?)
     }

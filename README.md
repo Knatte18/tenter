@@ -22,20 +22,23 @@ The agent works in your real project, on your own machine, and the rest of the m
 
 ## Install it
 
-tenter is three files: `tenter`, which you run, `tenter-tent`, which makes the tents, runs each camp in the background and does some of the commands,
-and `tenter-proxy`, which carries the network traffic of the tents.
-Build all three from the same clone, and put them in the same folder:
+tenter is two files: `tenter`, which you run, and `tenter-proxy`, which carries the network traffic of the tents.
+Build both from the same clone, and put them in the same folder:
 
 ```sh
 git clone https://github.com/Knatte18/tenter.git
 cd tenter
 cargo build --release --locked
-install -D target/x86_64-unknown-linux-gnu/release/tenter-tent ~/.local/bin/tenter-tent
-CGO_ENABLED=0 go build -o ~/.local/bin/ ./cmd/tenter ./cmd/tenter-proxy
+install -D target/x86_64-unknown-linux-gnu/release/tenter ~/.local/bin/tenter
+CGO_ENABLED=0 go build -o ~/.local/bin/ ./cmd/tenter-proxy
 ```
 
-When you update tenter, build all three again.
-`go install` gives only `tenter`, which cannot make tents without `tenter-tent`.
+When you update tenter, build both again, and run `tenter up` in each project whose camp is started.
+`go install` cannot install tenter, since `tenter` itself is written in Rust.
+
+**Coming from an earlier version** that had a file `tenter-tent`: start your tents again after the update.
+Once `tenter up` has been run for each camp and no tent of the old version is left, you can delete `tenter-tent`.
+`tenter camps` lists your camps, and `tenter up` names each tent of another version.
 
 The release `v1.1.0` is `tenter` and `tenter-tent`, without `tenter-proxy`. Build both from a clone of that release:
 

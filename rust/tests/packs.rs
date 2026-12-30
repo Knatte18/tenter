@@ -1,7 +1,6 @@
 //! Tests how copies of packs are made, replaced and kept, and the checksums that tell which is which.
 
 mod lists;
-mod questions;
 mod tents;
 
 use std::collections::BTreeMap;
@@ -11,18 +10,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use serde_json::{Value, json};
-
-use questions::{ask, in_project};
-use tenter_tent::packs::{Collection, Failure, Folders, Pack, Scope, Updated};
-use tenter_tent::sha256;
-use tents::{Project, reason_of};
-
-/// The question and its answers as both sides know them.
-const EXAMPLE: &str = include_str!("../../examples/packs-of-the-camp.json");
-
-/// A word that the program does not know, and the start of the error it gives, as both sides know them.
-const UNKNOWN_WORD: &str = include_str!("../../examples/unknown-word.json");
+use tenter::packs::{Collection, Failure, Folders, Pack, Scope, Updated};
+use tenter::sha256;
+use tents::Project;
 
 /// The folder with the shipped packs in the repository.
 const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/packs/shipped");
@@ -342,11 +332,15 @@ fn finishes_a_move_that_was_cut_off() {
 }
 
 #[test]
-fn copies_the_missing_packs_in_the_agreed_form() {
-    let project = Project::new("packs-asked");
+fn copies_the_shipped_packs_that_are_missing_and_no_others() {
+    let project = Project::new("packs-shipped");
     let packs = project.folder.join("_tenter/packs");
+    let folders = Folders {
+        packs: packs.clone(),
+        records: project.folder.join(".tenter"),
+    };
     fs::create_dir_all(&packs).unwrap();
-    fs::create_dir(project.folder.join(".tenter")).unwrap();
+    fs::create_dir(&folders.records).unwrap();
     // The pack claude is of its first version, whose text for the tent had another name, and go is changed.
     let first =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../internal/cli/testdata/first-claude-pack");
@@ -355,24 +349,27 @@ fn copies_the_missing_packs_in_the_agreed_form() {
     before.insert(b"claude/CLAUDE.md".to_vec(), text);
     before.extend(tree(&[(b"go.yaml", "read: [/old]")]));
     write(&before, &packs).unwrap();
-    let example: Value = serde_json::from_str(EXAMPLE).unwrap();
-    let mut question = in_project(&example["question"], &project);
-    let word = "copy-missing-packs";
-    let answer = |question: &Value| -> Value {
-        let ended = ask(&project, &[word, "9"], question);
-        assert!(ended.status.success(), "{ended:?}");
-        serde_json::from_slice(&ended.stdout).unwrap()
+    let copy = |names: &[&[u8]]| {
+        let mut done = Updated::default();
+        let shipped = Collection::shipped();
+        let result = shipped.bring_up_to_date(names, Scope::Missing, &folders, &mut done);
+        let reason = result.map_err(|failure| String::from_utf8(failure.reason).unwrap());
+        assert!(done.replaced.is_empty() && done.kept.is_empty(), "{done:?}");
+        (done.copied, reason)
     };
-    let expected = |name: &str| in_project(&example["answers"][name], &project);
+    let in_use: [&[u8]; 3] = [b"default", b"go", b"claude"];
 
-    assert_eq!(answer(&question), expected("done"));
+    assert_eq!(copy(&in_use), (vec!["default"], Ok(())));
     // Those that were there stay, also the one that nobody has changed.
     let mut after = read_tree(&packs).unwrap();
     after.remove(b"default.yaml".as_slice()).unwrap();
     assert_eq!(after, before);
     fs::remove_file(packs.join("default.yaml")).unwrap();
     fs::create_dir(packs.join("default")).unwrap();
-    assert_eq!(answer(&question), expected("failed"));
+    let (copied, reason) = copy(&in_use);
+    assert!(copied.is_empty(), "{copied:?}");
+    let reason = reason.unwrap_err();
+    assert!(reason.contains("without its default.yaml"), "{reason}");
 
     // Every shipped pack is copied whole, and the copy counts as the newest version.
     fs::remove_dir_all(&packs).unwrap();
@@ -380,34 +377,10 @@ fn copies_the_missing_packs_in_the_agreed_form() {
     let names = shipped
         .keys()
         .filter_map(|name| name.strip_suffix(b".yaml"));
-    question["packs"] = names.map(lists::raw).collect();
-    let copied = answer(&question)["copied"].clone();
-    let copied: Value = copied
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|pack| pack["name"].clone())
-        .collect();
-    assert_eq!(copied, question["packs"]);
+    let names: Vec<&[u8]> = names.collect();
+    let (copied, _) = copy(&names);
+    let copied: Vec<&[u8]> = copied.into_iter().map(str::as_bytes).collect();
+    assert_eq!(copied, names);
     assert_eq!(read_tree(&packs).unwrap(), shipped);
-    assert_eq!(answer(&question), json!({"copied": [], "error": null}));
-
-    let without_lock = reason_of(&ask(&project, &[word, "8"], &question));
-    assert!(without_lock.contains("the lock"), "{without_lock}");
-    let mut with_more = question.clone();
-    with_more["new"] = json!(1);
-    for wrong in [json!({}), with_more] {
-        let reason = reason_of(&ask(&project, &[word, "9"], &wrong));
-        assert!(reason.contains("wrong form"), "{wrong}: {reason}");
-    }
-
-    let unknown: Value = serde_json::from_str(UNKNOWN_WORD).unwrap();
-    let error = unknown["error"].as_str().unwrap();
-    let start = error.strip_prefix("tenter: error: ").unwrap();
-    let reason = reason_of(&ask(
-        &project,
-        &[unknown["word"].as_str().unwrap()],
-        &json!({}),
-    ));
-    assert!(reason.starts_with(start), "{reason}");
+    assert_eq!(copy(&names), (Vec::new(), Ok(())));
 }

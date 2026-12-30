@@ -66,7 +66,7 @@ pub fn unopened(path: &[u8], error: Errno) -> Refusal {
 
 /// Opens the file that this process runs from, and refuses when another one has taken its place.
 pub fn own_file() -> Result<OwnedFd, Refusal> {
-    let unreadable = |error| Refusal::because("tenter-tent's own file cannot be opened", error);
+    let unreadable = |error| Refusal::because("tenter's own file cannot be opened", error);
     let name = fs::read_link(RUNNING_FILE).map_err(unreadable)?;
     // The call that refuses links cannot open this one.
     let opened = rustix::fs::open(RUNNING_FILE, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())

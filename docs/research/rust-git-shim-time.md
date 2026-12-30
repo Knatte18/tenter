@@ -6,10 +6,10 @@ and how long for [the one of `tenter-tent`](../design/rust.md#the-git-shim)?
 
 ```yaml
 status:   open
-outcome:  open; the Rust shim takes 1.0 to 1.4 ms less for each command; for git status in a small repository that is 38 to 41 % of the whole
-date:     2026-12-28
+outcome:  open; the Rust shim takes 1.0 to 1.4 ms less for each command; for git status in a small repository that is 38 to 41 % of the whole. From the file that holds all of tenter it takes 0.08 to 0.10 ms more
+date:     2026-12-28; 2026-12-30 for the file that holds all of tenter
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, processor governor powersave
-tools:    tenter and tenter-tent, both at 6bbbfa2, bubblewrap 0.11.1, git 2.53.0, Go 1.26.8, Rust 1.100.1
+tools:    on 2026-12-28, tenter and tenter-tent, both at 6bbbfa2; on 2026-12-30, tenter-tent at 6bbbfa2 and tenter at 43c526d; bubblewrap 0.11.1, git 2.53.0, Go 1.26.8, Rust 1.100.1
 method:   200 runs of each command with each shim, in turn, in each of three rounds, on a machine that was busy with other work
 ```
 
@@ -20,6 +20,36 @@ method:   200 runs of each command with each shim, in turn, in each of three rou
   A command that only asks took 0.49 to 0.74 ms, with `true` in the place of git.
 - **A whole `git status` takes 1.7 to 2.4 ms with it, and 2.8 to 3.8 ms with the Go shim.**
   The difference is 38 to 41 % of the time with the Go shim.
+- **From the file that holds all of tenter, the Rust shim starts 0.08 to 0.10 ms later**
+  than from the smaller file of the figures above, as [a later run](#from-the-file-that-holds-all-of-tenter) shows.
+
+## From the file that holds all of tenter
+
+On 2026-12-30 the Rust program did everything but the proxy, and was the file `tenter`.
+Its shim was timed at 43c526d against that of `tenter-tent` at 6bbbfa2, the build of the figures below.
+This is case 1, a command that only asks, with `true` as git. All times are in milliseconds:
+
+| Round | Load | 6bbbfa2 | 43c526d | Difference | Directly |
+| --- | --- | --- | --- | --- | --- |
+| 1, median | 2.60 | 0.60 | 0.68 | 0.08 | 0.38 |
+| 2, median | 2.60 to 2.55 | 0.64 | 0.72 | 0.08 | 0.39 |
+| 3, median | 2.55 | 0.61 | 0.71 | 0.10 | 0.38 |
+| 1, 95th percentile | 2.60 | 0.82 | 0.94 | 0.12 | 0.54 |
+| 2, 95th percentile | 2.60 to 2.55 | 0.84 | 0.92 | 0.08 | 0.57 |
+| 3, 95th percentile | 2.55 | 0.78 | 0.92 | 0.14 | 0.53 |
+
+The files that were mounted as `git`:
+
+| Commit | Size in bytes | SHA-256 |
+| --- | --- | --- |
+| 6bbbfa2 | 2477816 | `9685c2d1e3fc7c7047d254f6aa65c47c53d4eca9ac67baa42a14d56a9c4ed90e` |
+| 43c526d | 6344840 | `3f478f46423353d4eab646b256c51aa9252ca4540f8ef2b038206f57ddded417` |
+
+- **The runs** were 200 of each in each round, by turns, and what went first changed each time.
+  The tent was made by hand as [below](#how-it-was-measured), with a new and empty repository.
+- **The shim ran each time.** In a round that was not timed, a stand-in at `/run/tenter/git` counted its starts.
+  200 runs of each shim started it 200 times.
+- The two runs of this report are not compared with each other, since the load was another.
 
 ## The figures
 

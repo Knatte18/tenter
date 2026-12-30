@@ -4,17 +4,12 @@ use std::fs;
 use std::path::Path;
 use std::process::Command as Process;
 
-use serde_json::{Value, json};
-
-use tenter_tent::cli::commands::{Command, Does, TENTER};
-
-const TENTER_TENT: &str = env!("CARGO_BIN_EXE_tenter-tent");
-const COMMANDS: &str = include_str!("../../examples/commands.json");
+use tenter::cli::commands::{Command, TENTER};
 
 /// Returns the completion script for the shell.
 fn script(shell: &str) -> String {
-    let printed = Process::new(TENTER_TENT)
-        .args(["command-line", "completion", shell])
+    let printed = Process::new(env!("CARGO_BIN_EXE_tenter"))
+        .args(["completion", shell])
         .output()
         .unwrap();
     assert!(printed.status.success(), "{printed:?}");
@@ -41,10 +36,8 @@ fn every_command_and_option_has_a_line_and_is_in_every_script() {
     let all = all_below(&TENTER, "");
     assert!(all.iter().any(|(name, _)| name == "tenter completion fish"));
     for (path, command) in all {
-        let is_told = !command.about.is_empty();
-        assert_eq!(is_told, command.does != Does::Elsewhere, "{path}");
         // These two say all in one line.
-        if is_told && path != "tenter" && path != "tenter help" {
+        if path != "tenter" && path != "tenter help" {
             assert!(command.about.contains('\n'), "{path} has no longer text");
         }
         let options = command.options.iter();
@@ -59,28 +52,6 @@ fn every_command_and_option_has_a_line_and_is_in_every_script() {
             }
         }
     }
-}
-
-#[test]
-fn the_commands_that_are_done_elsewhere_are_those_of_the_example() {
-    let elsewhere = TENTER.below.iter();
-    let elsewhere = elsewhere.filter(|command| command.does == Does::Elsewhere);
-    let described: Vec<Value> = elsewhere
-        .map(|command| {
-            let options = command.options.iter().map(|option| {
-                json!({"name": option.name, "line": option.line, "takes_folder": option.takes_folder})
-            });
-            let options: Vec<Value> = options.collect();
-            let options = if options.is_empty() {
-                Value::Null
-            } else {
-                options.into()
-            };
-            json!({"name": command.name, "line": command.line, "options": options})
-        })
-        .collect();
-    let example: Value = serde_json::from_str(COMMANDS).unwrap();
-    assert_eq!(Value::from(described), example);
 }
 
 #[test]

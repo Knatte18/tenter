@@ -28,13 +28,9 @@ Both work everywhere, also as root and in a tent, since they change nothing and 
 So does `tenter completion`.
 For `tenter run`, only a `--help` before the program's name is tenter's own.
 
-All commands stand in one table, in [`tenter-tent`](rust.md#the-commands-that-go-hands-on), the program in Rust.
-That program does every command but `run`, and prints the list of commands:
-`tenter`, the program in Go, hands it the whole command line.
-`tenter` itself does `run`,
-with [Cobra](https://github.com/spf13/cobra), which reads its options and prints its help.
-What `tenter` is started for at the end of a tent runs before Cobra and never through it.
-The camp daemon, and what runs in a tent, such as the git shim, are `tenter-tent` too.
+All commands stand in [one table](rust.md#the-commands) in `tenter`, which does every one of them.
+The camp daemon, and what runs in a tent, such as the git shim, are the same file.
+What that file is started for in a camp, or at the end of a tent, runs before the table is read.
 
 Tenter does not run as root: the closed files and your own folders would then mean something else.
 
@@ -84,7 +80,7 @@ The camp runs the proxy and the git guard, one of each, however many tents there
 
 ### The camp daemon
 
-Each camp has one program in the background, the camp daemon, which is [`tenter-tent`](rust.md#the-camp-daemon).
+Each camp has one program in the background, the camp daemon, which is [`tenter`](rust.md#the-camp-daemon) itself.
 `tenter up` starts it, and ends only when the daemon says that it serves, or says why it does not.
 
 - **It takes nothing with it from where `tenter up` was run.**
@@ -252,8 +248,8 @@ So [an agent that shall not change the policy must run in a tent](limits.md#othe
 ## A tent
 
 `tenter run` makes a tent for that one run.
-[`tenter-tent`](rust.md#what-go-asks-for) reads the policy and works out what the tent holds.
-`tenter run` then [becomes `tenter-tent`](rust.md#how-tenter-uses-it), which makes the tent
+It reads the policy and [works out what the tent holds](rust.md#the-making-of-the-finished-list).
+Then it [starts its own file anew](rust.md#how-tenter-run-makes-a-tent), which makes the tent
 from that and from [what `tenter run` knows of you and the start](rust.md#the-list).
 That is the same process, and these files call it `tenter run` all the same.
 A changed policy therefore holds for the next tent, and the camp goes on.
@@ -289,7 +285,7 @@ Only a changed [login](network.md#logins-the-agent-never-sees) stops it, until y
   It names a new `_tenter` too, and each folder it cannot search,
   as when the agent took the right away or put a link in its place.
   It does not look in [the caches of the packs](packs.md#caches).
-  [`tenter-tent`](rust.md#the-end-of-a-tent) does the search.
+  The search is a part of [the end of the tent](rust.md#the-end-of-a-tent).
   A signal such as `Ctrl-C` cuts it off, and tenter says so.
 
 ### Agents that an agent starts

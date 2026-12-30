@@ -1,10 +1,12 @@
-//! The signals that `tenter-tent` gets outside the tent, which are meant for the program in it.
+//! The signals that `tenter` gets outside the tent, which are meant for the program in it.
 
 use std::ffi::c_int;
 use std::fs;
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
+use std::process;
+use std::thread;
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
@@ -15,6 +17,7 @@ use signal_hook::iterator::backend::SignalDelivery;
 use signal_hook::iterator::exfiltrator::SignalOnly;
 
 use super::stop::{Stopping, stop};
+use crate::NOT_STARTED;
 use crate::first::{Arriving, Message};
 use crate::refusal::Refusal;
 use crate::terminal::Terminal;
@@ -45,6 +48,24 @@ impl Signals {
             caught,
             ignores_stop: ignored.has(SIGTSTP),
         })
+    }
+
+    /// Ends this process with a refusal when a signal comes that would end a program, whatever the process does then,
+    /// until it becomes another program. This process can be stopped meanwhile.
+    pub fn refuse_start_meanwhile(mut self) -> io::Result<()> {
+        // Nothing is ever written on it, so only a signal ends the wait.
+        let (silent, open) = UnixStream::pair()?;
+        let watcher = thread::Builder::new().spawn(move || {
+            let _open = open;
+            let refusal = match self.wait_or_end(&silent) {
+                Ok(Some(number)) => Refusal::Signal { number },
+                Ok(None) => unreachable!("nobody writes to the watcher or closes its other end"),
+                Err(error) => Refusal::because("the signals cannot be waited for", error),
+            };
+            refusal.print();
+            process::exit(NOT_STARTED.into());
+        });
+        watcher.map(drop)
     }
 
     /// Returns when `file` can be read, and refuses when a signal that would end a program has come before that.

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Knatte18/tenter/internal/camp"
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
 
@@ -116,7 +115,7 @@ func TestDownKillsNoProcessThatGotTheNumberOfAGoneOne(t *testing.T) {
 			}
 			file, _ := recordOf(t, project, tent)
 			first := fmt.Sprintf(`{"first_process": %d, "first_process_start": %d}`, outside.Process.Pid, started-tt.later)
-			if err := os.WriteFile(camp.HandedFilesIn(filepath.Dir(file)).FirstProcess, []byte(first), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(file), "first-process"), []byte(first), 0o600); err != nil {
 				t.Fatal(err)
 			}
 

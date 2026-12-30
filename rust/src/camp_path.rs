@@ -9,7 +9,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use rustix::fs::OFlags;
-use serde::Serialize;
 
 use crate::list::{Bytes, FullPath};
 use crate::look_up::{explain, way_in};
@@ -35,7 +34,6 @@ pub(crate) struct Settled {
 }
 
 /// Why a policy settles nothing.
-#[derive(Serialize)]
 pub struct Reason {
     /// The line that is refused, when there is one.
     position: Option<WrittenPosition>,
@@ -43,7 +41,6 @@ pub struct Reason {
 }
 
 /// A place in a policy as it is written.
-#[derive(Serialize)]
 pub(crate) struct WrittenPosition {
     file: Bytes,
     line: usize,
@@ -77,7 +74,7 @@ impl Reason {
     }
 
     /// Returns the reason in words, which begin with the line that is refused when there is one.
-    pub(crate) fn words(&self) -> Vec<u8> {
+    pub fn words(&self) -> Vec<u8> {
         words_at(self.position.as_ref(), &self.text)
     }
 }
