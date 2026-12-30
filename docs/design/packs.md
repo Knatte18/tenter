@@ -279,8 +279,8 @@ An agent can have a command run outside its tent when the policy or a pack lists
 
 ```yaml
 outside:
-  start-db: docker start testdb
-  jobs: {run: my-jobs, arguments: any}
+  start-db: docker start testdb    # a fixed command: what the agent adds is refused
+  jobs: {doorman: my-jobs}         # the doorman gets the agent's words, and says yes or no
 ```
 
 In the tent, the agent runs `tenter outside start-db`.
@@ -308,14 +308,13 @@ such as a script of yours that goes to the project and runs `tenter run make tes
   Quotes, `\` and `${` are refused, and a sign such as `|` or `$` is passed on as it stands.
   For more than words, write a script of your own and name that.
 - The first word is the name of a program, or its full path.
-- What the agent adds is refused, unless the entry says `arguments: any`.
-  Then it comes last, as separate words, and tenter judges none of it:
+- With `doorman`, what the agent adds comes last, as separate words, and tenter judges none of it:
   the program must be one you wrote to judge what it gets. [doors.md](doors.md) shows how.
 - The command can read what the policy closes to the agent,
   so list none that prints a file the agent names.
 - `/tmp` in the tent is not `/tmp` outside. The agent sends contents on standard input.
 - An entry named `git` [takes the place of tenter's own doorman for git](git.md#a-doorman-of-your-own),
-  and must say `arguments: any`.
+  and must have the form with `doorman`.
 - An agent that shares files with another tent can have the agent there ask for a command that its own tent lacks.
 - `tenter up` finds the program in your `PATH` and keeps its full path.
   It refuses a program that lies where a tent of the policy can write, as for [`renew`](network.md#renewing-a-login).

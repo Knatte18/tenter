@@ -4,7 +4,7 @@ use super::yaml::{Content, Node, Pair};
 use super::{Reader, has_only, read_policy};
 
 /// The signs beside ASCII letters and digits that mean nothing special anywhere in a text without quotes.
-const PLAIN_SIGNS: &str = "._-/+";
+pub(super) const PLAIN_SIGNS: &str = "._-/+";
 
 /// The word that stands for nothing in YAML when it has no quotes, in small letters.
 const EMPTY_WORD: &str = "null";
@@ -59,7 +59,7 @@ pub fn add_value(content: &[u8], key: &str, value: &str) -> Option<Vec<u8>> {
 }
 
 /// Returns the value as it is written in a list, in quotes when a sign in it could mean something there.
-fn written(value: &str) -> String {
+pub(super) fn written(value: &str) -> String {
     let starts_plain = value.starts_with(|first: char| first.is_ascii_alphanumeric())
         || ["/", "~/", "."]
             .iter()

@@ -73,11 +73,15 @@ fn lines_of(login: &WrittenLogin) -> Vec<Vec<u8>> {
 fn lines_of_command(command: &OutsideCommand) -> Vec<Vec<u8>> {
     let program = command.program.as_ref();
     let program = program.map_or(b"not found".as_slice(), FullPath::as_bytes);
-    let mut lines = vec![[b"run: ", command.line().as_slice()].concat()];
-    if command.takes_arguments {
-        lines.push(b"arguments: any".to_vec());
-    }
-    lines.push([b"program: ", program].concat());
+    let kind: &[u8] = if command.takes_arguments {
+        b"doorman: "
+    } else {
+        b"command: "
+    };
+    let mut lines = vec![
+        [kind, command.line().as_slice()].concat(),
+        [b"program: ", program].concat(),
+    ];
     if command.is_git_doorman() {
         lines.push(
             b"it takes the place of tenter's own doorman for git: \

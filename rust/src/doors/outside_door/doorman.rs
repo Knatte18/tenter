@@ -94,7 +94,7 @@ impl Doorman for TentDoorman<'_> {
         if !listed.takes_arguments && !arguments.is_empty() {
             let shown = shortened(name.as_bytes());
             return Err(format!(
-                "{shown} takes no arguments: the policy lists it without arguments: any"
+                "{shown} takes no arguments: the policy lists it as a fixed command, and not as a doorman"
             ));
         }
         let program = listed.program.as_ref().ok_or_else(|| {

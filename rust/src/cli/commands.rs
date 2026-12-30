@@ -291,7 +291,7 @@ The reason says why the line is needed. It is one argument, so put it in quotes.
         about: "Runs from inside a tent a command that the policy lists under outside.
 An agent runs it in its tent, and the command runs outside, with all the rights of the user.
 In the tent, /etc/tenter names the commands it has.
-Everything after the name goes to the command, which must be listed with arguments: any to take it.
+Everything after the name goes to the command, which must be listed as a doorman to take it.
 Input, output and errors pass as they come, and the exit code is the command's own.
 It is 125 when tenter did not run the command or cut it off.
 A call takes all input, also when the command reads none: in a loop that reads a list, end it with < /dev/null.

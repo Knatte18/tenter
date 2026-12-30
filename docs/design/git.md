@@ -365,7 +365,7 @@ with an entry named `git` under [`outside`](packs.md#commands-that-run-outside):
 packs: [git]
 git:   [add, commit]
 outside:
-  git: {run: my-git, arguments: any}
+  git: {doorman: my-git}
 ```
 
 - **Tenter then checks nothing of what a command does.** None of the rules of [the git door](#the-git-door) holds:
@@ -383,7 +383,7 @@ outside:
   The shim names in one line those that are set and change what a path means, such as `GIT_LITERAL_PATHSPECS`,
   or give the name or time of a commit or tag, such as `GIT_AUTHOR_NAME`.
 - `.git` stays locked in the tent, and tenter's git doorman does not listen for it.
-- The entry must say `arguments: any`, and is refused without.
+- The entry must have the form with `doorman`: a fixed command with the name `git` is refused.
 - It holds for each tent that has the entry, so one in a pack is gone with `--without` that pack.
   Tenter's own is then back.
 

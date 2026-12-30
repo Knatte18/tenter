@@ -93,7 +93,7 @@ func doorState(t *testing.T, project *tenttest.Project) string {
 
 func TestListedCommandsRunOutside(t *testing.T) {
 	t.Parallel()
-	project := withOutside(t, "greet: echo hello there", "any: {run: env, arguments: any}")
+	project := withOutside(t, "greet: echo hello there", "any: {doorman: env}")
 	project.WriteHome(t, "notes", "of the user\n")
 	if err := os.Symlink(project.Home, filepath.Join(project.Folder, "link")); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestDoormanOfTheGuideTakesTwoWordsAndNoMore(t *testing.T) {
 	if !isWhole {
 		t.Fatal("the guide has no doorman")
 	}
-	project := withOutside(t, "testdb: {run: testdb, arguments: any}")
+	project := withOutside(t, "testdb: {doorman: testdb}")
 	writeProgram(t, filepath.Join(toolsOf(project), "testdb"), doorman)
 	writeProgram(t, filepath.Join(toolsOf(project), "docker"), `echo "docker $*"`)
 	project.MustRun(t, "up", "--yes")
@@ -200,7 +200,7 @@ func TestDoormanOfTheGuideTakesTwoWordsAndNoMore(t *testing.T) {
 
 func TestCommandEndsWithItsCaller(t *testing.T) {
 	t.Parallel()
-	project := withOutside(t, "work: {run: work, arguments: any}", "any: {run: env, arguments: any}")
+	project := withOutside(t, "work: {doorman: work}", "any: {doorman: env}")
 	writeProgram(t, filepath.Join(toolsOf(project), "work"), working)
 	project.MustRun(t, "up", "--yes")
 	// mustEnd checks that the command with the name is stopped, and that the process in a session of its own is not.
@@ -246,7 +246,7 @@ echo done`
 
 func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	t.Parallel()
-	project := withOutside(t, "greet: echo hello", "work: {run: work, arguments: any}", "parent: {run: parent, arguments: any}")
+	project := withOutside(t, "greet: echo hello", "work: {doorman: work}", "parent: {doorman: parent}")
 	writeProgram(t, filepath.Join(toolsOf(project), "work"), working)
 	writeProgram(t, filepath.Join(toolsOf(project), "parent"), parent)
 	project.MustRun(t, "up", "--yes")
@@ -414,7 +414,7 @@ func TestUserSettlesWhatRunsOutside(t *testing.T) {
 		}
 	}
 
-	mustAsk("run: job one", "program: "+tools+"/job")
+	mustAsk("command: job one", "program: "+tools+"/job")
 	project.MustRun(t, "up", "--yes")
 	mustGive("first one\n", "job")
 	writeProgram(t, filepath.Join(tools, "job"), `echo "second $*"`)
@@ -425,9 +425,9 @@ func TestUserSettlesWhatRunsOutside(t *testing.T) {
 	}
 	mustNotAsk()
 
-	listOutside(t, project, "job: {run: job one, arguments: any}")
+	listOutside(t, project, "job: {doorman: job one}")
 	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter", "policy.yaml")+": the command job under outside is not as it was settled", "run", "true")
-	mustAsk("arguments: any")
+	mustAsk("doorman: job one", "no longer command: job one")
 	project.MustRun(t, "up", "--yes")
 	mustGive("second one two\n", "job", "two")
 

@@ -46,6 +46,15 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
     One without `git` loses nothing, and is not named for this.
 - `tenter outside` works in tents of `v1.6.0` or newer, and `tenter ask` in those of `v1.3.0` or newer.
 - `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
+- An entry under `outside` with `run` or `arguments`, as `v1.6.0` had it, is refused in a policy and in a pack.
+  The message shows the same entry in the new form. `testdb: {run: testdb, arguments: any}` is now:
+
+  ```yaml
+  outside:
+    testdb: {doorman: testdb}
+  ```
+
+  An entry with `run` alone is now a fixed command, such as `start-db: docker start testdb`.
 
 The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
 Build both from a clone of the release you want, here `v1.2.0`:

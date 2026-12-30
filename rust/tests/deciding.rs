@@ -579,7 +579,7 @@ fn settles_programs_and_variables() {
                  env: [EDITOR, NOT_SET, \"A=~/x\", \"NAME=${folder-as-name}\"]\n\
                  network: [NRK.no]\n\
                  exclude: [shut]\n\
-                 outside: {use: tool -x, any: {run: BASE/opt/tool, arguments: any}}",
+                 outside: {use: tool -x, any: {doorman: BASE/opt/tool}}",
         pack: b"commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]\noutside: {none: gone}",
         packs: "pack, second",
         files: &[("packs/second.yaml", "commands: [shared]")],

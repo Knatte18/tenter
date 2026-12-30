@@ -22,7 +22,7 @@ Then list it in [the policy](packs.md#commands-that-run-outside), and run `tente
 
 ```yaml
 outside:
-  testdb: {run: testdb, arguments: any}
+  testdb: {doorman: testdb}
 ```
 
 In a tent, the agent now runs `tenter outside testdb start`.
@@ -64,7 +64,7 @@ An entry named `git` takes the place of [the git doorman](git.md#the-git-door), 
 
 ```yaml
 outside:
-  git: {run: my-git, arguments: any}
+  git: {doorman: my-git}
 ```
 
 The agent writes `git commit -m "Fix the cart"` as before, and `my-git` gets the words `commit`, `-m` and `Fix the cart`.
@@ -88,7 +88,7 @@ and turn off what starts programs, as with `-c core.hooksPath=/dev/null`.
 
 ## What a command gets
 
-- **Its arguments**: the words of the line in the policy, and then those of the agent when the line has `arguments: any`.
+- **Its arguments**: the words of the line in the policy, and then those of the agent when the line has `doorman`.
   There is no shell on the way, so a space or a `$` in a word stays as it is.
 - **The folder that the agent stands in.** The call is refused when the tent does not open that folder.
   Do not trust what lies there.

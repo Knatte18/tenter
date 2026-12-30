@@ -112,7 +112,7 @@ esac
 exec git -c user.name=Doorman -c user.email=doorman@example.com "$@"`)
 	main := project.MakeRepository(t, "main")
 	policy := "path: ..\nwrite: [.]\npacks: [git]\nread: [" + strconv.Quote(tenttest.Attacker(t)) + "]\n"
-	project.Write(t, "_tenter/policy.yaml", policy+"outside:\n  git: {run: my-git, arguments: any}\n")
+	project.Write(t, "_tenter/policy.yaml", policy+"outside:\n  git: {doorman: my-git}\n")
 	if said, code := project.Tenter(t, "up"); code != 3 || !strings.Contains(said, replaces) {
 		t.Errorf("tenter up ended with %d and said %q; want 3, and that %s", code, said, replaces)
 	}

@@ -175,10 +175,13 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("command for outside by a relative path", Pack, "outside:\n  a: ./b", 2, "full path"),
         ("command for outside with a variable", Pack, "outside:\n  a: b ${env:C}", 2, "without a shell"),
         ("command for outside with quotes", Pack, "outside:\n  a: b 'c d'", 2, "without a shell, so quotes and backslashes would"),
-        ("command for outside without run", Pack, "outside:\n  a: {arguments: any}", 2, "needs a run line"),
-        ("command for outside with some arguments", Pack, "outside:\n  a: {run: b, arguments: some}", 2, "only the word any"),
-        ("command for outside with an unknown key", Pack, "outside:\n  a: {run: b, folder: c}", 2, "unknown key folder"),
-        ("doorman for git without arguments", Policy, "path: ..\noutside:\n  git: my-git", 3, "arguments: any"),
+        ("old form of a doorman", Pack, "outside:\n  a: {run: b -c, arguments: any}", 2, "write it as a: {doorman: b -c}"),
+        ("old form of a doorman with a comma", Policy, "path: ..\noutside:\n  a:\n    run: b c,d\n    arguments: any", 4, "write it as a: {doorman: 'b c,d'}"),
+        ("old form of a fixed command", Pack, "outside:\n  a: {run: b c}", 2, "write it as a: b c"),
+        ("old form without a program", Pack, "outside:\n  a: {arguments: any}", 2, "write it as a: {doorman: my-doorman}"),
+        ("old form with some arguments", Pack, "outside:\n  a: {run: b, arguments: some}", 2, "write it as a: {doorman: b}"),
+        ("command for outside with an unknown key", Pack, "outside:\n  a: {doorman: b, folder: c}", 2, "unknown key folder"),
+        ("fixed command for git", Policy, "path: ..\noutside:\n  git: my-git", 3, "write it as git: {doorman: my-git-doorman}"),
 
         ("path in a pack", Pack, "read: [/a]\npath: ..", 2, "path"),
         ("pack in a pack", Pack, "packs: [go]", 1, "packs"),
@@ -330,7 +333,7 @@ files:
 sockets: ["${env:SHARED}/service"]
 outside:
   start-db: docker  start testdb
-  jobs: {run: /opt/my-jobs, arguments: any}
+  jobs: {doorman: /opt/my-jobs}
 "#;
     let policy = read_policy(FILE, content.as_bytes()).unwrap();
     let lines = &policy.lines;
