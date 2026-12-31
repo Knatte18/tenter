@@ -438,6 +438,15 @@ impl List {
         })
     }
 
+    /// Returns the program of the tent that the name of the command hides, before any link is followed.
+    /// A doorman for git hides none, since the name git alone still starts git.
+    pub fn program_hidden_by(&self, command: &OutsideCommand) -> Option<PathBuf> {
+        if command.is_git_doorman() {
+            return None;
+        }
+        self.program_in_search_path(command.name.as_bytes())
+    }
+
     /// Reports whether the list opens the port of the host without rules. The host must be in small letters.
     /// An entry for that host and port goes before what this says.
     pub fn opens_address(&self, host: &[u8], port: u16) -> bool {

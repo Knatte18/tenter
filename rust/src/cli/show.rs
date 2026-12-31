@@ -284,9 +284,7 @@ fn outside_line(command: &OutsideCommand, list: &List) -> Vec<u8> {
         b")",
     ];
     let mut line = parts.concat();
-    if !command.is_git_doorman()
-        && let Some(hidden) = list.program_in_search_path(command.name.as_bytes())
-    {
+    if let Some(hidden) = list.program_hidden_by(command) {
         line.extend(b", in the place of the tent's own ");
         line.extend(hidden.as_os_str().as_bytes());
     }

@@ -4,6 +4,7 @@ use std::ops::Not;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use super::output::readable;
 use crate::doors::git_door::table;
 use crate::finished::{List, OutsideCommand};
 
@@ -37,12 +38,12 @@ pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     } else {
         about_git(&words, list.holds_git())
     };
-    let text = EXPLANATION
-        .replace(GIT_PLACE, &about)
-        .replace(OUTSIDE_PLACE, &about_outside(&list.outside));
-    let (before, after) = text
+    let (before, after) = EXPLANATION
         .split_once(POLICY_PLACE)
         .expect("the text built into the program has room for the path of the policy");
+    let before = before
+        .replace(GIT_PLACE, &about)
+        .replace(OUTSIDE_PLACE, &about_outside(list));
     [
         before.as_bytes(),
         policy.as_os_str().as_bytes(),
@@ -51,8 +52,9 @@ pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     .concat()
 }
 
-/// Returns the lines about the commands that run outside, which are none when there are no such commands.
-fn about_outside(commands: &[OutsideCommand]) -> String {
+/// Returns the lines about the commands of the list that run outside, which are none when there are no such commands.
+fn about_outside(list: &List) -> String {
+    let commands = &list.outside;
     if commands.is_empty() {
         return String::new();
     }
@@ -69,7 +71,13 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
         } else {
             ""
         };
-        format!("  {before}{name}{takes}\n")
+        let hides = list
+            .program_hidden_by(command)
+            .map_or_else(String::new, |hidden| {
+                let hidden = readable(hidden.as_os_str().as_bytes());
+                format!("  (hides {hidden}, which its full path still starts)")
+            });
+        format!("  {before}{name}{takes}{hides}\n")
     });
     let names: String = names.collect();
     let by_name = commands.iter().find(|command| !command.is_git_doorman());
@@ -80,7 +88,10 @@ fn about_outside(commands: &[OutsideCommand]) -> String {
         } else {
             ""
         };
-        format!("  tenter outside {name} does the same as {name}, and so for each name{but_git}.\n")
+        format!(
+            "  tenter outside {name} does the same as {name}, and so for each name{but_git}.\n\
+             \x20 In a shell, a name listed here that the shell has itself, as test would be, needs tenter outside.\n"
+        )
     });
     format!(
         "- These commands run outside the tent, and start in the folder you stand in:\n{names}{same}\

@@ -309,7 +309,8 @@ such as a script of yours that goes to the project and runs `tenter run make tes
   It is found through `PATH`, so it works in a shell, in a script and from any program.
   Only a name that the shell has itself, such as `test`, needs `tenter outside` there.
 - The name wins over a program of the same name in the tent, also for `tenter run`.
-  `tenter show` names the program that it hides, and the agent can still start that by its full path.
+  `tenter show` and the agent's own text, `/etc/tenter`, name the program that it hides,
+  and the agent can still start that by its full path.
 - The name `tenter` is refused, since the agent would no longer find `tenter` itself.
 - There is no shell. The line is split into words at each space, once, when the policy is read.
   Quotes, `\` and `${` are refused, and a sign such as `|` or `$` is passed on as it stands.

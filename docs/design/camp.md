@@ -433,7 +433,9 @@ No policy can turn these off:
   and that the agent shall not look for a way round a closed door.
   It says to ask for a path that the project names and that is missing, and that asking needs no leave.
   It says that a socket of a program outside needs a line under `sockets`.
-  It names the commands that the tent can have run outside, when there are any.
+  It names the commands that the tent can have run outside, when there are any,
+  and the program of the tent that such a name hides.
+  It says that such a name needs `tenter outside` in a shell that has the name itself, such as `test`.
   It says what git can do here, where the policy lies, and how to ask for a change with `tenter ask`,
   which is in the `PATH` of every tent.
   It also says that a `403` from the proxy means a refusal, and that the answer says why.

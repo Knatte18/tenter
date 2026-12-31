@@ -187,6 +187,10 @@ func TestListedNameWinsOverAProgramAndCannotBeTaken(t *testing.T) {
 	if shown, code := project.Tenter(t, "show"); code != 0 || !strings.Contains(shown, "in the place of the tent's own "+hidden+"\n") {
 		t.Errorf("tenter show ended with %d and printed\n%s; want that the name hides %s", code, shown, hidden)
 	}
+	told := project.InTent(t, ".", "cat /etc/tenter").Output
+	if !strings.Contains(told, "\n  tool  (hides "+hidden+", which its full path still starts)\n") {
+		t.Errorf("the agent can read\n%s; want that the name hides %s", told, hidden)
+	}
 	if got := tenttest.Run(t, project.Command("run", "tool")); got.Output != "from outside\n" {
 		t.Errorf("as the program of the tent, the name gave %q; want the command outside\n%s", got.Output, got.Errors)
 	}
