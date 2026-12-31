@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use lists::raw;
 use tenter::camp::process::{signal_started, start_time};
 use tenter::decide::renewal::{Unfit, Writer, check_program};
-use tenter::finished::{List, read_settled};
+use tenter::finished::{List, UnreadForm, read_settled};
 use tenter::login::timing::{Key, Outcome, Timing};
 use tenter::login::{LoginFile, Unusable};
 use tents::{Project, TENTER};
@@ -696,8 +696,14 @@ fn takes_what_is_settled_in_its_one_form() {
     }]);
     let settled = read_settled(with("outside", commands.clone()).as_bytes()).unwrap();
     assert_eq!(serde_json::to_value(&settled.outside).unwrap(), commands);
+    let why_not = |content: &[u8]| read_settled(content).err();
+    let mut newer = with("new", json!(1));
+    newer = newer.replace("\"version\":2", "\"version\":3");
+    for other in [with("version", json!(1)), newer] {
+        let reason = why_not(other.as_bytes());
+        assert_eq!(reason, Some(UnreadForm::OtherVersion), "{other}");
+    }
     for wrong in [
-        with("version", json!(1)),
         with("new", json!(1)),
         with("logins", Value::Null),
         with("outside", Value::Null),
@@ -707,11 +713,14 @@ fn takes_what_is_settled_in_its_one_form() {
         SETTLED.replace("YXBpLmV4YW1wbGUuY29tOjQ0Mw==", "api.example.com"),
         SETTLED.replace("[\"a2V5OiBhLmI=\"]", "null"),
     ] {
-        assert!(read_settled(wrong.as_bytes()).is_err(), "{wrong}");
+        let reason = why_not(wrong.as_bytes());
+        assert_eq!(reason, Some(UnreadForm::Damaged), "{wrong}");
     }
     let old = include_str!("../../examples/v1.1.0/settled-logins.base64");
     let old = STANDARD.decode(old.trim()).unwrap();
-    assert!(read_settled(&old).is_err(), "the form of v1.1.0");
+    assert_eq!(why_not(&old), Some(UnreadForm::OtherVersion), "v1.1.0");
+    let cut_off = &old[..old.len() - 1];
+    assert_eq!(why_not(cut_off), Some(UnreadForm::Damaged), "cut off");
 }
 
 #[test]

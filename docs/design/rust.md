@@ -505,6 +505,12 @@ The same holds when they do not fit together or the form is another, and `tenter
 
 `v1.1.0` and older versions wrote both with Go's `encoding/gob`, which nothing reads any longer.
 Such settled logins count as none, so `tenter up` asks about each login again, and says nothing when there is none.
+Tenter still knows a whole file in that form, as it knows one in JSON with another `version`,
+and says that another version of tenter wrote it.
+It calls any other file that it cannot read damaged.
+The copy in `.tenter` is never called damaged.
+With a checksum that fits, it is as tenter wrote it, so one in an unknown form is from another version,
+and with a checksum that does not fit, `tenter up` says that it is not as it was written last.
 A tent's record has form 4 when its list is JSON.
 Form 3 counts as that of another version, so its tent [gets no network](camp.md#the-camp-daemon).
 

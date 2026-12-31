@@ -45,6 +45,12 @@ pub struct Call {
     pub folder: Text,
 }
 
+/// What every form of a call has.
+#[derive(Deserialize)]
+struct Version {
+    version: u64,
+}
+
 /// What the work of a call reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Input {
@@ -109,13 +115,17 @@ impl Call {
         if content.len() as u64 > LONGEST_CALL {
             return Err(format!("the call holds more than {LONGEST_CALL} bytes"));
         }
+        if let Ok(Object(Version { version })) = serde_json::from_slice(&content)
+            && version != VERSION
+        {
+            return Err("the camp is of another version of tenter than this tent: \
+                 someone outside must run tenter up and start a new tent"
+                .to_owned());
+        }
         let read = serde_json::from_slice(&content).map(|Object(call): Object<Self>| call);
         read.ok()
-            .filter(|call| call.version == VERSION && !call.words.is_empty())
-            .ok_or_else(|| {
-                "the call has no known form, as when the tent is of another version of tenter"
-                    .to_owned()
-            })
+            .filter(|call| !call.words.is_empty())
+            .ok_or_else(|| "the call has no known form".to_owned())
     }
 
     /// Makes the call at the socket, with the input given and the output and errors of this process,

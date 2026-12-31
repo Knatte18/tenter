@@ -190,13 +190,13 @@ network:
 		t.Fatal(err)
 	}
 	mustWrite(t, settledFile, readOldForm(t, "settled-logins"))
-	const ofOtherVersion = " was written by another version of tenter, or is damaged"
+	const ofOtherVersion = " was written by another version of tenter"
 	mustRefuse(t, project, "what is settled cannot be read: "+settledFile+ofOtherVersion+": run tenter up to look at it and settle it",
 		"run", "true")
 	mustEndWith(t, project, 3, "the logins and commands above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
-		settledFile + ofOtherVersion + ", so each login and each command under outside counts as new",
+		settledFile + ofOtherVersion + ", so each login and each command under outside needs your yes once more",
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network and no commits until you start it again",
 		"does not say where its agent can write, so no login is renewed while it lives",

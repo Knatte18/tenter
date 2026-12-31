@@ -15,7 +15,6 @@ use signal_hook::low_level::signal_name;
 use super::{Outcome, advice_for_machine, read_outcome, warn_of_lost_output};
 use crate::camp::Camps;
 use crate::finished::List;
-use crate::list::Object;
 use crate::messages::warn;
 use crate::refusal::Refusal;
 use crate::stay::Signals;
@@ -127,10 +126,7 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
 fn read_list(file: &Path) -> Result<List, String> {
     let content =
         fs::read(file).map_err(|error| format!("the list of the tent cannot be read: {error}"))?;
-    let read = serde_json::from_slice(&content).map(|Object(list)| list);
-    read.map_err(|_| {
-        "another version of tenter wrote the list of the tent, or it is damaged".to_owned()
-    })
+    List::read(&content).map_err(|reason| format!("the list of the tent{}", reason.words()))
 }
 
 /// Names the protected names, and the links that lead out, that came into being while the tent of the list was live.

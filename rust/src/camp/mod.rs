@@ -182,10 +182,7 @@ pub fn read_agreement(camp_folder: &Path) -> Result<Agreement, Failure> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Agreement::default()),
         read => read.map_err(Failure::at(&path))?,
     };
-    read_settled(&content).map_err(|_| {
-        let words = " was written by another version of tenter, or is damaged";
-        Failure::about(&path, words)
-    })
+    read_settled(&content).map_err(|reason| Failure::about(&path, reason.words()))
 }
 
 /// Adds the live tents of the camp with the folder given. The caller must hold the lock on all camps.

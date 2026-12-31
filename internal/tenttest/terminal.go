@@ -98,21 +98,22 @@ func (terminal *Terminal) Type(t *testing.T, text string) {
 }
 
 // WaitFor waits until programs have written text, after what was waited for last.
+// It returns what stands between the two.
 // The terminal itself writes what is typed too.
-func (terminal *Terminal) WaitFor(t *testing.T, text string) {
+func (terminal *Terminal) WaitFor(t *testing.T, text string) string {
 	t.Helper()
 	const longest = 30 * time.Second
 	tooLate := time.After(longest)
 	for {
 		terminal.mutex.Lock()
 		written := terminal.written
-		_, after, isFound := strings.Cut(written, text)
+		before, after, isFound := strings.Cut(written, text)
 		if isFound {
 			terminal.written = after
 		}
 		terminal.mutex.Unlock()
 		if isFound {
-			return
+			return before
 		}
 		select {
 		case <-terminal.changed:

@@ -1,13 +1,16 @@
 //! What a user has settled for a camp, in the one form that its file has, which `docs/design/rust.md` describes.
 
-use serde::de::Error;
 use serde::{Deserialize, Serialize};
 
+use super::unread::{UnreadForm, why_unread};
 use super::{OutsideCommand, WrittenLogin};
 use crate::list::{Object, objects};
 
 /// The only version of the form that is taken.
 const VERSION: u64 = 2;
+
+/// What `v1.1.0` and older versions called their form of it.
+const OLD_NAME: &str = "loginsForm";
 
 /// Everything in a policy and its packs that needs a yes from the user.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -79,16 +82,18 @@ pub(crate) fn settled_form(agreement: &Agreement) -> ToSettle<'_> {
 
 /// Returns what the content of the file says is settled. An empty file settles nothing.
 /// A command named git is left out when the yes to it was not one to a doorman for git.
-pub fn read_settled(content: &[u8]) -> serde_json::Result<Agreement> {
+pub fn read_settled(content: &[u8]) -> Result<Agreement, UnreadForm> {
     if content.is_empty() {
         return Ok(Agreement::default());
     }
-    let Object(mut form) = serde_json::from_slice::<Object<Form>>(content)?;
-    if form.version != VERSION {
-        let version = form.version;
-        let reason = format!("the settled logins have version {version} and not {VERSION}");
-        return Err(serde_json::Error::custom(reason));
-    }
+    let mut form: Form = match serde_json::from_slice(content) {
+        Ok(Object(
+            form @ Form {
+                version: VERSION, ..
+            },
+        )) => form,
+        _ => return Err(why_unread(content, VERSION..=VERSION, OLD_NAME)),
+    };
     if !form.own_git_doorman {
         form.outside.retain(|command| !command.is_git_doorman());
     }

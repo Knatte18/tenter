@@ -22,7 +22,7 @@ use super::starting::{
 };
 use super::{COMMIT, Machine, kept_agreement, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
-    CampProcess, Camps, Lock, NotStarted, Replacement, State, TriedTent, lock_records,
+    CampProcess, Camps, Failure, Lock, NotStarted, Replacement, State, TriedTent, lock_records,
     read_agreement, records_folder,
 };
 use crate::camp_path::{self, POLICY_NAME, words_at};
@@ -69,8 +69,15 @@ pub fn up(
     };
     // What the user was shown last and said yes to.
     let mut agreed: Option<Agreement> = None;
+    let mut has_told_unread = false;
     loop {
         let ready = start.prepare()?;
+        if let Some(words) = &ready.unread_settled
+            && !has_told_unread
+        {
+            warn(words);
+            has_told_unread = true;
+        }
         let is_agreed = match &agreed {
             Some(agreed) => ready.changed.without_known(agreed).is_empty(),
             None => ready.changed.is_empty(),
@@ -112,6 +119,9 @@ struct Ready {
     agreement: Agreement,
     /// What was settled before.
     settled: Agreement,
+    /// The words that tell the user why nothing counts as settled, when what was settled cannot be read
+    /// and something needs a yes.
+    unread_settled: Option<Vec<u8>>,
     /// What of the agreement is not settled as it is.
     changed: Agreement,
     /// The words that tell the user that the proxy was built from another commit, when it was.
@@ -140,9 +150,19 @@ impl Start<'_> {
         let makers = outside.check(self.machine)?;
         self.try_tent(&read, &makers, &found)?;
         let other_proxy = self.try_proxy(&found)?;
-        let settled = self.settled_before(&read.agreement)?;
+        let (settled, unread_settled) = match self.settled_before()? {
+            Ok(settled) => (settled, None),
+            Err(failure) => {
+                let end =
+                    b", so each login and each command under outside needs your yes once more";
+                let words = [&failure.text(), end.as_slice()].concat();
+                let needs_yes = !read.agreement.is_empty();
+                (Agreement::default(), needs_yes.then_some(words))
+            }
+        };
         Ok(Ready {
             other_proxy,
+            unread_settled,
             changed: read.agreement.without_known(&settled),
             agreement: read.agreement,
             settled,
@@ -263,25 +283,17 @@ impl Start<'_> {
         Ok(done)
     }
 
-    /// Returns what is settled for the camp, where `now` is what the policy and the packs need a yes for.
+    /// Returns what is settled for the camp, or why that cannot be read.
     /// A camp with nothing settled, such as a new one, has what was kept when it last had something.
-    /// What cannot be read counts as nothing, so that the user is asked about everything again.
-    fn settled_before(&self, now: &Agreement) -> Result<Agreement, Refusal> {
+    fn settled_before(&self) -> Result<Result<Agreement, Failure>, Refusal> {
         let kept = kept_agreement(&self.tenter_folder)?;
         let camp_folder = self.camps.folder_of(&self.tenter_folder);
-        let settled = read_agreement(&camp_folder).and_then(|settled| {
+        Ok(read_agreement(&camp_folder).and_then(|settled| {
             if settled.is_empty() {
                 kept.read()
             } else {
                 Ok(settled)
             }
-        });
-        Ok(settled.unwrap_or_else(|failure| {
-            if !now.is_empty() {
-                let end = b", so each login and each command under outside counts as new";
-                warn(&[&failure.text(), end.as_slice()].concat());
-            }
-            Agreement::default()
         }))
     }
 

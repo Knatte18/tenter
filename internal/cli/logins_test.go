@@ -93,6 +93,20 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	if said := project.MustRun(t, "up"); strings.Contains(said, "env: MODE=b") {
 		t.Errorf("tenter up said %q; want nothing about logins that are settled", said)
 	}
+
+	settledFile := filepath.Join(project.CampFolder(t), "logins")
+	mustWrite(t, settledFile, []byte("{"))
+	mustRefuse(t, project, "what is settled cannot be read: "+settledFile+" is damaged: run tenter up", "run", "true")
+	mustWrite(t, settledFile, []byte(`{"version": 3, "logins": []}`))
+	terminal = tenttest.NewTerminal(t, 40, 400)
+	terminal.Start(t, project.Command("up"))
+	terminal.WaitFor(t, settledFile+" was written by another version of tenter, "+
+		"so each login and each command under outside needs your yes once more")
+	terminal.WaitFor(t, "[y/N]")
+	terminal.Type(t, "y\r")
+	if said := terminal.WaitFor(t, "has a new camp daemon"); strings.Contains(said, settledFile) {
+		t.Errorf("after the yes, tenter up said %q; want nothing more about what was settled", said)
+	}
 }
 
 func TestAYesToALoginLastsOverARebootUntilDown(t *testing.T) {

@@ -93,7 +93,8 @@ exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder
 	for _, tt := range []struct{ script, said string }{
 		{"mkdir -p '" + made + "'\n" + leaveOutcome, made + " was not there when the tent started"},
 		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names and links, " +
-			"since another version of tenter wrote the list of the tent, or it is damaged: look yourself for new names such as .git"},
+			"since the list of the tent was written by another version of tenter: look yourself for new names such as .git"},
+		{`echo { > "$folder/list"` + "\n" + leaveOutcome, "since the list of the tent is damaged: look yourself for new names such as .git"},
 	} {
 		endAfter(tt.script)
 		got := tenttest.Run(t, project.Command("run", "true"))

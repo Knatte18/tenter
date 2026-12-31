@@ -7,6 +7,7 @@
 mod links_out;
 mod network;
 mod settled;
+mod unread;
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -18,13 +19,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::doors::git_door::table;
 pub use crate::list::KindWord as Kind;
 use crate::list::{
-    Bytes, FullPath, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object, objects,
+    Bytes, FullPath, Object, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object,
+    objects,
 };
 use crate::look_up::{Found, find_program, look_up};
 pub use links_out::{HeldLinks, LinkOut};
 pub(crate) use network::Network;
 pub(crate) use settled::settled_form;
 pub use settled::{Agreement, read_settled};
+pub use unread::UnreadForm;
+use unread::why_unread;
 
 /// The version of the form that is written.
 pub(crate) const VERSION: u64 = 12;
@@ -32,6 +36,9 @@ pub(crate) const VERSION: u64 = 12;
 /// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
 const OLDEST_VERSION: u64 = 8;
+
+/// What `v1.1.0` and older versions called their form of the list.
+const OLD_NAME: &str = "file";
 
 /// The first version of a tent whose git asks the git doorman in the form that the doorman takes.
 const FIRST_THAT_CALLS_DOORMAN: u64 = 11;
@@ -312,6 +319,13 @@ impl OutsideCommand {
 }
 
 impl List {
+    /// Returns the list that the content of its file holds, and otherwise why there is none.
+    pub(crate) fn read(content: &[u8]) -> Result<Self, UnreadForm> {
+        serde_json::from_slice(content)
+            .map(|Object(list)| list)
+            .map_err(|_| why_unread(content, OLDEST_VERSION..=VERSION, OLD_NAME))
+    }
+
     /// Returns a list that opens nothing, for a program that starts in the folder.
     pub(crate) fn that_opens_nothing(start_folder: FullPath) -> Self {
         let empty = || Text::new(Vec::new()).expect("an empty text holds no zero byte");
