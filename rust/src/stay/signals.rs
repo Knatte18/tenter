@@ -3,7 +3,7 @@
 use std::ffi::c_int;
 use std::fs;
 use std::io;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::process;
 use std::thread;
@@ -68,14 +68,14 @@ impl Signals {
         watcher.map(drop)
     }
 
-    /// Returns when `file` can be read, and refuses when a signal that would end a program has come before that.
-    pub fn wait_before_start(&mut self, file: &impl AsFd) -> Result<(), Refusal> {
+    /// Returns when one of the files can be read, and refuses when a signal that would end a program has come before that.
+    pub fn wait_before_start(&mut self, files: &[BorrowedFd]) -> Result<(), Refusal> {
         loop {
-            let (caught, is_readable) = self
-                .wait_beside(file)
+            let (caught, readable) = self
+                .wait_beside(files)
                 .map_err(|error| Refusal::because("the tent cannot be waited for", error))?;
             refuse_an_end(caught)?;
-            if is_readable {
+            if readable.contains(&true) {
                 return Ok(());
             }
         }
@@ -93,7 +93,7 @@ impl Signals {
     pub fn wait_or_end(&mut self, file: &impl AsFd) -> io::Result<Option<c_int>> {
         self.catch_stop()?;
         loop {
-            let (caught, is_readable) = self.wait_beside(file)?;
+            let (caught, readable) = self.wait_beside(&[file.as_fd()])?;
             let is_stopped = caught.contains(&SIGTSTP);
             if let Some(number) = find_an_end(caught) {
                 return Ok(Some(number));
@@ -101,7 +101,7 @@ impl Signals {
             if is_stopped {
                 stop(Stopping::ThisProcess)?;
             }
-            if is_readable {
+            if readable[0] {
                 return Ok(None);
             }
         }
@@ -117,10 +117,12 @@ impl Signals {
 
     /// Passes signals on to the first program at the other side of the socket, and stops this process when the program
     /// has stopped. The terminal outside is given back for as long as this process is stopped.
-    /// Returns the exit code that the first program tells at the end, or nothing when it ends without that.
+    /// Returns the exit code that the first program tells at the end,
+    /// or nothing when it ends without that or the open `bwrap` has ended.
     pub fn follow(
         &mut self,
         socket: &UnixStream,
+        bwrap: &impl AsFd,
         terminal: &mut Terminal,
     ) -> io::Result<Option<u8>> {
         let send = |number| {
@@ -129,11 +131,15 @@ impl Signals {
         };
         let mut arriving = Arriving::default();
         loop {
-            let (caught, is_readable) = self.wait_beside(socket)?;
+            let (caught, readable) = self.wait_beside(&[socket.as_fd(), bwrap.as_fd()])?;
             for signal in caught {
                 pass_on(signal, terminal, send);
             }
-            if !is_readable {
+            // The socket goes first: at the end both can be read, and the socket holds the exit code.
+            if !readable[0] {
+                if readable[1] {
+                    return Ok(None);
+                }
                 continue;
             }
             match arriving.read(socket) {
@@ -152,41 +158,43 @@ impl Signals {
     /// Any other signal is dropped, since the program it was for has ended.
     pub fn wait_after_end(&mut self, file: &impl AsFd, terminal: &mut Terminal) -> io::Result<()> {
         loop {
-            let (caught, is_readable) = self.wait_beside(file)?;
+            let (caught, readable) = self.wait_beside(&[file.as_fd()])?;
             if caught.contains(&SIGTSTP) {
                 stop_without_terminal(terminal)?;
             }
-            if is_readable {
+            if readable[0] {
                 return Ok(());
             }
         }
     }
 
-    /// Gives `send` each signal for a program that no first program follows, until the open `process` has ended.
+    /// Gives `send` each signal for a program that no first program follows,
+    /// until the open `process` or the open `bwrap` has ended.
     pub fn pass_until_end(
         &mut self,
         process: &impl AsFd,
+        bwrap: &impl AsFd,
         terminal: &mut Terminal,
         send: impl Fn(c_int),
     ) -> io::Result<()> {
         loop {
             // An open process can be read when it has ended.
-            let (caught, has_ended) = self.wait_beside(process)?;
+            let (caught, ended) = self.wait_beside(&[process.as_fd(), bwrap.as_fd()])?;
             for signal in caught {
                 pass_on(signal, terminal, &send);
             }
-            if has_ended {
+            if ended.contains(&true) {
                 return Ok(());
             }
         }
     }
 
-    /// Waits until a signal has come or `file` can be read. Returns the signals, and whether the file can be read.
-    fn wait_beside(&mut self, file: &impl AsFd) -> io::Result<(Vec<c_int>, bool)> {
-        let mut watched = [
-            PollFd::new(self.caught.get_read(), PollFlags::IN),
-            PollFd::new(file, PollFlags::IN),
-        ];
+    /// Waits until a signal has come or one of the files can be read.
+    /// Returns the signals, and for each file, in their order, whether it can be read.
+    fn wait_beside(&mut self, files: &[BorrowedFd]) -> io::Result<(Vec<c_int>, Vec<bool>)> {
+        let mut watched = vec![PollFd::new(self.caught.get_read(), PollFlags::IN)];
+        let files = files.iter();
+        watched.extend(files.map(|&file| PollFd::from_borrowed_fd(file, PollFlags::IN)));
         loop {
             match poll(&mut watched, None) {
                 Ok(_) => break,
@@ -194,12 +202,15 @@ impl Signals {
                 Err(error) => return Err(error.into()),
             }
         }
-        let is_readable = !watched[1].revents().is_empty();
+        let readable = watched[1..]
+            .iter()
+            .map(|file| !file.revents().is_empty())
+            .collect();
         let mut caught: Vec<c_int> = self.caught.pending().collect();
         // The library loses the order the signals came in. A program that goes on by mistake can be stopped again,
         // while one that stays stopped looks hung, so SIGCONT goes last.
         caught.sort_by_key(|&signal| signal == SIGCONT);
-        Ok((caught, is_readable))
+        Ok((caught, readable))
     }
 }
 

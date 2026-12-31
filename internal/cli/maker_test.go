@@ -74,7 +74,7 @@ func TestTentMadeByTheVersionBeforeEndsWithItsCodeAndItsNewNames(t *testing.T) {
 folder=$(dirname "$2")
 `+script+`
 for file in /proc/$$/fd/*; do
-	test "$(readlink "$file")" != "$folder/lock" || number=${file##*/}
+	case "$(readlink "$file")" in "$folder/lock" | "$folder/lock (deleted)") number=${file##*/} ;; esac
 done
 exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder" "$number" 7`)
 		project.MakeTentsWith(t, standIn)
@@ -95,6 +95,7 @@ exec '`+strings.Join(project.Command("end-of-the-tent").Args, "' '")+`' "$folder
 		{leaveOldList + "\n" + leaveOutcome, "tenter: warning: tenter cannot look for new protected names and links, " +
 			"since the list of the tent was written by another version of tenter: look yourself for new names such as .git"},
 		{`echo { > "$folder/list"` + "\n" + leaveOutcome, "since the list of the tent is damaged: look yourself for new names such as .git"},
+		{`rm -r "$folder"`, "since the record of the tent is gone: look yourself for new names such as .git"},
 	} {
 		endAfter(tt.script)
 		got := tenttest.Run(t, project.Command("run", "true"))

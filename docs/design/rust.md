@@ -197,6 +197,7 @@ The list names the kind and never a filter, so git in a room cannot get the filt
   `tenter` knows by the path of the file it runs from that it was started by such a name.
   A link would not do, since the caller chooses the name that a program is given.
 - **The home folder**, which is an empty folder in memory at the looked-up path of `home`.
+  Outside, that path must lead to a folder or to nothing. Rust refuses anything else, such as `/dev/null`.
 - **The links** on the way to the home folder, and `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links.
   Rust reads them from the disk when it makes the tent.
   It adds none that lies in a place of the list, or that is such a place.
@@ -335,6 +336,7 @@ It ends with the exit code that it was given.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
 - **It removes the record**, also when it cannot read one of the two files.
   Without the list it says that it could not look for new protected names and links, and asks the user to look.
+  It says the same when the record itself is gone, as after `/run/user` was emptied, or cannot be used.
 - **It removes the empty folders that held [missing protected ones](paths.md#protected-folders-that-are-missing)**,
   at the top of each checkout that the list opens for writing,
   unless another live tent has a place or a folder to make there.
@@ -639,8 +641,10 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   One that `v1.0.0` left names the first process instead, and is still cleared up after.
 - **To stop git, the doorman sends `TERM` to the child**, which passes it on to git. After two seconds it kills the child.
 - **A room that is not made yet is asked to end in the same way**, also the one for questions.
-  Until `bwrap` has set up the first process of a tent, that process waits for it, and does not end when `bwrap` is killed.
+  Until `bwrap` has set up the first process of a tent, that process does not end when `bwrap` is killed.
   The child therefore kills `bwrap` and then all that is left in the session of `bwrap`, as `tenter run` does too.
+  When something else has killed `bwrap` before the program is started, both kill what is left and refuse the start.
+  Both watch `bwrap` while the program runs too, and kill what is left when it has ended.
   A room for questions that is made is killed at once.
 - **Before it clears up after a kill, it waits until the child has let go of the lock**, and then kills the first process and waits for its end.
   A child that is still there could start git after the locks of git were removed.
@@ -652,8 +656,8 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   the new program can ask for more than that, such as installing both files again,
   which is not needed when both are from one release.
 - **An outcome of the kind `bwrap` has the doorman [make the room once more](git.md#the-git-door)**, in a new folder.
-  The child writes that kind only when the first program in the room never said that it was ready,
-  and that program starts git only after it has said so and got its start message.
+  The child writes that kind only when it has sent the first program in the room no start message,
+  and that program starts git only after it has got one.
 - **After any other failure without a first process file, it looks its places up again**,
   and makes the room anew only when one of them is gone.
 

@@ -196,7 +196,8 @@ pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
 
 /// Kills every other process of the session that the process with the number leads.
 /// It waits for the end of the leader, but not for that of the others.
-/// The leader must have been killed and not been waited for by its parent, so that no other process has its number.
+/// The leader must have ended or be about to end, and its parent must not have waited for it,
+/// so that no other process has its number.
 pub(crate) fn kill_rest_of_session(leader: Pid) -> io::Result<()> {
     if let Some(held) = open(leader)? {
         // From then on it starts no process that the search would miss.

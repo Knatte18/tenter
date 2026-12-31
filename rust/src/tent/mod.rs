@@ -6,7 +6,7 @@ mod plan;
 
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, PipeReader};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
@@ -104,7 +104,7 @@ pub fn run(
 /// Returns the tent with the opened process.
 /// A tent that ends meanwhile is refused as one that ended early.
 fn watch_and_check(
-    mut tent: Tent,
+    tent: Tent,
     checks: Checks,
     first_process: Pid,
     file: Option<&FullPath>,
@@ -159,6 +159,12 @@ const ENDING_TIME: Timespec = Timespec {
     tv_nsec: 100_000_000,
 };
 
+/// The time for a look at how things are now.
+const NO_TIME: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
+
 /// The exit code of a program that `SIGKILL` ended.
 const KILLED: u8 = 128 + 9;
 
@@ -185,20 +191,68 @@ struct Tent {
     info: PipeReader,
 }
 
-/// The running `bwrap`, which leads a session of its own. It is killed with the tent when this is dropped.
-struct Bwrap(Child);
+/// The `bwrap` that was started, which leads a session of its own. It is killed with the tent when this is dropped.
+struct Bwrap {
+    process: Child,
+    /// That process opened, which can be read once it has ended.
+    watched: OwnedFd,
+    /// Whether its end was taken note of, after which another process can have its number.
+    is_waited_for: bool,
+}
+
+impl Bwrap {
+    /// Watches the process, which must lead a session of its own. It is killed when it cannot be watched.
+    fn watch(mut process: Child) -> io::Result<Self> {
+        match pidfd_open(Pid::from_child(&process), PidfdFlags::empty()) {
+            Ok(watched) => Ok(Self {
+                process,
+                watched,
+                is_waited_for: false,
+            }),
+            Err(error) => {
+                kill_session(&mut process);
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Reports whether it has ended, also when something else killed it.
+    fn has_ended(&self) -> bool {
+        ends_within(&self.watched, &NO_TIME)
+    }
+
+    /// Waits until it has ended by itself, and returns how.
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.process.wait()?;
+        self.is_waited_for = true;
+        Ok(status)
+    }
+
+    /// Waits until it has ended by itself, kills what is left of its session, and returns how it ended.
+    fn wait_and_kill_rest(&mut self) -> io::Result<ExitStatus> {
+        // Nobody is left to tell when the rest cannot be found.
+        let _ = kill_rest_of_session(Pid::from_child(&self.process));
+        self.wait()
+    }
+}
 
 impl Drop for Bwrap {
     fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(None)) {
-            // This fails only when it has ended meanwhile.
-            let _ = self.0.kill();
-            // Until bwrap has set up the first process of the tent, that one waits for it, and outlives it for ever.
-            // Nobody is left to tell when it cannot be found.
-            let _ = kill_rest_of_session(Pid::from_child(&self.0));
+        if !self.is_waited_for {
+            kill_session(&mut self.process);
         }
-        let _ = self.0.wait();
     }
+}
+
+/// Kills the process and the rest of the session that it leads, and waits for the end of the process.
+/// Nobody may have waited for it before.
+fn kill_session(leader: &mut Child) {
+    // This fails only when it has ended meanwhile.
+    let _ = leader.kill();
+    // The first process of a tent asks to end with bwrap only once the tent is set up, and outlives it until then.
+    // Nobody is left to tell when it cannot be found.
+    let _ = kill_rest_of_session(Pid::from_child(leader));
+    let _ = leader.wait();
 }
 
 impl Tent {
@@ -211,8 +265,14 @@ impl Tent {
     ) -> Result<(Self, Checks), Refusal> {
         loop {
             let (tent, checks) = Self::begin(list, ground, orders)?;
-            signals.wait_before_start(&tent.socket)?;
-            match Message::read(&tent.socket) {
+            signals.wait_before_start(&[tent.socket.as_fd(), tent.bwrap.watched.as_fd()])?;
+            // A first program can get ready although bwrap was killed, and nothing would then end the tent with this process.
+            let said = if tent.bwrap.has_ended() {
+                Err(ErrorKind::UnexpectedEof.into())
+            } else {
+                Message::read(&tent.socket)
+            };
+            match said {
                 Ok(Message::Ready) => return Ok((tent, checks)),
                 Ok(_) => {
                     return Err(Refusal::new(
@@ -265,8 +325,10 @@ impl Tent {
             .map_err(|error| Refusal::because("bwrap cannot be started", error))?;
         // The end of the tent is seen only when nobody outside holds its ends too.
         drop(files);
+        let bwrap = Bwrap::watch(bwrap)
+            .map_err(|error| Refusal::because("bwrap cannot be watched", error))?;
         let tent = Self {
-            bwrap: Bwrap(bwrap),
+            bwrap,
             streams,
             socket,
             info,
@@ -280,6 +342,10 @@ impl Tent {
         let carriers = Carriers::ready()
             .map_err(|error| Refusal::because("input and output cannot be carried", error))?;
         signals.keep_for_program()?;
+        // The first process may not have asked yet to end with bwrap when that was killed.
+        if self.bwrap.has_ended() {
+            return Err(NotStarted::Ended);
+        }
         self.start_program(start)?;
         Ok(carriers)
     }
@@ -348,14 +414,21 @@ impl Tent {
         let told = match role {
             // The socket ended when the program took over, so nothing can be passed on through it.
             Role::Becomes => signals
-                .pass_until_end(watched, &mut terminal, |signal| {
+                .pass_until_end(watched, &self.bwrap.watched, &mut terminal, |signal| {
                     rooms::signal_program(first_process, watched, signal);
                 })
                 .map(|()| None),
-            Role::Stays | Role::Serves => signals.follow(&self.socket, &mut terminal),
+            Role::Stays | Role::Serves => {
+                signals.follow(&self.socket, &self.bwrap.watched, &mut terminal)
+            }
         };
         let ended = told.and_then(|told| {
-            let status = self.bwrap.0.wait()?;
+            // With no exit code told, bwrap may have been killed before the first process asked to end with it,
+            // and nothing else would then end that process.
+            let status = match told {
+                Some(_) => self.bwrap.wait()?,
+                None => self.bwrap.wait_and_kill_rest()?,
+            };
             // `bwrap` can end a moment before the first process does, and with that one all others are gone.
             wait_for_process(watched)?;
             Ok(told.unwrap_or_else(|| code_of(status)))
@@ -382,14 +455,16 @@ impl Tent {
     }
 
     /// Reports whether `bwrap` or the opened first process has ended, or that process ends within a moment.
-    fn has_ended(&mut self, first_process: &OwnedFd) -> bool {
-        matches!(self.bwrap.0.try_wait(), Ok(Some(_))) || ends_within(first_process, &ENDING_TIME)
+    fn has_ended(&self, first_process: &OwnedFd) -> bool {
+        self.bwrap.has_ended() || ends_within(first_process, &ENDING_TIME)
     }
 
     /// Waits until `bwrap` has ended by itself, and returns what it said, or how it ended when it said nothing.
+    /// What is left of the tent is killed.
     fn last_words(mut self) -> Vec<u8> {
         drop(self.socket);
-        let ended = self.bwrap.0.wait();
+        // What is left could hold the errors open for ever.
+        let ended = self.bwrap.wait_and_kill_rest();
         let said = self.streams.read_errors().unwrap_or_default();
         let said = said.trim_ascii();
         match ended {

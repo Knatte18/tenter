@@ -72,6 +72,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   It can make any other protected name too, such as `.vscode`, deeper down than the top of a checkout,
   in a folder that is no checkout, and in a checkout past [the limits](paths.md#protected-folders-that-are-missing).
   Tenter names it [when the tent ends](camp.md#a-tent), but not when `tenter run` is killed.
+  When the record of the tent is gone by then, tenter only asks you to look yourself.
 - **An agent can push checkouts past those limits for later tents**,
   by making checkouts and protected names of its own. `tenter run` then says that some are left out.
   It can never do so to a checkout around the start folder.

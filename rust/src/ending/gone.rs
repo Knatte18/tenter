@@ -13,7 +13,7 @@ use rustix::io::Errno;
 use signal_hook::low_level::signal_name;
 
 use super::{Outcome, advice_for_machine, read_outcome, warn_of_lost_output};
-use crate::camp::Camps;
+use crate::camp::{Camps, Failure};
 use crate::finished::List;
 use crate::messages::warn;
 use crate::refusal::Refusal;
@@ -57,8 +57,7 @@ pub fn end(
     let own = match camps.take_over(folder, lock) {
         Ok(own) => own,
         Err(failure) => {
-            let start = b"the record of the tent stays as it is: ";
-            warn(&[start.as_slice(), &failure.text()].concat());
+            warn_of_lost_record(folder, &failure);
             return Ok(code.into());
         }
     };
@@ -76,6 +75,28 @@ pub fn end(
 /// Returns the number that the argument holds, and nothing when it holds none of the type.
 fn number<Number: FromStr>(argument: &OsStr) -> Option<Number> {
     argument.to_str()?.parse().ok()
+}
+
+/// Tells the user that the record in the folder could not be taken over for the reason given, and what to look for.
+fn warn_of_lost_record(folder: &Path, failure: &Failure) {
+    let is_gone =
+        fs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    let reason = if is_gone {
+        "the record of the tent is gone"
+    } else {
+        let start = b"the record of the tent stays as it is: ";
+        warn(&[start.as_slice(), &failure.text()].concat());
+        "the record of the tent cannot be used"
+    };
+    warn(look_yourself(reason).as_bytes());
+}
+
+/// Returns the words for a user who must look for new names and links themselves, for the reason given.
+fn look_yourself(reason: &str) -> String {
+    format!(
+        "tenter cannot look for new protected names and links, since {reason}: \
+         look yourself for new names such as .git, and for links, where the tent could write"
+    )
 }
 
 /// Tells the user what they must know about the tent with the folder given, but for the reason why no program was started.
@@ -101,10 +122,7 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
         Ok(list) => list,
         Err(reason) => {
             let words = if went.is_ok() {
-                format!(
-                    "tenter cannot look for new protected names and links, since {reason}: \
-                     look yourself for new names such as .git, and for links, where the tent could write"
-                )
+                look_yourself(&reason)
             } else {
                 format!("tenter cannot say what to do about the error below, since {reason}")
             };
@@ -178,8 +196,9 @@ fn advice(
 
 /// What the user can do when a folder may have been changed at a bad moment.
 const ADVICE_WHEN_CHANGED: &str = "something may have changed a folder while the tent was made, \
-    so run the command again. An empty file or folder, or a link, can then have been left on the real disk, \
-    in any place you can write";
+    so run the command again. If something did, an empty file or folder, or a link, can have been left on the real disk, \
+    in any place you can write. When a second run gives the same answer, \
+    run tenter up, which tries whether this machine can make tents";
 
 /// Why a search has no result.
 enum Unfinished {

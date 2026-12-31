@@ -13,13 +13,14 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::{self, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open};
 use serde_json::{Value, json};
 
 use lists::{link, place, raw};
@@ -298,6 +299,25 @@ fn attacks_that_work_outside_fail_in_a_tent() {
 /// Returns every process outside this one that has the path of the folder around the project in its arguments.
 fn processes_of(project: &Project) -> Vec<OwnedFd> {
     let wanted = project.around.as_os_str().as_bytes();
+    processes_where(|process| {
+        let arguments = fs::read(process.join("cmdline")).unwrap_or_default();
+        arguments
+            .windows(wanted.len())
+            .any(|window| window == wanted)
+    })
+}
+
+/// Returns every process of the session with the number.
+fn processes_in_session(session: &str) -> Vec<OwnedFd> {
+    processes_where(|process| {
+        let about = fs::read_to_string(process.join("stat")).unwrap_or_default();
+        let after_name = about.rsplit(") ").next().unwrap_or_default();
+        after_name.split(' ').nth(3) == Some(session)
+    })
+}
+
+/// Returns every process whose folder in `/proc` is one that `is_wanted` holds for.
+fn processes_where(is_wanted: impl Fn(&Path) -> bool) -> Vec<OwnedFd> {
     let entries = fs::read_dir("/proc").expect("/proc can be read");
     entries
         .filter_map(|entry| {
@@ -305,11 +325,7 @@ fn processes_of(project: &Project) -> Vec<OwnedFd> {
             let number = folder.file_name()?.to_str()?.parse().ok()?;
             // The process is held before it is looked at, so that another one cannot get its number.
             let held = pidfd_open(Pid::from_raw(number)?, PidfdFlags::empty()).ok()?;
-            let arguments = fs::read(folder.join("cmdline")).ok()?;
-            let is_wanted = arguments
-                .windows(wanted.len())
-                .any(|window| window == wanted);
-            is_wanted.then_some(held)
+            is_wanted(&folder).then_some(held)
         })
         .collect()
 }
@@ -371,6 +387,68 @@ fn nothing_is_left_of_a_tent_that_ends_or_is_killed() {
     test_run.kill().unwrap();
     test_run.wait().unwrap();
     wait_until_gone(&processes);
+
+    check_that_a_tent_ends_with_its_bwrap(&project);
+}
+
+/// Has `bwrap` killed while it makes a tent, and checks that the start is refused and leaves no process.
+fn check_that_a_tent_ends_with_its_bwrap(project: &Project) {
+    let told = project.around.join("bwrap-number");
+    let ran = project.folder.join("ran");
+    let tell = format!("echo $$ >'{}'", told.display());
+    // The first one is always gone before the processes of the tent can ask the kernel to end with it.
+    let killed = format!("{tell}; /usr/bin/bwrap \"$@\" & kill -KILL $$");
+    let killed = project.stand_in_for_bwrap("killed", &killed);
+    let real = project.stand_in_for_bwrap("real", &format!("{tell}; exec /usr/bin/bwrap \"$@\""));
+    let rounds = iter::once((&killed, false)).chain(iter::repeat_n((&real, true), 5));
+    for (bwrap, is_killed_here) in rounds {
+        let mut list = project.list("echo ran >ran; read -r line");
+        list["bwrap"] = bwrap.clone();
+        let mut maker = project.tent(&list, USUAL_LIMITS);
+        let maker = maker
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let number = wait_for_bwrap(&told, is_killed_here);
+        if is_killed_here {
+            let process = Pid::from_raw(number.parse().unwrap()).unwrap();
+            kill_process(process, Signal::KILL).unwrap();
+        }
+        // This also ends the input, so a program that runs all the same ends by itself.
+        let ended = maker.wait_with_output().unwrap();
+        let is_refused = ended.status.code() == Some(125);
+        // The kill here can come so late that the program runs, and then ends that.
+        let is_late = is_killed_here && ended.status.code() == Some(137);
+        assert!(is_refused || is_late, "{ended:?}");
+        // A kill here between the start message and its answer refuses a program that has run.
+        assert!(
+            is_killed_here || !ran.exists(),
+            "the program ran: {ended:?}"
+        );
+        wait_until_gone(&processes_in_session(&number));
+        fs::remove_file(&told).unwrap();
+        if ran.exists() {
+            fs::remove_file(&ran).unwrap();
+        }
+    }
+}
+
+/// Returns the number of the process that writes it in the file, once it is there and,
+/// when `is_awaited` holds, that process has become `bwrap`.
+fn wait_for_bwrap(told: &Path, is_awaited: bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let written = fs::read_to_string(told).unwrap_or_default();
+        if let Some(number) = written.strip_suffix('\n') {
+            let name = fs::read(format!("/proc/{number}/comm")).unwrap_or_default();
+            if !is_awaited || name == b"bwrap\n" {
+                return number.to_owned();
+            }
+        }
+        assert!(Instant::now() < deadline, "no bwrap came");
+        thread::yield_now();
+    }
 }
 
 /// Returns the numbers of all processes that the one with the number has started, and of those that they have.
@@ -470,6 +548,8 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
         list["program"] = json!({"name": raw(name), "path": path, "arguments": []});
         list
     };
+    let mut with_a_home_that_is_no_folder = project.list("echo started");
+    with_a_home_that_is_no_folder["user"]["home"] = raw("/dev/null");
     let many_links = (0..3000).map(|number| link(format!("/{number:04}"), "a"));
     let cases = [
         (
@@ -483,6 +563,12 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
             with_places(project.places(&[&missing])),
             USUAL_LIMITS,
             "missing cannot be opened: No such file",
+        ),
+        (
+            "a home folder that is something else",
+            with_a_home_that_is_no_folder,
+            USUAL_LIMITS,
+            "the home folder /dev/null cannot be used",
         ),
         (
             "more arguments than bwrap takes",

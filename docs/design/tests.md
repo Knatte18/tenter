@@ -290,6 +290,10 @@ From step 2:
 - When `tenter run` is killed after `bwrap` has made the tent and before the start message,
   the program has never run and no process of the tent is left.
   A pipe in the place of the first process file holds it at that moment.
+- When `bwrap` is killed while it makes the tent, `tenter run` refuses the start, and no process of the tent is left.
+  The test kills the real one as soon as it appears,
+  and has a script in its place that dies before the tent's processes can ask to end with it.
+- When the record of a tent is gone at its end, `tenter run` says so, and asks the user to look for new protected names.
 - An old pack is replaced, and a changed one is kept with tenter's own beside it.
   A replacing that was cut off is finished by the next `tenter up` or `tenter run`.
 - The first tent names no change. A changed policy prints its changed lines once.
