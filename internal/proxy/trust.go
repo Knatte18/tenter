@@ -8,12 +8,15 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/Knatte18/tenter/internal/netlog"
 )
 
 // endEncryption opens a tunnel to the proxy itself, which takes the part of the server at asked.
 // The connection then goes to whoever answers the requests to that address.
+// It returns once the connection is closed, and logs one that ended before anything came on it.
 func (tent *tentHandler) endEncryption(to http.ResponseWriter, asked address) {
 	connection, err := openTunnel(tent.ended, to)
 	if err != nil {
@@ -40,7 +43,42 @@ func (tent *tentHandler) endEncryption(to http.ResponseWriter, asked address) {
 		connection.Close()
 		return
 	}
-	tent.trusted[asked.String()].hand(encrypted)
+	// Closing the encrypted connection instead would first try to send the program a last message.
+	stop := context.AfterFunc(tent.ended, func() { connection.Close() })
+	defer stop()
+	watched := &watchedConnection{Conn: encrypted, closed: make(chan struct{})}
+	tent.trusted[asked.String()].hand(watched)
+	<-watched.closed
+	// Some programs look at the certificate only now, and close the connection when they do not trust it.
+	if !watched.hasGiven.Load() {
+		tent.log.Add(netlog.Request{Address: asked.logged(), Outcome: netlog.RefusedNoRequest})
+	}
+}
+
+// watchedConnection is an encrypted connection that tells when it is closed, and whether anything came on it.
+type watchedConnection struct {
+	*tls.Conn
+	// hasGiven is true once a read has given something.
+	hasGiven atomic.Bool
+	closing  sync.Once
+	// closed is closed after the connection is.
+	closed chan struct{}
+}
+
+// Read implements io.Reader.
+func (watched *watchedConnection) Read(data []byte) (int, error) {
+	count, err := watched.Conn.Read(data)
+	if count > 0 {
+		watched.hasGiven.Store(true)
+	}
+	return count, err
+}
+
+// Close implements net.Conn.
+func (watched *watchedConnection) Close() error {
+	err := watched.Conn.Close()
+	watched.closing.Do(func() { close(watched.closed) })
+	return err
 }
 
 // handedListener is a listener for connections that are opened already.

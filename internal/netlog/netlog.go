@@ -24,6 +24,7 @@ const (
 	RefusedProtocol       Outcome = "refused, asks for another protocol"
 	RefusedOtherName      Outcome = "refused, asks for another name than the address"
 	RefusedHandshake      Outcome = "refused, no encryption was agreed on"
+	RefusedNoRequest      Outcome = "refused, the connection ended before any request"
 	RefusedLargeHeaders   Outcome = "refused, too large headers for an address with a login"
 	RefusedWithoutLogin   Outcome = "refused, without the login of the tent"
 	RefusedLoginElsewhere Outcome = "refused, with the login of the tent in another header"

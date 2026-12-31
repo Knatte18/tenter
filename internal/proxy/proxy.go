@@ -20,6 +20,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -299,10 +300,14 @@ type destination struct {
 // It calls change with the request that goes out, right before it does.
 func (proxy *campProxy) passOn(to http.ResponseWriter, request *http.Request, asked destination,
 	record func(netlog.Outcome), change func(*http.Request)) {
-	var recorded sync.Once
-	recordOnce := func(outcome netlog.Outcome) { recorded.Do(func() { record(outcome) }) }
+	isReached := false
 	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) { recordOnce(netlog.LetThrough) },
+		GotConn: func(httptrace.GotConnInfo) {
+			if !isReached {
+				isReached = true
+				record(netlog.LetThrough)
+			}
+		},
 	}))
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -334,7 +339,12 @@ func (proxy *campProxy) passOn(to http.ResponseWriter, request *http.Request, as
 		FlushInterval: -1,
 		ErrorLog:      log.New(io.Discard, "", 0),
 		ErrorHandler: func(to http.ResponseWriter, _ *http.Request, err error) {
-			recordOnce(outcomeOf(err))
+			if isReached {
+				answerError(to, fmt.Errorf("the proxy reached %s but got no whole answer, "+
+					"so the server may have carried out the request: %w", asked, err))
+				return
+			}
+			record(outcomeOf(err))
 			answerError(to, fmt.Errorf("the proxy did not reach %s: %w", asked, err))
 		},
 	}
@@ -356,12 +366,15 @@ func answerError(to http.ResponseWriter, err error) {
 	http.Error(to, text, code)
 }
 
-// explain returns what the tent is told about a request that err kept from its server.
-// The code is 403 for a refusal, and 502 for a server that is not reached.
+// ownAddress matches this machine's end of a connection, as the errors of the library name it before the other end.
+var ownAddress = regexp.MustCompile(`\S+:\d+->`)
+
+// explain returns what the tent is told about a request that got no whole answer because of err.
+// The code is 403 for a refusal, and 502 for any other error. The text never says which address the proxy connected from.
 func explain(err error) (code int, text string) {
 	var refused *refusal
 	if errors.As(err, &refused) {
 		return http.StatusForbidden, "tenter's proxy refuses this address: " + refused.reason
 	}
-	return http.StatusBadGateway, err.Error()
+	return http.StatusBadGateway, ownAddress.ReplaceAllString(err.Error(), "")
 }

@@ -96,9 +96,10 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 		// server is the name in the handshake, and host the one in the request. Each is the entry's when it is empty.
 		server, host string
 		// asked is the first line of the request, without the version.
+		// When it is empty, the program closes the connection once the encryption is agreed on.
 		asked   string
 		headers []string
-		// code is 0 when no encryption is to begin.
+		// code is 0 when no answer is to come.
 		code int
 		// text is part of the answer.
 		text string
@@ -116,6 +117,7 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 		{"second, not listed", two, "", "", "GET /backend/files/content", nil, 403, "under allow", "", netlog.RefusedNotAllowed},
 		{"second, another host", two, "", one, "POST /backend/responses", nil, 403, one, "", netlog.RefusedOtherName},
 		{"second, another name in the handshake", two, one, "", "POST /backend/responses", nil, 0, "", "", netlog.RefusedOtherName},
+		{"second, closed without a request", two, "", "", "", nil, 0, "", "", netlog.RefusedNoRequest},
 		{"third", three, "", "", "POST /v1internal:generate", nil, 302, "/v1internal:generate ", "Bearer KEY-THREE", netlog.LetThrough},
 		{"expired", "api.example.com", "", "", "GET /", nil, 401, "has expired", "", netlog.RefusedLoginExpired},
 		{"end that cannot be read", "here.example.com", "", "", "GET /", nil, 401, "counts as expired", "", netlog.RefusedLoginExpired},
@@ -137,8 +139,8 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 			connection := tent.connect(t, socket)
 			if entry.Trust != "" {
 				encrypted, err := encrypt(t, tent, connection, tt.entry, orElse(tt.server, tt.entry))
-				if (err == nil) != (tt.code != 0) {
-					t.Fatalf("the handshake gave %v; want an answer with %d", err, tt.code)
+				if isAgreed := tt.code != 0 || tt.asked == ""; (err == nil) != isAgreed {
+					t.Fatalf("the handshake gave %v; want an encryption: %v", err, isAgreed)
 				}
 				if err == nil && encrypted.ConnectionState().NegotiatedProtocol != "http/1.1" {
 					t.Errorf("the proxy chose %q; want http/1.1", encrypted.ConnectionState().NegotiatedProtocol)
@@ -161,11 +163,16 @@ func TestWholeEntriesGetTheirKeyFromPolicyToServer(t *testing.T) {
 			if keys := strings.Join(got.keys, " and "); keys != tt.key {
 				t.Errorf("the server got the keys %q; want %q", keys, tt.key)
 			}
-			// A handshake that fails is logged when the proxy sees it, which can be after the program does.
-			text, logged := tent.logged(t)
+			connection.Close()
+			// A connection without an answer is logged when the proxy sees its end, which can be after the program does.
+			_, logged := tent.logged(t)
 			for tooLate := time.Now().Add(10 * time.Second); len(logged) == 0 && time.Now().Before(tooLate); {
-				text, logged = tent.logged(t)
+				_, logged = tent.logged(t)
 			}
+			// The log is whole once the proxy has ended.
+			tent.end()
+			<-tent.stopped
+			text, logged := tent.logged(t)
 			if len(logged) != 1 || logged[0].Address != tt.entry || logged[0].Outcome != tt.outcome || logged[0].Folder != "app" {
 				t.Errorf("the log holds %+v; want one line for %s in app: %s", logged, tt.entry, tt.outcome)
 			}

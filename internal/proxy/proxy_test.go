@@ -127,10 +127,26 @@ func (w *world) outside() proxy.Outside {
 }
 
 // serveTent serves a tent with the list given in a world with a server that does not encrypt.
+// The server cuts off a request for /cut without an answer, and answers one for /large with too large headers.
 // It returns a connection from the tent and what ends the tent.
 func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, end func()) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(to http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/cut":
+			taken, _, err := http.NewResponseController(to).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			// Without a wait for what is unsent, closing resets the connection.
+			if err := errors.Join(taken.(*net.TCPConn).SetLinger(0), taken.Close()); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/large":
+			to.Header().Set("X-Large", strings.Repeat("a", 70<<10))
+		}
 		fmt.Fprintf(to, "host %s, path %s, login %q", request.Host, request.RequestURI, request.Header.Get("Proxy-Authorization"))
 	}))
 	t.Cleanup(server.Close)
@@ -426,10 +442,16 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 	}{
 		{listed, 200, wantPage},
 		{"GET http://other.no/ HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
+		{"POST http://nrk.no/cut HTTP/1.1\r\nHost: nrk.no\r\nContent-Length: 0\r\n\r\n", 502, "may have carried out the request"},
+		{"GET http://nrk.no/large HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 502, "headers exceeded 65536 bytes"},
 		{listed, 200, wantPage},
 	} {
-		if code, text := ask(t, connection, answers, one.request); code != one.code || !strings.Contains(text, one.text) {
+		code, text := ask(t, connection, answers, one.request)
+		if code != one.code || !strings.Contains(text, one.text) {
 			t.Errorf("%q gave %d %q; want %d with %q", one.request, code, text, one.code, one.text)
+		}
+		if strings.Contains(text, "did not reach") || strings.Contains(text, "->") {
+			t.Errorf("%q gave %q; want no word of a server not reached, or of the address the proxy connected from", one.request, text)
 		}
 	}
 
@@ -444,7 +466,7 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 		}
 	}
 	w.mutex.Lock()
-	want := []string{"23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:443"}
+	want := []string{"23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:443"}
 	if !slices.Equal(w.reached, want) {
 		t.Errorf("the proxy connected to %q; want %q", w.reached, want)
 	}

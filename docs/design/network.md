@@ -36,6 +36,11 @@ network: [learn.microsoft.com, nrk.no]
   with a text that says to use `https`.
 - Each request is judged by itself, by the address it asks for, and never by its `Host`.
 - When the proxy cannot finish a check, or does not reach the server, it lets nothing through.
+- When the proxy reaches the server but gets no whole headers of an answer to a request that it reads itself,
+  the code is `502`, and the text says that the server may have carried out the request.
+  The log says `let through`.
+  A server with which the proxy agrees on no encryption counts as not reached, since no request was sent to it.
+- A text with the code `502` never holds the address that the proxy connected from.
 - **One tent cannot use up the proxy for the others:**
   - Each tent can have 256 connections open at once, over all its ways out, and gets the code `503` for the next one.
     When many more come at once, some are closed without an answer.
@@ -108,6 +113,9 @@ TIME                 FOLDER        ADDRESS          RESULT
 - The address has its port when that is not 443.
 - For an address with [rules](#logins-the-agent-never-sees) the method and the path stand there too, without what follows `?`.
   Other traffic is encrypted, so the log shows the site, but not the page or what was sent.
+- A connection to an address with [`trust`](#a-program-that-takes-only-https) that ends before anything has come on it
+  is logged as `refused, the connection ended before any request`.
+  The program has then often refused the camp's certificate, as `curl` does without the file that the variable names.
 - No header, body or key is ever in it.
   What the agent chose is written with ordinary characters only, and cut at 200.
 - `tenter log --refused` shows each refused address once, with the reasons.
