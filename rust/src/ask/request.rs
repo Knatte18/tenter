@@ -118,9 +118,10 @@ pub fn send(key: &str, value: &str, reason: &str) -> Result<u64, Refusal> {
     let content = serde_json::to_vec(&request)
         .map_err(|error| Refusal::because("the request cannot be written", error))?;
     let mut connection = UnixStream::connect(SOCKET).map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
-            Refusal::new("the camp does not answer: someone outside the tent must run tenter up")
-        }
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => Refusal::new(
+            "the camp does not answer: try again in a few seconds, \
+             and when that does not help, someone outside the tent must run tenter up",
+        ),
         _ => Refusal::because("the camp cannot be reached", error),
     })?;
     let failed = |error| Refusal::because("the camp gave no answer", error);

@@ -68,6 +68,16 @@ fn a_script_works_in_the_project_and_its_end_comes_out() {
             "mkdir a b; echo moved >a/file; mv a/file b/; cat b/file",
             (0, "moved\n", ""),
         ),
+        (
+            "a question to a camp that does not answer",
+            "tenter ask network nrk.no why",
+            (
+                125,
+                "",
+                "tenter: error: the camp does not answer: try again in a few seconds, \
+                 and when that does not help, someone outside the tent must run tenter up\n",
+            ),
+        ),
     ];
     for (name, script, want) in cases {
         let mut tent = project

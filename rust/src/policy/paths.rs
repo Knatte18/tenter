@@ -120,7 +120,7 @@ impl PathLine {
                 b" has a * or ${ in its path, which tenter cannot use",
             ]));
         }
-        self.resolve_with(home, |variable| {
+        let text = self.filled_in(home, |variable| {
             let name = variable.name.as_bytes();
             let value = (environment.variable)(variable.name).unwrap_or_default();
             if value.is_empty() {
@@ -141,23 +141,24 @@ impl PathLine {
                 return Err(self.refuse(&[b"the variable ", name, reason, &value]));
             }
             Ok(value)
-        })
+        })?;
+        self.classify(&text, &text)
     }
 
     /// Refuses a line that breaks a rule whatever its variable holds.
     fn check_without_environment(&self) -> Result<(), LineError> {
-        self.resolve_with(b"/home", |variable| {
+        let text = self.filled_in(b"/home", |variable| {
             Ok(variable.fallback.unwrap_or("/variable").into())
-        })
-        .map(drop)
+        })?;
+        self.classify(&text, self.text.as_bytes()).map(drop)
     }
 
-    /// Returns the path that the line names, with `home` for a leading `~` and what `value_of` returns for the variable.
-    fn resolve_with(
+    /// Returns the text of the line, with `home` for a leading `~` and what `value_of` returns for the variable.
+    fn filled_in(
         &self,
         home: &[u8],
         value_of: impl Fn(&Variable) -> Result<Vec<u8>, LineError>,
-    ) -> Result<Path, LineError> {
+    ) -> Result<Vec<u8>, LineError> {
         let mut text = self.text.as_bytes().to_vec();
         // What a variable holds has no ${, so only the rest of the line can break a rule about it.
         let mut written = self.text.as_str();
@@ -173,7 +174,7 @@ impl PathLine {
             return Err(self.refuse(&[reason]));
         }
         self.check_words(written)?;
-        self.classify(&text)
+        Ok(text)
     }
 
     /// Returns the variable that the line starts with.
@@ -220,10 +221,8 @@ impl PathLine {
     }
 
     /// Returns the path that `text` names, and refuses a form that the line's key does not take.
-    fn classify(&self, text: &[u8]) -> Result<Path, LineError> {
-        if text.is_empty() {
-            return Err(self.refuse(&[self.key.word().as_bytes(), b" has an empty value"]));
-        }
+    /// A refusal shows the path as `shown`.
+    fn classify(&self, text: &[u8], shown: &[u8]) -> Result<Path, LineError> {
         let parts: Vec<&[u8]> = text.split(|&byte| byte == b'/').collect();
         let form = match parts[0] {
             b"" => PathForm::Full,
@@ -236,7 +235,7 @@ impl PathLine {
             if form == PathForm::Bare || text.contains(&b'*') {
                 let reason =
                     b"path takes one folder, as a full path or one that starts with . or .., and not ";
-                return Err(self.refuse(&[reason, text]));
+                return Err(self.refuse(&[reason, shown]));
             }
             let text = trim_slashes(text);
             return Ok(Path {
@@ -247,21 +246,22 @@ impl PathLine {
         }
         let Some(cleaned) = clean(text).filter(|_| !parts.contains(&b"..".as_slice())) else {
             let reason = b" holds a ..: write the full path of a place outside the policy's path";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         };
         if form == PathForm::Relative && self.is_in_pack {
             let reason = b" is relative, and a pack takes only full paths";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         }
         match self.key {
-            key if key.opens_for_writing() => self.check_write(form, text, &parts)?,
+            key if key.opens_for_writing() => self.check_write(form, &parts, shown)?,
             Key::Files | Key::File if is_folder || text.contains(&b'*') => {
-                return Err(self.refuse(&[text, b" must name one file"]));
+                return Err(self.refuse(&[shown, b" must name one file"]));
             }
             _ => {}
         }
         if form == PathForm::Bare {
-            self.check_bare(text)?;
+            self.check_own_folders(&parts, shown)?;
+            self.check_bare(text, shown)?;
         }
         Ok(Path {
             form,
@@ -271,40 +271,59 @@ impl PathLine {
     }
 
     /// Refuses a path to open for writing that names or leads into a name that tenter protects.
-    fn check_write(&self, form: PathForm, text: &[u8], parts: &[&[u8]]) -> Result<(), LineError> {
+    /// `parts` are those between the slashes of the path, which a refusal shows as `shown`.
+    fn check_write(&self, form: PathForm, parts: &[&[u8]], shown: &[u8]) -> Result<(), LineError> {
         if parts.contains(&b".git".as_slice()) {
             let reason = b" leads to a .git, and nothing opens a .git for writing";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         }
         if form == PathForm::Relative && parts.iter().any(|part| is_protected(part)) {
             let reason =
                 b" leads to a name that tenter protects, which only its bare name opens, as in write: [.vscode]";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         }
         Ok(())
     }
 
-    /// Refuses a bare name where the line's key takes none.
-    fn check_bare(&self, text: &[u8]) -> Result<(), LineError> {
+    /// Refuses a path without a start that leads to a folder of tenter's own,
+    /// where the line's key refuses it with a start too.
+    /// `parts` are those between the slashes of the path, which a refusal shows as `shown`.
+    fn check_own_folders(&self, parts: &[&[u8]], shown: &[u8]) -> Result<(), LineError> {
+        let is_taken = matches!(self.key, Key::Exclude | Key::Cache | Key::File);
+        if !is_taken && parts.contains(&b".tenter".as_slice()) {
+            let reason = b" leads to a .tenter, which is always closed";
+            return Err(self.refuse(&[shown, reason]));
+        }
+        if self.key == Key::Write && parts.contains(&b"_tenter".as_slice()) {
+            let reason =
+                b" leads to a _tenter, and nothing opens a _tenter for writing: change the policy outside the tent";
+            return Err(self.refuse(&[shown, reason]));
+        }
+        Ok(())
+    }
+
+    /// Refuses the bare name in `text` where the line's key takes none.
+    /// A refusal shows the name as `shown`.
+    fn check_bare(&self, text: &[u8], shown: &[u8]) -> Result<(), LineError> {
         let name = trim_slashes(text);
         let is_protected = self.key.opens_for_writing() && is_protected(name);
         if name.contains(&b'/') {
-            return Err(self.refuse(&[text, b" must start with ./, / or ~/"]));
+            return Err(self.refuse(&[shown, b" must start with ./, / or ~/"]));
         }
         if self.key == Key::Exclude || is_protected && !self.is_in_pack {
             return Ok(());
         }
         if is_protected {
             let reason = b" is a name that tenter protects, and a pack cannot open it";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         }
         if self.is_in_pack {
             let reason = b" is a bare name, and a pack takes only full paths here";
-            return Err(self.refuse(&[text, reason]));
+            return Err(self.refuse(&[shown, reason]));
         }
         let key = self.key.word().as_bytes();
         Err(self.refuse(&[
-            text,
+            shown,
             b" is a bare name, which ",
             key,
             b" does not take: write ./",
@@ -348,7 +367,7 @@ impl Reader {
             let source = self.checked("files", value)?;
             let cleaned = clean(source.as_bytes())
                 .filter(|cleaned| !source.starts_with('/') && cleaned != b".")
-                .filter(|_| !source.is_empty() && !source.contains("${"))
+                .filter(|_| !source.contains("${"))
                 .and_then(|cleaned| String::from_utf8(cleaned).ok());
             let source = cleaned.ok_or_else(|| {
                 let reason = format!("{source} must name a file in the folder of ready-made files");

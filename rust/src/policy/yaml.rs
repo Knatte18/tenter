@@ -182,22 +182,21 @@ impl Reader {
         Ok(entries)
     }
 
-    /// Returns the text of a node under `key`, and refuses a node that is not a text.
+    /// Returns the text of a node under `key`, and refuses a node that is not a text or that is empty.
     pub(super) fn checked<'a>(&self, key: &str, node: &'a Node) -> Result<&'a str, LineError> {
         let Content::Text { text, is_plain } = &node.content else {
             let reason = format!("{key} takes a text here, not a list or a map");
             return Err(self.refuse(node, reason));
         };
-        match text.as_str() {
-            "~" if *is_plain => Err(self.refuse(
-                node,
-                "a ~ alone means nothing in YAML: write \"~\" in quotes for your home folder",
-            )),
-            "" | "null" | "Null" | "NULL" if *is_plain => {
-                Err(self.refuse(node, format!("{key} has an empty value")))
-            }
-            _ => Ok(text),
+        if *is_plain && text == "~" {
+            let reason =
+                "a ~ alone means nothing in YAML: write \"~\" in quotes for your home folder";
+            return Err(self.refuse(node, reason));
         }
+        if text.is_empty() || *is_plain && matches!(text.as_str(), "null" | "Null" | "NULL") {
+            return Err(self.refuse(node, format!("{key} has an empty value")));
+        }
+        Ok(text)
     }
 }
 

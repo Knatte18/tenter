@@ -101,6 +101,10 @@ fn takes_one_value_and_a_reason_that_show_as_they_are() {
     for (key, value) in refused {
         assert!(Line::new(key, value).is_err(), "{key}: {value:?}");
     }
+    for key in ["network", "commands", "read", "write"] {
+        let reason = Line::new(key, "").unwrap_err();
+        assert!(reason.contains("the value is empty"), "{key}: {reason}");
+    }
 
     let reasons = [
         ("å".repeat(200), true),

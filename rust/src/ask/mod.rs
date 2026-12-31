@@ -64,6 +64,11 @@ impl Line {
                  can be asked for, and not a line under {key}"
             ));
         }
+        if value.is_empty() {
+            return Err(format!(
+                "the value is empty: say what the line under {key} is to open"
+            ));
+        }
         check_text("the line", &line_with(key, value))?;
         if matches!(key, "read" | "write") {
             check_path(value)?;

@@ -220,7 +220,7 @@ impl Reader {
     fn commands(&self, value: &Node) -> Result<Vec<Name>, LineError> {
         self.names("commands", value, |name| {
             let is_wrong =
-                matches!(name, "" | "." | "..") || name.contains(['/', '*']) || name.contains("${");
+                matches!(name, "." | "..") || name.contains(['/', '*']) || name.contains("${");
             is_wrong.then(|| {
                 format!("commands takes the bare names of programs, such as git, and not {name}")
             })

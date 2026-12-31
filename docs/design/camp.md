@@ -198,7 +198,7 @@ A `tenter run` started meanwhile waits for the new daemon.
 When the new daemon does not start, the camp has crashed, and `tenter up` says so.
 A request under way is cut off, and the agent must send it again.
 So are a git command and a command that runs outside, and the agent must first look at whether it was done.
-A request to the proxy, a git command or a command that runs outside is refused
+A request to the proxy, a git command, a `tenter ask` or a command that runs outside is refused
 when it begins while the process that takes it is being replaced.
 It was not done, and the refusal says to try again in a few seconds.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
