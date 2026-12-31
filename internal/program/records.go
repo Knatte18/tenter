@@ -19,7 +19,8 @@ type RecordsFolder struct {
 	Path string
 }
 
-// OpenToAdd opens the file called name for adding to it, and makes it and the folder when they are missing.
+// OpenToAdd opens the file called name for reading it and adding to it.
+// It makes the file and the folder when they are missing.
 // A folder that it makes is ignored by git. It follows no link and never waits.
 // The error names what to remove when something else than an ordinary file has the name.
 func (records RecordsFolder) OpenToAdd(name string) (*os.File, error) {
@@ -37,7 +38,7 @@ func (records RecordsFolder) OpenToAdd(name string) (*os.File, error) {
 		// What is to be written matters more than this file, which tenter up makes when it is missing.
 		_ = ignoreAllInGit(folder)
 	}
-	const adding = syscall.O_WRONLY | syscall.O_APPEND | syscall.O_CREAT |
+	const adding = syscall.O_RDWR | syscall.O_APPEND | syscall.O_CREAT |
 		syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
 	path := filepath.Join(records.Path, name)
 	errNotOrdinary := fmt.Errorf("%s must be an ordinary file: remove it", path)

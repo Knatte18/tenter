@@ -84,6 +84,27 @@ func socketFolder(t *testing.T) string {
 	return folder
 }
 
+// pathFromWorkingFolder returns the relative path that leads from the working folder to folder.
+func pathFromWorkingFolder(t *testing.T, folder string) string {
+	t.Helper()
+	working, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A link on the way would make the steps up lead elsewhere.
+	if working, err = filepath.EvalSymlinks(working); err != nil {
+		t.Fatal(err)
+	}
+	if folder, err = filepath.EvalSymlinks(folder); err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(working, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return relative
+}
+
 // inBase64 returns text as the messages have it.
 func inBase64(text string) string {
 	return base64.StdEncoding.EncodeToString([]byte(text))
@@ -170,9 +191,23 @@ func TestProxyServesATentUntilTheDaemonForgetsIt(t *testing.T) {
 	}
 	mustServe("shop", shop)
 	mustServe("two", two)
-	daemon.say(t, serve("gone", filepath.Join(home, "gone")))
-	if said := daemon.next(t); strings.Contains(said, `"refusal":null`) {
-		t.Errorf("asked to serve a tent without a socket folder, the proxy said %s; want a refusal", said)
+	// A proxy that took the relative path would put its socket in the place of the file.
+	kept := socketFolder(t)
+	keptFile := filepath.Join(kept, proxy.SocketName)
+	if err := os.WriteFile(keptFile, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{filepath.Join(home, "gone"), "", pathFromWorkingFolder(t, kept)} {
+		daemon.say(t, serve("gone", folder))
+		if said := daemon.next(t); strings.Contains(said, `"refusal":null`) {
+			t.Errorf("asked to serve a tent with the socket folder %q, the proxy said %s; want a refusal", folder, said)
+		}
+	}
+	if content, err := os.ReadFile(keptFile); string(content) != "kept" {
+		t.Errorf("after the refusals, the file holds %q, %v; want it kept", content, err)
+	}
+	if entries, err := os.ReadDir(kept); len(entries) != 1 {
+		t.Errorf("after the refusals, the folder holds %v, %v; want only the file", entries, err)
 	}
 
 	connection, err := net.Dial("unix", filepath.Join(shop, "via-28129"))

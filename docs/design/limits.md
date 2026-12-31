@@ -299,6 +299,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   and for every tent of the camp for the rest of the day once the file of that day is full.
   When the proxy or the camp daemon is killed, the counts of the last minute are lost,
   and so are those since the file was full or could not be written.
+  When the machine stops while a line is written, that line can be cut off, and what it tells is lost.
+  A full disk can also leave a line cut off, and its requests are then only counted.
   A request whose headers take more than 64 KiB, are cut off or have the wrong form is refused without a line or a count.
   An agent outside the tents can change or remove the log.
 - **A tent can see counts for the whole machine** in `/proc/stat`, such as how many processes have started.

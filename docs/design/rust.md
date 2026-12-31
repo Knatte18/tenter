@@ -574,6 +574,7 @@ The proxy, in Go, writes [the log](network.md#the-log), and `tenter log`, in Rus
 Each day has a file in `.tenter`, `network-<day>.log`, with the day in UTC as in `network-2026-12-25.log`.
 Each line is one JSON object. It has ordinary texts, since the proxy writes only visible ASCII and spaces in them.
 A field without a value is left out.
+When the last line was cut off, the proxy begins a new one after it, so only the cut line cannot be read.
 
 | Field | What it is |
 | --- | --- |
@@ -845,6 +846,7 @@ The proxy refuses another version in its answer, and ends with a report at a mes
   An entry that the tent does not have, or that has no login that is renewed, ends the proxy as a fault.
 - For each `serve`, the proxy listens on [its sockets](#what-go-and-rust-both-know) in the socket folder,
   in the place of earlier ones.
+  It refuses a socket folder that is not a full path before it makes or removes anything.
 - After `forget`, the tent's connections are cut off. Once the daemon closes its socket, this holds for all tents.
   The process ends when the log is written.
 

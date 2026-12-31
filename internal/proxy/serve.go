@@ -140,7 +140,11 @@ func (proxy *campProxy) serve(message program.ProxyServeMessage) error {
 	if err != nil {
 		return err
 	}
-	listeners, err := listenFor(list, string(message.SocketFolder))
+	folder := string(message.SocketFolder)
+	if !filepath.IsAbs(folder) {
+		return fmt.Errorf("the socket folder %q is not a full path", folder)
+	}
+	listeners, err := listenFor(list, folder)
 	if err != nil {
 		return err
 	}

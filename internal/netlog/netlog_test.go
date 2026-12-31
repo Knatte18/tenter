@@ -231,9 +231,33 @@ func TestLogLosesNoCountAndKeepsNoOldFile(t *testing.T) {
 		if err := os.Remove(inFolder(today)); err != nil {
 			t.Fatal(err)
 		}
+
+		// The last line is cut off, and made whole again once the lines after it are written.
+		tent.Add(netlog.Request{Address: "one.no", Outcome: netlog.LetThrough})
+		whole, err := os.ReadFile(inFolder(today))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut := whole[:len(whole)-30]
+		if err := os.WriteFile(inFolder(today), cut, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tent.Add(netlog.Request{Address: "two.no", Outcome: netlog.LetThrough})
+		tent.Add(netlog.Request{Address: "three.no", Outcome: netlog.LetThrough})
 		log.Stop()
+		written, err := os.ReadFile(inFolder(today))
+		if err != nil {
+			t.Fatal(err)
+		}
+		added, beginsNewLine := bytes.CutPrefix(written, slices.Concat(cut, []byte("\n")))
+		if !beginsNewLine {
+			t.Fatalf("after a cut line the log is\n%s; want the next request on a new line", written)
+		}
+		if err := os.WriteFile(inFolder(today), slices.Concat(whole, added), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		got = allLines(t, folder)
-		want := map[netlog.Outcome]int{netlog.LetThrough: requests + 3, netlog.RefusedNotListed: 3}
+		want := map[netlog.Outcome]int{netlog.LetThrough: requests + 6, netlog.RefusedNotListed: 3}
 		if counts := countRequests(got); !reflect.DeepEqual(counts, want) {
 			t.Errorf("the log tells about %v; want %v", counts, want)
 		}

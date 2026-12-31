@@ -29,7 +29,7 @@ const (
 
 // Folder is the folder that the log lies in. Its methods are called by one goroutine at a time.
 type Folder interface {
-	// OpenToAdd opens the file called name for adding to it, and makes it when it is missing.
+	// OpenToAdd opens the file called name for reading it and adding to it, and makes it when it is missing.
 	// It gives an error for anything but an ordinary file.
 	OpenToAdd(name string) (*os.File, error)
 	// RemoveWhere removes each file whose name isUnwanted holds for.
@@ -295,9 +295,17 @@ func (w *Writer) removeOld() {
 }
 
 // appendLine adds a line to file, which holds size bytes, and returns how many it holds then.
+// The line never joins one before it that was cut off.
 // A line that cannot be written whole is taken away again.
 func appendLine(file *os.File, size int64, line Line) (int64, error) {
+	isCut, err := endsInCutLine(file, size)
+	if err != nil {
+		return size, err
+	}
 	var text bytes.Buffer
+	if isCut {
+		text.WriteByte('\n')
+	}
 	encoder := json.NewEncoder(&text)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(line); err != nil {
@@ -305,9 +313,21 @@ func appendLine(file *os.File, size int64, line Line) (int64, error) {
 	}
 	written, err := file.Write(text.Bytes())
 	if err != nil {
-		// When this fails too, the reader finds a line that it cannot read, and goes on.
+		// When this fails too, a cut line is left, which harms no other line.
 		_ = file.Truncate(size)
 		return size, err
 	}
 	return size + int64(written), nil
+}
+
+// endsInCutLine reports whether the last line of file, which holds size bytes, has no end.
+func endsInCutLine(file *os.File, size int64) (bool, error) {
+	if size == 0 {
+		return false, nil
+	}
+	last := make([]byte, 1)
+	if _, err := file.ReadAt(last, size-1); err != nil {
+		return false, err
+	}
+	return last[0] != '\n', nil
 }
