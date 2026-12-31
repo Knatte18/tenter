@@ -160,7 +160,7 @@ impl Maker {
             .stdin(input)
             .stdout(output)
             .stderr(errors);
-        kernel::start_with_files(command, &files)
+        kernel::start_with_files(command, &files, || Ok(()))
             .and_then(Running::new)
             .map_err(|error| could_not_run(&self.not_started(error)))
     }

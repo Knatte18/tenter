@@ -154,7 +154,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | See, stop or read about a process outside, or in another tent | See and stop one's own |
 | Reach a program outside through a socket under `read` or `write`, also one made after the start where Linux can refuse it | Reach one under `sockets`, also after its program starts again, and a program in the same tent |
 | Make a tent fail by removing a socket while it is made | Use a debugger, and Landlock, in the tent |
-| Make a new namespace, mount a folder, or use the processor's other sets of call numbers | Start programs, threads and pipes |
+| Make a new namespace, mount a folder, use the processor's other sets of call numbers, or raise the limit on core dumps | Start programs, threads and pipes |
 | Type into the terminal outside | Use the terminal, `Ctrl-C`, `Ctrl-Z` with `fg`, and the window's size, and find the terminal's settings unchanged after |
 | Live on after the program ends, also with `setsid`, and when `tenter run` is killed | Run in the background until then |
 | Stay stopped for good when the shell outside is gone | Go on after a hangup that the program catches |

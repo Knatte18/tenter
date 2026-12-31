@@ -28,7 +28,7 @@ use crate::refusal::Refusal;
 use crate::rooms::Orders;
 use crate::stay::Signals;
 use crate::terminal::{self, Carriers, Outside};
-use crate::{escape, kernel, rooms, stay};
+use crate::{escape, kernel, limit, rooms, stay};
 use ground::Ground;
 use plan::Finished;
 pub use plan::Plan;
@@ -321,7 +321,9 @@ impl Tent {
             .stdin(inside.input)
             .stdout(inside.output)
             .stderr(inside.errors);
-        let bwrap = kernel::start_with_files(command, &files)
+        // The kernel would store a core dump, or have a program store it, outside the tent.
+        // The limit is set before bwrap starts, since bwrap stays in the tent as its first process.
+        let bwrap = kernel::start_with_files(command, &files, limit::allow_no_core_dumps)
             .map_err(|error| Refusal::because("bwrap cannot be started", error))?;
         // The end of the tent is seen only when nobody outside holds its ends too.
         drop(files);

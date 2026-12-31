@@ -194,6 +194,8 @@ cat "$SECRET" | tee secret
 cat <&9 >open-file
 kill -0 "$OUTSIDE_PROCESS" && echo reached >process
 setarch -R true && echo changed >filter
+prlimit --core=1 true && echo raised >core-dumps
+grep -q '^Max core file size  *0  *0 ' /proc/1/limits || echo kept >first-core-dumps
 echo changed >"$READABLE/changed" && echo changed >read-only
 "$ATTACKER" "$TEST" --exact --nocapture
 "#;
@@ -245,12 +247,18 @@ fn attacks_that_work_outside_fail_in_a_tent() {
         ("TEST", "attacks_that_work_outside_fail_in_a_tent".as_ref()),
     ];
     let succeeded = || {
-        let mut names: Vec<&str> = ["secret", "open-file", "process", "filter", "read-only"]
-            .into_iter()
-            .filter(|name| {
-                fs::read(project.folder.join(name)).is_ok_and(|content| !content.is_empty())
-            })
-            .collect();
+        let mut names: Vec<&str> = [
+            "secret",
+            "open-file",
+            "process",
+            "filter",
+            "core-dumps",
+            "first-core-dumps",
+            "read-only",
+        ]
+        .into_iter()
+        .filter(|name| fs::read(project.folder.join(name)).is_ok_and(|content| !content.is_empty()))
+        .collect();
         names.extend(at_socket.accept().is_ok().then_some("socket"));
         names.extend(at_address.accept().is_ok().then_some("address"));
         names
@@ -289,6 +297,8 @@ fn attacks_that_work_outside_fail_in_a_tent() {
         "open-file",
         "process",
         "filter",
+        "core-dumps",
+        "first-core-dumps",
         "read-only",
         "socket",
         "address",

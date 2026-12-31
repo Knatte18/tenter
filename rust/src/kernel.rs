@@ -199,11 +199,18 @@ pub fn start_prepared(
 
 /// Starts the command in a session of its own, with `files` open there under the numbers that they have here.
 /// The kernel kills it when the thread that calls this has ended.
-pub fn start_with_files(mut command: Command, files: &[OwnedFd]) -> io::Result<Child> {
+/// `begin` is called in the new process before the program takes over there.
+/// It must make only system calls, and take no lock and no memory.
+pub fn start_with_files(
+    mut command: Command,
+    files: &[OwnedFd],
+    begin: impl Fn() -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<Child> {
     let parent = getpid();
     let numbers: Vec<RawFd> = files.iter().map(AsRawFd::as_raw_fd).collect();
     let prepare = move || {
         end_with(parent)?;
+        begin()?;
         for &number in &numbers {
             // SAFETY: the file is borrowed until the command is started, and this process has a copy of it.
             let file = unsafe { BorrowedFd::borrow_raw(number) };

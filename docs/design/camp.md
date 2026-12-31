@@ -445,6 +445,9 @@ No policy can turn these off:
   so that `tenter run dotnet test > result.txt` works and the agent never holds the file itself.
 - **A filter on system calls.** A system call is how a program asks the kernel, the core of Linux, for something.
   The filter refuses those that ordinary programs do not need and that could harm the tent, such as mounting a disk.
+- **A limit of 0 on core dumps**, the copies of a program's memory that Linux can store when it crashes.
+  No program in the tent can raise it.
+  [limits.md](limits.md#other) says what a crash still leaves outside the tent.
 - **A terminal of its own**, when both input and output of `tenter run` are a terminal, and pipes otherwise.
   `Ctrl-C` reaches the program in the tent, and the program cannot type into your terminal.
   Errors go through a pipe of their own when they do not go to a terminal.

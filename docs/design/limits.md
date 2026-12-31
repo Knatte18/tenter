@@ -307,6 +307,14 @@ These hold with the limits listed under [Not promised](#not-promised).
   It can also read how the machine was started, in `/proc/cmdline`, and where it swaps, in `/proc/swaps`.
   These can hold a path from outside, such as that of a disk.
   It sees no name, number, command line or file of a process outside.
+- **A crash in a tent is noted outside it** where Linux hands core dumps to a program, such as `systemd-coredump` on Ubuntu.
+  The kernel starts that program outside the tent, and an agent can bring this about as often as it likes.
+  Programs in a tent have [a limit of 0 on core dumps](camp.md#what-every-tent-has), so `systemd-coredump` stores no memory.
+  It still writes the command line, the folder and the environment variables of the crashed program in the journal.
+  These can hold a secret that the program was given, or whatever the agent likes.
+  Where Linux starts another program than `systemd-coredump`, that one may not heed the limit,
+  and can then store the memory too.
+  `cat /proc/sys/kernel/core_pattern` shows what your machine starts, after a `|`.
 - **`git diff` fails where a closed file is in git.** The agent cannot read it.
 - **Chrome works only with its own sandbox turned off.**
 - **A fault in the kernel can open a tent.** Only a virtual machine protects against that.

@@ -37,13 +37,19 @@ pub fn hard() -> Option<u64> {
     getrlimit(Resource::Nofile).maximum
 }
 
-/// Keeps the kernel from writing the memory of this process anywhere when it crashes.
-pub fn turn_off_core_dumps() -> io::Result<()> {
+/// Gives this process, and the programs it starts from now on, a limit of 0 on the size of a core dump.
+/// None of them can raise it again without rights over the whole machine.
+pub fn allow_no_core_dumps() -> io::Result<()> {
     let nothing = Rlimit {
         current: Some(0),
         maximum: Some(0),
     };
-    setrlimit(Resource::Core, nothing)?;
+    Ok(setrlimit(Resource::Core, nothing)?)
+}
+
+/// Keeps the kernel from writing the memory of this process anywhere when it crashes.
+pub fn turn_off_core_dumps() -> io::Result<()> {
+    allow_no_core_dumps()?;
     // The limit does not hold where the kernel gives core dumps to a program, such as systemd-coredump.
     Ok(set_dumpable_behavior(DumpableBehavior::NotDumpable)?)
 }

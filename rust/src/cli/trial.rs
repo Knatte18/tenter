@@ -108,7 +108,7 @@ fn run_maker(maker: &Path, list_file: &Path) -> io::Result<(Vec<u8>, ExitStatus)
         .stdin(Stdio::null())
         .stdout(errors.try_clone()?)
         .stderr(errors);
-    let mut child = kernel::start_with_files(command, &[])?;
+    let mut child = kernel::start_with_files(command, &[], || Ok(()))?;
     let mut written = Vec::new();
     said.read_to_end(&mut written)?;
     Ok((written, child.wait()?))
