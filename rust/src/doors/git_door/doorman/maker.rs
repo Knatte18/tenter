@@ -31,6 +31,10 @@ const EXIT_KILLED: u8 = 128 + 9;
 const ADVICE_WHEN_CHANGED: &str =
     "something may have changed a file while the git room was made, so run the command again";
 
+/// What the agent can do when a room ended before git did the command, as when the kernel killed it.
+pub(super) const ADVICE_WHEN_ENDED: &str =
+    "the command was not carried out, so run the command again";
+
 /// The program that makes the rooms of a command.
 pub struct Maker {
     /// The looked-up path of the program.
@@ -277,7 +281,8 @@ pub(super) fn how_it_went(
     Err(could_not_run(&reason).into())
 }
 
-/// Returns why git was never started in a room that was refused, with what can be done when `bwrap` could not make it.
+/// Returns why git was never started in a room that was refused,
+/// with what can be done when `bwrap` could not make it or it ended too early.
 fn why_not_started(refusal: &Refusal) -> Broken {
     // The words of a refusal are safe to print, and a caller makes these safe once more.
     let words = |told: &str| could_not_run(&escape::original(told));
@@ -285,6 +290,9 @@ fn why_not_started(refusal: &Refusal) -> Broken {
         Refusal::Bwrap { said } => {
             let advice = advice_for_machine(said).unwrap_or(ADVICE_WHEN_CHANGED);
             Broken::NoRoom(words(&format!("{refusal}: {advice}")))
+        }
+        Refusal::EndedEarly { .. } => {
+            Broken::BeforeGit(words(&format!("{refusal}: {ADVICE_WHEN_ENDED}")))
         }
         _ => Broken::BeforeGit(words(&refusal.to_string())),
     }

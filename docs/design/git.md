@@ -125,6 +125,9 @@ When the second try fails too, the answer says to run the command again, or what
 Someone outside can remove a worktree that the room has a place in, while the room is made.
 Each such try has fewer places than the one before, so the tries come to an end.
 
+**A room that was made can still be killed before git does the command**, as when memory runs out.
+The answer then says that the command was not carried out, and to run it again.
+
 A room is not one of the camp's tents, and no agent runs in it.
 It has the files of the tent that asks, with the same files closed, and only for reading where nothing else is said,
 but without the listed programs and the links that lead to them.

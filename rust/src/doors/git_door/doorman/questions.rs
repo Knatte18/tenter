@@ -10,7 +10,9 @@ use std::time::Instant;
 
 use rustix::event::PollFlags;
 
-use super::maker::{Folder, Maker, could_not_run, how_it_went, words_for_left_bwrap};
+use super::maker::{
+    ADVICE_WHEN_ENDED, Folder, Maker, could_not_run, how_it_went, words_for_left_bwrap,
+};
 use super::notes::{Broken, LONGEST_ENDING};
 use super::rooms::{Done, GRACE_AFTER_ASKING, Report};
 use crate::camp::process::kill_started;
@@ -102,7 +104,8 @@ impl Questions {
                     let ended = program.end_by(&mut self.said, Instant::now() + LONGEST_ENDING);
                     how_it_went(folder, &self.said.kept, ended.ok())?;
                 }
-                Err(Broken::AfterStart(no_answer(&format!("{when}: {error}"))))
+                let words = format!("{when}: {error}: {ADVICE_WHEN_ENDED}");
+                Err(Broken::AfterStart(no_answer(&words)))
             }
         }
     }
@@ -116,7 +119,8 @@ impl Questions {
         ends: &Ends,
     ) -> Result<Done, Failed> {
         const BEFORE: &str = "the room ended before git was started";
-        const WHILE: &str = "the room ended while git ran in it";
+        // The room can take an order and end before it starts git.
+        const WHILE: &str = "the room ended before git had answered";
         let before = |error: io::Error| Failed::Lost(BEFORE, error);
         let during = |error: io::Error| Failed::Lost(WHILE, error);
         let socket = self

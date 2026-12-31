@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus};
 
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::Deserialize;
@@ -53,20 +53,13 @@ pub fn run(
     let ground = Ground::of(&list)?;
     let (tent, checks) = Tent::make(&list, &ground, orders.as_ref(), &mut signals)?;
     let first_process = read_first_process(&tent.info)?;
-    // The first process waits for the start message, so it lives and the number is still its own.
-    let watched = pidfd_open(first_process, PidfdFlags::empty()).map_err(|error| {
-        Refusal::because(
-            "the tent's first process cannot be watched",
-            io::Error::from(error),
-        )
-    })?;
-    let checked = places::check_mounts(checks, first_process)
-        .and_then(|()| write_first_process(list.first_process_file.as_ref(), first_process));
-    if checked.is_err() || (list.program.is_none() && orders.is_none()) {
+    let file = list.first_process_file.as_ref();
+    let (tent, watched) = watch_and_check(tent, checks, first_process, file)?;
+    if list.program.is_none() && orders.is_none() {
         drop(tent);
-        // How the check went is what the user must see, so an error of this wait is left out.
+        // The tent is made and checked, which an error of this wait does not change.
         let _ = wait_for_process(&watched);
-        return checked.map(|()| Outcome::Made);
+        return Ok(Outcome::Made);
     }
     // Whoever gives the orders sees the end of the first program only when this process holds their socket no longer.
     drop(orders);
@@ -107,6 +100,50 @@ pub fn run(
     Err(refusal)
 }
 
+/// Opens the tent's first process, checks the mounts of the tent, and writes that process to the file, if one is given.
+/// Returns the tent with the opened process.
+/// A tent that ends meanwhile is refused as one that ended early.
+fn watch_and_check(
+    mut tent: Tent,
+    checks: Checks,
+    first_process: Pid,
+    file: Option<&FullPath>,
+) -> Result<(Tent, OwnedFd), Refusal> {
+    // The first process waits for the start message, so while it lives the number is still its own.
+    let watched = match pidfd_open(first_process, PidfdFlags::empty()) {
+        Ok(watched) => watched,
+        // It has ended, and the tent ends with it.
+        Err(Errno::SRCH) => {
+            return Err(Refusal::EndedEarly {
+                said: tent.last_words(),
+            });
+        }
+        Err(error) => {
+            return Err(Refusal::because(
+                "the tent's first process cannot be watched",
+                io::Error::from(error),
+            ));
+        }
+    };
+    let checked = places::check_mounts(checks, first_process)
+        .and_then(|()| write_first_process(file, first_process));
+    let Err(refusal) = checked else {
+        return Ok((tent, watched));
+    };
+    // A check of a tent that is ending fails for that reason alone.
+    let refusal = if tent.has_ended(&watched) {
+        Refusal::EndedEarly {
+            said: tent.last_words(),
+        }
+    } else {
+        drop(tent);
+        refusal
+    };
+    // The refusal is what the user must see, so an error of this wait is left out.
+    let _ = wait_for_process(&watched);
+    Err(refusal)
+}
+
 /// Returns what the first program does in a tent of the kind.
 fn role(kind: Made) -> Role {
     match kind {
@@ -115,6 +152,12 @@ fn role(kind: Made) -> Role {
         Made::RoomForQuestions => Role::Serves,
     }
 }
+
+/// How long a tent that is ending has to show it: its processes lose what `/proc` holds of them a moment before.
+const ENDING_TIME: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 100_000_000,
+};
 
 /// The exit code of a program that `SIGKILL` ended.
 const KILLED: u8 = 128 + 9;
@@ -338,6 +381,11 @@ impl Tent {
         }
     }
 
+    /// Reports whether `bwrap` or the opened first process has ended, or that process ends within a moment.
+    fn has_ended(&mut self, first_process: &OwnedFd) -> bool {
+        matches!(self.bwrap.0.try_wait(), Ok(Some(_))) || ends_within(first_process, &ENDING_TIME)
+    }
+
     /// Waits until `bwrap` has ended by itself, and returns what it said, or how it ended when it said nothing.
     fn last_words(mut self) -> Vec<u8> {
         drop(self.socket);
@@ -373,6 +421,17 @@ fn wait_for_process(process: &OwnedFd) -> io::Result<()> {
             Ok(_) => return Ok(()),
             Err(Errno::INTR) => {}
             Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Reports whether the open process has ended, or ends before the time is over.
+fn ends_within(process: &OwnedFd, time: &Timespec) -> bool {
+    loop {
+        match poll(&mut [PollFd::new(process, PollFlags::IN)], Some(time)) {
+            Ok(ready) => return ready > 0,
+            Err(Errno::INTR) => {}
+            Err(_) => return false,
         }
     }
 }

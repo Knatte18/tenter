@@ -957,6 +957,29 @@ fn tells_why_a_room_was_not_made() {
         return;
     }
     let project = repository_beside_a_camp("doorman-no-room");
+    let (git_path, real_bwrap) = (Path::new("/usr/bin/git"), Path::new("/usr/bin/bwrap"));
+    let mut room = rooms(&project, &[], git_path, real_bwrap, &Reports::default()).unwrap();
+    room.open_questions(None).unwrap();
+    let question = in_room(&project, &["ls-files"]);
+    room.run(&question, &Ends::default()).unwrap();
+    let folder = left_in_camp(&project, "rooms").remove(0);
+    let first = fs::read_to_string(folder.join("first-process")).unwrap();
+    let first: Value = serde_json::from_str(&first).unwrap();
+    let process = i32::try_from(first["first_process"].as_i64().unwrap()).unwrap();
+    kill_process(Pid::from_raw(process).unwrap(), Signal::KILL).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !folder.join("outcome").exists() {
+        assert!(Instant::now() < deadline, "the killed room did not end");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let got = room.run(&question, &Ends::default()).unwrap_err();
+    assert_eq!(
+        String::from_utf8(got).unwrap(),
+        "the git doorman got no answer from git: the room ended before git was started: \
+         Broken pipe (os error 32): the command was not carried out, so run the command again"
+    );
+    drop(room);
+
     let tries = project.around.join("tries");
     let script = format!(
         "echo try >> '{}'; echo no room here >&2; exit 1",
