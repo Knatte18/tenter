@@ -165,6 +165,7 @@ pub struct Skipped {
 #[serde(deny_unknown_fields)]
 pub struct Folder {
     pub path: FullPath,
+    /// The line that has the folder made. One that holds the place of a missing protected folder has none.
     #[serde(deserialize_with = "nullable_object")]
     pub decider: Option<Position>,
 }

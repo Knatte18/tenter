@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rustix::process::geteuid;
 
+use super::held::is_tenters_own;
 use super::links_out::{LinksIn, describe, links_out};
 use crate::finished::{Kind, LinkOut, List};
 use crate::policy;
@@ -50,6 +51,7 @@ pub fn describe_made_names(list: &List) -> Vec<Vec<u8>> {
 
 /// Goes through the folders that the list opens for writing, as they are now, but not through its caches.
 /// It returns the protected names there that were not there when the list was made, and does not look for more in those.
+/// It passes over the empty folders that tenter made to hold such a name, whichever tent they were made for.
 /// It also returns the links that lead out and that did not lead there when the list was made,
 /// but none for a list that does not tell which did.
 /// A folder opened in a cache that now lies behind a link counts as one that could not be searched.
@@ -59,7 +61,14 @@ pub fn find_made_names(list: &List) -> Made {
         .map(|place| place.path.as_path())
         .collect();
     let caches: HashSet<&Path> = list.caches.iter().map(|p| p.as_path()).collect();
+    // A place that was missing at the start is not passed over: a program outside can have taken the lock away.
+    let to_make = list.folders_to_make.iter();
+    let held: HashSet<&Path> = to_make
+        .filter(|folder| folder.decider.is_none())
+        .map(|folder| folder.path.as_path())
+        .collect();
     let places = list.places.iter().map(|place| place.path.as_path());
+    let places = places.filter(|path| !held.contains(path));
     let mut search = Search {
         passed_over: places.chain(caches.iter().copied()).collect(),
         known: list.protected_names.iter().map(|p| p.as_path()).collect(),
@@ -118,6 +127,7 @@ struct Folder {
 /// A search through what a list opens for writing.
 struct Search<'a> {
     /// The places and the caches of the list, which are not gone into from the folder around them.
+    /// The places that hold a missing protected folder are left out.
     passed_over: HashSet<&'a Path>,
     /// The protected names that were there when the list was made.
     known: HashSet<&'a Path>,
@@ -182,7 +192,9 @@ impl Search<'_> {
             return;
         }
         let path = folder.path.join(name);
-        if self.passed_over.contains(path.as_path()) {
+        if self.passed_over.contains(path.as_path())
+            || is_guarded && is_tenters_own(path.as_os_str().as_bytes())
+        {
             return;
         }
         if is_guarded && !self.known.contains(path.as_path()) {

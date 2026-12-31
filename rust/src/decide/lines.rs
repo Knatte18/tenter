@@ -6,11 +6,12 @@ use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 
+use super::held::is_tenters_own;
 use super::levels::Level;
 use super::logins::{LoginFile, MissingHit, StarredLine};
 use super::look_up::{
     Link, as_path, explain, full_folders, is_dead_end, is_folder, is_out_of_reach, is_own, join,
-    look_up, names, parent, read_folder, shut_links, with_links,
+    look_up, name_of, names, parent, read_folder, shut_links, with_links,
 };
 use super::making::{Input, Refused};
 use super::network::GatheredEntry;
@@ -117,6 +118,7 @@ pub enum TargetFate {
 }
 
 /// One or more links that lead a line under `exclude` to a target.
+#[derive(Clone)]
 pub struct ExcludedLink<'a> {
     pub line: &'a PathLine,
     pub links: Vec<Link>,
@@ -146,6 +148,29 @@ pub struct MissingFolder<'a> {
     pub path: Vec<u8>,
     pub line: &'a PathLine,
     pub rule: Rule,
+}
+
+/// A line under `exclude`, with one folder that it can close something in.
+pub struct ClosingLine<'a> {
+    pub line: &'a PathLine,
+    pub from: Source,
+    /// The looked-up path of the folder. A bare name has none, and closes in every folder.
+    folder: Option<Vec<u8>>,
+    /// The name of what the line closes there, which can hold a `*`.
+    pattern: Vec<u8>,
+    /// The links that lead to the folder.
+    pub links: Vec<Link>,
+}
+
+impl ClosingLine<'_> {
+    /// Reports whether the line would close a folder at the looked-up path. The policy itself must open what lies around it.
+    pub fn closes(&self, path: &[u8]) -> bool {
+        let is_there = self
+            .folder
+            .as_deref()
+            .is_none_or(|folder| folder == parent(path));
+        is_there && matches(&self.pattern, name_of(path))
+    }
 }
 
 /// A path that a line covers.
@@ -663,6 +688,59 @@ impl<'a> Gathered<'a> {
         }
     }
 
+    /// Returns the lines under `exclude` that would close a folder with one of the names, once for each folder around one.
+    /// The bare names come last.
+    pub fn lines_closing(&self, wanted: &[&str]) -> Result<Vec<ClosingLine<'a>>, Refused> {
+        let sources = self.input.sources;
+        let of_policy = sources.policy.lines.exclude.iter();
+        let of_packs = sources.packs.iter().flat_map(|pack| &pack.lines.exclude);
+        let lines = of_policy
+            .map(|line| (line, true))
+            .chain(of_packs.map(|line| (line, false)));
+        let (mut by_path, mut bare) = (Vec::new(), Vec::new());
+        for (line, in_policy) in lines {
+            let path = self.resolve(line)?;
+            let resolved = replace(&path.text, FOLDER_AS_NAME.as_bytes(), &self.start_name);
+            let closing = |folder: Option<Vec<u8>>, pattern: &[u8], links: Vec<Link>| ClosingLine {
+                line,
+                from: Source {
+                    position: Some(line.position.clone()),
+                    in_policy,
+                },
+                folder,
+                pattern: pattern.to_vec(),
+                links,
+            };
+            let start = match path.form {
+                PathForm::Bare => {
+                    bare.push(closing(None, &resolved, Vec::new()));
+                    continue;
+                }
+                PathForm::Relative => self.input.project_folder.as_bytes(),
+                PathForm::Full => b"/",
+            };
+            let names: Vec<&[u8]> = names(&resolved).collect();
+            let Some((last, above)) = names.split_last() else {
+                continue;
+            };
+            if !wanted.iter().any(|name| matches(last, name.as_bytes())) {
+                continue;
+            }
+            // A folder that cannot be reached is no top of a checkout that the policy opens.
+            let reached = expand(&Hit::of(start), above).unwrap_or_default();
+            // A * that ends these names would match a link, which one with a name after it passes over.
+            let ends_in_star = above.last().is_some_and(|name| name.contains(&b'*'));
+            by_path.extend(reached.into_iter().filter_map(|reached| match reached {
+                Reached::Path(hit) if hit.exists && !(ends_in_star && hit.path != hit.named) => {
+                    Some(closing(Some(hit.path), last, hit.links))
+                }
+                _ => None,
+            }));
+        }
+        by_path.append(&mut bare);
+        Ok(by_path)
+    }
+
     /// Reports whether the policy opens the protected name for writing.
     pub fn is_opened(&self, name: &[u8]) -> bool {
         self.input
@@ -677,6 +755,7 @@ impl<'a> Gathered<'a> {
 
 /// Returns every path that the names lead to from the folder in `start`, where a `*` stands for a part of one name.
 /// Without a `*` there is always one, which may not exist. A `*` matches no link and no `.git` but as the last name.
+/// A folder that tenter made to hold a protected name counts as missing.
 fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
     let first = names.iter().position(|name| name.contains(&b'*'));
     let fixed = &names[..first.unwrap_or(names.len())];
@@ -684,8 +763,8 @@ fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
     let found =
         look_up(as_path(&named)).map_err(|error| with_links(error, &named, &start.links))?;
     let reached = Hit {
+        exists: found.exists && !is_tenters_own(&found.path),
         path: found.path,
-        exists: found.exists,
         links: [start.links.as_slice(), &found.links].concat(),
         starred: start.starred.clone(),
         named,
@@ -706,6 +785,9 @@ fn expand(start: &Hit, names: &[&[u8]]) -> io::Result<Vec<Reached>> {
             continue;
         }
         let path = join(&reached.path, &name);
+        if is_folder && is_tenters_own(&path) {
+            continue;
+        }
         let next = Hit {
             starred: reached.starred.clone().or_else(|| Some(path.clone())),
             named: reached.named.clone(),

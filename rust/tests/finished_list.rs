@@ -221,13 +221,26 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "store/mine",
         "store/theirs/unsearched",
         "store/linked/inner",
+        "project/app/.git/objects",
+        "project/app/.git/refs",
+        "project/app/.codex",
+        "project/app/.vscode",
     ]);
+    fs::write(around.join("project/app/.git/HEAD"), "").unwrap();
+    // The first holds the place of a missing folder in another tent, and the second in this one.
+    for name in [".codex", ".vscode"] {
+        let folder = around.join("project/app").join(name);
+        fs::set_permissions(folder, Permissions::from_mode(0o1755)).unwrap();
+    }
     let mut list = list_of(
         around,
         &[
             ("cache", "write"),
             ("gone", "write"),
             ("project", "write"),
+            ("project/app/.claude", "locked"),
+            ("project/app/.git", "locked"),
+            ("project/app/.vscode", "locked"),
             ("project/library", "read"),
             ("project/main/.git", "locked"),
             ("project/shut", "closed-folder"),
@@ -235,7 +248,13 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
             ("store", "write"),
         ],
     );
-    list["protected_names"] = all_raw(around, &["project/.vscode", "project/main/.git"]);
+    let known_names = ["project/.vscode", "project/app/.git", "project/main/.git"];
+    list["protected_names"] = all_raw(around, &known_names);
+    let held = ["project/app/.claude", "project/app/.vscode"];
+    list["folders_to_make"] = held
+        .iter()
+        .map(|path| json!({"path": raw(around.join(path).as_os_str().as_bytes()), "decider": null}))
+        .collect();
     list["policy_folders"] = all_raw(around, &["cache/mine", "project", "store/mine"]);
     let caches = ["cache/unsearched", "store", "store/theirs/unsearched"];
     list["caches"] = all_raw(around, &caches);
@@ -274,6 +293,8 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "store/theirs/deep/.git",
         "store/theirs/unsearched/.git",
         "project/.vscode/.claude",
+        "project/app/.claude",
+        "project/app/.vscode/filled",
         "project/library/.git",
         "project/listed/inner/.git",
         "project/main/.git/.vscode",
@@ -319,6 +340,8 @@ fn names_the_protected_names_that_were_made_in_a_tent() {
         "cache/package/.git",
         "project/.envrc",
         "project/.vscode/.claude",
+        "project/app/.claude",
+        "project/app/.vscode",
         "project/main/.vscode",
         "project/new/.git",
         "project/new/_tenter",

@@ -332,6 +332,15 @@ stops it, until you have run `tenter up`.
   It does not look in [the caches of the packs](packs.md#caches).
   The search is a part of [the end of the tent](rust.md#the-end-of-a-tent).
   A signal such as `Ctrl-C` cuts it off, and tenter says so.
+- **While the tent lives, empty folders hold the place of
+  [protected folders that are missing](paths.md#protected-folders-that-are-missing).**
+  `tenter run` makes them once the tent is recorded, and before it is made.
+  At the end, tenter does not name one that is still empty, whichever tent it was made for,
+  but it names one with something in it, also when you put that there.
+  It then removes the empty ones at the top of each checkout that the tent could write in,
+  also when a signal cut the search off.
+  It leaves those that another live tent of any camp has a use for,
+  and all of them when it cannot read what another one has.
 
 ### Agents that an agent starts
 
@@ -460,6 +469,7 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 
 **A missing program or path never stops the start.**
 It is skipped, but for [the folders tenter makes](paths.md#folders-that-are-missing).
+Only a folder that cannot be made stops the start.
 Tenter names it in one line when the policy itself lists it, and `tenter show` names them all.
 Only `tenter show` names a bare name under `exclude` that matches nothing, such as `.env` in a project without one:
 the line is no mistake, and a warning at every start would teach you to overlook the others.

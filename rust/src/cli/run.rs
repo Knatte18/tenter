@@ -35,10 +35,11 @@ use crate::decide::renewal::{Unfit, Writer, check_program};
 use crate::decide::{PROXY_PORT, describe_links_out, is_unmatched_exclude};
 use crate::doors::outside_door;
 use crate::ending;
-use crate::finished::{List, OutsideCommand};
+use crate::finished::{Folder, List, OutsideCommand};
+use crate::held_folders;
 use crate::kernel::{self, Action};
 use crate::list::{self, ForProgram, Program, Relay, Text};
-use crate::look_up::as_path;
+use crate::look_up::{as_path, parent, way_to_write};
 use crate::make;
 use crate::random;
 use crate::refusal::Refusal;
@@ -284,10 +285,7 @@ impl Start<'_> {
         note_changes(tenter_folder, ready.files, &self.asked.without)?;
         let list = ready.list;
         for missing in &list.folders_to_make {
-            make_folder(&missing.path).map_err(|error| {
-                let reason = format!("the folder cannot be made: {error}");
-                refuse_at(missing.decider.as_ref(), reason.as_bytes())
-            })?;
+            make_missing_folder(missing)?;
         }
         check_own_places(&list).map_err(|words| Refusal::new(readable(&words)))?;
         let program = self.for_program(&list, own)?;
@@ -414,6 +412,29 @@ impl Start<'_> {
             Command::new(maker).arg(make::WORD).arg(list_file).exec(),
         ))
     }
+}
+
+/// Makes the folder of a line that is missing, or the one that holds the place of a protected folder.
+fn make_missing_folder(missing: &Folder) -> Result<(), Refusal> {
+    if missing.decider.is_some() {
+        return make_folder(&missing.path).map_err(|error| {
+            let reason = format!("the folder cannot be made: {error}");
+            refuse_at(missing.decider.as_ref(), reason.as_bytes())
+        });
+    }
+    held_folders::make(&missing.path).map_err(|error| {
+        let path = missing.path.as_bytes();
+        let reason = format!(
+            ": the folder, which keeps an agent from making one with this name, cannot be made: {error}"
+        );
+        let mut words = [path, reason.as_bytes()].concat();
+        let advice = way_to_write(parent(path));
+        if !advice.is_empty() {
+            words.extend(advice);
+            words.extend_from_slice(b", or open the checkout only for reading");
+        }
+        Refusal::new(readable(&words))
+    })
 }
 
 /// Refuses a list with a command that tenter starts outside when an agent could replace the program of it:

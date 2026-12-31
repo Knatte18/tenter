@@ -278,15 +278,35 @@ pub fn way_in(error: &io::Error, path: &[u8]) -> Vec<u8> {
     let Some(folder) = shut_folder(met.map_or(path, |denied| denied.at.as_slice())) else {
         return Vec::new();
     };
-    let mut text = [b": the folder ".as_slice(), folder, b" cannot be entered: "].concat();
-    // The text is escaped where it is printed, which would make the command name another path.
-    if readable(folder).as_bytes() == folder {
-        text.extend_from_slice(b"give the right back with chmod u+x ");
-        text.extend(as_shell_word(folder));
-    } else {
-        text.extend_from_slice(b"give its owner the right x back");
+    let start = [b": the folder ".as_slice(), folder, b" cannot be entered: "].concat();
+    [start, give_back("x", folder)].concat()
+}
+
+/// Returns what to add to a text about something that could not be made in the folder at the full path,
+/// when that is the user's own and they have no right to write in it: the folder, and how to give the right back.
+/// Otherwise it returns nothing.
+pub fn way_to_write(folder: &[u8]) -> Vec<u8> {
+    let is_shut = access(as_path(folder), Access::WRITE_OK) == Err(Errno::ACCESS);
+    if !is_shut || !is_own(folder) {
+        return Vec::new();
     }
-    text
+    let start = [
+        b": the folder ".as_slice(),
+        folder,
+        b" cannot be written in: ",
+    ]
+    .concat();
+    [start, give_back("w", folder)].concat()
+}
+
+/// Returns how the user gives themselves the right, which is a letter as `chmod` takes it, to the folder of their own.
+fn give_back(right: &str, folder: &[u8]) -> Vec<u8> {
+    // The text is escaped where it is printed, which would make the command name another path.
+    if readable(folder).as_bytes() != folder {
+        return format!("give its owner the right {right} back").into_bytes();
+    }
+    let start = format!("give the right back with chmod u+{right} ");
+    [start.into_bytes(), as_shell_word(folder)].concat()
 }
 
 /// Returns the outermost folder around the full path that this user cannot enter, when it is the user's own.

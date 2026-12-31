@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use super::closing::Closing;
+use super::held::is_tenters_own;
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Rule, Source};
 use super::links_out::links_out;
@@ -179,7 +180,10 @@ impl Gathered<'_> {
             .collect();
         self.list_caches(&mut list, &widest);
         self.narrow(&widest)?;
-        let narrowed = self.decide()?;
+        let mut narrowed = self.decide()?;
+        if self.hold_missing_folders(&narrowed)? {
+            narrowed = self.decide()?;
+        }
         list.places = self.places(&narrowed);
         self.skip_sockets_of_locked_folders(&list);
         self.list_repositories(&mut list, &narrowed, &widest);
@@ -241,7 +245,7 @@ impl Gathered<'_> {
             };
             let found = look_up(as_path(folder.as_bytes()))
                 .map_err(|error| unusable(&explain(&error, folder.as_bytes())))?;
-            if !found.exists {
+            if !found.exists || is_tenters_own(&found.path) {
                 return Err(unusable(b"it does not exist"));
             }
             let decider = decided

@@ -61,6 +61,8 @@ pub struct Camps {
 
 /// A tent whose maker lives, with what is known about it.
 pub struct LiveTent {
+    /// The full path of the tent's own folder.
+    folder: PathBuf,
     /// The full path of the folder of the camp that the tent belongs to.
     pub camp_folder: PathBuf,
     /// When the tent was asked for, in seconds since 1970, and 0 when that is unknown.
@@ -127,6 +129,11 @@ impl Camps {
         let Some(_lock) = self.lock()? else {
             return Ok(Vec::new());
         };
+        self.live_tents_under_lock()
+    }
+
+    /// Returns the live tents of every camp. The caller must hold the lock on all camps.
+    fn live_tents_under_lock(&self) -> Result<Vec<LiveTent>, Failure> {
         let mut live = Vec::new();
         for camp_folder in self.camp_folders()? {
             add_live_tents(&camp_folder, &mut live)?;
@@ -215,6 +222,7 @@ fn add_live_tents(camp_folder: &Path, live: &mut Vec<LiveTent>) -> Result<(), Fa
             list: list.flatten().and_then(|content| read_object(&content)),
             description: [&named, b", in the camp of ".as_slice(), camp].concat(),
             name: named,
+            folder,
         });
     }
     Ok(())

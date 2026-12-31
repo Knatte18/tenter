@@ -1,5 +1,6 @@
 //! Refuses the links an agent could have made to open something, and closes what links under `exclude` lead to.
 
+use super::held::is_tenters_own;
 use super::levels::{Decisions, Level};
 use super::lines::{ExcludedLink, Gathered, RECORDS_NAME, Rule, TargetFate};
 use super::look_up::{
@@ -84,14 +85,25 @@ impl<'a> Gathered<'a> {
                 return Err(line.position.refuse(reason).into());
             }
         }
-        let found = found.ok().filter(|found| found.exists);
-        if only_folders && found.as_ref().is_some_and(|found| !is_folder(&found.path)) {
+        let Ok(found) = found else {
+            self.search.names[at].is_matched = true;
+            return Ok(());
+        };
+        let is_missing = !found.exists || is_tenters_own(&found.path);
+        if only_folders && !is_missing && !is_folder(&found.path) {
             return Ok(());
         }
         self.search.names[at].is_matched = true;
-        let Some(found) = found else {
+        if is_missing {
+            let excluded = ExcludedLink {
+                line,
+                links: found.links,
+                target: found.path,
+                fate: TargetFate::Closed,
+            };
+            self.search.missing_targets.push((from, excluded));
             return Ok(());
-        };
+        }
         let fate = if self.refused_place(&found.path).is_some() {
             TargetFate::Refused
         } else if !self.is_closed_by_link(&found.path) && !self.is_opened_by_policy(&found.path) {

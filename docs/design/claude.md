@@ -149,6 +149,11 @@ The agent can write in its own transcript, and a Claude outside would take that 
 In the tent, the last two lie where Claude looks for files for the whole machine.
 When your machine has such files already, copy what you need from them into those of the pack.
 
+**Claude in a tent cannot save a permission in the project**,
+since the project's `.claude` is [locked](paths.md#names-tenter-protects).
+In a checkout without a `.claude` it cannot either:
+[an empty, locked folder](paths.md#protected-folders-that-are-missing) holds the place.
+
 ## Claude's web tools
 
 - A search runs at Anthropic, so the proxy does not see it.

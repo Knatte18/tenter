@@ -335,6 +335,12 @@ It ends with the exit code that it was given.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
 - **It removes the record**, also when it cannot read one of the two files.
   Without the list it says that it could not look for new protected names and links, and asks the user to look.
+- **It removes the empty folders that held [missing protected ones](paths.md#protected-folders-that-are-missing)**,
+  at the top of each checkout that the list opens for writing,
+  unless another live tent has a place or a folder to make there.
+  It does so with the record, under one hold of the lock on all camps, which also guards the adding of a record.
+  So of two tents that end together, the second removes them.
+  `tenter run` does the same when it refuses a start after it has recorded the tent.
 - **It changes nothing unless the open file is the tent's own lock file and holds the lock.**
 - The search goes through what the list opens for writing, but not through [its caches](packs.md#caches).
   It looks for no more in a protected name that was not there when the list was made.
@@ -459,7 +465,7 @@ The kinds are [the same words](#places).
 | `version` | The number 12 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
-| `folders_to_make` | `path` and `decider` of each folder that is made before the tent |
+| `folders_to_make` | `path` and `decider` of each folder that is made before the tent. One with `null` as its `decider` holds [a missing protected folder](paths.md#protected-folders-that-are-missing), also when a line closes it, and is removed at the end |
 | `repositories` | `folder`, `git_folder`, `common_folder` and `narrowed_by_write` of each git repository. `folder` is `null` when no files are checked out |
 | `warnings`, `notes` | What the user is told at the start |
 | `environment` | `name` and `value` of each variable but `PATH` |
@@ -917,7 +923,7 @@ These are the camp daemon, and renew a login:
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it, together with the empty folders that held missing protected ones and that no other live tent has a use for |
 
 These carry the calls out of the tents, and run commands outside for them:
 
@@ -956,8 +962,9 @@ These do the commands:
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
 
-Four pieces serve more than one other:
+Five pieces serve more than one other:
 `list` holds the list that a tent is made from and the small files that follow from it,
+`held_folders.rs` names the protected folders, and makes, knows and removes the empty ones that hold a missing one,
 `doors/git_door/table.rs` holds [the table of the git door's commands](#the-git-shim),
 `look_up.rs` follows a path link by link, for the finished list and for the home folder,
 and `messages.rs` writes what tenter says to the user, for the commands and the end of a tent.

@@ -136,6 +136,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Start a tent when a link is put in while it is made | Start one when nothing is changed meanwhile |
 | Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked or closed too |
 | Make a file that is missing in a locked or closed folder, such as `.git/hooks/post-commit` | Make one in an open folder, and see a new `.git` or `_tenter` named when the tent ends, also one that lies deep, but none in a cache |
+| Make, rename, remove or fill a [protected folder that is missing](paths.md#protected-folders-that-are-missing) at the top of a checkout, also after another tent there has ended | Do the same in a folder that is no checkout, and read what is put in the folder outside meanwhile |
 | Read or list what lies around an open folder in a closed one | Read the open folder |
 | Open a place that tenter makes, such as `/etc` | Open a folder below it |
 | Rename or replace a file that is put in, or change one put in a closed folder | Change the tent's own copy, with the real file unchanged |

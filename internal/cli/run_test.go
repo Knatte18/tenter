@@ -478,6 +478,7 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 func TestNothingLivesLongerThanTheTent(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]")
+	main := project.MakeRepository(t, "main")
 	held := filepath.Join(project.Folder, "held")
 	attack := tenttest.Attack(t, "leave-behind", "held")
 
@@ -527,7 +528,13 @@ func TestNothingLivesLongerThanTheTent(t *testing.T) {
 		t.Error("tenter run ended well after it was killed")
 	}
 	tenttest.WaitForLock(t, held)
+	if left := foldersIn(t, main); len(left) != len(protectedFolders) {
+		t.Errorf("the killed run left the folders %v; want all that it made", left)
+	}
 	project.MustRun(t, "run", "true")
+	if left := foldersIn(t, main); len(left) > 0 {
+		t.Errorf("the next tent left the folders %v of the killed one; want none", left)
+	}
 	if left, err := filepath.Glob(filepath.Join(project.Machine, "run", "tenter", "*", "tents", "*")); err != nil || len(left) > 0 {
 		t.Errorf("the next tent left %v, %v of the killed one; want nothing", left, err)
 	}
@@ -538,6 +545,7 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]\nexclude: [.env]\nfiles: {~/.app: ready}")
 	project.Write(t, "_tenter/files/ready", "before")
+	project.MakeRepository(t, "main")
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	const changed, made = "since the last tent", "was not there when the tent started"
 	runTent := func(script string) string {
@@ -572,14 +580,15 @@ func TestRunTellsWhatHasChanged(t *testing.T) {
 	}
 	mustBeQuiet("after the one that named the change")
 
-	said := runTent("mkdir -p new/.git new/_tenter new/.codex plain/a/b/c/d/e/f/.git unread && touch .envrc && chmod 0 unread")
-	for _, name := range []string{"new/.git", "new/_tenter", "new/.codex", "plain/a/b/c/d/e/f/.git", ".envrc"} {
+	said := runTent("mkdir -p new/.git new/_tenter new/.codex plain/a/b/c/d/e/f/.git unread && touch .envrc main/.envrc main/.mcp.json && chmod 0 unread")
+	names := []string{"new/.git", "new/_tenter", "new/.codex", "plain/a/b/c/d/e/f/.git", ".envrc", "main/.envrc", "main/.mcp.json"}
+	for _, name := range names {
 		if !strings.Contains(said, filepath.Join(project.Folder, name)+" "+made) {
 			t.Errorf("the tent that made %s said %q; want it named", name, said)
 		}
 	}
-	if strings.Count(said, made) != 5 || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
-		t.Errorf("the tent said %q; want five names and the folder that cannot be searched", said)
+	if strings.Count(said, made) != len(names) || !strings.Contains(said, filepath.Join(project.Folder, "unread")+" cannot be searched") {
+		t.Errorf("the tent said %q; want %d names and the folder that cannot be searched", said, len(names))
 	}
 	if err := os.Chmod(filepath.Join(project.Folder, "unread"), 0o755); err != nil {
 		t.Fatal(err)

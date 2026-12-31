@@ -319,6 +319,16 @@ Without paths, it leaves alone a folder that holds nothing else. With the path o
 It is then refused when something in the folder that git does not ignore cannot be removed.
 It never removes anything in another repository. With `-n` it only names what it would remove.
 
+**An empty folder that holds [a missing protected name](paths.md#protected-folders-that-are-missing) counts as locked.**
+In a checkout without a `.vscode`, these are therefore refused, also in the other tents of the camp:
+
+- a command that would put a file in `.vscode` or take a tracked one out of it,
+  such as `git switch` to a branch that has files there, or `git restore .` when you have deleted them;
+- `git clean -f` with a path that covers the folder, such as `git clean -f -- .`, since git names empty folders too then.
+  Without a path it works.
+
+A link to something in such a folder is one that [leads out](#links-that-lead-out).
+
 ### Commands on branches and commits
 
 | Command | What git can write in |

@@ -13,6 +13,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   [a cache of a pack](packs.md#caches). Commits, and the other commands that the policy lists, go through the git door,
   or to [a doorman of your own](#commits).
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
+  Nor can it make a [protected folder](paths.md#protected-folders-that-are-missing), such as `.vscode`,
+  that is missing at the top of a checkout, within the limits given there.
 - It cannot change a `_tenter` that lay there when its tent started, and no policy can open one for writing.
   In a cache this holds only for the camp's own,
   and for those in what the policy, or a pack under `write` or `read`, opens there.
@@ -25,6 +27,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 - **A closed file, such as `.env`, that is made or replaced while a tent runs can be read.**
   Many editors replace the file when they save.
+  A name that is missing at the start is not closed either when it is made later.
   Keep secrets outside the folders a policy opens; there they do not exist for the agent.
 - **What is closed only through a link is not closed for good.**
   An agent that can remove the link can read the target in the next tent. Tenter names the link at the start.
@@ -65,8 +68,26 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 ### What runs outside later
 
-- **The agent can make a new `.git` or `.vscode`** where there was none.
+- **The agent can make a new `.git`, `.envrc` or `.mcp.json`** where there was none.
+  It can make any other protected name too, such as `.vscode`, deeper down than the top of a checkout,
+  in a folder that is no checkout, and in a checkout past [the limits](paths.md#protected-folders-that-are-missing).
   Tenter names it [when the tent ends](camp.md#a-tent), but not when `tenter run` is killed.
+- **An agent can push checkouts past those limits for later tents**,
+  by making checkouts and protected names of its own. `tenter run` then says that some are left out.
+  It can never do so to a checkout around the start folder.
+- **A folder that holds a missing name loses its lock when it is removed or replaced**,
+  and the agent can then make the name.
+  Tenter names what it made when the tent ends. This is how it can come about:
+  - A program outside does it. `git clean -fd` does, and so does `git clean -f` with a path around the folder,
+    and `git switch` to a commit with files in it and back.
+  - An agent in another tent does it, or fills the folder,
+    when that tent can write at the top and has no lock on the folder.
+    Its policy may list the name bare under `write`, or close `.git`, so that the folder is no checkout there.
+    Only a pack may open the top there.
+    The tent may have started before the folder was made, and left it out by the limits or had no such checkout yet.
+    It may have lost its own lock by a change outside, or run a `tenter` of an older version.
+  - A tent that ends does it, when it cannot see the one that still needs the folder:
+    one of another user, or one whose record is gone, as after a logout without `enable-linger`.
 - **A submodule you have not fetched can be filled by the agent**,
   and `git status` in your own project can then start what it left there.
 - **A folder can be a git repository without a `.git` in it.**
@@ -175,6 +196,19 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 ### Other
 
+- **Programs outside see the empty folders** that [hold the missing names](paths.md#protected-folders-that-are-missing)
+  while a tent runs. A plain `mkdir .vscode` says that the folder exists.
+  A plain `mv real .vscode` puts the folder inside the held one, as `.vscode/real`, and reports no error.
+  `mv -T real .vscode` takes its place, and lifts the lock in the live tents.
+- **Such empty folders can be left behind** when `tenter run` is killed, when a signal cuts its start off,
+  and when the end of a tent cannot read what the tent was started with.
+  The end of the next tent that can write there removes them.
+- **A start can be refused because of such folders:**
+  - One is missing in a checkout of yours that the policy opens for writing and that you have no right to write in.
+    An agent can bring this about for later tents by taking the right away.
+    `chmod u+w` on the checkout, or opening it only for reading, helps.
+  - The list is already close to the most arguments that `bwrap` takes, or the most open files that a tent can have.
+    `--write` gives fewer places.
 - **An agent outside the tents can change the policy**, and do all else you can.
 - **An agent in a tent can talk an agent outside into a change**, by the reason in its `tenter ask`
   or by text in a file, such as a `_tenter` it made in a new folder.

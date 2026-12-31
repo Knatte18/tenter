@@ -5,9 +5,11 @@ use std::fs;
 use std::io;
 use std::mem;
 
+use super::held::is_tenters_own;
 use super::levels::{Level, strongest};
 use super::lines::{
-    GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, Starred, TENTER_NAME, is_always_locked, matches,
+    ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, Starred, TENTER_NAME,
+    is_always_locked, matches,
 };
 use super::links_out::LinksIn;
 use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
@@ -69,6 +71,9 @@ pub struct Search<'a> {
     pub linked_names: Vec<Vec<u8>>,
     /// Every link in the folders that the search went through.
     pub links: Vec<LinksIn>,
+    /// Each link that a bare name under `exclude` covers and that leads to what counts as missing,
+    /// with the line of that name.
+    pub missing_targets: Vec<(Source, ExcludedLink<'a>)>,
     pub protected_names: Vec<Vec<u8>>,
     pub checkouts: Vec<Checkout>,
     /// The git folder of each repository that a worktree among `checkouts` belongs to.
@@ -163,6 +168,7 @@ impl Gathered<'_> {
         search.git_paths.clear();
         search.linked_names.clear();
         search.links.clear();
+        search.missing_targets.clear();
         search.protected_names.clear();
         search.ruled.clear();
         for path in self.rules.keys() {
@@ -272,7 +278,8 @@ impl Gathered<'_> {
     }
 
     /// Returns a step for each thing in the folder that matters, in the order of their names.
-    /// Every folder matters, and of the rest only what a rule or a name may cover. It notes the links there.
+    /// Every folder matters, but for one that tenter made to hold a protected name, and of the rest only
+    /// what a rule or a name may cover. It notes the links there.
     fn steps_in(&mut self, folder: &[u8], by_policy: bool) -> Result<Vec<Step>, Refused> {
         let entries = entries(folder).map_err(|error| {
             let start = b"tenter cannot look for names to lock and close: ";
@@ -291,6 +298,9 @@ impl Gathered<'_> {
                     });
                 }
                 links.push(name);
+                continue;
+            }
+            if is_protected(&name) && is_tenters_own(&join(folder, &name)) {
                 continue;
             }
             let is_named = || {

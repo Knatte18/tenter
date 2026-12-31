@@ -6,7 +6,7 @@ use super::levels::{Decisions, Level, full_path, strongest};
 use super::lines::{Gathered, Source, text};
 use crate::finished::{Folder, Kind, List, Skipped};
 use crate::list::is_covered;
-use crate::policy::Key;
+use crate::policy::{Key, PathLine};
 
 impl Gathered<'_> {
     /// Records that a line, or a name in one, opens and closes nothing.
@@ -23,6 +23,17 @@ impl Gathered<'_> {
             key: text(key.as_bytes()),
             text: text(line_text),
             reason: text(reason.as_ref()),
+        });
+    }
+
+    /// Takes back that the line opens and closes nothing.
+    pub fn take_back_skip(&mut self, line: &PathLine, from: &Source) {
+        let position = from.written_position();
+        let position = position.as_ref().map(|at| (&at.file, at.line));
+        self.skipped.retain(|skipped| {
+            skipped.key.as_bytes() != line.key.word().as_bytes()
+                || skipped.text.as_bytes() != line.text.as_bytes()
+                || skipped.position.as_ref().map(|at| (&at.file, at.line)) != position
         });
     }
 

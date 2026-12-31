@@ -93,11 +93,13 @@ Lines from the policy and from its packs are weighed together.
 - A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.
 - A missing path under `read`, `sockets` or `exclude` is skipped, unless a `write` line makes a folder there or below it.
   The line then holds for it.
+  A line under `exclude` that covers a [held folder](#protected-folders-that-are-missing) closes it and is not skipped.
 - A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,
   it is made, empty, so that there is something to close.
   With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.
   A bare name, such as `private/`, makes nothing.
 - A bare name under `exclude` that matches nothing is skipped [without a warning](camp.md#the-check-before-the-start).
+  One that covers a [held folder](#protected-folders-that-are-missing) closes it and is not skipped.
 - A line under `exclude` whose path lies in a folder of another user's that is closed to you is skipped:
   no program in the tent can open it either.
 
@@ -176,8 +178,45 @@ so that the agent can read them but not change them:
   Some packages hold a `.vscode`, and could not be replaced otherwise.
 - In [a cache](packs.md#caches), such as the package folders, nothing is locked but what the policy opens there,
   and what a pack opens there under `write` or `read`.
-- A name that is missing when the tent starts is not locked. When the agent makes one,
-  tenter names it [when the tent ends](camp.md#a-tent), and the next tent locks it.
+- A name that is missing when the tent starts is locked only where
+  [an empty folder holds its place](#protected-folders-that-are-missing).
+  When the agent makes one elsewhere, tenter names it [when the tent ends](camp.md#a-tent), and the next tent locks it.
+
+### Protected folders that are missing
+
+A lock needs something to lie on. Where one of the protected folders is missing,
+`tenter run` therefore makes an empty one before the tent, and locks it as it locks one that was there:
+
+`.claude`, `.codex`, `.vscode`, `.idea`, `.husky`, `.githooks`
+
+- **It does so at the top of each checkout that the policy itself opens for writing**:
+  a repository, a worktree or a submodule that [tenter knows](git.md#worktrees).
+  What `--write` leaves out, what only a pack opens and what no program of yours can write in is passed over.
+  In a deeper folder, or in one that is no checkout, a missing name is not held.
+- **`.envrc` and `.mcp.json` are not held**, since they are files.
+  Git would show an empty one as new, and refuse to switch to a commit that has the real one.
+  Git does not show an empty folder, and puts files in one without a word.
+- **What you or git put in a held folder outside shows up in the tent at once**, and is locked from the start.
+- A name that the policy lists bare under `write` is not held.
+  One that a line under `exclude` closes, by the bare name or by its path, is held closed.
+- **Every checkout around the start folder is held.** Of the others, there are limits, which keep the start fast:
+  - At most 20 get folders: those with the fewest names in their path first, and then by path.
+    A checkout that lacks none of the folders does not count.
+  - None gets folders from the first one on that would give the list more than 1000 places.
+    The folders made around the start folder do not count.
+
+  When a limit leaves a checkout out, `tenter run` says so once.
+- **The sticky bit marks a folder that tenter made.** It has the rights `drwxr-xr-t`, less what your umask takes away.
+  An empty folder of yours with one of the six names, at the top of a checkout and with that bit, counts as missing.
+  One that is there at the start, as when another tent holds it, is held whatever the limits say.
+  An empty folder without the bit is your own: it is locked like any other, and never removed.
+- **The last tent that can reach the folder removes it**, [when it ends](camp.md#a-tent).
+  A folder with something in it stays, and only loses the bit.
+- When a folder cannot be made, no tent starts. The refusal names the folder, and says why.
+  Where the checkout is your own and you have no right to write in it, it gives the `chmod u+w` that helps.
+- `tenter show` names the folders and makes none.
+
+[limits.md](limits.md#what-runs-outside-later) says what can take such a lock away.
 
 ### Tenter's own folders
 

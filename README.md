@@ -203,6 +203,8 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 - **Real folders.** The agent works on your real files, at their real paths, and not on a copy.
   Some names that can start programs outside, such as `.git` and `.vscode`,
   are locked when they are there at the start: the agent can read them, but not change them.
+  Where a folder such as `.vscode` is missing at the top of a repository, an empty, locked one holds its place
+  [while a tent runs](docs/design/paths.md#protected-folders-that-are-missing).
   So is `_tenter`, so the agent cannot change its own policy.
 - **The network goes through the proxy**, which runs outside the tent.
   It lets through the addresses you list, and refuses the rest, also servers on your own machine and local network.
@@ -255,8 +257,9 @@ This is how an agent gets more with `tenter ask`:
 - **A closed file can be read when it is made or replaced while a tent runs**, and many editors replace a file on saving.
   Keep secrets outside the folders you open.
 - **A secret that was once committed** can be read from the history in `.git`.
-- **The agent can make a new `.git` or `.vscode`** where there was none,
-  and git or an editor outside can then start what lies in it.
+- **The agent can make a new `.git`, `.envrc` or `.mcp.json`** where there was none,
+  and a `.vscode` deeper in a repository.
+  Git or another program outside can then start what lies in it.
   `tenter run` names new ones when the tent ends, unless `tenter run` is killed.
   It does not look in the [caches](docs/design/packs.md#caches) of the packs, such as `~/go/pkg/mod`,
   where a `.git` is not locked either.

@@ -444,7 +444,9 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
                 "project/.git/config", "project/b/.git/config = project/.git/config",
                 "seen/config = project/.git/config"],
             "write: [.]\nread: [BASE/seen]\nexclude: [.env, ./shut]", "",
-            &["write project policy:2", "closed-file project/.env policy:4", "locked project/.git",
+            &["write project policy:2", "locked project/.claude", "locked project/.codex",
+                "closed-file project/.env policy:4", "locked project/.git", "locked project/.githooks",
+                "locked project/.husky", "locked project/.idea", "locked project/.vscode",
                 "closed-file project/a/.env policy:4", "locked project/b/.git", "closed-folder project/shut policy:4",
                 "read seen policy:3"], &[]),
         ("files put in", &["home/.example -> dots", "home/dots/", "project/login.json", "project/shut/login.json",
@@ -578,6 +580,234 @@ fn makes_or_skips_missing_folders() {
         "project/.git",
     ];
     assert_eq!(texts("skipped", "text"), skipped);
+}
+
+/// The protected names that are folders, in the order that a list has them in.
+const FOLDERS: [&str; 6] = [
+    ".claude",
+    ".codex",
+    ".vscode",
+    ".idea",
+    ".husky",
+    ".githooks",
+];
+
+/// Returns the place of each folder that the list has made by tenter's own rule, as `describe` does.
+fn held_in(machine: &Machine, list: &Value) -> Vec<String> {
+    let places = machine.describe(list);
+    let to_make = list["folders_to_make"].as_array().unwrap().iter();
+    to_make
+        .filter(|folder| folder["decider"].is_null())
+        .map(|folder| {
+            let path = machine.short(&folder["path"]);
+            let mut places = places.iter();
+            let place = places.find(|place| place.split(' ').nth(1) == Some(&path));
+            place
+                .unwrap_or_else(|| panic!("no place at {path}"))
+                .clone()
+        })
+        .collect()
+}
+
+/// Returns the places that lock each of the names at the top.
+fn locked_at(top: &str, names: &[&str]) -> Vec<String> {
+    let names = names.iter();
+    names.map(|name| format!("locked {top}/{name}")).collect()
+}
+
+#[test]
+fn holds_the_protected_folders_that_are_missing_at_the_top_of_a_checkout() {
+    let tree = [
+        "project/main/.git/HEAD",
+        "project/main/.git/objects/",
+        "project/main/.git/refs/",
+        "project/main/.git/worktrees/tree/",
+        "project/main/.idea/",
+        "project/main/deep/",
+        "project/tree/",
+        "project/plain/",
+        "seen/.git/HEAD",
+        "seen/.git/objects/",
+        "seen/.git/refs/",
+        "certs/.git/HEAD",
+        "certs/.git/objects/",
+        "certs/.git/refs/",
+        "project/settings -> main/.githooks",
+        "project/hidden -> tree/.idea",
+        "project/veiled -> main/.codex",
+        "project/way -> tree",
+    ];
+    let machine = Machine::new("held", &tree);
+    let written = [
+        (
+            "project/tree/.git",
+            "gitdir: BASE/project/main/.git/worktrees/tree\n",
+        ),
+        ("project/main/.git/worktrees/tree/commondir", "../..\n"),
+        (
+            "project/main/.git/worktrees/tree/gitdir",
+            "BASE/project/tree/.git\n",
+        ),
+    ];
+    for (name, content) in written {
+        fs::write(machine.base.join(name), machine.filled(content)).unwrap();
+    }
+    let missing_in_main = [".claude", ".codex", ".vscode", ".husky", ".githooks"];
+    let in_both = [
+        locked_at("project/main", &missing_in_main),
+        locked_at("project/tree", &FOLDERS),
+    ]
+    .concat();
+    let usual = Asked {
+        policy: "write: [.]\nread: [BASE/seen]",
+        pack: b"write: [BASE/certs]",
+        ..ASKED
+    };
+    let check = |name: &str, asked: Asked, want: &[String]| {
+        let answer = machine.ask(&asked);
+        assert!(!answer.list.is_null(), "{name}: {answer:?}");
+        assert_eq!(held_in(&machine, &answer.list), want, "{name}");
+        answer.list
+    };
+
+    let list = check("a repository and a worktree", usual, &in_both);
+    let places = machine.describe(&list);
+    assert!(places.contains(&"locked project/main/.idea".to_owned()));
+    assert_eq!(list["notes"], json!([]));
+    check(
+        "all open only for reading",
+        Asked {
+            policy: "read: [.]",
+            ..usual
+        },
+        &[],
+    );
+    check(
+        "a top that --write leaves out",
+        Asked {
+            only_write: Some("project/tree"),
+            ..usual
+        },
+        &locked_at("project/tree", &FOLDERS),
+    );
+    let list = check(
+        "names that lines open and close",
+        Asked {
+            policy: "write: [., .husky, .vscode]\n\
+                     exclude: [.claude, './*/.cod*', ./way/.githook*, ./none, ./settings, hidden]",
+            ..usual
+        },
+        &[
+            "closed-folder project/main/.claude policy:3",
+            "closed-folder project/main/.codex policy:3",
+            "closed-folder project/main/.githooks policy:3",
+            "closed-folder project/tree/.claude policy:3",
+            "closed-folder project/tree/.codex policy:3",
+            "closed-folder project/tree/.idea policy:3",
+            "closed-folder project/tree/.githooks policy:3",
+        ]
+        .map(str::to_owned),
+    );
+    let skipped = list["skipped"].as_array().unwrap().iter();
+    let mut skipped: Vec<String> = skipped.map(|line| read(&line["text"])).collect();
+    skipped.sort();
+    assert_eq!(skipped, ["./none", ".husky", ".vscode"]);
+    let warnings = list["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+
+    let main = machine.base.join("project/main");
+    let set_rights = |folder: &Path, rights| {
+        fs::set_permissions(folder, Permissions::from_mode(rights)).unwrap();
+    };
+    set_rights(&main, 0o555);
+    check("a top without the right to write", usual, &in_both);
+    set_rights(&main, 0o755);
+
+    // One has the mark of tenter, and the other is the user's own.
+    for (name, rights) in [(".codex", 0o1755), (".claude", 0o755)] {
+        fs::create_dir(main.join(name)).unwrap();
+        set_rights(&main.join(name), rights);
+    }
+    let want = [
+        locked_at(
+            "project/main",
+            &[".codex", ".vscode", ".husky", ".githooks"],
+        ),
+        locked_at("project/tree", &FOLDERS),
+    ]
+    .concat();
+    let read_too = Asked {
+        policy: "write: [.]\nread: [BASE/seen, ./main/.codex]",
+        ..usual
+    };
+    let list = check("empty folders with and without the mark", read_too, &want);
+    let places = machine.describe(&list);
+    assert!(places.contains(&"locked project/main/.claude".to_owned()));
+
+    let mut veiled = want.clone();
+    veiled[0] = "closed-folder project/main/.codex policy:3".to_owned();
+    check(
+        "a link to a folder with the mark",
+        Asked {
+            policy: "write: [.]\nexclude: [veiled]",
+            ..usual
+        },
+        &veiled,
+    );
+    let answer = machine.ask(&Asked {
+        only_write: Some("project/main/.codex"),
+        ..usual
+    });
+    assert!(!answer.refused.is_null(), "{answer:?}");
+    let refused = read(&answer.refused);
+    assert!(refused.contains("it does not exist"), "{refused}");
+}
+
+#[test]
+fn holds_only_so_many_checkouts_that_are_not_around_the_start_folder() {
+    let machine = Machine::new("many-held", &["project/pem/"]);
+    let others: Vec<String> = (1..=22).map(|at| format!("project/r{at:02}")).collect();
+    let around = ["project/z", "project/z/inner"].map(str::to_owned);
+    for top in others.iter().chain(&around) {
+        let git_folder = machine.base.join(top).join(".git");
+        for name in ["objects", "refs"] {
+            fs::create_dir_all(git_folder.join(name)).unwrap();
+        }
+        fs::write(git_folder.join("HEAD"), "").unwrap();
+    }
+    let with_mark = machine.base.join("project/r22/.vscode");
+    fs::create_dir(&with_mark).unwrap();
+    fs::set_permissions(&with_mark, Permissions::from_mode(0o1755)).unwrap();
+    let asked = Asked {
+        policy: "write: [.]\nexclude: ['*.pem']",
+        start: Some("project/z/inner"),
+        ..ASKED
+    };
+    // Those around the start folder and the folder with the mark are held whatever the limits say.
+    let check = |held: usize| {
+        let list = machine.ask(&asked).list;
+        let mut want: Vec<String> = others[..held]
+            .iter()
+            .chain(&around)
+            .flat_map(|top| locked_at(top, &FOLDERS))
+            .collect();
+        want.push("locked project/r22/.vscode".to_owned());
+        want.sort();
+        let mut got = held_in(&machine, &list);
+        got.sort();
+        assert_eq!(got, want);
+        let notes = list["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 1);
+        let left_out = format!("{}, the first of them {}", 22 - held, others[held]);
+        let note = machine.short(&notes[0]);
+        assert!(note.contains(&left_out), "{note}");
+    };
+    check(20);
+    // Beside _tenter, the project, 24 git folders and the one with the mark, there are then 987 places.
+    for at in 0..960 {
+        fs::write(machine.base.join(format!("project/pem/{at}.pem")), "").unwrap();
+    }
+    check(2);
 }
 
 #[test]
@@ -1183,7 +1413,9 @@ fn locks_or_opens_the_repositories_of_worktrees() {
         machine.short(&answer.refused)
     };
 
-    let policy = "write: [., ./shop.git/inner]\nexclude: [.env, '*.pem']\nfiles: {~/start.json: start.json}";
+    // The protected folders that are missing are not held, since the policy opens their names.
+    let policy = "write: [., ./shop.git/inner, .claude, .codex, .vscode, .idea, .husky, .githooks]\n\
+                  exclude: [.env, '*.pem']\nfiles: {~/start.json: start.json}";
     let started = |packs| Asked { start: Some("project/tree"), ..asked(policy, packs) };
     let without_pack = list_of(started("pack"));
     let places = machine.describe(&without_pack);

@@ -4,6 +4,7 @@
 use super::values::is_variable_name;
 use super::yaml::{Content, Node};
 use super::{LineError, Position, Reader};
+use crate::held_folders;
 
 /// The word in a path or a value that stands for the folder a tent is started in, written as one name.
 pub const FOLDER_AS_NAME: &str = "${folder-as-name}";
@@ -11,18 +12,9 @@ pub const FOLDER_AS_NAME: &str = "${folder-as-name}";
 /// What a variable in a path line begins with.
 pub(super) const VARIABLE_START: &str = "${env:";
 
-/// The names that only a bare name in the policy opens for writing.
+/// The names of files that only a bare name in the policy opens for writing, as it does those of the protected folders.
 /// `.git` is left out, since nothing opens it.
-const PROTECTED_NAMES: [&str; 8] = [
-    ".claude",
-    ".codex",
-    ".vscode",
-    ".idea",
-    ".envrc",
-    ".mcp.json",
-    ".husky",
-    ".githooks",
-];
+const PROTECTED_FILES: [&str; 2] = [".envrc", ".mcp.json"];
 
 /// Says where a path starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,8 +363,9 @@ impl Reader {
 /// Reports whether the name is one that only a bare name in the policy opens for writing.
 /// It is false for `.git`, which nothing opens.
 pub(crate) fn is_protected(name: &[u8]) -> bool {
-    PROTECTED_NAMES
+    held_folders::NAMES
         .iter()
+        .chain(&PROTECTED_FILES)
         .any(|protected| protected.as_bytes() == name)
 }
 
