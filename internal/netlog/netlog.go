@@ -85,9 +85,9 @@ func dayOf(name string) (time.Time, bool) {
 	return day, hasPrefix && hasSuffix && err == nil
 }
 
-// clean returns text with a question mark for each sign that is not visible ASCII or a space, and cut at 200 signs.
-func clean(text string) string {
-	const longest = 200
+// OrdinaryText returns text with a question mark for each sign that is not visible ASCII or a space.
+// The result is cut at longest signs.
+func OrdinaryText(text string, longest int) string {
 	cleaned := make([]byte, 0, min(len(text), longest))
 	for _, sign := range text {
 		if len(cleaned) == longest {

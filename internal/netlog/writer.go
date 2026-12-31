@@ -19,6 +19,8 @@ const (
 	// mostRefused and mostOthers are how many different lines one tent gets in a minute, of refusals and of all else.
 	mostRefused = 100
 	mostOthers  = 1000
+	// longestText is how many signs a text that a tent chose can have in a line.
+	longestText = 200
 	// daysKept is how many days old a file can be.
 	daysKept = 30
 	// lookPause is the time between two looks at whether the minute is over.
@@ -83,7 +85,7 @@ func NewWriter(folder Folder, report func(text string), longestFile int64) *Writ
 
 // Tent returns what writes the requests of a tent whose program was started in folder.
 func (w *Writer) Tent(folder string) *Tent {
-	return &Tent{log: w, folder: clean(folder)}
+	return &Tent{log: w, folder: OrdinaryText(folder, longestText)}
 }
 
 // Stop writes the counts that are left. It must be called once.
@@ -100,7 +102,9 @@ func (w *Writer) Stop() {
 
 // Add puts a request in the log, by a line or in a count.
 func (tent *Tent) Add(request Request) {
-	request.Address, request.Method, request.Path = clean(request.Address), clean(request.Method), clean(request.Path)
+	for _, text := range []*string{&request.Address, &request.Method, &request.Path} {
+		*text = OrdinaryText(*text, longestText)
+	}
 	w := tent.log
 	w.mutex.Lock()
 	defer w.mutex.Unlock()

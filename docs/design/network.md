@@ -21,7 +21,13 @@ network: [learn.microsoft.com, nrk.no]
 - An address is open on port 443, the one for encrypted web pages,
   unless the line names another, as in `example.com:8443`.
 - An address that is not listed is refused with the code `403`, and the answer holds the line that would open it.
-  Many programs show only the code, so [the text for the agent](camp.md#what-every-tent-has) says what it means.
+  For an encrypted address the reason stands in the status line too, right after the code,
+  since few programs show the rest of an answer to `CONNECT`.
+  There a line break becomes a space, each other sign that is not visible ASCII or a space becomes a question mark,
+  and the reason is cut at 1000 signs.
+  The same holds for the code `502`, when the server of an encrypted address without `trust` is not reached.
+  Some programs, such as `curl` without `-v`, still show only the code,
+  so [the text for the agent](camp.md#what-every-tent-has) says what a `403` means.
 - Some addresses can be opened by no line, and the answer then says why and holds no line:
   a number, a name that leads to this machine or the local network, and a name in a form that `network` does not take,
   such as one with a dot at the end.

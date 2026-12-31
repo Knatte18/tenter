@@ -402,7 +402,7 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	}
 	project.Write(t, "_tenter/policy.yaml", strings.Replace(string(policy), "[open.test, 'open.test:80']", "['other.test:80']", 1))
 	_, fetchSecond := startFetcher(t, project)
-	secondGets := map[string]string{plain: "network: [www.open.test:80]", encrypted: "Forbidden", other: served}
+	secondGets := map[string]string{plain: "network: [www.open.test:80]", encrypted: "network: [safe.open.test]", other: served}
 	mustGive("in the second tent", fetchSecond, secondGets)
 	oldForm, fetchOldForm := startFetcher(t, project)
 	mustGive("in the third tent", fetchOldForm, secondGets)

@@ -167,11 +167,29 @@ func (tent *tentHandler) answerError(to http.ResponseWriter, logged string, err 
 	answerError(to, err)
 }
 
+// answerTunnelError tells the tent why a CONNECT request got no tunnel, and logs it. The connection is then closed.
+// The status line holds the reason too, since few programs show the body of such an answer.
+func (tent *tentHandler) answerTunnelError(to http.ResponseWriter, logged string, err error) {
+	tent.log.Add(netlog.Request{Address: logged, Outcome: outcomeOf(err)})
+	// The library writes only its own text for a code in the status line.
+	hijacked, _, hijackErr := http.NewResponseController(to).Hijack()
+	if hijackErr != nil {
+		return
+	}
+	stop := context.AfterFunc(tent.ended, func() { hijacked.Close() })
+	defer stop()
+	code, text := explain(err)
+	// A name that can be looked up has at most 253 signs, and the text can hold it twice.
+	const longestReason = 1000
+	reason := netlog.OrdinaryText(strings.ReplaceAll(text, "\n", " "), longestReason)
+	carry.AnswerAndClose(hijacked.(carry.Connection), fmt.Sprintf("%d %s", code, reason), text+"\n")
+}
+
 // tunnel connects to the address that a CONNECT request names, and carries whatever the two sides send.
 func (tent *tentHandler) tunnel(to http.ResponseWriter, request *http.Request) {
 	asked, err := judge(request.RequestURI, 0, tent.list)
 	if err != nil {
-		tent.answerError(to, loggedAddress(request.RequestURI, 0), err)
+		tent.answerTunnelError(to, loggedAddress(request.RequestURI, 0), err)
 		return
 	}
 	if asked.isTrusted {
@@ -180,7 +198,7 @@ func (tent *tentHandler) tunnel(to http.ResponseWriter, request *http.Request) {
 	}
 	server, err := tent.proxy.outside.connect(request.Context(), asked)
 	if err != nil {
-		tent.answerError(to, asked.logged(), fmt.Errorf("the proxy did not reach %s: %w", asked, err))
+		tent.answerTunnelError(to, asked.logged(), fmt.Errorf("the proxy did not reach %s: %w", asked, err))
 		return
 	}
 	defer server.Close()
@@ -332,12 +350,18 @@ func outcomeOf(err error) netlog.Outcome {
 	return netlog.NotReached
 }
 
-// answerError tells the tent why a request got no answer: 403 for a refusal, and 502 for a server that is not reached.
+// answerError tells the tent why a request got no answer.
 func answerError(to http.ResponseWriter, err error) {
+	code, text := explain(err)
+	http.Error(to, text, code)
+}
+
+// explain returns what the tent is told about a request that err kept from its server.
+// The code is 403 for a refusal, and 502 for a server that is not reached.
+func explain(err error) (code int, text string) {
 	var refused *refusal
 	if errors.As(err, &refused) {
-		http.Error(to, "tenter's proxy refuses this address: "+refused.reason, http.StatusForbidden)
-		return
+		return http.StatusForbidden, "tenter's proxy refuses this address: " + refused.reason
 	}
-	http.Error(to, err.Error(), http.StatusBadGateway)
+	return http.StatusBadGateway, err.Error()
 }

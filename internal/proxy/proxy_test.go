@@ -247,6 +247,13 @@ func answerProxy(t *testing.T, daemon *playedDaemon, waited program.WaitResult) 
 // ask sends a request, and returns the code of the answer, and its text unless a tunnel was opened.
 func ask(t *testing.T, connection net.Conn, answers *bufio.Reader, request string) (code int, text string) {
 	t.Helper()
+	answer, text := askWhole(t, connection, answers, request)
+	return answer.StatusCode, text
+}
+
+// askWhole sends a request, and returns the answer, and its text unless a tunnel was opened.
+func askWhole(t *testing.T, connection net.Conn, answers *bufio.Reader, request string) (answer *http.Response, text string) {
+	t.Helper()
 	if _, err := io.WriteString(connection, request); err != nil {
 		t.Fatal(err)
 	}
@@ -255,13 +262,13 @@ func ask(t *testing.T, connection net.Conn, answers *bufio.Reader, request strin
 		t.Fatalf("%q got no answer: %v", request, err)
 	}
 	if strings.HasPrefix(request, "CONNECT ") && answer.StatusCode == http.StatusOK {
-		return answer.StatusCode, ""
+		return answer, ""
 	}
 	content, err := io.ReadAll(answer.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return answer.StatusCode, string(content)
+	return answer, string(content)
 }
 
 func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
@@ -299,6 +306,7 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		{"below an address with rules", some, "CONNECT below.api.nrk.no:443", 200, "", "23.1.2.9:443"},
 
 		{"dot at the end with every address", all, "CONNECT nrk.no.:443", 403, formReason, ""},
+		{"letter outside ASCII", some, "CONNECT blåbær.no:443", 403, formReason, ""},
 		{"user name", some, "CONNECT user:pw@nrk.no:443", 403, "user name", ""},
 		{"user name for a page", all, "GET http://nrk.no@other.no/", 403, "user name", ""},
 		{"no port", some, "CONNECT nrk.no", 403, "port", ""},
@@ -377,9 +385,16 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 			}
 			w := &world{}
 			connection, _ := serveTent(t, w, list)
-			code, text := ask(t, connection, bufio.NewReader(connection), tt.asked+" HTTP/1.1\r\nHost: nrk.no\r\n\r\n")
+			answer, text := askWhole(t, connection, bufio.NewReader(connection), tt.asked+" HTTP/1.1\r\nHost: nrk.no\r\n\r\n")
+			code := answer.StatusCode
 			if code != tt.code || !strings.Contains(text, tt.text) {
 				t.Errorf("the answer is %d %q; want %d with %q", code, text, tt.code, tt.text)
+			}
+			if strings.HasPrefix(tt.asked, "CONNECT ") && code != http.StatusOK {
+				isOdd := func(sign rune) bool { return sign < ' ' || sign > '~' }
+				if !strings.Contains(answer.Status, strings.TrimSpace(tt.text)) || strings.ContainsFunc(answer.Status, isOdd) {
+					t.Errorf("the status is %q; want %q in it, and only ordinary signs", answer.Status, tt.text)
+				}
 			}
 			if code == http.StatusForbidden && strings.Contains(text, "network: [") != strings.Contains(tt.text, "network: [") {
 				t.Errorf("the answer is %q; want a line only when one can open the address", text)
@@ -412,7 +427,6 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 		{listed, 200, wantPage},
 		{"GET http://other.no/ HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
 		{listed, 200, wantPage},
-		{"CONNECT other.no:443 HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
 	} {
 		if code, text := ask(t, connection, answers, one.request); code != one.code || !strings.Contains(text, one.text) {
 			t.Errorf("%q gave %d %q; want %d with %q", one.request, code, text, one.code, one.text)
