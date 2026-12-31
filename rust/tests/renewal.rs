@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -126,6 +126,8 @@ impl Machine {
             .arg(self.at("login.json"))
             .args(["key", "end"])
             .env("FROM_OUTSIDE", "x")
+            // The renew command must not get this pipe, nor those that the output goes into.
+            .stdin(Stdio::piped())
             .output()
             .unwrap();
         assert!(asked.status.success(), "{asked:?}");
@@ -165,7 +167,9 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
     // The variable _ is set by the shell itself, as are PWD, SHLVL and OLDPWD.
     let script = format!(
         "helper\nenv | grep -av '^_=\\|^PWD=\\|^SHLVL=\\|^OLDPWD=' | sort > \"$HERE/environment\"\n\
-         ls /proc/$$/fd > \"$HERE/open\"\nls -A > \"$HERE/around\"\necho \"$1\" >> \"$HERE/runs\"\n\
+         ls /proc/$$/fd > \"$HERE/open\"\n\
+         streams=$(readlink /proc/$$/fd/0 /proc/$$/fd/1 /proc/$$/fd/2)\necho \"$streams\" > \"$HERE/streams\"\n\
+         ls -A > \"$HERE/around\"\necho \"$1\" >> \"$HERE/runs\"\n\
          flock -n \"$HERE\"/run/tenter/login-* true || echo locked >> \"$HERE/runs\"\n\
          echo '{RENEWED}' > \"$HERE/login.json\""
     );
@@ -202,6 +206,7 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
         .filter(|&number| number < 10)
         .collect();
     assert_eq!(handed, [0, 1, 2]);
+    assert_eq!(read("streams"), b"/dev/null\n".repeat(3));
 
     // The key is good now, so nothing is left to do.
     assert_eq!(machine.renew(), renewed);
@@ -598,9 +603,14 @@ fn takes_folders_that_lead_to_an_agent_out_of_the_search_path() {
     machine.write_program("agent/helper", "true");
     machine.write_program("tools/renewer", "echo \"$PATH\" > \"$HERE/path\"");
     fs::create_dir_all(machine.at("agent/shared")).unwrap();
+    // The kernel takes no name of more than 255 bytes.
+    let too_long = "a".repeat(256);
     for (folder, link, target) in [
         ("links", "helper", "../agent/helper"),
         ("dead", "helper", "nowhere/../helper"),
+        ("ring", "helper", "helper"),
+        ("inside", "helper", "../tools/renewer/helper"),
+        ("long", "helper", too_long.as_str()),
         ("through", "sh", "../agent/../tools/renewer"),
         ("fine", "renewer", "../tools/renewer"),
         // No agent can make what is missing here.
@@ -610,13 +620,23 @@ fn takes_folders_that_lead_to_an_agent_out_of_the_search_path() {
         symlink(target, machine.at(folder).join(link)).unwrap();
     }
     symlink("agent", machine.at("alias")).unwrap();
+    machine.write_program("holder/helper", "true");
+    fs::create_dir(machine.at("fine/inner")).unwrap();
     let mut list = machine.list("right");
+    // A folder that is open for writing in one of `PATH` gives an agent no program there, and a file does.
+    let opened = ["fine/inner", "holder/helper"];
+    let opened = opened.map(|path| lists::place(machine.at(path).as_os_str().as_bytes(), "write"));
+    list["widest"].as_array_mut().unwrap().extend(opened);
     let here = machine.project.folder.to_str().unwrap().to_owned();
     let folders = [
         "agent/shared",
         "alias",
         "links",
         "dead",
+        "ring",
+        "inside",
+        "long",
+        "holder",
         "through",
         "fine",
         "gone",
@@ -634,6 +654,10 @@ fn takes_folders_that_lead_to_an_agent_out_of_the_search_path() {
         "\"HERE/alias\", since it leads to or through HERE/agent",
         "\"HERE/links\", since the link HERE/links/helper in it leads to or through HERE/agent",
         "\"HERE/dead\", since the link HERE/dead/helper in it leads to nothing that can be looked up",
+        "\"HERE/ring\", since the link HERE/ring/helper in it leads to nothing that can be looked up",
+        "\"HERE/inside\", since the link HERE/inside/helper in it leads to nothing that can be looked up",
+        "\"HERE/long\", since the link HERE/long/helper in it leads to nothing that can be looked up",
+        "\"HERE/holder\", since it holds HERE/holder/helper, which the tent of claude",
         "\"HERE/through\", since the link HERE/through/sh in it leads to or through HERE/agent",
     ] {
         assert!(fault.contains(part), "{fault}: {part}");

@@ -423,6 +423,8 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 	}
 
 	record, holds := recordOf(t, project, oldForm)
+	mustWrite(t, record, []byte("{"))
+	mustRefuse(t, project, filepath.Dir(record)+" holds the record of a tent, which cannot be read", "up")
 	holds["version"], holds["program"] = 99, 1
 	content, err := json.Marshal(holds)
 	if err != nil {

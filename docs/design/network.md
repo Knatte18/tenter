@@ -326,7 +326,8 @@ also when `--write` leaves it out.
 - A live tent of another version of tenter, or one whose record is damaged, may not tell where its agent can write.
   A tent that `v1.1.0` or an older version made counts as one that does not.
   While one lives, no login is renewed. `tenter up` names it, and says to start it again.
-  When it is a tent of the camp of that `up` and its `tent.json` is damaged, `up` fails and names the file instead.
+  When it is a tent of the camp of that `up` and its `tent.json` is damaged,
+  `up` fails and names the folder of the tent instead.
 - A program that is not on the machine stops no tent. Tenter names it, and the login is not renewed.
 
 The file `faults` in `.tenter` says why a login was not renewed.

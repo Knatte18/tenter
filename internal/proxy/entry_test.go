@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Knatte18/tenter/internal/netlog"
 	"github.com/Knatte18/tenter/internal/place"
 	"github.com/Knatte18/tenter/internal/program"
 	"github.com/Knatte18/tenter/internal/proxy"
@@ -28,6 +29,10 @@ const (
 	realKey  = "REAL-KEY.abc_123"
 	falseKey = "FALSEKEY234567"
 )
+
+// unvouchedHost is the address of a server whose certificate has the right name.
+// Nobody that the proxy trusts has signed it.
+const unvouchedHost = "unvouched.example.com"
 
 // receiver is a server that encrypts, and that keeps the header with the key in each request it gets.
 type receiver struct {
@@ -170,6 +175,8 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 		{"broken file that could not be renewed", &broken, "", "GET /", []string{own}, 401, "someone must log in outside", "", nil},
 		{"file that only the daemon can read", &unreadHere, "", "GET /", []string{own}, 503, "cannot be used now", "", nil},
 		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", "", nil},
+		{"server that nobody vouches for", ordinary, unvouchedHost, "GET /", []string{own}, 502, "signed by unknown authority", "", nil},
+		{"server with the certificate of another name", ordinary, "other.no", "GET /", []string{own}, 502, "certificate is valid for", "", nil},
 	}
 	example := readRules(t)
 	// Each * takes any part, so these lines leave the paths of the example to the rule on ambiguous parts.
@@ -199,7 +206,9 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 			server.StartTLS()
 			t.Cleanup(server.Close)
 			w := &world{server: server.Listener.Addr().String(), roots: x509.NewCertPool(), waited: waited[tt.login]}
-			w.roots.AddCert(server.Certificate())
+			if tt.host != unvouchedHost {
+				w.roots.AddCert(server.Certificate())
+			}
 			entry := place.Entry{Host: "api.example.com", Port: 443, LocalPort: 28129, Login: tt.login, Allow: []place.Request{
 				{Method: "GET", Path: "/"}, {Method: "POST", Path: "/v1/run"}, {Method: "GET", Path: "/v1/items/*/content"}}}
 			if tt.allow != nil {
@@ -232,8 +241,13 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 				t.Errorf("the server got the keys %q; want %q", keys, tt.key)
 			}
 			text, logged := tent.logged(t)
-			if len(logged) != 1 || logged[0].Outcome.IsRefused() != (tt.code != 302) || logged[0].Address != entry.Host {
+			// A server that is not reached is no refusal.
+			isRefused := tt.code != 302 && tt.code != 502
+			if len(logged) != 1 || logged[0].Outcome.IsRefused() != isRefused || logged[0].Address != entry.Host {
 				t.Errorf("the log holds %+v; want one line with the address and the outcome", logged)
+			}
+			if tt.code == 502 && len(logged) == 1 && logged[0].Outcome != netlog.NotReached {
+				t.Errorf("the log holds the outcome %q; want %q", logged[0].Outcome, netlog.NotReached)
 			}
 			for _, never := range []string{realKey, falseKey, "mine", "?"} {
 				if strings.Contains(text, never) {

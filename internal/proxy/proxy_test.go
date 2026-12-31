@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,8 @@ var numbers = map[string][]string{
 	"one.example.com":    {"23.1.2.11"},
 	"two.example.com":    {"23.1.2.12"},
 	"three.example.com":  {"23.1.2.13"},
+	"trusted.nrk.no":     {"23.1.2.14"},
+	unvouchedHost:        {"23.1.2.15"},
 }
 
 // rules is the example of what a request is judged by that a policy is checked against too.
@@ -93,6 +96,9 @@ type world struct {
 	mutex sync.Mutex
 	// lookedUp holds the names that were looked up, and reached the numbers that were connected to.
 	lookedUp, reached []string
+	// connectBy is when the last connection had to be there, and connectWithin how long that was after it was asked for.
+	connectBy     time.Time
+	connectWithin time.Duration
 }
 
 // outside returns the network as the proxy uses it. The machine has an address in 23.9.9.0/24.
@@ -112,9 +118,11 @@ func (w *world) outside() proxy.Outside {
 			return found, nil
 		},
 		Networks: func() ([]netip.Prefix, error) { return []netip.Prefix{netip.MustParsePrefix("23.9.9.1/24")}, nil },
-		Connect: func(_ context.Context, to netip.AddrPort) (carry.Connection, error) {
+		Connect: func(ctx context.Context, to netip.AddrPort) (carry.Connection, error) {
 			w.mutex.Lock()
 			w.reached = append(w.reached, to.String())
+			w.connectBy, _ = ctx.Deadline()
+			w.connectWithin = time.Until(w.connectBy)
 			w.mutex.Unlock()
 			connection, err := net.Dial("tcp", w.server)
 			if err != nil {
@@ -128,6 +136,7 @@ func (w *world) outside() proxy.Outside {
 
 // serveTent serves a tent with the list given in a world with a server that does not encrypt.
 // The server cuts off a request for /cut without an answer, and answers one for /large with too large headers.
+// The headers for /nearly-large take a little less than the 64 KiB that the proxy lets through.
 // It returns a connection from the tent and what ends the tent.
 func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, end func()) {
 	t.Helper()
@@ -146,6 +155,8 @@ func serveTent(t *testing.T, w *world, list place.List) (connection net.Conn, en
 			return
 		case "/large":
 			to.Header().Set("X-Large", strings.Repeat("a", 70<<10))
+		case "/nearly-large":
+			to.Header().Set("X-Large", strings.Repeat("a", 63<<10))
 		}
 		fmt.Fprintf(to, "host %s, path %s, login %q", request.Host, request.RequestURI, request.Header.Get("Proxy-Authorization"))
 	}))
@@ -292,6 +303,8 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 	const some, all = false, true
 	const numberReason, formReason, localReason = "is a number, and only names", "not an ordinary name", "leads to this machine"
 	const entryReason = "the address in the variable API_URL"
+	// longestConnect is how long the proxy tries to connect to a server.
+	const longestConnect = 10 * time.Second
 	tests := []struct {
 		name string
 		// every is true when the policy opens every address, and otherwise it opens nrk.no on the ports 443 and 80.
@@ -320,6 +333,9 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		{"address with rules as a page", all, "GET http://api.nrk.no:443/", 403, entryReason, ""},
 		{"another port of an address with rules", some, "GET http://api.nrk.no/", 200, "host api.nrk.no,", "23.1.2.8:80"},
 		{"below an address with rules", some, "CONNECT below.api.nrk.no:443", 200, "", "23.1.2.9:443"},
+		{"address with trust as a page", some, "GET http://trusted.nrk.no:443/", 403, "ask for https:// and not http://", ""},
+		{"address with trust as a page and every address", all, "GET http://trusted.nrk.no:443/", 403, "ask for https:// and not http://", ""},
+		{"another port of an address with trust", some, "GET http://trusted.nrk.no/", 200, "host trusted.nrk.no,", "23.1.2.14:80"},
 
 		{"dot at the end with every address", all, "CONNECT nrk.no.:443", 403, formReason, ""},
 		{"letter outside ASCII", some, "CONNECT blåbær.no:443", 403, formReason, ""},
@@ -392,15 +408,41 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 		}
 		add(host, example.DefaultPort, reason)
 	}
+	// addNumber appends a row for a number that is asked for while every address is open.
+	addNumber := func(number string, code int, text, reached string) {
+		row := tests[0]
+		row.name, row.every, row.asked = "number "+number, all, "CONNECT "+number+":443"
+		row.code, row.text, row.reached = code, text, reached
+		tests = append(tests, row)
+	}
+	// There is one number for each range that is not on the public internet.
+	for _, number := range []string{
+		"0.255.255.255", "10.255.255.255", "100.64.0.0", "127.255.255.255", "169.254.0.0", "172.31.255.255",
+		"192.0.0.255", "192.0.2.1", "192.31.196.1", "192.52.193.1", "192.88.99.1", "192.168.255.255",
+		"192.175.48.1", "198.19.255.255", "198.51.100.1", "203.0.113.1", "224.0.0.0", "255.255.255.255",
+		"[2001:1ff::1]", "[2001:db8:ffff::1]", "[2620:4f:8000::1]", "[3fff:fff::1]",
+	} {
+		addNumber(number, 403, localReason, "")
+	}
+	// Each of these lies right beside one of those ranges.
+	for _, number := range []string{
+		"100.63.255.255", "100.128.0.0", "172.15.255.255", "172.32.0.0", "192.0.1.255", "192.0.3.0",
+		"198.17.255.255", "198.20.0.0", "223.255.255.255",
+		"[2001:200::1]", "[2001:db7:ffff::1]", "[2001:db9::1]", "[2620:4f:8001::1]", "[3fff:1000::1]",
+	} {
+		addNumber(number, 200, "", number+":443")
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			list := place.List{EveryAddress: tt.every, Entries: []place.Entry{{Host: "api.nrk.no", Port: 443, Variable: "API_URL"}}}
+			list := place.List{EveryAddress: tt.every, Entries: []place.Entry{
+				{Host: "api.nrk.no", Port: 443, Variable: "API_URL"}, {Host: "trusted.nrk.no", Port: 443, Trust: "SSL_CERT_FILE"}}}
 			if !tt.every {
 				list.Network = []place.Address{{Host: example.Below.Open, Port: 443}, {Host: example.Below.Open, Port: 80}}
 			}
 			w := &world{}
 			connection, _ := serveTent(t, w, list)
+			begun := time.Now()
 			answer, text := askWhole(t, connection, bufio.NewReader(connection), tt.asked+" HTTP/1.1\r\nHost: nrk.no\r\n\r\n")
 			code := answer.StatusCode
 			if code != tt.code || !strings.Contains(text, tt.text) {
@@ -419,6 +461,10 @@ func TestAddressesAreJudgedBeforeTheyAreReached(t *testing.T) {
 			defer w.mutex.Unlock()
 			if got := strings.Join(w.reached, " "); got != tt.reached {
 				t.Errorf("the proxy connected to %q; want %q", got, tt.reached)
+			}
+			isTooShort := w.connectBy.Before(begun.Add(longestConnect))
+			if tt.reached != "" && (isTooShort || w.connectWithin > longestConnect) {
+				t.Errorf("the proxy gave the server %v to connect; want %v in all", w.connectWithin, longestConnect)
 			}
 			isJudgedByName := code == http.StatusForbidden && tt.text != localReason
 			if isJudgedByName && len(w.lookedUp) > 0 {
@@ -444,6 +490,7 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 		{"GET http://other.no/ HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 403, "other.no"},
 		{"POST http://nrk.no/cut HTTP/1.1\r\nHost: nrk.no\r\nContent-Length: 0\r\n\r\n", 502, "may have carried out the request"},
 		{"GET http://nrk.no/large HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 502, "headers exceeded 65536 bytes"},
+		{"GET http://nrk.no/nearly-large HTTP/1.1\r\nHost: nrk.no\r\n\r\n", 200, "path /nearly-large"},
 		{listed, 200, wantPage},
 	} {
 		code, text := ask(t, connection, answers, one.request)
@@ -466,7 +513,7 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 		}
 	}
 	w.mutex.Lock()
-	want := []string{"23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:443"}
+	want := []string{"23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:80", "23.1.2.3:443"}
 	if !slices.Equal(w.reached, want) {
 		t.Errorf("the proxy connected to %q; want %q", w.reached, want)
 	}
@@ -475,6 +522,46 @@ func TestEachRequestOnAConnectionIsJudgedByItself(t *testing.T) {
 	end()
 	if left, err := io.ReadAll(answers); len(left) > 0 {
 		t.Errorf("the tunnel gave %q, %v after the tent ended; want nothing", left, err)
+	}
+}
+
+// This test is not parallel, since it turns the garbage collector of the whole process off.
+func TestConnectionsFarBeyondTheLimitAreClosedWithoutAnAnswer(t *testing.T) {
+	// The collector closes a socket that nothing refers to, which would pass for the close that is tested.
+	previous := debug.SetGCPercent(-1)
+	t.Cleanup(func() { debug.SetGCPercent(previous) })
+	// A tent can have the first number of connections, and the second is how many beyond those get an answer at once.
+	const most, answered = 256, 16
+	const request = "GET http://nrk.no/ HTTP/1.1\r\nHost: nrk.no\r\nConnection: close\r\n\r\n"
+	tent := serveList(t, &world{}, place.List{})
+	for range most {
+		tent.connect(t, proxy.SocketName)
+	}
+	// The proxy answers these only once they send something.
+	var waiting []net.Conn
+	for range answered {
+		waiting = append(waiting, tent.connect(t, proxy.SocketName))
+	}
+	for range 5 {
+		connection := tent.connect(t, proxy.SocketName)
+		if err := connection.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		// The write or the read can fail, depending on whether the proxy closed the connection before the request came.
+		_, _ = io.WriteString(connection, request)
+		answer, err := io.ReadAll(connection)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("a connection far beyond the limit was not closed")
+		}
+		if len(answer) > 0 {
+			t.Errorf("a connection far beyond the limit got %q; want it closed without an answer", answer)
+		}
+	}
+	for _, connection := range waiting {
+		code, text := ask(t, connection, bufio.NewReader(connection), request)
+		if code != http.StatusServiceUnavailable || !strings.Contains(text, "too many open at once") {
+			t.Errorf("a connection right beyond the limit got %d %q; want 503 with the reason", code, text)
+		}
 	}
 }
 

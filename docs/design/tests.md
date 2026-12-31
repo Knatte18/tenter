@@ -177,6 +177,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Put the false key in another header, so that the answer repeats the real one | Put it in the key's own header |
 | Measure how long the real key is, by padding the headers until the code is `431` | Send a request whose headers take just what the proxy allows |
 | Send the key to another address or port, or with a request `allow` does not list | Send a listed request |
+| Have the key sent to a server whose certificate nobody vouches for, or is for another name | Have it sent to one with a certificate that the proxy trusts |
 | Use up the proxy with connections, unread answers, or huge and cut-off messages | Another tent's requests go on meanwhile |
 | Start a tent when a line opens the login file or a folder above it | Start one when a line opens the folder beside it |
 | Find the camp's private key in a file, or get the camp's certificate for an address without `trust` | Send a request over `https` to an address with `trust`, also after `tenter up` |
@@ -184,7 +185,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Settle a login without a yes, or one that was changed after it was shown | Settle the one that was shown |
 | Say yes to a login over a reboot by writing in `.tenter` | Start after a reboot without a question when nothing has changed, and be asked again after `tenter down`, with a camp or without one |
 | Lead the log elsewhere with a link, or stop the proxy with a pipe in its place | Go on in a new `.tenter` when the old one is removed |
-| Have `renew` start a program that an agent put in the `PATH`: in an open folder, in one only another camp's tent can write in, or through a link | Have it start the same program when no agent can write there |
+| Have `renew` start a program that an agent put in the `PATH`: in an open folder, in one only another camp's tent can write in, in the place of a file open for writing, or through a link | Have it start the same program when no agent can write there |
 | Start a tent when the program of `renew` lies where an agent can write | Start one when an unrelated link to such a place lies beside it |
 
 `renew` is tested with a program that writes a new key at once, late, or never, and with one that breaks the file.
