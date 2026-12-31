@@ -11,17 +11,23 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use rustix::fs::{FlockOperation, flock};
 
+use super::notes::Broken;
 use super::{ROOMS_FOLDER, read_list};
 use crate::doors::door::waiting::{Running, how_it_ended};
-use crate::ending::{Outcome, read_outcome};
+use crate::ending::{Outcome, advice_for_machine, read_outcome};
 use crate::faults::failure;
 use crate::finished::List;
 use crate::list::{ForRoom, FullPath};
 use crate::look_up::{as_path, look_up};
+use crate::refusal::Refusal;
 use crate::{escape, kernel, make};
 
 /// The exit code of a program that `KILL` ended.
 const EXIT_KILLED: u8 = 128 + 9;
+
+/// What the agent can do when a file may have been changed at a bad moment.
+const ADVICE_WHEN_CHANGED: &str =
+    "something may have changed a file while the git room was made, so run the command again";
 
 /// The program that makes the rooms of a command.
 pub struct Maker {
@@ -207,7 +213,7 @@ pub(super) fn how_it_went(
     folder: &Folder,
     said: &[u8],
     ended: Option<ExitStatus>,
-) -> Result<Went, Vec<u8>> {
+) -> Result<Went, Broken> {
     let outcome_file = folder.path.join("outcome");
     let error = match read_outcome(&outcome_file) {
         Ok(Ok(outcome)) => {
@@ -222,8 +228,7 @@ pub(super) fn how_it_went(
                 },
             });
         }
-        // The words of a refusal are safe to print, and a caller makes these safe once more.
-        Ok(Err(refusal)) => return Err(could_not_run(&escape::original(&refusal.to_string()))),
+        Ok(Err(refusal)) => return Err(why_not_started(&refusal)),
         Err(error) => error,
     };
     // This file is written before git is started, so git may have done something when it is there.
@@ -247,7 +252,20 @@ pub(super) fn how_it_went(
     } else {
         failure("open", &outcome_file, error)
     };
-    Err(could_not_run(&reason))
+    Err(could_not_run(&reason).into())
+}
+
+/// Returns why git was never started in a room that was refused, with what can be done when `bwrap` could not make it.
+fn why_not_started(refusal: &Refusal) -> Broken {
+    // The words of a refusal are safe to print, and a caller makes these safe once more.
+    let words = |told: &str| could_not_run(&escape::original(told));
+    match refusal {
+        Refusal::Bwrap { said } => {
+            let advice = advice_for_machine(said).unwrap_or(ADVICE_WHEN_CHANGED);
+            Broken::NoRoom(words(&format!("{refusal}: {advice}")))
+        }
+        _ => Broken::BeforeGit(words(&refusal.to_string())),
+    }
 }
 
 /// Returns the words for a git that was not run for the reason given.

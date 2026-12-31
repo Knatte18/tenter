@@ -11,7 +11,7 @@ use std::time::Instant;
 use rustix::event::PollFlags;
 
 use super::maker::{Folder, Maker, could_not_run, how_it_went};
-use super::notes::LONGEST_ENDING;
+use super::notes::{Broken, LONGEST_ENDING};
 use super::rooms::{Done, Report};
 use crate::camp::process::kill_started;
 use crate::camp::read_first_process;
@@ -76,7 +76,7 @@ impl Questions {
         input: &[u8],
         most: usize,
         ends: &Ends,
-    ) -> Result<Done, Vec<u8>> {
+    ) -> Result<Done, Broken> {
         let failed = match self.order(order, input, most, ends) {
             Ok(done) => return Ok(done),
             Err(failed) => failed,
@@ -89,7 +89,7 @@ impl Questions {
                     name: b"git".to_vec(),
                     number,
                 };
-                Err(no_answer(&refusal.to_string()))
+                Err(Broken::BeforeGit(no_answer(&refusal.to_string())))
             }
             Failed::Lost(when, error) => {
                 // A room that was not made tells why when its program has ended, and any other ends with its socket.
@@ -98,7 +98,7 @@ impl Questions {
                     let ended = program.end_by(&mut self.said, Instant::now() + LONGEST_ENDING);
                     how_it_went(folder, &self.said.kept, ended.ok())?;
                 }
-                Err(no_answer(&format!("{when}: {error}")))
+                Err(Broken::AfterStart(no_answer(&format!("{when}: {error}"))))
             }
         }
     }

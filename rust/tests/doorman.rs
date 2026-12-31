@@ -32,7 +32,7 @@ use tenter::doors::git_door::doorman::judge::find_checkout;
 use tenter::doors::git_door::doorman::maker::Maker;
 use tenter::doors::git_door::doorman::pathspecs::{read_pathspec, written_of};
 use tenter::doors::git_door::doorman::request::read_request;
-use tenter::doors::git_door::doorman::rooms::{Asking, Changes, Noting, Room, Run};
+use tenter::doors::git_door::doorman::rooms::{Asking, Changes, Noting, Room, Run, Stores};
 use tenter::doors::git_door::doorman::settings::Purpose;
 use tenter::doors::git_door::doorman::your_settings::Reader;
 use tenter::repositories::repository;
@@ -616,8 +616,16 @@ fn left_in_camp(project: &Project, name: &str) -> Vec<PathBuf> {
 fn answers_questions_in_one_room_and_writes_in_another() {
     let project = repository_beside_a_camp("doorman-rooms");
     let reports = Reports::default();
-    let (git_path, bwrap) = (Path::new("/usr/bin/git"), Path::new("/usr/bin/bwrap"));
-    let mut room = rooms(&project, &[], git_path, bwrap, &reports).unwrap();
+    // Each room is made at the second try, as when an update replaces a file at the first.
+    let failed = project.around.join("failed");
+    let script = format!(
+        "if /usr/bin/mkdir '{}' 2>/dev/null; then echo a file is gone >&2; exit 1; fi\n\
+         exec /usr/bin/bwrap \"$@\"",
+        failed.display()
+    );
+    project.stand_in_for_bwrap("bwrap", &script);
+    let (git_path, bwrap) = (Path::new("/usr/bin/git"), project.around.join("bwrap"));
+    let mut room = rooms(&project, &[], git_path, &bwrap, &reports).unwrap();
     room.open_questions(None).unwrap();
     let cases: [(&[&str], &str); 2] = [
         (&["rev-parse", "--abbrev-ref", "HEAD"], "main\n"),
@@ -631,14 +639,21 @@ fn answers_questions_in_one_room_and_writes_in_another() {
         assert_eq!(String::from_utf8_lossy(&done.output), want, "{arguments:?}");
     }
 
-    fs::write(project.folder.join("new"), "new\n").unwrap();
-    let add = Run {
-        changes: Changes::GitFolder,
-        ..in_room(&project, &["add", "new"])
-    };
-    let done = room.run(&add, &Ends::default()).unwrap();
-    assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.errors));
-    git(&project.folder, &["ls-files", "--error-unmatch", "new"]);
+    for (name, stores) in [("new", Stores::Nothing), ("newer", Stores::Index)] {
+        fs::remove_dir(&failed).unwrap();
+        fs::write(project.folder.join(name), "new\n").unwrap();
+        let add = Run {
+            changes: Changes::GitFolder,
+            stores,
+            ..in_room(&project, &["add", name])
+        };
+        let done = room
+            .run(&add, &Ends::default())
+            .map_err(|words| String::from_utf8(words).unwrap())
+            .unwrap();
+        assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.errors));
+        git(&project.folder, &["ls-files", "--error-unmatch", name]);
+    }
     assert_eq!(left_in_camp(&project, "commands"), Vec::<PathBuf>::new());
     drop(room);
     assert_eq!(left_in_camp(&project, "rooms"), Vec::<PathBuf>::new());
@@ -797,17 +812,32 @@ fn tells_why_a_room_was_not_made() {
         return;
     }
     let project = repository_beside_a_camp("doorman-no-room");
-    project.stand_in_for_bwrap("bwrap", "echo no room here >&2; exit 1");
+    let tries = project.around.join("tries");
+    let script = format!(
+        "echo try >> '{}'; echo no room here >&2; exit 1",
+        tries.display()
+    );
+    project.stand_in_for_bwrap("bwrap", &script);
     let reports = Reports::default();
     let bwrap = project.around.join("bwrap");
     let mut room = rooms(&project, &[], Path::new("/usr/bin/git"), &bwrap, &reports).unwrap();
     room.open_questions(None).unwrap();
-    let got = room.ask(in_room(&project, &["ls-files"]), &[], &Ends::default());
-    let got = String::from_utf8(got.unwrap_err()).unwrap();
-    assert_eq!(
-        got,
-        "the git doorman could not run git: bwrap could not make the tent: no room here"
-    );
+    for changes in [Changes::Nothing, Changes::GitFolder] {
+        let run = Run {
+            changes,
+            ..in_room(&project, &["ls-files"])
+        };
+        let got = room.run(&run, &Ends::default());
+        let got = String::from_utf8(got.unwrap_err()).unwrap();
+        assert_eq!(
+            got,
+            "the git doorman could not run git: bwrap could not make the tent: no room here: \
+             something may have changed a file while the git room was made, so run the command again",
+            "{changes:?}"
+        );
+        assert_eq!(fs::read_to_string(&tries).unwrap(), "try\ntry\n");
+        fs::remove_file(&tries).unwrap();
+    }
     drop(room);
 
     let mut daemon = Daemon::start(&project, &variables(&project));

@@ -206,6 +206,8 @@ pub struct Room {
     unguessable: Vec<u8>,
     /// The room that every git which changes nothing runs in.
     questions: Option<Questions>,
+    /// The content of the ignore file that the room for questions has.
+    ignored_in_questions: Option<Vec<u8>>,
 }
 
 impl Room {
@@ -246,6 +248,7 @@ impl Room {
             own: Own::default(),
             unguessable: format!("/run/tenter/{name}").into_bytes(),
             questions: None,
+            ignored_in_questions: None,
             checkout,
         })
     }
@@ -253,8 +256,14 @@ impl Room {
     /// Begins to make the room for questions, with `ignored` as the user's ignore file.
     /// It does not wait until the room is made: the first question does.
     pub fn open_questions(&mut self, ignored: Option<&[u8]>) -> Result<(), Vec<u8>> {
+        self.ignored_in_questions = ignored.map(<[u8]>::to_vec);
+        self.make_room_for_questions()
+    }
+
+    /// Begins to make the room for questions, in the place of one that was opened before.
+    fn make_room_for_questions(&mut self) -> Result<(), Vec<u8>> {
         let mut places = self.with_git_folders(self.places.to_vec(), Kind::Read);
-        if let Some(content) = ignored {
+        if let Some(content) = &self.ignored_in_questions {
             put(&mut places, put_in(IGNORE_FILE.to_vec(), content));
         }
         // Each order names a folder of its own.
@@ -271,10 +280,25 @@ impl Room {
     /// Runs git in the room for questions, which must be open then, or in a room of its own when it changes something.
     /// When one of the ends comes, a git that changes nothing is killed with its room, and any other is asked to end
     /// and killed two seconds later.
+    /// A room that `bwrap` could not make is made once more, since git was never started then.
     pub fn run(&mut self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
         if run.changes != Changes::Nothing {
-            return self.run_the_command(run, ends);
+            let mut done = self.run_the_command(run, ends);
+            if matches!(done, Err(Broken::NoRoom(_))) {
+                done = self.run_the_command(run, ends);
+            }
+            return Ok(done?);
         }
+        let mut done = self.run_in_questions(run, ends);
+        if matches!(done, Err(Broken::NoRoom(_))) {
+            self.make_room_for_questions()?;
+            done = self.run_in_questions(run, ends);
+        }
+        Ok(done?)
+    }
+
+    /// Runs git in the room for questions, which must be open.
+    fn run_in_questions(&mut self, run: &Run, ends: &Ends) -> Result<Done, Broken> {
         let order = Order {
             path: self.git.clone(),
             arguments: [GIT_NAME]
@@ -325,7 +349,7 @@ impl Room {
 
     /// Runs git in a room of its own, notes it meanwhile, and returns when that room is gone.
     /// It refuses what git would store when that holds a new link which leads out, and nothing is changed then.
-    fn run_the_command(&mut self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
+    fn run_the_command(&mut self, run: &Run, ends: &Ends) -> Result<Done, Broken> {
         let mut refused = None;
         let folder = self.maker.new_folder()?;
         let noted = Noted::begin(
@@ -350,7 +374,7 @@ impl Room {
             }
             Ok(done)
         })?;
-        refused.map_or(Ok(done), Err)
+        refused.map_or(Ok(done), |words| Err(Broken::AfterStart(words)))
     }
 
     /// Runs git in the room for the command, which has the folder given, with the index when it gets one of its own.

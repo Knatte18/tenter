@@ -115,6 +115,11 @@ The git door is the whole way out of the tent for [these commands](#the-commands
 
 Making a room takes far longer than a question, so the questions share one.
 
+**When `bwrap` cannot make a room, the doorman makes it once more**, and only once.
+A system update can replace a file, such as `/etc/ld.so.cache`, at the moment when it is mounted.
+Git was never started then, [which the doorman knows for sure](rust.md#the-git-rooms), so no command runs twice.
+When the second try fails too, the answer says to run the command again, or what the machine lacks.
+
 A room is not one of the camp's tents, and no agent runs in it.
 It has the files of the tent that asks, with the same files closed, and only for reading where nothing else is said,
 but without the listed programs and the links that lead to them.

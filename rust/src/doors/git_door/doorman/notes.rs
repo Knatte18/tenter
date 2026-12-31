@@ -53,7 +53,9 @@ struct WrittenForm {
 
 /// Why a command in a room has no end to tell of, in words that are not safe to print.
 pub(super) enum Broken {
-    /// Git was never started.
+    /// `bwrap` could not make the room, so git was never started. A new room can still be made.
+    NoRoom(Vec<u8>),
+    /// Git was never started, for any other reason.
     BeforeGit(Vec<u8>),
     /// Git may have been started.
     AfterStart(Vec<u8>),
@@ -63,6 +65,14 @@ impl From<Vec<u8>> for Broken {
     /// Takes words that say why git was never started.
     fn from(words: Vec<u8>) -> Self {
         Self::BeforeGit(words)
+    }
+}
+
+impl From<Broken> for Vec<u8> {
+    fn from(broken: Broken) -> Self {
+        match broken {
+            Broken::NoRoom(words) | Broken::BeforeGit(words) | Broken::AfterStart(words) => words,
+        }
     }
 }
 
@@ -216,7 +226,7 @@ impl Noted {
     pub fn follow(
         mut self,
         command: impl FnOnce(&Folder) -> Result<Done, Broken>,
-    ) -> Result<Done, Vec<u8>> {
+    ) -> Result<Done, Broken> {
         // After a fault in the command, git counts as cut off.
         self.is_cut_off = true;
         let done = command(
@@ -224,18 +234,12 @@ impl Noted {
                 .as_ref()
                 .expect("the folder goes only with the note"),
         );
-        match done {
-            Ok(done) => {
-                self.is_cut_off = left_its_locks(done.code);
-                Ok(done)
-            }
-            Err(Broken::BeforeGit(words)) => {
-                self.is_cut_off = false;
-                Err(words)
-            }
-            // Git still counts as cut off.
-            Err(Broken::AfterStart(words)) => Err(words),
-        }
+        self.is_cut_off = match &done {
+            Ok(done) => left_its_locks(done.code),
+            Err(Broken::NoRoom(_) | Broken::BeforeGit(_)) => false,
+            Err(Broken::AfterStart(_)) => true,
+        };
+        done
     }
 
     /// Removes the note and the folder of the room. When git was cut off, it first ends what is left of the room,

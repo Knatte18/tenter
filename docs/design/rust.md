@@ -622,6 +622,9 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   the doorman says only that someone must run `tenter up`:
   the new program can ask for more than that, such as installing both files again,
   which is not needed when both are from one release.
+- **Only an outcome of the kind `bwrap` has the doorman [make the room once more](git.md#the-git-door)**, in a new folder.
+  The child writes that kind only when the first program in the room never said that it was ready,
+  and that program starts git only after it has said so and got its start message.
 
 ## The camp daemon
 
