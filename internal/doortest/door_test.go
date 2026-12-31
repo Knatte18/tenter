@@ -540,6 +540,31 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 	if got := project.InTent(t, "main", "echo more > kept && git add -A && git commit -qam beside"); got.Code != 0 || strings.Contains(got.Errors, "left out") {
 		t.Errorf("a commit beside an old link that leads out ended with %d and wrote %q; want 0 and nothing left out", got.Code, got.Errors)
 	}
+	head := strings.TrimSpace(tenttest.GitOutside(t, main, "rev-parse", "HEAD"))
+	// The old time has git take the link for a changed file, however soon it is made anew.
+	const remade = "rm old && ln -s ../../beyond old && touch -h -t 200001010000 old && echo remade > kept && "
+	for _, tt := range []struct {
+		script string
+		code   int
+		// left is whether the link is left out.
+		left bool
+	}{
+		{remade + "git add old", 0, false},
+		{remade + "git add -A", 0, false},
+		{remade + "git commit -qam x", 0, false},
+		{remade + "git commit -qm x old kept", 0, false},
+		{"rm old && ln -s ../../beyond/other old && git add old", 1, true},
+	} {
+		got := project.InTent(t, "main", tt.script)
+		if left := strings.Contains(got.Errors, "left out"); got.Code != tt.code || left != tt.left {
+			t.Errorf("%s ended with %d and wrote %q; want %d, and that a link is left out: %t", tt.script, got.Code, got.Errors, tt.code, tt.left)
+		}
+		if stored := tenttest.GitOutside(t, main, "show", ":old"); stored != "../../beyond" {
+			t.Errorf("after %s the index holds the link to %q; want ../../beyond", tt.script, stored)
+		}
+		tenttest.Git(t, main, "reset", "--quiet", "--hard", head)
+	}
+
 	const turned = "rm turn && mkdir turn && echo text > turn/file && "
 	tests := []struct {
 		// staged is a link that leads out and that is staged outside before the script runs, when it is not empty.

@@ -253,6 +253,9 @@ A link leads out when it leads to a place that the asking tent does not open, by
 Such a link in a commit would be made on the real disk by a later checkout.
 The doorman therefore refuses a command that would store or make a new one.
 The answer names the link and where it leads, and the files, the index and the branch are as before.
+When the command would make the link, the answer also says that someone outside can run the command,
+or, when the policy can open the place under `read`, list it there for the next tent.
+An agent can therefore leave a branch that has such a link, and needs someone outside to come back to it.
 
 | Command | What is judged |
 | --- | --- |
@@ -265,6 +268,8 @@ The answer names the link and where it leads, and the files, the index and the b
   An agent that swaps a file for a link while git works gains nothing.
 - A link that led out before the command, in the index for `add` and in the last commit for the others, stops nothing.
   One that did not, and leads out when the command has changed another link on its way, stops it.
+- Such an old link is not [left out](#what-the-doorman-leaves-out) either when it is made anew with the same target.
+  It is compared with the last commit for a `git commit` with paths and without `-i`, and else with the index.
 - A link that lies in the checkout already, and that git would write the same again, stops nothing.
 - `git mv` judges both what the index has and what lies on the disk before git moves it.
   A swap on the disk while git works is not caught.

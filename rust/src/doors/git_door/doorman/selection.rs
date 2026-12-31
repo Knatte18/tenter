@@ -1,6 +1,6 @@
 //! Decides which files a command takes from the folder, and leaves out those that the doorman cannot add.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::iter::once;
@@ -86,7 +86,7 @@ impl Room {
             asked = vec![read_pathspec(b":/")];
         }
         let taken = self.ask_taken(request, &asked, &excluding, ends)?;
-        let mut skipped = self.skipped_of(&taken.files, ends)?;
+        let mut skipped = self.skipped_of(request, &taken.files, ends)?;
         if has_named && !skipped.is_empty() {
             asked =
                 self.drop_emptied(request, asked, &excluding, &taken.files, &mut skipped, ends)?;
@@ -245,9 +245,16 @@ impl Room {
         self.question(run, &[], ends)
     }
 
-    /// Returns those of the files that the doorman leaves out.
-    fn skipped_of(&mut self, files: &[Vec<u8>], ends: &Ends) -> Result<SkippedFiles, Unanswered> {
+    /// Returns those of the files that the doorman leaves out of what the request takes.
+    /// A link that leads out is not among them when it holds the same as what the request compares it with.
+    fn skipped_of(
+        &mut self,
+        request: &Request,
+        files: &[Vec<u8>],
+        ends: &Ends,
+    ) -> Result<SkippedFiles, Unanswered> {
         let mut skipped = SkippedFiles::new();
+        let mut links_out = BTreeSet::new();
         let mut rest = Vec::new();
         for file in files {
             let path = self.in_checkout(file);
@@ -273,6 +280,7 @@ impl Room {
                     is_covered: false,
                 }
             } else if let Some(leads_to) = self.way_out_on_disk(file) {
+                links_out.insert(file.clone());
                 Skipped {
                     shown: file.clone(),
                     reason: leads_out(&leads_to),
@@ -284,6 +292,16 @@ impl Room {
                 continue;
             };
             skipped.insert(file.clone(), one);
+        }
+        if !links_out.is_empty() {
+            let stored = if request.compares_with_head() {
+                self.links_in_head(ends)?
+            } else {
+                self.links.clone()
+            };
+            for file in self.unchanged_links(&links_out, &stored, ends)? {
+                skipped.remove(&file);
+            }
         }
         if rest.is_empty() {
             return Ok(skipped);

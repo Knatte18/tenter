@@ -51,6 +51,10 @@ impl StoredLink {
 /// It leads out of every tent, so that no other link counts as inside by a way through such a one.
 const UNREAD_TARGET: &[u8] = b"/proc";
 
+/// What follows the refusal of a command that would make a link which leads out.
+const MADE_LINK_ADVICE: &[u8] = b". Someone outside can run the command, \
+    or, when the policy can open that place under read, list it there and start a new tent";
+
 /// The path of a link, as seen from the top folder unless it is said to be full, and what it holds.
 pub(super) type FileAndTarget = (Vec<u8>, Vec<u8>);
 
@@ -112,9 +116,29 @@ impl Room {
         links
             .retain(|(file, target)| read_target(&self.in_checkout(file)).as_ref() != Some(target));
         match self.ways_out(links, &held).first() {
-            Some(way_out) => Err(way_out.refusal(&format!("git {name} would make"))),
+            Some(way_out) => {
+                let refusal = way_out.refusal(&format!("git {name} would make"));
+                Err([refusal.as_slice(), MADE_LINK_ADVICE].concat())
+            }
             None => Ok(()),
         }
+    }
+
+    /// Returns those of the files that are links in the checkout and hold the same as the stored link in their place.
+    /// Each is as seen from the top folder. A stored link that cannot be read is the same as none.
+    pub(super) fn unchanged_links(
+        &mut self,
+        files: &BTreeSet<Vec<u8>>,
+        stored: &BTreeSet<StoredLink>,
+        ends: &Ends,
+    ) -> Result<BTreeSet<Vec<u8>>, Vec<u8>> {
+        let stored = stored.iter().filter(|link| files.contains(&link.file));
+        let (targets, unread) = self.targets_of(&stored.cloned().collect(), ends)?;
+        let unread: BTreeSet<Vec<u8>> = unread.into_iter().map(|link| link.file).collect();
+        let unchanged = targets.into_iter().filter(|(file, target)| {
+            !unread.contains(file) && read_target(&self.in_checkout(file)).as_ref() == Some(target)
+        });
+        Ok(unchanged.map(|(file, _)| file).collect())
     }
 
     /// Refuses the index in the file when a link in it leads out that did not when the command came.
@@ -165,12 +189,19 @@ impl Room {
         if now.0.is_empty() {
             return Ok(());
         }
-        let before = if self.head(ends)?.is_empty() {
-            BTreeSet::new()
-        } else {
-            self.links_in_tree("HEAD", ends)?
-        };
+        let before = self.links_in_head(ends)?;
         self.refuse_what_is_new(start, now, &before, ends)
+    }
+
+    /// Returns the links in the last commit, and none before the first one.
+    pub(super) fn links_in_head(
+        &mut self,
+        ends: &Ends,
+    ) -> Result<BTreeSet<StoredLink>, Unanswered> {
+        if self.head(ends)?.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        self.links_in_tree("HEAD", ends)
     }
 
     /// Refuses when a link leads out that did not among the links `before`,
