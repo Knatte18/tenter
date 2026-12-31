@@ -119,6 +119,11 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	project.MustRun(t, "down")
 	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
 	project.MustRun(t, "up", "inner")
+
+	project.Write(t, "my shop/file", "")
+	if said := project.MustRun(t, "init", "my shop"); !strings.HasSuffix(said, "run tenter up 'my shop'\n") {
+		t.Errorf("tenter init with a folder said %q; want it to end with tenter up and that folder", said)
+	}
 }
 
 func TestCampsAreStartedAndListedFromAnyFolder(t *testing.T) {
@@ -461,6 +466,33 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			arguments: []string{"init", "link/.."},
 			reason:    "PROJECT/_tenter is already there",
 		},
+		{
+			name:   "up below a folder with a policy",
+			policy: "path: ..",
+			prepare: func(t *testing.T, project *tenttest.Project) {
+				project.Write(t, "src/deep/file", "")
+			},
+			arguments: []string{"up", "src/deep"},
+			reason:    "there is no PROJECT/src/deep/_tenter, but there is a _tenter in PROJECT: run tenter up PROJECT",
+		},
+		{
+			name: "up of a folder without a policy",
+			prepare: func(t *testing.T, project *tenttest.Project) {
+				project.Write(t, "shop/file", "")
+			},
+			arguments: []string{"up", "./shop"},
+			reason:    "there is no PROJECT/shop/_tenter: run tenter init ./shop to make one",
+		},
+		{
+			name: "up of a missing _tenter in a folder with a space",
+			prepare: func(t *testing.T, project *tenttest.Project) {
+				project.Write(t, "my shop/file", "")
+			},
+			arguments: []string{"up", "my shop/_tenter"},
+			reason:    "there is no PROJECT/my shop/_tenter: run tenter init 'my shop' to make one",
+		},
+		{name: "up of a missing folder", policy: "path: ..", arguments: []string{"up", "./missing"}, reason: "there is no folder PROJECT/missing"},
+		{name: "init of a missing folder", arguments: []string{"init", "./missing"}, reason: "there is no folder PROJECT/missing"},
 		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime"},
 		{name: "option with a letter too few", arguments: []string{"camps", "--jsn"}, reason: "tenter camps has no option --jsn"},
 		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "tenter has no option --yes"},

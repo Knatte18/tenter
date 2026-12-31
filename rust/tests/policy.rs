@@ -335,7 +335,7 @@ files:
 sockets: ["${env:SHARED}/service"]
 outside:
   start-db: docker  start testdb
-  jobs: {doorman: /opt/my-jobs}
+  queue: {doorman: /opt/my-queue}
 "#;
     let policy = read_policy(FILE, content.as_bytes()).unwrap();
     let lines = &policy.lines;
@@ -399,7 +399,7 @@ outside:
     };
     let commands = [
         outside(16, "start-db", &["docker", "start", "testdb"], false),
-        outside(17, "jobs", &["/opt/my-jobs"], true),
+        outside(17, "queue", &["/opt/my-queue"], true),
     ];
     assert_eq!(lines.outside, commands);
     assert_eq!(lines.files[0].source, "login/a.json");

@@ -21,6 +21,7 @@ packs:   []      # none. You can add: claude, dotnet, git, go
 
 /// Makes a `_tenter` folder with a policy in the folder given, or in the current one.
 pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
+    let given = folder.unwrap_or(Path::new(""));
     let folder = folder.unwrap_or(Path::new("."));
     let failed = |path: &Path| {
         let path = readable(path.as_os_str().as_bytes());
@@ -32,8 +33,10 @@ pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
         current_folder().map_err(failed(folder))?.join(folder)
     };
     // A .. is taken as written, as tenter up takes it, also after a link.
-    let tenter_folder = look_up::clean(full.as_os_str().as_bytes()).join("_tenter");
+    let project = look_up::clean(full.as_os_str().as_bytes());
+    let tenter_folder = project.join("_tenter");
     match DirBuilder::new().mode(0o755).create(&tenter_folder) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(no_folder(&project)),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             let there = readable(tenter_folder.as_os_str().as_bytes());
             return Err(Refusal::new(format!(
@@ -56,13 +59,40 @@ pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
             }
         });
     }
-    let words: [&[u8]; 3] = [
+    let words: [&[u8]; 4] = [
         b"made ",
         file.as_os_str().as_bytes(),
-        b": read it, and then run tenter up",
+        b": read it, and then run ",
+        &command_for("tenter up", given),
     ];
     tell(&words.concat());
     Ok(())
+}
+
+/// Returns the command as the user can type it for the folder, which is empty when the command needs none.
+/// A folder whose name is not safe to print is given in words, as the folder around `that _tenter`,
+/// so the text must name the `_tenter` of that folder before.
+/// The words are not safe to print.
+pub(super) fn command_for(command: &str, folder: &Path) -> Vec<u8> {
+    let folder = folder.as_os_str().as_bytes();
+    let start: &[u8] = match folder.first() {
+        None => return command.into(),
+        // A folder that begins with - would be taken as an option.
+        Some(b'-') => b"./",
+        Some(_) => b"",
+    };
+    let word = look_up::as_shell_word(&[start, folder].concat());
+    // The text is escaped where it is printed, which would make the command name another path.
+    if readable(&word).as_bytes() != word {
+        return format!("{command} for the folder around that _tenter").into_bytes();
+    }
+    [command.as_bytes(), b" ", &word].concat()
+}
+
+/// Returns the refusal for a folder that does not exist.
+pub(super) fn no_folder(folder: &Path) -> Refusal {
+    let folder = readable(folder.as_os_str().as_bytes());
+    Refusal::new(format!("there is no folder {folder}"))
 }
 
 /// Returns the full path of the current folder. It is the one in the variable `PWD`, links included, when that

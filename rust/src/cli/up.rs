@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use rustix::process::Signal;
 
 use super::ask::can_ask;
-use super::init::current_folder;
+use super::init::{command_for, current_folder, no_folder};
 use super::output::{readable, tell, warn};
 use super::outside_programs::check_outside_programs;
 use super::sources::{pack_folders, tell_copied};
@@ -610,7 +610,7 @@ fn named_tenter_folder(argument: Option<&OsStr>) -> Result<PathBuf, Refusal> {
                 .join(argument)
         };
         // A .. is taken as written, also after a link.
-        return find_tenter_folder(&look_up::clean(bytes_of(&folder)));
+        return find_tenter_folder(&look_up::clean(bytes_of(&folder)), argument);
     };
     let shown = readable(named.as_bytes());
     if !Path::new(&named).is_absolute() {
@@ -618,12 +618,13 @@ fn named_tenter_folder(argument: Option<&OsStr>) -> Result<PathBuf, Refusal> {
             "{CONFIG_VARIABLE} must hold a full path, and holds {shown}"
         )));
     }
-    find_tenter_folder(&look_up::clean(named.as_bytes()))
+    find_tenter_folder(&look_up::clean(named.as_bytes()), Path::new(&named))
         .map_err(|reason| Refusal::because(&format!("{CONFIG_VARIABLE} holds {shown}"), reason))
 }
 
 /// Returns the looked-up path of the folder when it is a `_tenter` folder, and otherwise of the one in it.
-fn find_tenter_folder(folder: &Path) -> Result<PathBuf, Refusal> {
+/// `given` is the folder as the user wrote it, and empty when they wrote none.
+fn find_tenter_folder(folder: &Path, given: &Path) -> Result<PathBuf, Refusal> {
     let tenter_folder = if folder.file_name() == Some(OsStr::new(TENTER_NAME)) {
         folder.to_path_buf()
     } else {
@@ -631,15 +632,56 @@ fn find_tenter_folder(folder: &Path) -> Result<PathBuf, Refusal> {
     };
     let shown = readable(bytes_of(&tenter_folder));
     match fs::symlink_metadata(&tenter_folder) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Err(Refusal::new(format!(
-            "there is no {shown}: run tenter init to make one"
-        ))),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(refuse_missing(&tenter_folder, given))
+        }
         Err(error) => Err(Refusal::because(&shown, error)),
         Ok(found) if !found.is_dir() => Err(Refusal::new(format!(
             "{shown} must be a folder, and not a link or a file"
         ))),
         Ok(_) => fs::canonicalize(&tenter_folder).map_err(|error| Refusal::because(&shown, error)),
     }
+}
+
+/// Returns the refusal for a `_tenter` folder that does not exist, with the command that leads to a policy.
+/// `given` is the folder as the user wrote it, and empty when they wrote none.
+fn refuse_missing(tenter_folder: &Path, given: &Path) -> Refusal {
+    let project = tenter_folder.parent().unwrap_or(tenter_folder);
+    // A camp covers looked-up paths, so what lies above a link to the folder says nothing about it.
+    let looked_up = match fs::canonicalize(project) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return no_folder(project),
+        Err(error) => return Refusal::because(&readable(bytes_of(project)), error),
+        Ok(looked_up) => looked_up,
+    };
+    let above = looked_up
+        .ancestors()
+        .skip(1)
+        .find(|folder| look_up::is_folder(bytes_of(&folder.join(TENTER_NAME))));
+    let missing = bytes_of(tenter_folder);
+    let words = if let Some(above) = above {
+        let words: [&[u8]; 6] = [
+            b"there is no ",
+            missing,
+            b", but there is a _tenter in ",
+            bytes_of(above),
+            b": run ",
+            &command_for("tenter up", above),
+        ];
+        words.concat()
+    } else {
+        let is_tenter_folder = given.file_name() == Some(OsStr::new(TENTER_NAME));
+        let around = given.parent().filter(|_| is_tenter_folder);
+        let command = command_for("tenter init", around.unwrap_or(given));
+        let words: [&[u8]; 5] = [
+            b"there is no ",
+            missing,
+            b": run ",
+            &command,
+            b" to make one",
+        ];
+        words.concat()
+    };
+    Refusal::new(readable(&words))
 }
 
 /// Returns the refusal with the text after the line of the policy that names the camp's folder.

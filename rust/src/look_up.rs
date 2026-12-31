@@ -322,7 +322,7 @@ fn shut_folder(path: &[u8]) -> Option<&[u8]> {
 
 /// Returns the path as one word of a shell, in quotes when a sign in it could mean something there.
 /// It adds no backslash, so escaping the text it stands in leaves the word as it is when it leaves the path so.
-fn as_shell_word(path: &[u8]) -> Vec<u8> {
+pub fn as_shell_word(path: &[u8]) -> Vec<u8> {
     let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"/._-+".contains(byte);
     if path.iter().all(is_plain) {
         return path.to_vec();

@@ -282,10 +282,10 @@ An agent can have a command run outside its tent when the policy or a pack lists
 ```yaml
 outside:
   start-db: docker start testdb    # a fixed command: what the agent adds is refused
-  jobs: {doorman: my-jobs}         # the doorman gets the agent's words, and says yes or no
+  queue: {doorman: my-queue}       # the doorman gets the agent's words, and says yes or no
 ```
 
-In the tent, the agent runs `start-db`, or `jobs add nightly`. `tenter outside start-db` does the same.
+In the tent, the agent runs `start-db`, or `queue add nightly`. `tenter outside start-db` does the same.
 Output, errors and the exit code pass as if the command ran in the tent, and so does input, with one difference:
 a call takes all the input it can get, also when the command reads none.
 In a loop that reads a list, the agent must therefore put `< /dev/null` after the call,

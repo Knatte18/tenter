@@ -72,6 +72,10 @@ The camp runs the proxy and the git doorman, one of each, however many tents the
   The variable must hold a full path. When it names no such folder, `tenter up` stops and names the variable.
   It can linger in a shell and start the camp of another project,
   so the line that says the camp is started names the `_tenter` folder beside the path.
+
+  When the folder has no `_tenter`, `tenter up` names the nearest folder above it that has one,
+  and the `tenter up` that starts that camp.
+  When there is none above either, it names the `tenter init` that makes a policy in the folder.
 - Every command but `init`, `up` and `camps` finds the camp from the folder you stand in: the camp whose `path` covers it.
   None of them reads `TENTER_CONFIG_DIR`.
   A folder has at most one camp:

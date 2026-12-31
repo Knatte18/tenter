@@ -298,7 +298,7 @@ Input, output and errors pass as they come, and the exit code is the command's o
 It is 125 when tenter did not run the command or cut it off.
 A call takes all input, also when the command reads none: in a loop that reads a list, end it with < /dev/null.
 The command starts in the folder you stand in, and is stopped when tenter outside is.",
-        examples: &["tenter outside start-db", "tenter outside jobs add nightly"],
+        examples: &["tenter outside start-db", "tenter outside queue add nightly"],
         takes: Takes::Listed,
         options: &[],
         below: &[],
