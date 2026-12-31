@@ -158,6 +158,8 @@ which `tenter up` and `tenter down` start and stop in the same way.
 - **It says when a login is renewed, and [has a process of its own renew it](rust.md#the-renewal-of-a-login)**,
   which lives on when the daemon ends.
 - **It and the proxy give no core dumps**, since their memory can hold logins.
+- **It gives freed memory back to the system** once a second or two pass in which no git command and no tent ends.
+  The C library would otherwise keep most of what many tents at once had needed.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
   That file never holds a key, a header or what a program wrote.

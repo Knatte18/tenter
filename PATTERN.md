@@ -27,7 +27,7 @@
 
 ## Rust
 
-- `PATTERN-unsafe-in-one-file` — Rust code: `unsafe` stands only in `rust/src/kernel.rs`, with its reason beside each block. It is for calls between fork and exec, taking over an open file by its number, and setting what a signal does or blocking one in a thread.
+- `PATTERN-unsafe-in-one-file` — Rust code: `unsafe` stands only in `rust/src/kernel.rs`, with its reason beside each block. It is for calls between fork and exec, taking over an open file by its number, setting what a signal does or blocking one in a thread, and having the C library give freed memory back to the kernel.
 
 ## Libraries
 

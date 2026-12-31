@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::{self, PipeWriter};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -64,6 +65,8 @@ pub(crate) struct GitDoorman {
     folders: Turns<PathBuf>,
     /// The places among the commands that run.
     running: Turns<()>,
+    /// Whether a command or a tent is over since `has_let_go` was called last.
+    has_let_go: AtomicBool,
 }
 
 /// What the doorman knows of a tent that it serves.
@@ -148,7 +151,13 @@ impl GitDoorman {
             tents: Mutex::default(),
             folders: Turns::new(1),
             running: Turns::new(MOST_RUNNING),
+            has_let_go: AtomicBool::new(false),
         }))
+    }
+
+    /// Reports whether a command has ended or a tent was forgotten since the last call.
+    pub fn has_let_go(&self) -> bool {
+        self.has_let_go.swap(false, Ordering::Relaxed)
     }
 
     /// Clears up after the git commands that a killed daemon of the camp left, and returns why that failed.
@@ -238,6 +247,8 @@ impl GitDoorman {
             tents.ending.retain(|thread| !thread.is_finished());
             tents.ending.push(thread);
         }
+        tents.forget_ended();
+        self.has_let_go.store(true, Ordering::Relaxed);
     }
 
     /// Stops the commands of every tent, and serves none from now on. It does not wait for their end.
@@ -328,6 +339,7 @@ impl Doorman for TentCalls {
             if !end.has_come_within(Duration::ZERO).unwrap_or(false) {
                 pass_on(done, streams, &ends);
             }
+            doorman.has_let_go.store(true, Ordering::Relaxed);
             code
         })))
     }

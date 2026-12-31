@@ -339,11 +339,17 @@ func TestFullTentLeavesTheOthersTheirNetwork(t *testing.T) {
 // peakMemory returns the most memory that the proxy of the project's camp has had at once, in KiB.
 func peakMemory(t *testing.T, project *tenttest.Project) int {
 	t.Helper()
-	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", project.ProxyID(t)))
+	return memoryOf(t, project.ProxyID(t), "VmHWM:")
+}
+
+// memoryOf returns what the kernel gives under the name for the memory of the process, in KiB.
+func memoryOf(t *testing.T, process int, name string) int {
+	t.Helper()
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", process))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, after, _ := strings.Cut(string(status), "VmHWM:")
+	_, after, _ := strings.Cut(string(status), name)
 	var memory int
 	if _, err := fmt.Sscan(after, &memory); err != nil {
 		t.Fatal(err)
@@ -475,8 +481,12 @@ func TestEachTentReachesOnlyWhatItsOwnPolicyOpens(t *testing.T) {
 func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 	// Not parallel, since its tents together take most of the memory that a test run may have.
 	const count = 120
+	// mostKept is in KiB, and far below what the daemon has while the tents live.
+	const mostKept = 4 << 10
 	project := tenttest.NewCamp(t, "write: [.]\nnetwork: ['open.test:80']")
 	routeToServer(t, project, "open.test", "23.1.2.3")
+	daemon := project.ProgramID(t)
+	t.Logf("the new camp daemon has %d KiB of memory", memoryOf(t, daemon, "RssAnon:"))
 	begun := time.Now()
 	type liveTent struct {
 		command *exec.Cmd
@@ -515,6 +525,7 @@ func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 			t.Errorf("a tent wrote %q, %v; want the answer of the server", line, err)
 		}
 	}
+	t.Logf("with all tents, the camp daemon has %d KiB of memory", memoryOf(t, daemon, "RssAnon:"))
 	for _, tent := range tents {
 		tent.input.Close()
 	}
@@ -526,5 +537,14 @@ func TestManyTentsReachTheProxyAtOnce(t *testing.T) {
 	t.Logf("%d tents took %v, and the proxy at most %d KiB of memory", count, time.Since(begun), peakMemory(t, project))
 	if left, err := filepath.Glob(filepath.Join(project.CampFolder(t), "tents", "*")); err != nil || len(left) > 0 {
 		t.Errorf("the tents left %v, %v; want nothing", left, err)
+	}
+	kept := memoryOf(t, daemon, "RssAnon:")
+	for deadline := time.Now().Add(10 * time.Second); kept > mostKept && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		kept = memoryOf(t, daemon, "RssAnon:")
+	}
+	t.Logf("without a tent, the camp daemon has %d KiB of memory", kept)
+	if kept > mostKept {
+		t.Errorf("the camp daemon kept %d KiB of memory after its last tent; want at most %d", kept, mostKept)
 	}
 }

@@ -887,7 +887,8 @@ but no build for Linux on `amd64` compiles them.
 
 The compiler refuses `unsafe` in the whole program, but for one file, `rust/src/kernel.rs`.
 It is allowed there to run calls between fork and exec, to take over an open file by its number,
-and to set what a signal does or block one in a thread.
+to set what a signal does or block one in a thread,
+and to have the C library give the kernel back the memory that the process has freed.
 Each block has its reason beside it.
 
 ## The pieces

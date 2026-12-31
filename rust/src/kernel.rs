@@ -1,8 +1,8 @@
-//! The one file with `unsafe`: calls to the kernel that no library offers without it.
+//! The one file with `unsafe`: calls to the kernel and the C library that no library offers without it.
 
 #![expect(
     unsafe_code,
-    reason = "calls between fork and exec, open files known by number, and what a signal does have no safe form"
+    reason = "calls between fork and exec, open files known by number, what a signal does, and giving memory back have no safe form"
 )]
 
 use std::ffi::c_int;
@@ -31,6 +31,9 @@ const ALSO_BLOCK: c_int = 0;
 
 /// Has `pthread_sigmask` block the signals of the set and no others.
 const BLOCK_ONLY: c_int = 2;
+
+/// Has `mallopt` set how many arenas the threads of the process spread their memory over at most.
+const MOST_ARENAS: c_int = -8;
 
 /// Signals, as the C library has them. The lowest bit of the first number stands for signal 1.
 #[repr(C)]
@@ -77,7 +80,7 @@ impl Action {
     }
 }
 
-// SAFETY: the C library of Linux declares both so, and the types above have the layout of its own.
+// SAFETY: the C library of Linux declares them so, and the types above have the layout of its own.
 unsafe extern "C" {
     /// Sets what the signal with the number does, and fills in what it did before.
     fn sigaction(number: c_int, action: *const Action, before: *mut Action) -> c_int;
@@ -85,6 +88,26 @@ unsafe extern "C" {
     /// Changes which signals the calling thread blocks, fills in those it blocked before, and returns the number of
     /// an error or 0.
     fn pthread_sigmask(how: c_int, signals: *const SignalSet, before: *mut SignalSet) -> c_int;
+
+    /// Sets the setting of the allocator with the number, and returns 1, or 0 for a value that it cannot have.
+    fn mallopt(setting: c_int, value: c_int) -> c_int;
+
+    /// Gives the kernel the memory that is free, but for `kept` bytes, and returns 1 when it gave any and else 0.
+    fn malloc_trim(kept: usize) -> c_int;
+}
+
+/// Has all threads of this process take their memory from the first arena, the only one that can be given back whole.
+/// This process must have only one thread.
+pub fn share_one_arena() {
+    // SAFETY: the call changes only a number of the allocator, and no other thread uses that meanwhile.
+    unsafe { mallopt(MOST_ARENAS, 1) };
+}
+
+/// Gives the kernel back the memory that this process has freed, as far as it fills whole pages.
+/// Other threads that ask for memory meanwhile can have to wait.
+pub fn give_back_memory() {
+    // SAFETY: the call takes the locks of the allocator itself, and touches only memory that nobody has.
+    unsafe { malloc_trim(0) };
 }
 
 /// Sets what the signal does to this process, and returns what it did before.

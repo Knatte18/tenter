@@ -318,7 +318,7 @@ From step 3:
 - A proxy that hangs holds up only its own camp: `tenter down` in another camp goes through meanwhile.
   When the time for its answer has passed, its camp has crashed.
 - `tenter up` and `tenter down` wait while something still holds the lock of a daemon that is gone.
-- 120 tents at once start, reach the proxy, and end.
+- 120 tents at once start, reach the proxy, and end. The camp daemon then gives back the memory that they took.
 - When the camp daemon is killed, no tent gets out. After `tenter up` the same tents reach the network again,
   each still with its own policy.
 - A live tent of another version of tenter gets no network and is named by `tenter up`.

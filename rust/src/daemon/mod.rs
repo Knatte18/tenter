@@ -104,6 +104,7 @@ pub(crate) fn run(
     settings: &Settings,
 ) -> Result<ExitCode, Refusal> {
     let (answers, variables) = take_handed()?;
+    kernel::share_one_arena();
     note_panics();
     let faults = Arc::new(Faults::new(records.into(), CampProcess::Daemon.name()));
     let start = Start {
@@ -318,12 +319,21 @@ impl Running {
     /// Waits until the daemon has a reason to end by itself, and returns it. There is none when it is asked to end.
     fn wait_until_gone(&self, faults: &Faults) -> Option<Vec<u8>> {
         let mut last_fault = String::new();
+        let mut has_freed = false;
         loop {
             match self.events.recv_timeout(LOOK_PAUSE) {
                 Ok(Event::ProxyFailed(reason)) => return Some(proxy_failed(&reason)),
                 Ok(Event::ClearedUp(_)) => continue,
                 Ok(Event::AskedToEnd) | Err(RecvTimeoutError::Disconnected) => return None,
                 Err(RecvTimeoutError::Timeout) => {}
+            }
+            // The C library keeps what the many threads have freed. A thread frees its last a moment after its work,
+            // and giving back in the midst of work would only have the memory fetched again.
+            if self.serving.doorman.has_let_go() {
+                has_freed = true;
+            } else if has_freed {
+                has_freed = false;
+                kernel::give_back_memory();
             }
             match self.camp.why_gone() {
                 Ok(None) => {}
