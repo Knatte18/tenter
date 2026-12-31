@@ -97,7 +97,7 @@ pub fn run(arguments: &[OsString], settings: &Settings) -> ExitCode {
         return code;
     }
     code_of(match arguments.get(1..).unwrap_or_default() {
-        [word, sockets @ ..] if word == first::WORD => Ok(first::run(sockets)),
+        [word, sockets @ ..] if word == first::WORD => run_first(sockets),
         asked @ [word, ..] if OWN_WORDS.iter().any(|own| word == own) => {
             let started_by = arguments.first().map(OsString::as_os_str);
             run_outside(started_by.unwrap_or_default(), asked, settings)
@@ -115,25 +115,42 @@ fn code_of(done: Result<ExitCode, Refusal>) -> ExitCode {
     })
 }
 
+/// Reports whether this process runs in a tent.
+fn is_tent() -> Result<bool, Refusal> {
+    match fs::symlink_metadata(TENT_MARK) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        found => found
+            .map(|_| true)
+            .map_err(|error| Refusal::because("whether this is a tent is not known", error)),
+    }
+}
+
+/// Returns the refusal for a word of this program's own that a user wrote.
+fn refuse_own_word() -> Refusal {
+    Refusal::new(
+        "only tenter itself uses this word, and never with these arguments: tenter --help lists the commands",
+    )
+}
+
+/// Runs as the first program in a tent, with the sockets that have the numbers, and gives the program's exit code.
+/// It refuses to outside the tents.
+fn run_first(sockets: &[OsString]) -> Result<ExitCode, Refusal> {
+    if !is_tent()? {
+        return Err(refuse_own_word());
+    }
+    Ok(first::run(sockets))
+}
+
 /// Does what this program starts itself for outside the tents, and gives the exit code of the process.
 fn run_outside(
     started_by: &OsStr,
     asked: &[OsString],
     settings: &Settings,
 ) -> Result<ExitCode, Refusal> {
-    match fs::symlink_metadata(TENT_MARK) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(Refusal::because(
-                "whether this is a tent is not known",
-                error,
-            ));
-        }
-        Ok(_) => {
-            return Err(Refusal::new(
-                "this is a tent, and this works only outside the tents",
-            ));
-        }
+    if is_tent()? {
+        return Err(Refusal::new(
+            "this is a tent, and this works only outside the tents",
+        ));
     }
     match asked {
         [word, list] if word == make::WORD => make::make(Path::new(list)),
@@ -149,9 +166,7 @@ fn run_outside(
         [word, camp_folder, file, expires @ ..] if word == login::WORD && !expires.is_empty() => {
             login::renew(camp_folder, file, expires, &settings.renewal)
         }
-        _ => Err(Refusal::new(
-            "only tenter itself uses this word, and never with these arguments: tenter --help lists the commands",
-        )),
+        _ => Err(refuse_own_word()),
     }
 }
 

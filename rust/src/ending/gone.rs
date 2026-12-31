@@ -13,7 +13,7 @@ use rustix::io::Errno;
 use signal_hook::low_level::signal_name;
 
 use super::{Outcome, advice_for_machine, read_outcome, warn_of_lost_output};
-use crate::camp::{Camps, Failure};
+use crate::camp::{Camps, Failure, OwnTent};
 use crate::finished::List;
 use crate::messages::warn;
 use crate::refusal::Refusal;
@@ -29,13 +29,17 @@ pub const OUTCOME_FILE: &str = "outcome";
 /// The file in a tent's folder with its finished list.
 const LIST_FILE: &str = "list";
 
+/// Returns why the tent of the list did not have the program with the name, and what to write in the policy in the
+/// `_tenter` folder to open it, in words that are safe to print.
+/// The names before the folder are those of the packs that the tent was started without.
+type Absence = fn(&List, &[u8], &[Vec<u8>], &Path) -> String;
+
 /// What the finished list of a tent that is gone is searched for, as the disk is now.
 pub struct Searches {
     /// Returns what the user must know about the protected names, and the links that lead out, that were made
     /// in the tent. A text can hold any bytes.
     pub made_names: fn(&List) -> Vec<Vec<u8>>,
-    /// Returns why the tent did not have the program with the name, in words that are safe to print.
-    pub absence: fn(&List, &[u8]) -> &'static str,
+    pub absence: Absence,
 }
 
 /// Does what is left when the tent that has the folder is gone, and returns the exit code of the whole run,
@@ -61,7 +65,7 @@ pub fn end(
             return Ok(code.into());
         }
     };
-    let refusal = tell(folder, searches);
+    let refusal = tell(&own, searches);
     if let Err(failure) = own.remove(camps) {
         let start = b"the record of the tent cannot be removed: ";
         warn(&[start.as_slice(), &failure.text()].concat());
@@ -99,11 +103,12 @@ fn look_yourself(reason: &str) -> String {
     )
 }
 
-/// Tells the user what they must know about the tent with the folder given, but for the reason why no program was started.
+/// Tells the user what they must know about the tent, but for the reason why no program was started.
 /// It returns that reason, with what the user can do.
-fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
+fn tell(own: &OwnTent, searches: &Searches) -> Option<Refusal> {
     // From here on, no signal keeps the record from being removed.
     let signals = Signals::catch();
+    let folder = own.folder();
     let went = match read_outcome(&folder.join(OUTCOME_FILE)) {
         Ok(went) => went,
         Err(error) => {
@@ -134,7 +139,7 @@ fn tell(folder: &Path, searches: &Searches) -> Option<Refusal> {
         tell_made_names(list, signals, searches);
         return None;
     };
-    Some(match advice(&refusal, list, signals, searches) {
+    Some(match advice(&refusal, list, own, signals, searches) {
         Some(advice) => Refusal::new(format!("{refusal}: {advice}")),
         None => refusal,
     })
@@ -169,14 +174,18 @@ fn tell_made_names(list: List, signals: io::Result<Signals>, searches: &Searches
 fn advice(
     refusal: &Refusal,
     list: List,
+    own: &OwnTent,
     signals: io::Result<Signals>,
     searches: &Searches,
 ) -> Option<String> {
     let known = match refusal {
         Refusal::NotFound { name } => {
             let (absence, name) = (searches.absence, name.clone());
-            let reason = match search(signals, move || absence(&list, &name)) {
-                Ok(why) => return Some(why.to_owned()),
+            let left_out = own.packs_left_out();
+            let tenter_folder = own.tenter_folder();
+            let work = move || absence(&list, &name, &left_out, &tenter_folder);
+            let reason = match search(signals, work) {
+                Ok(why) => return Some(why),
                 Err(Unfinished::Signal(number)) => {
                     format!("a signal came first: {}", name_of(number))
                 }

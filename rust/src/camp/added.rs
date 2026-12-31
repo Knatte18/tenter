@@ -1,16 +1,17 @@
 //! Records a tent in its camp before it is made. The record is a folder in the camp's own, with a file that is locked
 //! for as long as the process that makes the tent lives.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use super::held::SOCKETS_FOLDER;
 use super::listed::{REPLACING_FILE, State, is_replaced, state_without_mark, tents_in};
 use super::lock::wait_while_locked;
-use super::records::{LIST_FILE, NewTent, replace_file, write_tent};
+use super::records::{LIST_FILE, NewTent, Tent, read_camp, replace_file, write_tent};
 use super::{Camp, Camps, Failure, LOCK_FILE, Lock, OwnTent, TENTS_FOLDER, record_of};
 use crate::finished::{Agreement, List, OutsideCommand, WrittenLogin};
 use crate::random;
@@ -158,5 +159,22 @@ impl OwnTent {
     pub fn camp_folder(&self) -> &Path {
         let mut above = self.folder().ancestors();
         above.nth(2).unwrap_or(self.folder())
+    }
+
+    /// Returns the looked-up path of the `_tenter` folder of the tent's camp,
+    /// or only its name when the record of the camp does not tell more.
+    pub fn tenter_folder(&self) -> PathBuf {
+        let (record, _) = read_camp(self.camp_folder());
+        if record.tenter_folder.is_empty() {
+            return "_tenter".into();
+        }
+        OsString::from_vec(record.tenter_folder).into()
+    }
+
+    /// Returns the names of the packs of the policy that the tent was started without,
+    /// and none when its record does not tell.
+    pub fn packs_left_out(&self) -> Vec<Vec<u8>> {
+        let record = Tent::read(self.folder());
+        record.and_then(|tent| tent.without()).unwrap_or_default()
     }
 }

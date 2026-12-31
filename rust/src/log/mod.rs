@@ -68,6 +68,11 @@ pub fn is_refused(outcome: &str) -> bool {
     outcome.starts_with("refused")
 }
 
+/// Reports whether the outcome is the refusal of an address that a line under `network` would open.
+pub fn is_opened_by_line(outcome: &str) -> bool {
+    outcome == "refused, not listed"
+}
+
 /// Gives each line of the log in the folder to `take`, oldest first. A missing folder has none.
 /// For a folder, a file or a line that cannot be read, it gives a fault in the place of a line, and goes on.
 /// A link in the place of the folder or of a file is not followed.

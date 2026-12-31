@@ -72,6 +72,8 @@ and look at the whole with `tenter show` before you start an agent.
 `tenter init` makes `_tenter/policy.yaml` in a project that has no `_tenter`:
 
 ```yaml
+# There are more keys, such as commands for programs and network for addresses. This page explains them all:
+# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md
 path:    ..
 write:   [.]
 exclude: [.env]
@@ -178,6 +180,10 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   Only `git` [lies elsewhere](git.md#what-happens-to-a-command).
 - Files beside the program, such as Go's standard library, are listed under `read` in its pack.
 - A listed program that is not on the machine [is skipped](camp.md#the-check-before-the-start).
+- When `tenter run` is given a program that is on the machine but not in the tent,
+  it names the policy file and the line to add, such as `commands: [make]`,
+  or `packs: [go]` for a program with a shipped pack of its name.
+  When that pack was left out of the tent with `--without`, it says so instead.
 - `bwrap`, `git` and the program in [`renew`](network.md#logins-the-agent-never-sees),
   which tenter starts outside the tents, are never taken from a folder the policy or a pack opens for writing,
   since an agent could have put them there.

@@ -119,6 +119,7 @@ TIME                 FOLDER        ADDRESS          RESULT
 - No header, body or key is ever in it.
   What the agent chose is written with ordinary characters only, and cut at 200.
 - `tenter log --refused` shows each refused address once, with the reasons.
+  For one that is not listed, it also shows the line of the policy that would open it, such as `network: [example.com]`.
 - The log lies in `.tenter`, in one file for each day. A file older than 30 days is deleted.
 - When something else than an ordinary file has the name of the day's file, the requests are only counted until it is gone.
   `tenter log` and the file `faults` in `.tenter` then say what to remove.

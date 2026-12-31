@@ -19,7 +19,8 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 
 - **In a tent, only the last three, `tenter ask` and `tenter outside` do anything.**
   The help, the version and the completion scripts are printed there, and every other word is refused.
-  `tenter` knows a tent by `/etc/tenter`.
+  `tenter` knows a tent by `/etc/tenter`, which a git room has too.
+  Where it is missing, `first-program-in-the-tent` is refused.
 - **The words of its own run before the table of commands is read**, and `tenter --help` does not list them.
   They are for tenter itself, so their arguments can change in any version, but for those of the end of a tent,
   which a tent that lives through an update still uses.
@@ -334,7 +335,9 @@ It ends with the exit code that it was given.
   and else the [protected names](paths.md#names-tenter-protects) that were made in the tent,
   and the [links that lead out](paths.md#links-that-lead-out) that the list does not hold with the same target.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
-- **It removes the record**, also when it cannot read one of the two files.
+  Where the policy lies, which it names when a program is missing, it reads from the record of the camp,
+  and the packs that were left out from the record of the tent.
+- **It removes the record**, also when it cannot read the outcome file or the finished list.
   Without the list it says that it could not look for new protected names and links, and asks the user to look.
   It says the same when the record itself is gone, as after `/run/user` was emptied, or cannot be used.
 - **It removes the empty folders that held [missing protected ones](paths.md#protected-folders-that-are-missing)**,
@@ -580,9 +583,9 @@ When the last line was cut off, the proxy begins a new one after it, so only the
 | --- | --- |
 | `time` | When it was, in RFC 3339 and in UTC |
 | `folder` | Where the program of the tent was started, seen from the folder that the camp covers, or as a full path when it lies outside |
-| `address` | The address that was asked for, with its port when that is not 443 |
+| `address` | The address that was asked for, with its port when that is not 443, cut at 200 signs |
 | `method`, `path` | Those of the request, for an address with rules |
-| `outcome` | What happened to the request. It is a refusal when it begins with `refused`, which `IsRefused` in Go and `is_refused` in Rust both go by |
+| `outcome` | What happened to the request. It is a refusal when it begins with `refused`, which `IsRefused` in Go and `is_refused` in Rust both go by. `refused, not listed` is the one for an address that a line under `network` would open, which is `RefusedNotListed` in Go and `is_opened_by_line` in Rust |
 | `count` | How many more requests like this one came in the same minute |
 | `counts` | How many requests have no line of their own, by outcome. Such a line has only this and `time` |
 | `full` | `true` in the line that says that the rest of the day is only counted |

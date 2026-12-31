@@ -35,18 +35,16 @@ func TestRunFromATerminal(t *testing.T) {
 		trap 'echo interrupted $((1+1))' INT
 		test -t 0 && test -t 1 && test ! -t 2 || echo wrong streams
 		stty size
-		line=
+		# Nothing is ever written to this pipe, so a read from it only waits, and starts no program.
+		exec 3<> <(:)
 		while :; do
-			# A signal right before the read is seen only when the read ends.
-			# A read that times out may have taken the start of a line, which the next one goes on from.
-			part=
-			read -r -t 0.1 part; status=$?
-			line=$line$part
-			test $status = 0 || continue
+			# A signal right before a read is seen only when the read ends, so a line is read only when it waits.
+			# A time limit on reading the line can run out after its end is taken, which loses that end.
+			read -t 0 || { read -r -t 0.1 -u 3; continue; }
+			read -r line || continue
 			test "$line" != end || break
 			echo "<$line>"
 			test "$line" != fetch || `+strings.Join(tenttest.Attack(t, "fetch", "http://open.test/"), " ")+`
-			line=
 		done
 		echo problem >&2
 		exit 3`)

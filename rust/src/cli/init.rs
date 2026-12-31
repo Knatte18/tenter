@@ -13,6 +13,8 @@ use crate::refusal::Refusal;
 
 /// Opens the project but for `.env`, and names no pack, since only the user knows which tools it needs.
 const FIRST_POLICY: &str = "\
+# There are more keys, such as commands for programs and network for addresses. This page explains them all:
+# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md
 path:    ..
 write:   [.]
 exclude: [.env]

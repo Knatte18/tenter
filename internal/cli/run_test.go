@@ -122,7 +122,8 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 		// folder is where the command starts, seen from the project.
 		folder string
 		code   int
-		// reason is part of what tenter says, and is empty when the program was started.
+		// reason is part of what tenter says, with PROJECT for the project's folder.
+		// It is empty when the program was started.
 		reason string
 	}{
 		{name: "code of the program", arguments: []string{"sh", "-c", "exit 7"}, code: 7},
@@ -136,7 +137,12 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 			arguments: []string{"sh", "-c", `test $# = 2 && test "$1" = "$(printf 'a\377\n b')" && test -z "$2" && exit 9`, "sh", "a\xff\n b", ""}},
 		{name: "program whose name is no text", policy: "write: [.]", arguments: []string{"./odd\xff"}, code: 9,
 			prepare: `odd=$(printf 'odd\377') && printf '#!/bin/sh\nexit 9\n' > "$odd" && chmod +x "$odd"`},
-		{name: "not listed", arguments: []string{"bwrap"}, code: 125, reason: "on this machine, but no line under commands lists it"},
+		{name: "not listed", arguments: []string{"bwrap"}, code: 125,
+			reason: "on this machine, but no line under commands lists it: add it in PROJECT/_tenter/policy.yaml, as in commands: [bwrap]\n"},
+		{name: "not listed, with a shipped pack", arguments: []string{"git"}, code: 125,
+			reason: "add its pack in PROJECT/_tenter/policy.yaml, as in packs: [git]\n"},
+		{name: "not listed, with its pack left out", policy: "write: [.]\npacks: [git]",
+			arguments: []string{"--without", "git", "git"}, code: 125, reason: "the pack git was left out with --without\n"},
 		{name: "listed but missing", arguments: []string{"no-such-tool"}, code: 125, reason: "but it was skipped"},
 		{name: "unknown", arguments: []string{"no-such-program"}, code: 125, reason: "neither listed"},
 		{name: "path that is not open", arguments: []string{"/usr/bin/bwrap"}, code: 125, reason: "the tent does not open it"},
@@ -205,8 +211,8 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 			if isRefused := strings.Contains(got.Errors, "tenter: error: "); isRefused != (tt.reason != "") {
 				t.Errorf("tenter said %q; want an error only when the program is not started", got.Errors)
 			}
-			if !strings.Contains(got.Errors, tt.reason) {
-				t.Errorf("tenter said %q; want it to hold %q", got.Errors, tt.reason)
+			if reason := strings.ReplaceAll(tt.reason, "PROJECT", project.Folder); !strings.Contains(got.Errors, reason) {
+				t.Errorf("tenter said %q; want it to hold %q", got.Errors, reason)
 			}
 		})
 	}
@@ -432,11 +438,15 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	}
 	// The commands work outside in every other test. The words that tenter starts itself with get past the check there.
 	released := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "released"))
-	for _, word := range own {
+	const firstWord = "first-program-in-the-tent"
+	for _, word := range append(own, firstWord) {
 		outside, want := exec.Command(released, word, "/none"), ""
-		if word == daemonWord || word == doorWord {
+		switch word {
+		case daemonWord, doorWord:
 			// Without an open file to answer in, neither process starts.
 			outside, want = exec.Command(released, word, "/none", "/none"), "only tenter up starts this process"
+		case firstWord:
+			want = "only tenter itself uses this word"
 		}
 		got := tenttest.Run(t, outside)
 		if got.Code != 125 || !strings.Contains(got.Errors, want) || strings.Contains(got.Errors, isTent) {

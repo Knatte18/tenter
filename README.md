@@ -235,7 +235,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
 | `tenter list` | Lists the running tents of this camp, with the packs each was started without |
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
-| `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses |
+| `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses, with the line of the policy that would open each, if any |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
 | `tenter outside <name>` | Run by the agent in its tent. Has a command that the policy lists under `outside` run outside the tent, [with all your rights](docs/design/packs.md#commands-that-run-outside) |
 | `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |

@@ -14,7 +14,7 @@ Part of [the design](README.md).
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes](network.md#settling-a-login) to a login or a command of the camp |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
 | `tenter show <path>` | Says whether the path is open, and which line decides it |
-| `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses |
+| `tenter log` | Shows [the network log](network.md#the-log), and with `--refused` only the refused addresses, with the line that would open each, if any |
 | `tenter completion <shell>` | Prints a script that completes tenter's commands in bash, zsh or fish |
 | `tenter --version` | Prints [the version of tenter](rust.md#the-version-of-a-build) in one line |
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent: [asks for a change](packs.md#when-an-agent-needs-more) of the policy |
@@ -56,6 +56,11 @@ A no in the terminal ends with 125.
 `tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
 Its 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
 `tenter outside` ends with the code of the command, and with 125 when tenter [refused it or cut it off](doors.md#when-it-ends).
+
+When the reader of what a command prints ends first, as in `tenter completion bash | true`,
+the signal `SIGPIPE` can end the command, as it ends most programs.
+Nothing is then said, and a shell gives the code as 141, which is 128 and the signal's number.
+The command ends with 0 when it had printed all before the reader ended.
 
 ## The camp
 

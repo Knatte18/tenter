@@ -113,8 +113,15 @@ func TestLogTellsWhatTheTentsAskedFor(t *testing.T) {
 	}
 	shows("without a camp daemon", log, "  project      sixth.test    refused, not listed\n", "seventh.test",
 		"  project/src  open.test:80  let through\n")
-	const want = "ADDRESS       RESULT\nsixth.test    refused, not listed\nseventh.test  refused, not listed\n" +
-		"-             1 more refusals have no address in the log\n"
+	want := ""
+	for _, row := range [][3]string{
+		{"ADDRESS", "RESULT", "OPENED BY"},
+		{"sixth.test", "refused, not listed", "network: [sixth.test]"},
+		{"seventh.test", "refused, not listed", "network: [seventh.test]"},
+		{"-", "1 more refusals have no address in the log", "-"},
+	} {
+		want += fmt.Sprintf("%-12s  %-42s  %s\n", row[0], row[1], row[2])
+	}
 	if printed := shows("without a camp daemon", refused); printed != want {
 		t.Errorf("tenter log --refused printed %q; want %q", printed, want)
 	}

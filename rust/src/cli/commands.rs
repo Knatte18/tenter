@@ -151,7 +151,9 @@ const COMMANDS: &[Command] = &[
         about: "Makes a first policy in the folder.
 The policy is the file _tenter/policy.yaml, which says what the tents of the project open.
 Without a folder, it is made in the one you stand in.
-A folder that already has a _tenter is left as it is.",
+A folder that already has a _tenter is left as it is.
+This page explains every key of a policy, such as commands for programs and network for addresses:
+https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md",
         examples: &["tenter init", "tenter init ./shop"],
         takes: Takes::Folder,
         options: &[],
@@ -264,7 +266,7 @@ The tents are those of the camp that covers the folder you stand in.",
         options: &[Choice {
             name: "refused",
             value: None,
-            line: "show only the refused addresses, each once",
+            line: "show only the refused addresses, each once, with the line of the policy that would open it, if any",
         }],
         below: &[],
         does: Does::Log,
