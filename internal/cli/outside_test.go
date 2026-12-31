@@ -401,7 +401,8 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	mustBeCutOff("gone")
 	project.Write(t, "gone.go", "")
 	waitUntilEnded(t, readID(t, project, "gone.pid"))
-	if got := ask("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, "must run tenter up") {
+	const advice = "try again in a few seconds, and when that does not help, someone outside the tent must run tenter up"
+	if got := ask("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, advice) {
 		t.Errorf("without a door process, a call gave %q; want a refusal that says what to do", got)
 	}
 	if state := doorState(t, project); state != "crashed" {
@@ -411,7 +412,7 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 		t.Errorf("without a door process, a new tent ended with %d and said %q; want it to run, and a warning", got.Code, got.Errors)
 	}
 	_, askLate := startAsker(t, project, asker, "wait")
-	if got := askLate("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, "must run tenter up") {
+	if got := askLate("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, advice) {
 		t.Errorf("in a tent started without a door process, a call gave %q; want a refusal that says what to do", got)
 	}
 	daemon := project.ProgramID(t)

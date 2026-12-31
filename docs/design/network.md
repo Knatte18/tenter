@@ -83,7 +83,8 @@ An IPv6 number that holds an IPv4 number is judged by that one.
 Tenter's own first program in the tent listens on localhost, the tent's address for itself,
 and carries the traffic to the proxy through [the tent's own socket](camp.md#what-every-tent-has).
 Its port is fixed, and lies below those that Linux gives out by itself.
-When the proxy does not answer, it gives the code `503`, with a text that says to run `tenter up` outside.
+When the proxy does not answer, it gives the code `503`, with a text that says to try again in a few seconds,
+and to run `tenter up` outside when that does not help.
 When it cannot reach the proxy for another reason, such as a lack of open files,
 the code is `503` too, and the text says that the tent has too many connections open.
 

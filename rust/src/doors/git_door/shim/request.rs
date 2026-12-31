@@ -83,7 +83,8 @@ fn explain(failed: Failed) -> Refusal {
         and when it was not, try again";
     match failed {
         Failed::NoDoor | Failed::Closed => Refusal::new(
-            "the git doorman does not answer: someone outside the tent must run tenter up",
+            "the git doorman does not answer: try again in a few seconds, \
+             and when that does not help, someone outside the tent must run tenter up",
         ),
         Failed::Refused(reason) => Refusal::new(readable(reason.as_bytes())),
         Failed::Stopped(reason) => {

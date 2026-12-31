@@ -39,7 +39,8 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 - The doorman gets none of the agent's variables.
   With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
   It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used.
-- When nothing answers at the doorman, the shim says that someone outside must run `tenter up`.
+- When nothing answers at the doorman, the shim says to try again in a few seconds,
+  and that someone outside must run `tenter up` when that does not help.
 - With [a doorman of your own](#a-doorman-of-your-own), the shim sends the command there and not to the doorman.
 
 The [text for the agent](camp.md#what-every-tent-has) names the commands that its tent has, those that the policy can add,

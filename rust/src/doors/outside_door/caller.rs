@@ -81,8 +81,9 @@ fn explain(failed: Failed) -> Refusal {
         }
         // A tent that was started while the door process was dead gets its socket from the next one.
         Failed::NoDoor | Failed::Closed => not_run(
-            "the camp does not answer: someone outside the tent must run tenter up, \
-             and start a new tent if that does not help"
+            "the camp does not answer: try again in a few seconds, \
+             and when that does not help, someone outside the tent must run tenter up, \
+             and start a new tent if that does not help either"
                 .into(),
         ),
         Failed::Refused(reason) => not_run(readable(reason.as_bytes())),

@@ -58,7 +58,8 @@ fn talk_through_relays() {
     unanswered.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     let answer = String::from_utf8(read_all(&unanswered)).unwrap();
     assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
-    assert!(answer.contains("must run tenter up"), "{answer}");
+    let advice = "Try again in a few seconds, and when that does not help, someone outside the tent must run tenter up";
+    assert!(answer.contains(advice), "{answer}");
 
     // The relays end with this program, so it stays until the server has read what the second connection sent.
     assert_eq!(read_all(connect(SERVED)), b"all read");

@@ -94,7 +94,12 @@ fn git_in_a_tent_answers_as_git_or_says_what_to_do_instead() {
             "",
             "env -u GIT_LITERAL_PATHSPECS",
         ),
-        ("git commit -m x", 128, "", "must run tenter up"),
+        (
+            "git commit -m x",
+            128,
+            "",
+            "try again in a few seconds, and when that does not help, someone outside the tent must run tenter up",
+        ),
         ("git -c alias.end='!kill -TERM $PPID' end", 143, "", ""),
         (
             "git init -q /tmp/new && cd /tmp/new && git config user.name a && git config user.email a@example.com && \

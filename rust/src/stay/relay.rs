@@ -25,7 +25,7 @@ const LONGEST_SILENCE: Duration = Duration::from_secs(5);
 
 /// What a program in the tent gets when nothing answers at the socket.
 const NOT_SERVED: &str = "tenter's proxy outside this tent does not answer, so the tent has no network. \
-     Someone outside the tent must run tenter up.\n";
+     Try again in a few seconds, and when that does not help, someone outside the tent must run tenter up.\n";
 
 /// What it gets when the socket cannot be reached for another reason.
 const TOO_MANY: &str = "tenter cannot carry this connection, since this tent has too many open at once. \

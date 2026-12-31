@@ -264,8 +264,8 @@ The doorman must take the next commit after each.
 - When only the door process was killed, the next `tenter up` leaves the camp daemon running.
   It replaces the daemon too when the policy has changed, when a program of tenter is another file,
   and when the daemon was killed as well.
-- A tent that was started while the door process was dead is told that someone outside must run `tenter up`,
-  and can call after that.
+- A tent that was started while the door process was dead is told to try again,
+  and that someone outside must run `tenter up` when that does not help. It can call after that.
 - A command starts a tent of its own.
 - A git doorman of the user's gets the words, the folder and the input of the agent's `git commit`,
   and its refusal reaches the agent.
