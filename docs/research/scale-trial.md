@@ -6,7 +6,7 @@ What fails first, and what gets slow?
 
 ```yaml
 status:   open
-outcome:  open; tenter holds at 120 tents on this machine, but the git door is very slow there, and one fault can block the commits of a worktree
+outcome:  open; tenter holds at 120 tents on this machine; the git door was very slow there and one fault could block a worktree; in the trial after the mendings the fault is gone, and the slow door is gone at a pace of one commit of each agent about every 20 seconds
 date:     2026-12-31
 machine:  Ubuntu 26.04.1 LTS, kernel 7.3.0-1007-oem, AMD Ryzen AI 7 445 with 12 processors, 31 GB of memory and 34 GB of swap
 setting:  kernel.apparmor_restrict_unprivileged_userns = 0
@@ -15,6 +15,13 @@ method:   stand-ins for the agents and for the program that starts them, in one 
 ```
 
 ## The answer
+
+**Later commits mended both faults and the memory that the camp daemon kept,
+and the slow git door at one commit of each agent about every 20 seconds.**
+What this report says of those four is how commit 77a9790 was.
+[The trial after the mendings](#the-trial-after-the-mendings) has how it is now.
+A later commit also changed what `tenter up` does after the end of the door process alone,
+and that was not tried again.
 
 **tenter holds at 120 agents on this machine.**
 Every tent started, the locks at the top of each agent's own worktree held, no commit was lost,
@@ -44,6 +51,8 @@ It is [the first fault](#the-faults) below.
 With the short trials of the faults, all took about 24 minutes.
 
 ## The faults
+
+Neither fault came back in [the trial after the mendings](#the-trial-after-the-mendings).
 
 1. **A git command that is cut off while its room is made can block its worktree.**
    Every later command of the git door there then hangs, for each tent, also a new one.
@@ -84,9 +93,14 @@ With the short trials of the faults, all took about 24 minutes.
 Three more things are no faults against the design, but cost something at this scale:
 
 - **The git rooms mount far more than git needs**, which [part 1](#why-the-git-door-gets-slow) explains.
+  This is no longer so: a git room now leaves out the checkouts that its command does not work in,
+  and [the times of git](#the-time-of-git) are far shorter.
 - **`tenter up` after the end of the door process alone replaces the camp daemon too**, which was healthy.
   So the repair cuts off every long answer and every git command that is under way, and the fault itself did not.
+  Commit b5739ee changed this:
+  [`tenter up` now starts the door process alone](../design/camp.md#the-camp-daemon) when nothing has changed.
 - **The camp daemon keeps most of the memory that it once needed**, as [part 5](#part-5-what-is-left) shows.
+  This is [no longer so](#the-memory-of-the-camp-daemon).
 
 ## Part 1: steps in scale
 
@@ -157,6 +171,9 @@ Processor use is in processors, over the time of the step, with that of the chil
   It held about two for each tent, so 120 agents fit there too, as long as few of them call at once.
 
 ### Why the git door gets slow
+
+A git room now leaves out the checkouts that its command does not work in,
+and [the times are far shorter](#the-time-of-git).
 
 **With 40 tents, the rooms mostly waited in the kernel, and did not compute.**
 In part 4, every process under the camp daemon was looked at once a second.
@@ -248,7 +265,7 @@ and they have no lock on the missing names there for as long as they live.
 | --- | --- | --- | --- |
 | `KILL` to ten `tenter run` at once | Nothing. All 41 processes of the ten were gone after 0.2 s, and all held folders stayed | | Start the ten again |
 | `KILL` to the proxy | The network, and 40 long answers cut off. The camp daemon ends too, so `git add` and `git commit` are refused. `tenter outside` works | Nothing | `tenter up`, 0.6 s |
-| `KILL` to the door process | `tenter outside`: 27 calls refused. Git and the network work, and new tents start | Nothing | `tenter up`, 1.2 s. It also cut off 40 long answers and 9 git commands |
+| `KILL` to the door process | `tenter outside`: 27 calls refused. Git and the network work, and new tents start | Nothing | `tenter up`, 1.2 s. It also cut off 40 long answers and 9 git commands, which is [no longer so](../design/camp.md#the-camp-daemon) when nothing has changed |
 | `KILL` to the camp daemon | As for the proxy: 40 long answers and 20 git commands cut off, and new ones refused | Nothing | `tenter up`, 1.0 s |
 | A worktree with two live tents removed | 31 git commands failed within 3.5 s, by [the second fault](#the-faults) | The other tents, at once | Start the two tents again |
 | `tenter up` with one address more in the policy | 40 long answers and 35 git commands cut off | All, 2.7 s after the start of `tenter up` | Nothing. New tents have the address |
@@ -286,7 +303,7 @@ Each was there afterwards, with the content that the agent had written.
 `git fsck --full` ended with 0 and named only objects that nothing refers to, as cut-off commands leave.
 
 **Memory and open files.** From part 1 to part 3 no program grew without end,
-but the camp daemon kept most of its memory:
+but the camp daemon kept most of its memory, which [it no longer does](#the-memory-of-the-camp-daemon):
 
 | Own memory, in MB, at the end of each step with no tent left | Camp daemon | Proxy | Door process |
 | --- | --- | --- | --- |
@@ -306,6 +323,9 @@ Open files came back: the camp daemon had 15 before part 2, as in the new camp.
 In part 4 all three were started anew, so it says nothing about growth.
 
 ## How many agents the figures speak for
+
+For the git door, [the later figures](#the-time-of-git) take the place of these:
+they are those of commit 8927474, at one commit of each agent about every 20 seconds, on a far less loaded machine.
 
 - **120 at once is what was tried**, four in each of 30 worktrees, in one camp. More were not tried.
 - With `--write .`, nothing in the figures at 120 points to a limit close by.
@@ -357,6 +377,148 @@ In part 4 all three were started anew, so it says nothing about growth.
 - How a login that is renewed, or a real server on the internet, behaves at this scale.
 - Whether a `tenter run` that is killed while its tent is being made leaves a process as the first fault does.
 - How large repositories do with many tents. This one had 2000 files.
+
+## The trial after the mendings
+
+Do the faults stay away with the real `tenter`, the real `bwrap` and many tents, and how fast is the git door now?
+
+```yaml
+date:     2026-12-31
+after:    tenter and tenter-proxy built from commit 8927474
+before:   the same two built from commit b5739ee, the last one before the git rooms were changed
+machine:  as at the top of this report, with the same versions of the tools
+```
+
+**Both faults are gone in this trial, and so is the memory that stayed.**
+
+| What was wrong | Now |
+| --- | --- |
+| A git command that is cut off can block its worktree | Gone. Some 900 commands cut off in five tents, and 36 more when 40 tents were ended, blocked nothing and left nothing |
+| Removing a worktree fails git commands in other tents | Gone. Ten removals beside 40 committing tents failed no command |
+| The git door is slow with many tents that open all worktrees | Gone at one commit of each agent about every 20 seconds. At 120 tents a `git add` took 87 ms in the median and 165 ms at most, against 1356 and 5311 before. With 40 tents that hardly paused, beside the removals, it still took 1200 ms in the median and 4516 at most |
+| The camp daemon keeps its memory | Gone. It held 0.8 MB five seconds after the last of 120 tents had ended, against 158.4 before |
+
+No new fault was found.
+One command does not work in a tent, and is not meant to: [`git fetch`](#a-worktree-inside-the-main-checkout).
+
+**No commit was lost.** Agents were told of 2112 commits, before and after together.
+Each was on the branch of its worktree, with the content and the message that the agent had given it.
+`git fsck --full` ended with 0, and named only objects that nothing refers to.
+
+### The time of git
+
+Each step had a new camp, and tents over 30 worktrees that each opened all 31 checkouts.
+The steps ran in the order before and after with 40 tents, before and after with 120, and last the one with `--write .`.
+Times are in milliseconds, as median, 95 % and slowest.
+
+| | 40, before | 40, after | 120, before | 120, after | 120 with `--write .`, after |
+| --- | --- | --- | --- | --- | --- |
+| `git add` | 254, 473, 523 | 77, 98, 152 | 1356, 3372, 5311 | 87, 114, 165 | 88, 121, 159 |
+| `git commit` | 279, 503, 584 | 96, 126, 182 | 1180, 3947, 4127 | 110, 141, 209 | 110, 147, 204 |
+| Start of a tent, ten at once | 514, 550, 551 | 525, 595, 604 | 545, 1245, 1299 | 547, 783, 825 | 186, 232, 236 |
+| Start and end of one tent, while the others work | 286, 419, 419 | 278, 376, 376 | 1024, 1555, 1555 | 304, 374, 374 | 157, 214, 214 |
+| Commands through the door in a second | 3.8 | 3.9 | 10.5 | 11.7 | 11.9 |
+| Commands under way when the step ended | 2 | 0 | 32 | 0 | 2 |
+| Load average over one minute | 10 to 22 | 4 to 9 | 3 to 12 | 2 to 5 | 2 to 3 |
+
+- **The number of tents now hardly counts for git**: from 40 tents to 120, the median `git add` grew by 10 ms.
+- **`--write .` no longer makes git commands faster**, but ten tents at once start in about a third of the time,
+  and one tent starts and ends in about half.
+- **Commands in a second show the pace of the agents, not what the door can take.**
+  Each agent committed about every 20 seconds.
+  The agents of [the removed worktrees](#removed-worktrees), which hardly paused, got 24 commands a second through.
+  With 40 of them, a `git add` took 1200 ms in the median and 4516 at most.
+- **Compare with the older tables of this report with care.**
+  The machine was far less loaded this time, and the agents used no network and no command outside.
+  The columns "before" show how much of the older times that explains.
+- The columns before and after did not have the same load either, at 40 or at 120 tents:
+  the step before had the higher one.
+- The row for one tent rests on 16 to 19 starts in each step.
+- No command failed, but for those that were under way when their own tent was ended.
+
+### Cut-off git commands
+
+After only. The loop of [the first fault](#the-faults) ran 200 rounds in each tent.
+
+| What was done | `git add` right after | File `faults` | `bwrap` left |
+| --- | --- | --- | --- |
+| One tent. 72 of the 200 commands ended before the kill | Works, 97 ms | Not made | None |
+| Four tents in four worktrees at once. 1 of the 800 ended before the kill | Works in all four, 277 to 381 ms | Not made | None |
+| 40 tents in 30 worktrees, ended with `TERM` while 36 of them waited for a git command | Works in all 30, 77 ms at most | Not made | None |
+
+The camp daemon was the same throughout, and no `bwrap` was left after `tenter down` either.
+The load was 6 to 28.
+
+### Removed worktrees
+
+After only. 40 tents in 20 worktrees committed with hardly a pause,
+while the 10 worktrees without a tent were removed, one about every three seconds.
+
+**No git command failed because of a removal.** 828 ended well.
+The other 39 were under way when their tents were ended, and all said `signal: terminated`.
+`git add` then worked in all 20 worktrees, `faults` was not made, and no `bwrap` was left. The load was 4 to 18.
+
+### A worktree inside the main checkout
+
+After only. The worktree lay at `.worktrees/a` in the main checkout, and both had a closed `.env`.
+Each command ran in a tent started there, once with all checkouts open and once with `--write .`.
+The two gave the same.
+
+| Command | Result |
+| --- | --- |
+| `git status`, `git add -A`, `git commit`, `git log` | Work |
+| `git fetch` from a repository on this machine that the policy opens | **Refused, with exit code 255** |
+| Read the `.env` of the main checkout, or that of the worktree | `Permission denied` |
+| Read another file of the main checkout | Works, since the policy opens it |
+
+- **`git fetch` is refused by design.** It writes in `.git`, which is locked,
+  and it is none of [the commands of the door](../design/git.md#the-commands-of-the-door).
+  Git named `FETCH_HEAD` as read-only, and tenter's line after it said to ask for the command to be run outside.
+  The same `git fetch` worked outside the tent.
+- **The files of the main checkout were not changed**, by a checksum of them all, its `HEAD` and its `git status`.
+- The load was not read in this part, which took one second.
+
+### The memory of the camp daemon
+
+Its own memory, `RssAnon`, in MB, from the steps with 120 tents that open all checkouts:
+
+| | Before | After |
+| --- | --- | --- |
+| A new camp, after three seconds | 0.2 | 0.2 |
+| The most, with 120 tents | 259.8 | 58.2 |
+| 5 s after the last tent had ended | 158.4 | 0.8 |
+| 30 s after | 158.4 | 0.8 |
+| 60 s after | 158.4 | 0.8 |
+
+With 40 tents the most was 178.6 before and 21.4 after, and 169.0 and 0.6 were left after five seconds.
+
+### How the later trial was run
+
+- **The setting was a smaller one of [the first trial](#how-it-was-run):**
+  one repository with 2000 text files, 30 worktrees and one camp, with the packs `git` and `go`,
+  and no address or command outside in the policy itself.
+- **The agent was the stand-in below, without its network, its commands outside and its question about the locks.**
+  In the 40 tents that were ended in the midst of commits, and in those beside the removals,
+  it only committed, with a pause of at most 0.3 s.
+- **A step** started its tents ten at a time, and counted what ended in the 60 to 64 s after all were ready.
+- **All parts took 11 minutes together**, each ran once, and no figure was repeated.
+  The least available memory was 14.6 GB, read every second but in the part of one second.
+- **What else ran:** a desktop, a browser, an editor and some coding agents, whose share of the load was not measured.
+
+### What the later trial did not try
+
+- A `bwrap` that is left when the camp daemon or `tenter run` is killed with `KILL`,
+  which [the limits](../design/limits.md) name.
+- The loop of the first fault, and the removals, with the programs from before, so no run here shows the two faults themselves.
+- A worktree that is removed while a tent works in it.
+- The start of the door process alone by `tenter up`.
+- A room that must be made anew because a place of it went away.
+  A room now leaves out the other checkouts, so it may be that no removal here met one.
+- A repository that keeps every checkout in the room, as one that borrows objects or whose settings include a file.
+  The git door may still be slow there.
+- The gates, short tents and killed programs of parts 2 to 4, long answers over the network,
+  and a machine as loaded as in the first trial.
+- More than 120 tents, hours of work, a larger repository, and a real agent.
 
 ## The stand-ins
 
