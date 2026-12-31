@@ -30,7 +30,8 @@ pub struct StopWaits {
 }
 
 impl Camps {
-    /// Marks the camp as stopping, after which it takes no new tent. It waits while the camp gets a new daemon.
+    /// Marks the camp as stopping, after which it takes no new tent.
+    /// It waits while the camp gets a new daemon or a new door process.
     /// `is_agreed` says of a live tent whether that may be stopped.
     /// The live tents that may not are returned, and the camp stays as it is when there is any.
     pub fn mark_stopping(
@@ -242,6 +243,16 @@ pub(super) struct ProcessNow {
     process: Option<HeldProcess>,
     /// Whether somebody holds the lock of the process, which can also be a program that it has started.
     is_locked: bool,
+}
+
+impl ProcessNow {
+    /// Reports whether the process that is written down has not ended.
+    pub fn is_live(&self) -> io::Result<bool> {
+        match &self.process {
+            Some(process) => Ok(!process.has_ended()?),
+            None => Ok(false),
+        }
+    }
 }
 
 /// Returns what there is of the process of the camp with the folder given.

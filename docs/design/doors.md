@@ -150,7 +150,8 @@ nor, without an entry named `git`, its commits.
 - It listens in the socket folder of each tent, and knows the tent by the socket that a call came through.
   A tent has no such socket when it has no commands.
 - It starts only what the user [has settled](network.md#settling-a-login), with the program that `tenter up` found.
-- When it has ended, calls are refused until `tenter up` starts it again.
+- When it has ended, calls are refused until `tenter up` starts it again,
+  which [leaves the camp daemon as it is](camp.md#the-camp-daemon) when nothing has changed.
   Without an entry named `git`, nothing else in the camp is touched.
   With one, the git commands that go to it go through this process, and are refused meanwhile.
   The tents that run reach the new one without being started anew.

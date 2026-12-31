@@ -1,5 +1,6 @@
 //! Reads what is written about the camps of one user and their live tents, and takes the locks that go with it.
-//! It starts a camp and marks it while it gets a new daemon, stops a camp with its tents and its daemon,
+//! It starts a camp and marks it while it gets a new daemon or a new door process,
+//! notes what the daemon was started from, stops a camp with its tents and its daemon,
 //! records a tent that is to be made, and removes the record of one that is gone.
 //!
 //! `docs/design/camp.md` says where it all lies.
@@ -8,6 +9,7 @@
 //! and keeps what the user has settled while there is no camp.
 
 mod added;
+mod basis;
 mod held;
 mod kept;
 mod last;
@@ -29,6 +31,7 @@ use std::path::{Path, PathBuf};
 use crate::finished::{Agreement, List, read_settled};
 use crate::sha256;
 pub use added::NotAdded;
+pub use basis::Basis;
 pub use held::CampProcess;
 pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_process};
 pub(crate) use kept::KeptAgreement;

@@ -400,7 +400,7 @@ The names lead to the end of the key in the file, one for each level.
   The proposal is removed before the lock is let go.
   It writes the line that it showed, and does not read the proposal again.
 - **`tenter up` does all of its work under one lock on `.tenter`**, from the first reading of the policy
-  until the new daemon serves, so no other `tenter` changes the policy or the packs meanwhile.
+  until the new daemon and the new door process serve, so no other `tenter` changes the policy or the packs meanwhile.
   It lets go only while it waits for an answer about a login, and then reads and checks everything again.
   - Every policy that cannot be read stops it, with file and line.
     One that gives no finished list starts the camp all the same, with a warning, and then no tent is tried.
@@ -552,6 +552,19 @@ The daemon writes it, and `tenter up` and `tenter down` read it to end the daemo
 It has `version`, which is the number 1, and `process_id` and `process_start`, the number and start time of the process.
 The daemon holds the lock on `program.lock` beside it.
 The door process has a record and a lock in the same form, `door.json` and `door.lock`.
+
+**What a camp daemon was started from** stands in the file `started-from` in the folder of a camp with commands under `outside`.
+`tenter up` writes it when the daemon serves, and the next one reads it
+to tell whether [the door process alone](camp.md#the-camp-daemon) is to be started.
+It has `version`, which is the number 1, the `process_id` and `process_start` of the daemon that it is about,
+and `basis`, a SHA-256 checksum over three things:
+
+- the names and contents of the policy, its packs and the ready-made files that were read for the finished list
+- what is settled, in the form of `logins`
+- the path, the device, the inode, the size and the time of the last change of the files of `tenter` and `tenter-proxy`
+
+A file that is missing, has another form or is about another process has the daemon replaced,
+as after a `tenter up` of a version that does not write it.
 
 ## The network log in its files
 
@@ -923,7 +936,7 @@ These are the camp daemon, and renew a login:
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it, together with the empty folders that held missing protected ones and that no other live tent has a use for |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon or door process, notes what the daemon was started from, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it, together with the empty folders that held missing protected ones and that no other live tent has a use for |
 
 These carry the calls out of the tents, and run commands outside for them:
 

@@ -42,7 +42,7 @@ impl From<Failure> for NotAdded {
 
 impl Camps {
     /// Records a tent that this process is about to make in the camp, with its finished list.
-    /// It waits while the camp is getting a new daemon, and only a running camp takes a tent.
+    /// It waits while the camp is getting a new daemon or a new door process, and only a running camp takes a tent.
     /// Each login and each command for outside in the list must be settled,
     /// and nothing else is settled until the tent is recorded.
     pub fn add_tent(&self, camp: &Camp, tent: &NewTent, list: &List) -> Result<OwnTent, NotAdded> {
@@ -55,7 +55,7 @@ impl Camps {
         }
     }
 
-    /// Does what `add_tent` does, but returns nothing when the camp is getting a new daemon.
+    /// Does what `add_tent` does, but returns nothing when the camp is getting a new daemon or a new door process.
     fn try_to_add_tent(
         &self,
         camp_folder: &Path,

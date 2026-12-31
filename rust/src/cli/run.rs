@@ -115,7 +115,7 @@ fn prepare_process() -> Result<(), Refusal> {
 }
 
 /// Returns the looked-up path of the current folder, and the camp that covers it.
-/// It waits while that camp is getting a new daemon, and refuses one that has crashed.
+/// It waits while that camp is getting a new daemon or a new door process, and refuses one that has crashed.
 fn settled_camp(camps: &Camps) -> Result<(PathBuf, Camp), Refusal> {
     let folder = looked_up_folder()?;
     let found = camps

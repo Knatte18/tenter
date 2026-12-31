@@ -12,13 +12,13 @@ use super::records::{CampRecord, read_camp};
 use super::{Camps, Failure, Lock, TENTS_FOLDER, folders_in, is_live, read_agreement};
 use crate::list::is_covered;
 
-/// The file in a camp's folder that is locked while the camp gets a new daemon.
+/// The file in a camp's folder that is locked while the camp gets a new daemon or a new door process.
 pub(super) const REPLACING_FILE: &str = "replacing";
 
 /// The state of a camp.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// The camp has a daemon, or is getting a new one.
+    /// The camp has a daemon, or is getting a new daemon or a new door process.
     Running,
     /// The camp takes no new tent, and its tents are being stopped.
     Stopping,
@@ -46,7 +46,7 @@ pub struct Camp {
     /// The looked-up path of the folder that the camp covers.
     pub path: Vec<u8>,
     pub state: State,
-    /// Whether the camp was getting a new daemon.
+    /// Whether the camp was getting a new daemon or a new door process.
     is_replaced: bool,
 }
 
@@ -130,7 +130,7 @@ impl Camps {
         }))
     }
 
-    /// Returns what `find` does, but waits while the camp is getting a new daemon.
+    /// Returns what `find` does, but waits while the camp is getting a new daemon or a new door process.
     pub fn find_settled(&self, folder: &Path) -> Result<Option<Camp>, Failure> {
         loop {
             let found = self.find(folder)?;
@@ -203,7 +203,7 @@ fn state_of(folder: &Path, record: &CampRecord) -> Result<State, Failure> {
     state_without_mark(folder)
 }
 
-/// Reports whether the camp in the folder is getting a new daemon.
+/// Reports whether the camp in the folder is getting a new daemon or a new door process.
 pub(super) fn is_replaced(folder: &Path) -> Result<bool, Failure> {
     let replacing = folder.join(REPLACING_FILE);
     is_locked(&replacing).map_err(Failure::at(&replacing))

@@ -336,8 +336,13 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	project := withOutside(t, "greet: echo hello", "work: {doorman: work}", "parent: {doorman: parent}")
 	writeProgram(t, filepath.Join(toolsOf(project), "work"), working)
 	writeProgram(t, filepath.Join(toolsOf(project), "parent"), parent)
+	maker := tenttest.CopyTentMaker(t, filepath.Join(project.Machine, "own", "tenter"))
+	project.MakeTentsWith(t, maker)
 	project.MustRun(t, "up", "--yes")
-	_, ask := startAsker(t, project, `while read -r name; do tenter outside "$name" 2>&1; done`, "wait")
+	// Each answer is one line, written once the call has ended, with all that the call said.
+	// A call can print what the command writes and then lose the door process, which the next answer must not get.
+	const asker = `while read -r name; do echo $(tenter outside "$name" 2>&1); done`
+	_, ask := startAsker(t, project, asker, "wait")
 	mustGreet := func(when string) {
 		t.Helper()
 		if got := ask("greet"); got != "hello\n" {
@@ -405,11 +410,17 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	if got := tenttest.Run(t, project.Command("run", "true")); got.Code != 0 || !strings.Contains(got.Errors, "run no command outside") {
 		t.Errorf("without a door process, a new tent ended with %d and said %q; want it to run, and a warning", got.Code, got.Errors)
 	}
-	_, askLate := startAsker(t, project, `while read -r name; do tenter outside "$name" 2>&1; done`, "wait")
+	_, askLate := startAsker(t, project, asker, "wait")
 	if got := askLate("greet"); !strings.HasPrefix(got, notRun) || !strings.Contains(got, "must run tenter up") {
 		t.Errorf("in a tent started without a door process, a call gave %q; want a refusal that says what to do", got)
 	}
-	project.MustRun(t, "up")
+	daemon := project.ProgramID(t)
+	if said := project.MustRun(t, "up"); !strings.Contains(said, "had lost its door process") {
+		t.Errorf("after the kill, tenter up said %q; want that only the door process is new", said)
+	}
+	if now := project.ProgramID(t); now != daemon {
+		t.Errorf("after the kill of the door process, tenter up replaced the camp daemon %d by %d; want it to live on", daemon, now)
+	}
 	endLeft("killed")
 	for _, child := range children {
 		waitUntilEnded(t, child)
@@ -417,6 +428,33 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	mustGreet("after the kill")
 	if got := askLate("greet"); got != "hello\n" {
 		t.Errorf("after tenter up, a call from the tent started without a door process gave %q; want hello", got)
+	}
+
+	policy := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	for _, tt := range []struct {
+		name   string
+		change func() error
+	}{
+		{"a change of the policy", func() error {
+			return os.WriteFile(policy, []byte(readFile(t, policy)+"exclude: [.env]\n"), 0o644)
+		}},
+		// An update of tenter puts other files in the place of its programs.
+		{"an update", func() error { return os.Chmod(maker, 0o700) }},
+		{"the kill of the daemon", func() error { return syscall.Kill(project.ProgramID(t), syscall.SIGKILL) }},
+	} {
+		daemon, door := project.ProgramID(t), project.DoorID(t)
+		if err := syscall.Kill(door, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		waitUntilEnded(t, door)
+		if err := tt.change(); err != nil {
+			t.Fatal(err)
+		}
+		project.MustRun(t, "up")
+		if project.ProgramID(t) == daemon {
+			t.Errorf("after %s and the kill of the door process, tenter up left the old camp daemon; want a new one", tt.name)
+		}
+		mustGreet("after " + tt.name)
 	}
 
 	startWork("work", "down")

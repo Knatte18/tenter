@@ -193,7 +193,22 @@ When the new daemon does not start, the camp has crashed, and `tenter up` says s
 A request under way is cut off, and the agent must send it again.
 So are a git command and a command that runs outside, and the agent must first look at whether it was done.
 What each tent was started with lies in a file outside the tents, so each is still judged by its own policy.
-Run it for every camp after an update of tenter too.
+
+**When only the door process has ended**, `tenter up` starts that alone.
+The camp daemon and its proxy go on, and no request and no git command is cut off.
+All of this must hold, and otherwise the daemon is replaced too:
+
+- The daemon lives and answers.
+- The policy, its packs and the ready-made files that they put in the tents are as when the daemon was started,
+  and so is everything in them that needs a yes.
+- The files of `tenter` and `tenter-proxy` are the same ones.
+  Another file in the place of one counts as another version, also when it holds the same.
+
+The new door process gets the variables and the limit on open files of this `tenter up`,
+and the daemon and its proxy keep those that they were started with.
+Another `tenter up`, once the door process lives, gives them the new ones.
+
+**Run `tenter up` for every camp after an update of tenter too.**
 Until then `tenter run` can be refused, and says to run `tenter up`.
 A camp daemon of the older version may not be able to read the record of a new tent in another camp,
 and then renews no login while that tent lives.
@@ -262,6 +277,8 @@ A camp whose record cannot be read, such as one of another version, is listed wi
 
 A program that starts tents can use it to learn when to run `tenter up`:
 when the state of its camp or its `door` is `crashed`, or when its camp is not in the list.
+When only the `door` is `crashed`, `tenter up` [cuts nothing off](#the-camp-daemon),
+unless the policy or tenter itself has changed since the daemon was started.
 On a camp where both are `running`, `tenter up` would start the camp daemon again and cut off requests.
 `tenter up` refuses a camp that is `stopping`, and `tenter down` finishes the stopping.
 An entry with `fault` is one for a person to look at.
@@ -482,7 +499,7 @@ A path under `exclude` that does not exist is more likely a typing error, and `t
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the logins and commands you said yes to](network.md#settling-a-login). Always closed to the agents | No |
 | `~/.tenter` | A checksum of what you said yes to for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
-| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon and door process, their sockets, what is settled, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a mark for each command that runs outside, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
+| `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon and door process, a checksum of what the daemon was started from, their sockets, what is settled, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a mark for each command that runs outside, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 
 Tenter puts a `.gitignore` in `.tenter` that ignores all of it, so no file of the project changes.
 Linux allows only about 100 characters in the path of a socket, so the sockets cannot lie deep in a project.

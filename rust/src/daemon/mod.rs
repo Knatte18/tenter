@@ -35,7 +35,7 @@ use crate::list::{Object, Text};
 use crate::listening::listen;
 use crate::refusal::Refusal;
 use crate::{kernel, limit};
-pub(crate) use asking::{NotAsked, SOCKET, answer, answer_requests, ask_to_serve};
+pub(crate) use asking::{NotAsked, SOCKET, answer, answer_requests, ask_to_serve, is_answering};
 use renewals::Renewals;
 pub(crate) use serving::NotServed;
 use serving::Serving;

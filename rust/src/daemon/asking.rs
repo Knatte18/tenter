@@ -1,4 +1,5 @@
 //! Has a `tenter run` ask a process of the camp, such as the camp daemon, to serve its tent, and holds both sides of that.
+//! It also tells whether that process answers at all.
 //! The socket for it lies in the camp's folder, and is never mounted in a tent.
 
 use std::ffi::OsStr;
@@ -104,6 +105,14 @@ pub(crate) fn ask_to_serve(camp_folder: &Path, socket: &str, tent: &OsStr) -> Re
         return Err(NotAsked::Refused(answer.reason.into_bytes()));
     }
     Ok(())
+}
+
+/// Reports whether the process that serves the camp of the folder answers at its socket, and serves no tent for it.
+/// `SIGPIPE` must do nothing to this process.
+pub(crate) fn is_answering(camp_folder: &Path) -> bool {
+    // A request that names no tent is refused before anything is done for it.
+    let asked = ask_to_serve(camp_folder, SOCKET, OsStr::new(""));
+    matches!(asked, Err(NotAsked::Refused(_)))
 }
 
 /// Writes that the daemon serves, or the reason why it does not.

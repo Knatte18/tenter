@@ -1,4 +1,4 @@
-//! Starts a camp, and marks it while it gets a new daemon.
+//! Starts a camp, and marks it while it gets a new daemon or a new door process.
 //! The mark is a lock, so it is gone however the process that set it ends.
 
 use std::fs::{self, DirBuilder};
@@ -54,7 +54,7 @@ impl From<Failure> for NotStarted {
     }
 }
 
-/// A started camp that this process gives a new daemon.
+/// A started camp that this process gives a new daemon, a new door process or both.
 /// Until this is dropped, the camp takes no tent and cannot be stopped.
 /// It has crashed when it has no daemon then.
 pub struct Replacement {
@@ -80,9 +80,9 @@ impl Camps {
         }
     }
 
-    /// Marks a camp as started and as getting a new daemon, and leaves its old daemon as it is.
+    /// Marks a camp as started and as getting a new daemon or a new door process, and leaves its old ones as they are.
     /// Both paths must be looked up. `now` is in seconds since 1970, and counts for a new camp.
-    /// It waits while another process gives the camp a daemon, and removes what tents that have ended left behind.
+    /// It waits while another process has the camp marked, and removes what tents that have ended left behind.
     pub fn replace(
         &self,
         tenter_folder: &Path,
@@ -106,7 +106,7 @@ impl Camps {
         self.folder.join(name)
     }
 
-    /// Does what `replace` does, but returns nothing when another process gives the camp a daemon.
+    /// Does what `replace` does, but returns nothing when another process has the camp marked.
     fn try_to_replace(
         &self,
         tenter_folder: &Path,
