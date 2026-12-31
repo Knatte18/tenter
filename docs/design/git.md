@@ -419,6 +419,8 @@ outside:
   or give the name or time of a commit or tag, such as `GIT_AUTHOR_NAME`.
 - `.git` stays locked in the tent, and tenter's git doorman does not listen for it.
 - The entry must have the form with `doorman`: a fixed command with the name `git` is refused.
+- In `v1.6.0`, an entry named `git` was reached only by `tenter outside git`, and `git commit` still went through the git door.
+  A yes from then does not count for a doorman, so `tenter up` asks again. Give the entry another name to keep the git door.
 - It holds for each tent that has the entry, so one in a pack is gone with `--without` that pack.
   Tenter's own is then back.
 

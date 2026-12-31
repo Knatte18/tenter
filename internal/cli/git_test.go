@@ -3,6 +3,8 @@
 package cli_test
 
 import (
+	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,11 +114,35 @@ esac
 exec git -c user.name=Doorman -c user.email=doorman@example.com "$@"`)
 	main := project.MakeRepository(t, "main")
 	policy := "path: ..\nwrite: [.]\npacks: [git]\nread: [" + strconv.Quote(tenttest.Attacker(t)) + "]\n"
-	project.Write(t, "_tenter/policy.yaml", policy+"outside:\n  git: {doorman: my-git}\n")
+	const newForm = "outside:\n  greet: echo hello\n  git: {doorman: my-git}\n"
+	project.Write(t, "_tenter/policy.yaml", policy+newForm)
 	if said, code := project.Tenter(t, "up"); code != 3 || !strings.Contains(said, replaces) {
 		t.Errorf("tenter up ended with %d and said %q; want 3, and that %s", code, said, replaces)
 	}
 	project.MustRun(t, "up", "--yes")
+
+	// The user said yes to v1.6.0, where the entry was reached only by tenter outside git.
+	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
+	encoded := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+	mustWrite(t, filepath.Join(project.CampFolder(t), "logins"), fmt.Appendf(nil,
+		`{"version":2,"logins":[],"outside":[`+
+			`{"file":%[1]q,"name":%[2]q,"words":[%[3]q,%[4]q],"takes_arguments":false,"program":%[5]q},`+
+			`{"file":%[1]q,"name":%[6]q,"words":[%[7]q],"takes_arguments":true,"program":%[8]q}]}`,
+		encoded(policyFile), encoded("greet"), encoded("echo"), encoded("hello"), encoded("/usr/bin/echo"),
+		encoded("git"), encoded("my-git"), encoded(filepath.Join(toolsOf(project), "my-git"))))
+	project.Write(t, "_tenter/policy.yaml", policy+strings.Replace(newForm, "doorman: my-git", "run: my-git, arguments: any", 1))
+	mustRefuse(t, project, policyFile+":", "up")
+	project.Write(t, "_tenter/policy.yaml", policy+newForm)
+	said, code := project.Tenter(t, "up")
+	if code != 3 || !strings.Contains(said, replaces) || strings.Contains(said, "the command greet") {
+		t.Errorf("with a yes to v1.6.0, tenter up ended with %d and said %q; want 3, and a question about git alone", code, said)
+	}
+	mustRefuse(t, project, policyFile+": the command git under outside is not as it was settled",
+		"run", "git", "-C", "main", "commit", "--allow-empty", "-m", "without a yes")
+	project.MustRun(t, "up", "--yes")
+	if said := project.MustRun(t, "up"); strings.Contains(said, "the command ") {
+		t.Errorf("after the new yes, tenter up said %q; want nothing about a command", said)
+	}
 
 	tests := []struct {
 		script, errors string

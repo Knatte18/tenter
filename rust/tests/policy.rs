@@ -181,6 +181,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("old form of a fixed command", Pack, "outside:\n  a: {run: b c}", 2, "write it as a: b c"),
         ("old form without a program", Pack, "outside:\n  a: {arguments: any}", 2, "write it as a: {doorman: my-doorman}"),
         ("old form with some arguments", Pack, "outside:\n  a: {run: b, arguments: some}", 2, "write it as a: {doorman: b}"),
+        ("old form for git", Policy, "path: ..\noutside:\n  git: {run: my-git, arguments: any}", 3, "write it as git: {doorman: my-git}, which takes the place of tenter's git door, or give it another name, which keeps that door"),
         ("command for outside with an unknown key", Pack, "outside:\n  a: {doorman: b, folder: c}", 2, "unknown key folder"),
         ("fixed command for git", Policy, "path: ..\noutside:\n  git: my-git", 3, "write it as git: {doorman: my-git-doorman}"),
 

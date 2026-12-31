@@ -701,6 +701,7 @@ fn takes_what_is_settled_in_its_one_form() {
         with("new", json!(1)),
         with("logins", Value::Null),
         with("outside", Value::Null),
+        with("own_git_doorman", Value::Null),
         "{\"version\": 2}".to_owned(),
         SETTLED.replacen('{', "{\"version\": 2,", 1),
         SETTLED.replace("YXBpLmV4YW1wbGUuY29tOjQ0Mw==", "api.example.com"),

@@ -58,7 +58,7 @@ impl Reader {
             if name == GIT_DOORMAN && !takes_arguments {
                 let reason = "a command with the name git takes the place of tenter's own doorman for git, \
                     and gets what the agent gives git: write it as git: {doorman: my-git-doorman}, \
-                    or give it another name";
+                    or give it another name, which keeps tenter's own";
                 return Err(self.refuse(key, reason));
             }
             Ok(OutsideLine {
@@ -82,8 +82,15 @@ impl Reader {
                 DOORMAN => words = Some(self.outside_words(name, value)?),
                 OLD_PROGRAM | OLD_ARGUMENTS => {
                     let entry = self.in_new_form(name, pairs);
+                    let effect = if name == GIT_DOORMAN {
+                        ", which takes the place of tenter's git door, \
+                         or give it another name, which keeps that door"
+                    } else {
+                        ""
+                    };
                     let reason = format!(
-                        "a command under outside no longer has the keys run and arguments: write it as {entry}"
+                        "a command under outside no longer has the keys run and arguments: \
+                         write it as {entry}{effect}"
                     );
                     return Err(self.refuse(key, reason));
                 }

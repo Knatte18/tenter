@@ -55,6 +55,8 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
   ```
 
   An entry with `run` alone is now a fixed command, such as `start-db: docker start testdb`.
+- An entry under `outside` with the name `git` now [takes the place of tenter's git door](docs/design/git.md#a-doorman-of-your-own),
+  and `tenter up` asks for a new yes to it. Give it another name to keep the git door.
 - In a tent from before the update, a command under `outside` is called only with `tenter outside`, and not by its name alone.
 - An entry under `outside` with the name `tenter` is refused. Give it another name.
 

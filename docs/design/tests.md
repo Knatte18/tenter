@@ -261,6 +261,8 @@ The doorman must take the next commit after each.
 - A git doorman of the user's gets the words, the folder and the input of the agent's `git commit`,
   and its refusal reaches the agent.
   `.git` stays locked in that tent, and the git doorman has no socket there.
+  A yes that `v1.6.0` stored for an entry named `git` does not count for it: no tent starts before a new one,
+  which `tenter up` asks for once.
 
 ### The camp
 

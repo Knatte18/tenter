@@ -50,6 +50,10 @@ struct Form {
     logins: Vec<WrittenLogin>,
     #[serde(default, deserialize_with = "objects")]
     outside: Vec<OutsideCommand>,
+    /// Whether the yes to a command named git was one to a doorman for git.
+    /// `v1.6.0` wrote no such field, and ran that command only by `tenter outside git`.
+    #[serde(default)]
+    own_git_doorman: bool,
 }
 
 /// An agreement that is to be written.
@@ -59,6 +63,8 @@ pub(crate) struct ToSettle<'a> {
     logins: &'a [WrittenLogin],
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     outside: &'a [OutsideCommand],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    own_git_doorman: bool,
 }
 
 /// Returns the agreement in the form that its file has.
@@ -67,19 +73,24 @@ pub(crate) fn settled_form(agreement: &Agreement) -> ToSettle<'_> {
         version: VERSION,
         logins: &agreement.logins,
         outside: &agreement.outside,
+        own_git_doorman: agreement.outside.iter().any(OutsideCommand::is_git_doorman),
     }
 }
 
 /// Returns what the content of the file says is settled. An empty file settles nothing.
+/// A command named git is left out when the yes to it was not one to a doorman for git.
 pub fn read_settled(content: &[u8]) -> serde_json::Result<Agreement> {
     if content.is_empty() {
         return Ok(Agreement::default());
     }
-    let Object(form) = serde_json::from_slice::<Object<Form>>(content)?;
+    let Object(mut form) = serde_json::from_slice::<Object<Form>>(content)?;
     if form.version != VERSION {
         let version = form.version;
         let reason = format!("the settled logins have version {version} and not {VERSION}");
         return Err(serde_json::Error::custom(reason));
+    }
+    if !form.own_git_doorman {
+        form.outside.retain(|command| !command.is_git_doorman());
     }
     Ok(Agreement {
         logins: form.logins,

@@ -489,6 +489,9 @@ The kinds are [the same words](#places).
 **What is settled** for a camp is JSON under the same rules, in the file `logins` in the camp's folder.
 It has `version`, which is the number 2, and `logins` and `outside`, as in the finished list.
 `outside` is left out when it is empty, and a file without it has none.
+`own_git_doorman` is `true` when `outside` has an entry named `git`, and is otherwise left out.
+Without it, an entry named `git` counts as not settled:
+`v1.6.0` ran such an entry only by `tenter outside git`, so a yes from then is none to [a doorman for git](git.md#a-doorman-of-your-own).
 `tenter up` writes the file, and `rust/src/finished` reads it for it, for `tenter run` and for the renewal of a login.
 `tenter run` takes the program of each command from there, so another `PATH` than that of `tenter up` changes nothing.
 A camp with nothing settled has no such file, or an empty one.
