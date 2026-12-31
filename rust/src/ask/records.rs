@@ -63,7 +63,8 @@ impl Proposals {
         }
     }
 
-    /// Keeps the proposal of the tent with the name, and returns the number that it gets, which no other ever had.
+    /// Keeps the proposal of the tent with the name, and returns the number that it gets.
+    /// The number is above those of the waiting proposals and above the last number that `.tenter` still tells.
     /// The error says why it is not kept. Only one caller at a time may add a proposal.
     pub fn add(&self, tent: &[u8], proposal: &Proposal) -> Result<u64, String> {
         let unwritten = |error: io::Error| format!("the proposal cannot be kept: {error}");
@@ -83,7 +84,11 @@ impl Proposals {
                 "{MOST_OF_TENT} proposals of this tent wait already: someone outside must answer them first"
             ));
         }
-        let last = last_number(&records).map_err(unwritten)?;
+        let last = last_number(&records).map_err(|error| {
+            let file = self.records.path.join(LAST_NUMBER);
+            let file = file.display();
+            format!("the proposal cannot be kept until someone outside mends {file}: {error}")
+        })?;
         let last = numbers.last().copied().unwrap_or(0).max(last);
         let number = last
             .checked_add(1)
@@ -97,10 +102,16 @@ impl Proposals {
             reason: proposal.reason().to_owned(),
         };
         let content = serde_json::to_vec(&written).map_err(|error| unwritten(error.into()))?;
+        let unwritten_at = |path: PathBuf, error: io::Error| {
+            let path = path.display();
+            format!("the proposal cannot be kept: {path}: {error}")
+        };
         // The number counts as used before anyone can see it, so that nothing gives it out again.
         let digits = number.to_string();
-        write_new_file(&records, LAST_NUMBER, UNFINISHED, digits.as_bytes()).map_err(unwritten)?;
-        write_new_file(&folder, &file_name(number), UNFINISHED, &content).map_err(unwritten)?;
+        write_new_file(&records, LAST_NUMBER, UNFINISHED, digits.as_bytes())
+            .map_err(|error| unwritten_at(self.records.path.join(LAST_NUMBER), error))?;
+        write_new_file(&folder, &file_name(number), UNFINISHED, &content)
+            .map_err(|error| unwritten_at(self.file(number), error))?;
         Ok(number)
     }
 
@@ -163,17 +174,15 @@ fn numbers_in(folder: &File) -> io::Result<Vec<u64>> {
     Ok(numbers)
 }
 
-/// Returns the last number that was given, and 0 when none was.
+/// Returns the last number that was given, and 0 when its file is missing or holds no number.
 fn last_number(records: &File) -> io::Result<u64> {
-    let mut digits = String::new();
+    let mut content = Vec::new();
     match open_ordinary_file(records, LAST_NUMBER, OFlags::RDONLY) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
-        opened => opened?.take(LONGEST_FILE).read_to_string(&mut digits)?,
+        opened => opened?.take(LONGEST_FILE).read_to_end(&mut content)?,
     };
-    digits.parse().map_err(|_| {
-        let words = format!("the file {LAST_NUMBER} in .tenter holds no number");
-        io::Error::new(ErrorKind::InvalidData, words)
-    })
+    let digits = str::from_utf8(&content).ok();
+    Ok(digits.and_then(|digits| digits.parse().ok()).unwrap_or(0))
 }
 
 /// Returns what the file of the proposal with the number holds, or what is wrong with it.

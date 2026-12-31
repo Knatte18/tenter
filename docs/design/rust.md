@@ -725,7 +725,10 @@ It has the fields of the request, with a `version` of its own, which is 1,
 and `tent` and `folder`: the name of the tent's folder, and the folder that the tent started in, in base64.
 `.tenter/last-proposal` holds the last number that was given.
 It is written before the proposal, so that no number is used twice.
-The numbers begin again only when someone removes `.tenter`.
+When that file is missing or holds no number, the daemon goes on from the highest number that waits,
+so the number of an answered proposal can then come back.
+When a folder, a link or a pipe has its name, the daemon refuses each proposal,
+and says that someone outside must remove what lies there.
 The daemon writes both without the lock on `.tenter`, and each gets its name only when it is whole.
 
 **It ends** when `TERM` asks it to, when the camp's folder is gone, and when the proxy fails.

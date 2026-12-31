@@ -9,12 +9,12 @@ use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{AtFlags, OFlags, unlinkat};
+use rustix::fs::OFlags;
 
 use super::{Failure, records_folder};
 use crate::finished::{Agreement, read_settled, settled_form};
 use crate::records_folder::{
-    RecordsFolder, make_folder_in, open_folder, open_ordinary_file, write_new_file,
+    RecordsFolder, make_folder_in, open_folder, open_ordinary_file, remove_file_in, write_new_file,
 };
 use crate::sha256;
 
@@ -148,8 +148,7 @@ fn write_file(folder: &File, name: &str, content: &[u8]) -> io::Result<()> {
 
 /// Removes the file in the folder. The file and the folder may be missing.
 fn remove_file(folder: io::Result<File>, name: &str) -> io::Result<()> {
-    let removed = folder.and_then(|folder| Ok(unlinkat(&folder, name, AtFlags::empty())?));
-    match removed {
+    match folder.and_then(|folder| remove_file_in(&folder, name)) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         removed => removed,
     }

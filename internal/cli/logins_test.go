@@ -196,4 +196,19 @@ network:
 	}
 	mustAsk()
 	mustRefuse(t, project, "no camp covers "+project.Folder, "down")
+
+	project.MustRun(t, "up", "--yes")
+	reboot()
+	if err := os.Remove(keptFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(keptFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// It is said once of what was settled before, and once of what cannot be kept now.
+	const advice = ": it is no ordinary file and must be removed, so "
+	if said := project.MustRun(t, "up", "--yes"); strings.Count(said, keptFile+advice) != 2 {
+		t.Errorf("with a folder for the kept logins, tenter up said %q; want %q twice", said, keptFile+advice)
+	}
+	project.MustRun(t, "down")
 }

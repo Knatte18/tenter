@@ -269,12 +269,29 @@ fn gives_each_proposal_a_new_number_and_keeps_only_so_many() {
     assert_eq!(read.reason(), "it is needed");
     assert_eq!(read.folder.as_bytes(), b"/p");
 
-    // An answered number never comes back, also when no proposal is left and another process gives the next.
+    // While `last-proposal` is whole, an answered number does not come back,
+    // also when no proposal is left and another process gives the next.
     for number in proposals.numbers().unwrap() {
         proposals.remove(number).unwrap();
     }
     let later = Proposals::in_records(records.clone());
     assert_eq!(later.add(b"one", &proposal_of("a.example")), Ok(22));
+
+    // A file without a number stops nobody, and something else in its place is named with what to do.
+    let last = records.join("last-proposal");
+    for (content, number) in [(b"".as_slice(), 23), (b"2x", 24), (b"\xff", 25)] {
+        fs::write(&last, content).unwrap();
+        let added = later.add(b"one", &proposal_of("a.example"));
+        assert_eq!(added, Ok(number), "{content:?}");
+    }
+    fs::remove_file(&last).unwrap();
+    fs::create_dir(&last).unwrap();
+    let refused = later.add(b"one", &proposal_of("a.example")).unwrap_err();
+    let path = last.to_str().unwrap();
+    assert!(
+        refused.contains(path) && refused.contains("must be removed"),
+        "{refused}"
+    );
     fs::remove_dir_all(&records).unwrap();
     assert_eq!(later.add(b"one", &proposal_of("a.example")), Ok(1));
 

@@ -380,7 +380,7 @@ Only someone outside the tents can add it: you, or [an agent you run there](camp
    tenter ask network nuget.org 'dotnet restore fetches packages from there'
    ```
 
-   The proposal goes to the camp, which keeps it in `.tenter` under a number that no other proposal had.
+   The proposal goes to the camp, which keeps it in `.tenter` under a number that no waiting proposal has.
    It waits there also when the tent has ended.
    At most 20 proposals of one tent wait at once, and 100 of a camp. The camp refuses more.
    What the tent has open already is refused too, and the answer says that it is open.

@@ -73,11 +73,28 @@ pub(crate) fn open_folder(from: impl AsFd, path: &Path) -> io::Result<File> {
 /// It follows no link, never waits, and takes only an ordinary file. A file that it makes is for this user alone.
 pub(crate) fn open_ordinary_file(folder: &File, name: &str, how: OFlags) -> io::Result<File> {
     let how = how | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(openat(folder, name, how, OWN_FILE)?);
+    let file = match openat(folder, name, how, OWN_FILE) {
+        Err(Errno::LOOP | Errno::NXIO | Errno::ISDIR) => return Err(not_ordinary()),
+        opened => File::from(opened?),
+    };
     if !file.metadata()?.is_file() {
-        return Err(ErrorKind::InvalidInput.into());
+        return Err(not_ordinary());
     }
     Ok(file)
+}
+
+/// Removes the file with the name from the open folder. A link is removed itself.
+pub(crate) fn remove_file_in(folder: &File, name: &str) -> io::Result<()> {
+    match unlinkat(folder, name, AtFlags::empty()) {
+        Err(Errno::ISDIR) => Err(not_ordinary()),
+        removed => Ok(removed?),
+    }
+}
+
+/// Returns the error for something else than an ordinary file, in words that fit after its path and a colon.
+fn not_ordinary() -> io::Error {
+    let words = "it is no ordinary file and must be removed";
+    io::Error::new(ErrorKind::InvalidInput, words)
 }
 
 /// Writes the file with the name in the open folder, in the place of what has that name.
@@ -90,6 +107,10 @@ pub(crate) fn write_new_file(
     content: &[u8],
 ) -> io::Result<()> {
     match unlinkat(folder, unfinished, AtFlags::empty()) {
+        Err(Errno::ISDIR) => {
+            let words = format!("the folder {unfinished} beside it must be removed");
+            return Err(io::Error::new(ErrorKind::InvalidInput, words));
+        }
         Err(error) if error != Errno::NOENT => return Err(error.into()),
         _ => {}
     }
