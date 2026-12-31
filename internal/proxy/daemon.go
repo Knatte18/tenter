@@ -75,7 +75,8 @@ func (camp *daemon) report(text string) {
 	camp.say(program.ReportMessage{Message: program.ReportKind, Text: form.Bytes(text)})
 }
 
-// waitForLogin waits until the expired key of a login is renewed, or ctx is done, and returns what came of it.
+// waitForLogin waits until a login that has expired or cannot be read is renewed, or ctx is done.
+// It returns what came of it.
 // entry is the place of the login's entry among those of the tent.
 // places holds a value for each question of the tent that has no answer.
 func (camp *daemon) waitForLogin(ctx context.Context, tent string, entry int, places chan struct{}) program.WaitResult {

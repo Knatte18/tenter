@@ -173,7 +173,8 @@ network:
 - **`login`** names a file in JSON. In `key`, `adds` and `expires`, a dot goes one level down.
   The proxy reads the file at each request, so a login renewed outside counts at once.
   It must be an ordinary file of at most 1 MiB.
-  One that is not whole JSON is read again for up to a second, and then the code is `503`.
+  One that is not whole JSON is read again for up to a second, and then the code is `503`,
+  or `401` once [tries to renew it](#renewing-a-login) have not helped.
   When the file is missing, `tenter run` says so, and requests get the code `401` until it is there.
 - **`adds`** fills more headers with texts from the login file, so that they stay out of the tent.
   What the agent sent under such a name is dropped. When the file has no such text, the code is `503`.
@@ -257,7 +258,15 @@ that holds the certificates your machine trusts and one of the camp's own.
 The camp runs the command under `renew` when the key has three minutes left.
 Claude renews nothing when it is asked much earlier.
 Only a later time in the file shows that it helped, not its exit code.
-Until then the camp runs it again, twice a minute at most.
+Until then the camp runs it again, twice a minute at most,
+also when the command has left a file that cannot be read, such as one that is not whole JSON.
+A request for such a file waits as for an expired key.
+
+The camp runs nothing for a file that is missing, or that could not be read before the camp's first try:
+someone has logged out, or is writing the file.
+A try counts only until the file is found missing or holds a renewed key,
+and once no tent uses the file, only when it can have left the file unreadable.
+A camp daemon that takes the place of another knows nothing of the tries before it.
 
 **A request that comes after the key has expired** waits up to 30 seconds for a new one, and then gets the code `503`,
 which makes a program such as Claude try again by itself.

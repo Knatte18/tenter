@@ -87,7 +87,7 @@ type world struct {
 	server string
 	// roots vouches for the server, when it encrypts.
 	roots *x509.CertPool
-	// waited is what waiting for an expired login gives.
+	// waited is what waiting for a login to be renewed gives.
 	waited program.WaitResult
 
 	mutex sync.Mutex

@@ -29,7 +29,14 @@ pub(super) struct Renewals {
     /// The folder of the camp in the runtime folder.
     camp_folder: PathBuf,
     faults: Arc<Faults>,
-    files: Mutex<HashMap<LoginPlace, Arc<Renewal>>>,
+    files: Mutex<Files>,
+}
+
+#[derive(Default)]
+struct Files {
+    used: HashMap<LoginPlace, Arc<Renewal>>,
+    /// The files that no tent uses now, and that a try may have left unreadable.
+    left_after_tries: HashSet<LoginPlace>,
 }
 
 /// A login file that at least one live tent uses, or that the last such tent has just let go of.
@@ -97,7 +104,7 @@ impl Renewals {
         }
     }
 
-    fn lock_files(&self) -> MutexGuard<'_, HashMap<LoginPlace, Arc<Renewal>>> {
+    fn lock_files(&self) -> MutexGuard<'_, Files> {
         self.files.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -105,14 +112,19 @@ impl Renewals {
     pub fn use_for(self: &Arc<Self>, tent: &[u8], logins: &[Option<LoginPlace>]) -> io::Result<()> {
         let mut files = self.lock_files();
         for place in logins.iter().flatten() {
-            if let Some(renewal) = files.get(place) {
+            if let Some(renewal) = files.used.get(place) {
                 renewal.lock().tents.insert(tent.to_vec());
                 continue;
             }
+            let timing = if files.left_after_tries.contains(place) {
+                Timing::after_tries()
+            } else {
+                Timing::new()
+            };
             let renewal = Arc::new(Renewal {
                 place: place.clone(),
                 state: Mutex::new(State {
-                    timing: Timing::new(),
+                    timing,
                     tents: HashSet::from([tent.to_vec()]),
                     is_woken: false,
                 }),
@@ -120,7 +132,8 @@ impl Renewals {
             });
             let (all, kept) = (Arc::clone(self), Arc::clone(&renewal));
             self.faults.spawn(move || all.keep_renewed(&kept))?;
-            files.insert(place.clone(), renewal);
+            files.left_after_tries.remove(place);
+            files.used.insert(place.clone(), renewal);
         }
         Ok(())
     }
@@ -128,16 +141,26 @@ impl Renewals {
     /// Lets go of the logins of the tent with the name, and tells its requests to ask again.
     pub fn release(&self, tent: &[u8]) {
         let mut questions = Vec::new();
-        self.lock_files().retain(|_, renewal| {
+        let mut files = self.lock_files();
+        let Files {
+            used,
+            left_after_tries,
+        } = &mut *files;
+        used.retain(|place, renewal| {
             if !renewal.lock().tents.contains(tent) {
                 return true;
             }
             renewal.wake(|state| {
                 state.tents.remove(tent);
                 questions.extend(state.timing.take_out(|question| question.tent == tent));
-                !state.tents.is_empty()
+                let is_used = !state.tents.is_empty();
+                if !is_used && state.timing.can_be_broken_by_a_try() {
+                    left_after_tries.insert(place.clone());
+                }
+                is_used
             })
         });
+        drop(files);
         for question in questions {
             (question.answer)(Outcome::StillRenewing);
         }
@@ -147,7 +170,7 @@ impl Renewals {
     /// It gives `answer` back when no live tent uses the login.
     pub fn ask(&self, tent: &[u8], place: &LoginPlace, answer: Answer) -> Result<(), Answer> {
         let files = self.lock_files();
-        let Some(renewal) = files.get(place) else {
+        let Some(renewal) = files.used.get(place) else {
             return Err(answer);
         };
         let tent = tent.to_vec();
@@ -204,6 +227,16 @@ impl Renewals {
 
     /// Ends the try, and reports what went wrong when that is news. The fault is empty when nothing did.
     fn end_try(&self, renewal: &Renewal, fault: Vec<u8>) {
+        // The last tent can have ended while the try was under way, and another can use the file by now.
+        let mut files = self.lock_files();
+        if fault.is_empty() {
+            files.left_after_tries.remove(&renewal.place);
+        } else if let Some(now_used) = files.used.get(&renewal.place)
+            && !std::ptr::eq(now_used.as_ref(), renewal)
+        {
+            now_used.wake(|state| state.timing.count_earlier_try());
+        }
+        drop(files);
         if renewal.wake(|state| state.timing.end_try(fault.clone())) {
             self.faults.write(&fault);
         }

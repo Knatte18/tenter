@@ -219,6 +219,22 @@ fn renews_by_the_newest_tent_with_the_settled_login() {
     end_in(120);
     assert_eq!(machine.renew(), renewed);
     assert_eq!(read("runs"), b"right\nlocked\nright\nlocked\n");
+    // The command can put right what an earlier run of it broke.
+    fs::write(machine.at("login.json"), "nonsense").unwrap();
+    assert_eq!(machine.renew(), renewed);
+    assert_eq!(read("runs"), b"right\nlocked\n".repeat(3));
+    // A command that breaks the file is run again on what it left.
+    let breaks = "echo nonsense > \"$HERE/login.json\"\necho broke >> \"$HERE/runs\"";
+    machine.write_program("tools/renewer", breaks);
+    machine.end_key();
+    for _ in 0..2 {
+        let fault = machine.fault();
+        assert!(
+            fault.contains("did not get a later end from its renew command"),
+            "{fault}"
+        );
+    }
+    assert!(read("runs").ends_with(b"broke\nbroke\n"));
     let left: Vec<_> = fs::read_dir(machine.at("run/tenter"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -244,6 +260,9 @@ struct Played {
     /// How long a try takes, and whether the key is good for hours after it.
     try_takes: Duration,
     helps: bool,
+    /// Whether a try leaves a file that cannot be read, and whether the file is one now.
+    breaks: bool,
+    is_broken: bool,
     try_ends: Option<Duration>,
     tries: usize,
     /// How many faults were news.
@@ -263,6 +282,8 @@ impl Played {
             key_end,
             try_takes: Duration::ZERO,
             helps: true,
+            breaks: false,
+            is_broken: false,
             try_ends: None,
             tries: 0,
             reports: 0,
@@ -286,12 +307,16 @@ impl Played {
                 if self.helps {
                     self.key_end = wall + 10 * HOUR;
                 }
+                self.is_broken = self.breaks;
                 self.reports += usize::from(self.timing.end_try(fault.to_vec()));
             }
             let [wall, end] = [wall, self.key_end].map(|time| time.as_nanos() as i128);
-            let step = self
-                .timing
-                .look(self.begun + self.now, Key::at(wall, Some(end)));
+            let key = if self.is_broken {
+                Key::Unreadable
+            } else {
+                Key::at(wall, Some(end))
+            };
+            let step = self.timing.look(self.begun + self.now, key);
             let waited = |(asked, outcome)| ((self.now - asked).as_secs(), outcome);
             answers.extend(step.answers.into_iter().map(waited));
             if step.begins_try {
@@ -340,9 +365,41 @@ fn renews_a_key_in_time_and_holds_no_request_up_for_long() {
     helpless.ask();
     assert_eq!(helpless.pass(1200), [(0, Outcome::NotRenewed)]);
     assert_eq!((helpless.tries, helpless.reports), (14, 1));
+    // Its tries left the file readable, so they cannot be what breaks it later.
+    assert!(!helpless.timing.can_be_broken_by_a_try());
     helpless.key_end = 10 * HOUR;
     helpless.ask();
     assert_eq!(helpless.pass(1), [(0, Outcome::Renewed)]);
+
+    // A command that breaks the file is run again as often as one that does nothing.
+    let mut breaking = Played::new(ended);
+    (breaking.helps, breaking.breaks) = (false, true);
+    breaking.ask();
+    assert_eq!(breaking.pass(331), [(30, Outcome::StillRenewing)]);
+    assert_eq!(breaking.tries, 10);
+    breaking.ask();
+    assert_eq!(breaking.pass(1), [(0, Outcome::NotRenewed)]);
+    assert!(breaking.timing.can_be_broken_by_a_try());
+    (breaking.helps, breaking.breaks) = (true, false);
+    breaking.pass(300);
+    assert_eq!(breaking.tries, 11);
+    breaking.ask();
+    assert_eq!(breaking.pass(1), [(0, Outcome::Renewed)]);
+
+    let mut broken_by_another = Played::new(ended);
+    broken_by_another.is_broken = true;
+    broken_by_another.ask();
+    assert_eq!(broken_by_another.pass(60), [(0, Outcome::StillRenewing)]);
+    assert_eq!(broken_by_another.tries, 0);
+
+    // Unless an earlier try may have broken it.
+    let mut broken_before = Played::new(ended);
+    broken_before.timing = Timing::after_tries();
+    (broken_before.helps, broken_before.breaks) = (false, true);
+    broken_before.is_broken = true;
+    broken_before.ask();
+    assert_eq!(broken_before.pass(31), [(30, Outcome::StillRenewing)]);
+    assert_eq!(broken_before.tries, 2);
 
     let mut by_another = Played::new(ended);
     by_another.try_takes = 60 * SECOND;

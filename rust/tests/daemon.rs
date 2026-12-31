@@ -12,17 +12,20 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tenter::camp::process::start_time;
 
 use daemons::{
-    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, connect, messages, request_example,
-    some_variables, start_program,
+    Daemon, LiveTent, RELAY, answer_on, ask_to_serve, connect, install_script, messages,
+    request_example, some_variables, start_program,
 };
-use lists::{raw, right_list};
+use lists::{place, raw, right_list};
 use tents::{Project, TENTER};
 
+const CAMP_RECORD: &str = include_str!("kept/record-of-a-camp.json");
 const DAEMON_RECORD: &str = include_str!("kept/record-of-a-daemon.json");
 const FILES: &str = include_str!("../../examples/files-in-the-records.json");
 
@@ -143,6 +146,60 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
     assert!(told.ends_with(" ending\n"), "{told}");
     let lock = File::open(camp.join("program.lock")).unwrap();
     lock.try_lock().unwrap();
+}
+
+#[test]
+fn renews_a_file_that_its_command_broke_also_for_a_later_tent() {
+    let project = Project::new("daemon-broke");
+    let camp = project.around.join("camp");
+    let at = |name: &str| project.folder.join(name);
+    let (login, runs) = (at("login.json"), at("runs"));
+    fs::write(&login, r#"{"key":{"end":1}}"#).unwrap();
+    fs::create_dir(at("tools")).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho nonsense > '{}'\necho broke >> '{}'\n",
+        login.display(),
+        runs.display()
+    );
+    install_script(&at("tools/renewer"), &script);
+
+    let mut list = example_list();
+    let entry = &mut list["entries"][0];
+    entry["host"] = raw("api.example.com");
+    entry["login"]["file"] = raw(login.as_os_str().as_bytes());
+    entry["login"]["expires"] = json!([raw("key"), raw("end")]);
+    entry["login"]["renew"] = json!([raw("renewer")]);
+    let settled = json!({"file": raw("policy.yaml"), "address": raw("api.example.com:443"),
+        "rules": [raw("renew: renewer")], "environment": []});
+    list["logins"] = json!([settled]);
+    list["home"] = raw("/home/me");
+    list["outside_path"] = raw(format!("{}:/usr/bin", at("tools").display()));
+    let mut open = place(at("agent").as_os_str().as_bytes(), "write");
+    open["decider"] = json!({"file": raw("policy.yaml"), "line": 3});
+    list["widest"] = json!([open]);
+
+    let mut daemon = Daemon::start(&project, &json!({"environment": []}));
+    fs::write(camp.join("camp.json"), CAMP_RECORD).unwrap();
+    let settled = json!({"version": 2, "logins": [settled]});
+    fs::write(camp.join("logins"), settled.to_string()).unwrap();
+    // The daemon gives no sign when a try begins or ends.
+    let wait_until = |is_there: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !is_there() {
+            assert!(Instant::now() < deadline, "{}", faults(&project));
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let first = LiveTent::new(&project, "first", &list, Path::new(GIT));
+    daemon.serve("first");
+    // The fault is written when the try has ended, so no try is under way at the end of the tent.
+    wait_until(&|| faults(&project).contains("did not get a later end"));
+    drop(first);
+    assert_eq!(daemon.proxy().hear_of("forget"), raw("first"));
+
+    let _second = LiveTent::new(&project, "second", &list, Path::new(GIT));
+    daemon.serve("second");
+    wait_until(&|| fs::read_to_string(&runs).unwrap() == "broke\nbroke\n");
 }
 
 #[test]

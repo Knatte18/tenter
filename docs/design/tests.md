@@ -187,7 +187,8 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Have `renew` start a program that an agent put in the `PATH`: in an open folder, in one only another camp's tent can write in, or through a link | Have it start the same program when no agent can write there |
 | Start a tent when the program of `renew` lies where an agent can write | Start one when an unrelated link to such a place lies beside it |
 
-`renew` is tested with a program that writes a new key at once, late, or never.
+`renew` is tested with a program that writes a new key at once, late, or never, and with one that breaks the file.
+The pace of the tries after a program broke the file is played.
 Two camps with one login file run it once between them.
 One that is under way lives on over `tenter up`, and one that hangs is ended.
 It runs for the newest tent with the settled entry, and not at all beside a tent of another version.

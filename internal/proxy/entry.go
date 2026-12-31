@@ -33,7 +33,7 @@ type entryHandler struct {
 	// falseKey is that of the tent.
 	falseKey string
 	log      *netlog.Tent
-	// waitForLogin waits until the expired key of the entry's login is renewed, or ctx is done.
+	// waitForLogin waits until the entry's login, which has expired or cannot be read, is renewed, or ctx is done.
 	waitForLogin func(ctx context.Context) program.WaitResult
 }
 
@@ -43,6 +43,8 @@ type notPassedOn struct {
 	reason string
 	// outcome is what the log says.
 	outcome netlog.Outcome
+	// isUnread means that the login file is there and cannot be read.
+	isUnread bool
 }
 
 // Error implements error.
@@ -134,18 +136,31 @@ func (handler *entryHandler) judge(request *http.Request) (change func(*http.Req
 // It gives a notPassedOn when the file cannot be used, or is not renewed in time.
 func (handler *entryHandler) waitAndReadLogin(ctx context.Context, wordBefore string) (http.Header, error) {
 	asked := handler.entry.Login
-	for {
+	for isReadAgain := false; ; isReadAgain = true {
 		filled, err := readLogin(ctx, asked, wordBefore)
 		var refused *notPassedOn
-		if asked.Renew == nil || !errors.As(err, &refused) || refused.outcome != netlog.RefusedLoginExpired {
+		if asked.Renew == nil || !errors.As(err, &refused) {
 			return filled, err
+		}
+		// The daemon can read a file that this process cannot, as when this one has too many files open.
+		// Asking about it each time would then never end.
+		canAskForUnread := refused.isUnread && !isReadAgain
+		if refused.outcome != netlog.RefusedLoginExpired && !canAskForUnread {
+			return nil, err
 		}
 		switch handler.waitForLogin(ctx) {
 		case program.Renewed:
 			// The file is read again.
 		case program.NotRenewed:
+			if refused.isUnread {
+				return nil, notPassed(http.StatusUnauthorized, refused.outcome,
+					"%s, and renewing it has not helped, so someone must log in outside the tent", refused.reason)
+			}
 			return nil, err
 		default:
+			if refused.isUnread {
+				return nil, err
+			}
 			return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginRenewing,
 				"the key in the login file %s has expired and is being renewed, so try again soon", asked.File)
 		}
@@ -161,8 +176,8 @@ func readLogin(ctx context.Context, asked *place.Login, wordBefore string) (http
 		return nil, notPassed(http.StatusUnauthorized, netlog.RefusedLoginMissing,
 			"the login file %s is missing, so someone must log in outside the tent", asked.File)
 	} else if err != nil {
-		return nil, notPassed(http.StatusServiceUnavailable, netlog.RefusedLoginUnusable,
-			"the login file %s cannot be used now: %v", asked.File, err)
+		return nil, &notPassedOn{code: http.StatusServiceUnavailable, outcome: netlog.RefusedLoginUnusable, isUnread: true,
+			reason: fmt.Sprintf("the login file %s cannot be used now: %v", asked.File, err)}
 	}
 	if asked.Expires != nil {
 		end, isKnown := file.End(asked.Expires)

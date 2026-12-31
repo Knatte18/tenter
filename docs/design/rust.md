@@ -834,7 +834,9 @@ The proxy refuses another version in its answer, and ends with a report at a mes
   `network`, `every_address`, `entries`, `false_key`, and `start_folder` and `project_folder` for the log.
   `renew_environment` is always empty in it.
   The proxy is told no other path that the policy opens, and never reads the policy.
-- **A `wait` asks the daemon to say when an expired key is renewed.**
+- **A `wait` asks the daemon to say when an expired key, or a login file that cannot be read, is renewed.**
+  For such a file that no try of the daemon came before,
+  as [renewing a login](network.md#renewing-a-login) counts them, the answer is `still-renewing` at once.
   The proxy names an entry of a list that the daemon gave it, and never a file or a command.
   An entry that the tent does not have, or that has no login that is renewed, ends the proxy as a fault.
 - For each `serve`, the proxy listens on [its sockets](#what-go-and-rust-both-know) in the socket folder,

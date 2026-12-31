@@ -76,7 +76,8 @@ type ForgetMessage struct {
 	Tent    form.Bytes `json:"tent"`
 }
 
-// WaitMessage says that the key in the login file of an entry has expired, and asks to be told when it is renewed.
+// WaitMessage asks to be told when the login of an entry is renewed.
+// Its key has expired, or its file cannot be read.
 type WaitMessage struct {
 	Message string `json:"message"`
 	// Number tells the question from others of the same helper.

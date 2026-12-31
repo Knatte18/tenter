@@ -80,7 +80,12 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 	expired := &place.Login{File: loginFile, Key: access, Header: "Authorization", Expires: []string{"past"}}
 	renewed, stillRenewed := *expired, *expired
 	renewed.Renew, stillRenewed.Renew = []string{"renewer"}, []string{"renewer"}
-	waited := map[*place.Login]program.WaitResult{&renewed: program.NotRenewed, &stillRenewed: program.StillRenewing}
+	// A folder in the place of the file cannot be read either, and is not waited for as half a file is.
+	broken := renewed
+	broken.File = folder
+	stillBroken, unreadHere := broken, broken
+	waited := map[*place.Login]program.WaitResult{&renewed: program.NotRenewed, &stillRenewed: program.StillRenewing,
+		&broken: program.NotRenewed, &stillBroken: program.StillRenewing, &unreadHere: program.Renewed}
 
 	const own = "Authorization: Bearer " + falseKey
 	const notListed, noFalseKey, wrongHeader = "under allow", "needs the login that this tent was given", "may stand only in"
@@ -161,6 +166,9 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 		{"expired key", expired, "", "GET /", []string{own}, 401, "has expired", "", nil},
 		{"expired key that is being renewed", &stillRenewed, "", "GET /", []string{own}, 503, "is being renewed", "", nil},
 		{"expired key that could not be renewed", &renewed, "", "GET /", []string{own}, 401, "has expired", "", nil},
+		{"broken file that is being renewed", &stillBroken, "", "GET /", []string{own}, 503, "cannot be used now", "", nil},
+		{"broken file that could not be renewed", &broken, "", "GET /", []string{own}, 401, "someone must log in outside", "", nil},
+		{"file that only the daemon can read", &unreadHere, "", "GET /", []string{own}, 503, "cannot be used now", "", nil},
 		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", "", nil},
 	}
 	example := readRules(t)

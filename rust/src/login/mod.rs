@@ -108,9 +108,14 @@ impl Job<'_> {
         let _lock = camps
             .lock_login(self.file)
             .map_err(|failure| self.not_renewed(&failure.text()))?;
-        let before = self
-            .end_of_key()
-            .map_err(|reason| self.not_renewed(&reason))?;
+        let before = match self.end_of_key() {
+            Err(Unusable::Missing) => {
+                return Err(self.not_renewed(Unusable::Missing.to_string().as_bytes()));
+            }
+            // An earlier run of the command can have broken the file, and the next can put it right.
+            Err(_) => None,
+            Ok(end) => end,
+        };
         let least = now() + RENEW_BEFORE.as_nanos() as i128;
         if before.is_some_and(|end| end > least) {
             return Ok(());
@@ -143,7 +148,7 @@ impl Job<'_> {
     }
 
     /// Runs the renew command of the login, which the tent with the list has, and looks at whether it helped.
-    /// `before` is when the key ended before that.
+    /// `before` is when the key ended before that, and nothing when the file did not tell it or could not be read.
     fn run_command(
         &self,
         login: &Login,
@@ -190,10 +195,8 @@ impl Job<'_> {
 
     /// Returns when the key in the file ends, in nanoseconds since 1970, and nothing when the file does not tell it.
     /// The error says why the file cannot be read.
-    fn end_of_key(&self) -> Result<Option<i128>, Vec<u8>> {
-        LoginFile::read(Path::new(self.file))
-            .map(|file| file.end(self.expires))
-            .map_err(|unusable| unusable.to_string().into_bytes())
+    fn end_of_key(&self) -> Result<Option<i128>, Unusable> {
+        LoginFile::read(Path::new(self.file)).map(|file| file.end(self.expires))
     }
 
     /// Reports whether the login is renewed in the file, and has the end of its key at the same place there.
@@ -227,8 +230,11 @@ fn not_renewed(file: &OsStr, reason: &[u8]) -> Vec<u8> {
 /// Returns the state that the key in the login file has now.
 /// `expires` leads to the end of the key, with one name for each level.
 pub(crate) fn look_at(file: &OsStr, expires: &[OsString]) -> Key {
-    LoginFile::read(Path::new(file))
-        .map_or(Key::Unreadable, |read| Key::at(now(), read.end(expires)))
+    match LoginFile::read(Path::new(file)) {
+        Ok(read) => Key::at(now(), read.end(expires)),
+        Err(Unusable::Missing) => Key::Missing,
+        Err(_) => Key::Unreadable,
+    }
 }
 
 /// What went wrong once a tent was chosen.

@@ -28,7 +28,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// What a look at a login file found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    /// The file cannot be read, so it has nothing to renew.
+    /// There is no file, so it has nothing to renew.
+    Missing,
+    /// The file is there and cannot be read. Only a try to renew it is followed by another.
     Unreadable,
     Good,
     /// The key ends so soon that it is renewed.
@@ -79,6 +81,11 @@ pub struct Timing<Question> {
     last_try: Option<Instant>,
     /// When the first of the tries that have not helped began.
     first_try: Option<Instant>,
+    /// Whether a try may have left the file as it is: one began, here or before,
+    /// and since then none has helped and the file was not found missing.
+    has_tried: bool,
+    /// Whether the last look found a key in the file while no try was under way.
+    is_seen_readable: bool,
     /// What went wrong last, and empty since the file was renewed.
     last_fault: Vec<u8>,
     /// The requests that wait, each with the time when it waits no longer.
@@ -92,9 +99,29 @@ impl<Question> Timing<Question> {
             is_under_way: false,
             last_try: None,
             first_try: None,
+            has_tried: false,
+            is_seen_readable: false,
             last_fault: Vec::new(),
             waiting: Vec::new(),
         }
+    }
+
+    /// Returns the timing of a file that earlier tries may have left unreadable, and that no request waits for.
+    pub fn after_tries() -> Self {
+        let mut timing = Self::new();
+        timing.count_earlier_try();
+        timing
+    }
+
+    /// Counts a try from elsewhere that may have left the file unreadable.
+    pub fn count_earlier_try(&mut self) {
+        self.has_tried = true;
+        self.is_seen_readable = false;
+    }
+
+    /// Reports whether a try may still have left the file unreadable, or yet do so.
+    pub fn can_be_broken_by_a_try(&self) -> bool {
+        self.has_tried && !self.is_seen_readable
     }
 
     /// Lets a request wait from the time `now` on. The file is to be looked at right after.
@@ -111,24 +138,32 @@ impl<Question> Timing<Question> {
     /// Returns what to do at the time `now`, after a look at the file.
     pub fn look(&mut self, now: Instant, key: Key) -> Step<Question> {
         let mut begins_try = false;
+        // Without a try before it, someone else is writing the file or has broken it.
+        let is_left_alone = key == Key::Unreadable && !self.has_tried;
+        self.is_seen_readable =
+            !self.is_under_way && !matches!(key, Key::Missing | Key::Unreadable);
         match key {
-            Key::Unreadable => {}
-            Key::Good if self.is_under_way => {}
+            Key::Unreadable if is_left_alone => {}
+            // A command can remove the file before it writes the new one.
+            Key::Missing | Key::Good if self.is_under_way => {}
+            Key::Missing => self.forget_tries(),
             Key::Good => {
-                self.first_try = None;
+                self.forget_tries();
                 self.last_fault.clear();
             }
-            Key::EndsSoon | Key::Ended => begins_try = self.begin_try_when_due(now),
+            Key::Unreadable | Key::EndsSoon | Key::Ended => {
+                begins_try = self.begin_try_when_due(now);
+            }
         }
         let has_given_up = self.has_given_up(now);
-        let answered = self.waiting.extract_if(.., |(until, _)| {
-            key != Key::Ended || has_given_up || *until <= now
-        });
         let outcome = match key {
-            Key::Ended if has_given_up => Outcome::NotRenewed,
-            Key::Ended => Outcome::StillRenewing,
-            _ => Outcome::Renewed,
+            Key::Missing | Key::Good | Key::EndsSoon => Outcome::Renewed,
+            Key::Unreadable | Key::Ended if has_given_up => Outcome::NotRenewed,
+            Key::Unreadable | Key::Ended => Outcome::StillRenewing,
         };
+        let answered = self.waiting.extract_if(.., |(until, _)| {
+            outcome != Outcome::StillRenewing || is_left_alone || *until <= now
+        });
         let answers = answered.map(|(_, question)| (question, outcome)).collect();
         let first_end = self.waiting.iter().map(|(until, _)| *until).min();
         Step {
@@ -152,7 +187,15 @@ impl<Question> Timing<Question> {
         self.is_under_way = true;
         self.last_try = Some(now);
         self.first_try.get_or_insert(now);
+        self.has_tried = true;
+        self.is_seen_readable = false;
         true
+    }
+
+    /// Lets the tries so far count no longer.
+    fn forget_tries(&mut self) {
+        self.first_try = None;
+        self.has_tried = false;
     }
 
     /// Ends the try that is under way, and reports whether what went wrong is news. The fault is empty when nothing did.
@@ -160,7 +203,7 @@ impl<Question> Timing<Question> {
     pub fn end_try(&mut self, fault: Vec<u8>) -> bool {
         self.is_under_way = false;
         if fault.is_empty() {
-            self.first_try = None;
+            self.forget_tries();
         }
         let is_news = !fault.is_empty() && fault != self.last_fault;
         self.last_fault = fault;
