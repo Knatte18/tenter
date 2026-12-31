@@ -269,8 +269,8 @@ Each sandbox printed a line and then waited. One kind at a time was started, all
 
 ## Corrections to the earlier studies
 
-- [study-sandlock.md](study-sandlock.md#conclusion) says that Sandlock cannot express a read-only `.git` in a writable folder.
-  **It can for a `.git` folder that is listed**, by the locked form.
+- [study-sandlock.md](study-sandlock.md#conclusion) said that Sandlock cannot express a read-only `.git` in a writable folder.
+  **It can for a `.git` folder that is listed**, by the locked form, and the study now says so.
   This is no news in v0.9.3, which is six commits older than what the study read.
   The conclusion stands: the form covers no `.git` file of a linked worktree and none made later, and failed in ordinary builds.
 - The other claims of the three studies that this trial met still hold for the versions here.

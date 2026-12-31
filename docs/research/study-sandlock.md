@@ -16,6 +16,9 @@ method:   reading only; nothing was built or run
 
 **Do not build on it.** Its walls cannot express tenter's most important rule:
 `.git` read-only inside a writable folder, in every worktree, also ones made later.
+They can lock a `.git` folder that is listed, with `--chroot` and a read-only `--fs-mount`,
+as [a later trial](comparison-trial.md#part-1-the-same-policy-in-each) of v0.9.3 shows.
+Each such folder needs an argument of its own, and the `.git` file of a linked worktree cannot be locked so.
 [Whether to build on it](#whether-to-build-on-it) gives the other reasons.
 
 **Borrow**, as ideas and never as code. The costs are estimates in lines of Go, without tests.
