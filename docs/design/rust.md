@@ -638,6 +638,10 @@ So the two fit together, and a tent goes on when the file that made it is gone.
 - **[The note](git.md#a-command-that-is-stopped) of a command** names this folder.
   One that `v1.0.0` left names the first process instead, and is still cleared up after.
 - **To stop git, the doorman sends `TERM` to the child**, which passes it on to git. After two seconds it kills the child.
+- **A room that is not made yet is asked to end in the same way**, also the one for questions.
+  Until `bwrap` has set up the first process of a tent, that process waits for it, and does not end when `bwrap` is killed.
+  The child therefore kills `bwrap` and then all that is left in the session of `bwrap`, as `tenter run` does too.
+  A room for questions that is made is killed at once.
 - **Before it clears up after a kill, it waits until the child has let go of the lock**, and then kills the first process and waits for its end.
   A child that is still there could start git after the locks of git were removed.
 - **The first process file tells whether git can have started.**
@@ -647,9 +651,11 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   the doorman says only that someone must run `tenter up`:
   the new program can ask for more than that, such as installing both files again,
   which is not needed when both are from one release.
-- **Only an outcome of the kind `bwrap` has the doorman [make the room once more](git.md#the-git-door)**, in a new folder.
+- **An outcome of the kind `bwrap` has the doorman [make the room once more](git.md#the-git-door)**, in a new folder.
   The child writes that kind only when the first program in the room never said that it was ready,
   and that program starts git only after it has said so and got its start message.
+- **After any other failure without a first process file, it looks its places up again**,
+  and makes the room anew only when one of them is gone.
 
 ## The camp daemon
 

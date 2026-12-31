@@ -5,7 +5,7 @@ pub(crate) mod open;
 mod plan;
 
 use std::ffi::OsStr;
-use std::io::{self, ErrorKind, PipeReader, Write};
+use std::io::{self, ErrorKind, PipeReader};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
@@ -17,6 +17,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde::Deserialize;
 
+use crate::camp::process::kill_rest_of_session;
 use crate::doors::outside_door::caller::NAMES_FOLDER;
 use crate::ending::{Outcome, write_first_process};
 use crate::filter::Made;
@@ -141,13 +142,18 @@ struct Tent {
     info: PipeReader,
 }
 
-/// The running `bwrap`, which takes the tent with it when it is killed.
+/// The running `bwrap`, which leads a session of its own. It is killed with the tent when this is dropped.
 struct Bwrap(Child);
 
 impl Drop for Bwrap {
     fn drop(&mut self) {
-        // Both fail only when it has ended already.
-        let _ = self.0.kill();
+        if matches!(self.0.try_wait(), Ok(None)) {
+            // This fails only when it has ended meanwhile.
+            let _ = self.0.kill();
+            // Until bwrap has set up the first process of the tent, that one waits for it, and outlives it for ever.
+            // Nobody is left to tell when it cannot be found.
+            let _ = kill_rest_of_session(Pid::from_child(&self.0));
+        }
         let _ = self.0.wait();
     }
 }
@@ -195,10 +201,8 @@ impl Tent {
         let (info, their_info) = io::pipe().map_err(failed)?;
         let their_info = plan.pass(their_info.into())?;
         plan.add(&[b"--info-fd", their_info.as_bytes()]);
-        let (their_arguments, arguments) = io::pipe().map_err(failed)?;
-        let their_arguments = plan.pass(their_arguments.into())?;
         let Finished {
-            arguments: planned,
+            arguments,
             files,
             checks,
         } = plan.finish()?;
@@ -206,7 +210,7 @@ impl Tent {
 
         let mut command = Command::new(OsStr::from_bytes(list.bwrap.as_bytes()));
         command
-            .args(["--args", &their_arguments, "--"])
+            .args(["--args", &arguments, "--"])
             .args([plan::OWN_FILE, first::WORD, &their_socket])
             .args(their_orders)
             .env_clear()
@@ -218,8 +222,6 @@ impl Tent {
             .map_err(|error| Refusal::because("bwrap cannot be started", error))?;
         // The end of the tent is seen only when nobody outside holds its ends too.
         drop(files);
-        // This fails only when `bwrap` has ended, and then the socket is closed too.
-        let _ = hand_over(&planned, arguments);
         let tent = Self {
             bwrap: Bwrap(bwrap),
             streams,
@@ -348,16 +350,6 @@ impl Tent {
             Err(error) => format!("it cannot be waited for: {error}").into(),
         }
     }
-}
-
-/// Writes the arguments to `bwrap`, which mounts nothing until it has read them all.
-fn hand_over(arguments: &[Vec<u8>], mut to: impl Write) -> io::Result<()> {
-    let mut text = Vec::new();
-    for argument in arguments {
-        text.extend_from_slice(argument);
-        text.push(0);
-    }
-    to.write_all(&text)
 }
 
 /// Returns the number that the tent's first process has outside.

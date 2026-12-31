@@ -16,11 +16,11 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rustix::process::Pid;
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, from_value, json};
 use tenter::camp::process::start_time;
 use tenter::doors::door::calling::{Call, Failed, Input};
@@ -556,7 +556,12 @@ fn rooms_in(
         ("project/.git", "locked"),
     ];
     let places: Vec<(&str, &str)> = own.iter().chain(places).copied().collect();
-    let mut list = finished(&project.around, &places, &[]);
+    // Each locked `.git` is that of a repository.
+    let git_folders = places.iter().filter(|place| place.1 == "locked");
+    let repositories: Vec<(&str, &str, &str)> = git_folders
+        .filter_map(|&(name, _)| Some((name.strip_suffix("/.git")?, name, name)))
+        .collect();
+    let mut list = finished(&project.around, &places, &repositories);
     list["home"] = raw("/home/me");
     list["widest"] = json!([place(project.folder.as_os_str().as_bytes(), "write")]);
     let list = list.to_string();
@@ -616,16 +621,33 @@ fn left_in_camp(project: &Project, name: &str) -> Vec<PathBuf> {
 fn answers_questions_in_one_room_and_writes_in_another() {
     let project = repository_beside_a_camp("doorman-rooms");
     let reports = Reports::default();
-    // Each room is made at the second try, as when an update replaces a file at the first.
-    let failed = project.around.join("failed");
+    // Each room is made at the third try. The first fails as when an update replaces a file,
+    // and at the second a place goes away once it is opened, as when a worktree is removed.
+    // A repository inside the project goes away with it, once there is one.
+    let [failed, removed] = ["failed", "removed"].map(|name| project.around.join(name));
+    let inner = project.folder.join("inner");
     let script = format!(
         "if /usr/bin/mkdir '{}' 2>/dev/null; then echo a file is gone >&2; exit 1; fi\n\
+         if /usr/bin/mkdir '{}' 2>/dev/null; then\n\
+         /usr/bin/rm -rf '{}'\n\
+         for place in '{}'/going-*; do /usr/bin/rmdir \"$place\"; break; done; fi\n\
          exec /usr/bin/bwrap \"$@\"",
-        failed.display()
+        failed.display(),
+        removed.display(),
+        inner.display(),
+        project.around.display()
     );
     project.stand_in_for_bwrap("bwrap", &script);
     let (git_path, bwrap) = (Path::new("/usr/bin/git"), project.around.join("bwrap"));
-    let mut room = rooms(&project, &[], git_path, &bwrap, &reports).unwrap();
+    let going = [
+        ("going-1", "read"),
+        ("going-2", "read"),
+        ("going-3", "read"),
+    ];
+    for (name, _) in going {
+        fs::create_dir(project.around.join(name)).unwrap();
+    }
+    let mut room = rooms(&project, &going, git_path, &bwrap, &reports).unwrap();
     room.open_questions(None).unwrap();
     let cases: [(&[&str], &str); 2] = [
         (&["rev-parse", "--abbrev-ref", "HEAD"], "main\n"),
@@ -639,8 +661,12 @@ fn answers_questions_in_one_room_and_writes_in_another() {
         assert_eq!(String::from_utf8_lossy(&done.output), want, "{arguments:?}");
     }
 
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    room.take_covers(&Ends::default()).unwrap();
     for (name, stores) in [("new", Stores::Nothing), ("newer", Stores::Index)] {
         fs::remove_dir(&failed).unwrap();
+        fs::remove_dir(&removed).unwrap();
         fs::write(project.folder.join(name), "new\n").unwrap();
         let add = Run {
             changes: Changes::GitFolder,
@@ -658,6 +684,125 @@ fn answers_questions_in_one_room_and_writes_in_another() {
     drop(room);
     assert_eq!(left_in_camp(&project, "rooms"), Vec::<PathBuf>::new());
     assert_eq!(*reports.lock().unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_room_that_is_cut_off_while_it_is_made_holds_nothing_up() {
+    // Each has how the stand-in starts a process that outlives it, and whether that one can be found.
+    let cases = [
+        ("a question", Changes::Nothing, "", true),
+        ("a command", Changes::GitFolder, "", true),
+        (
+            "a process that hides",
+            Changes::Nothing,
+            "/usr/bin/setsid",
+            false,
+        ),
+    ];
+    for (number, (name, changes, starter, is_found)) in cases.into_iter().enumerate() {
+        let project = Arc::new(repository_beside_a_camp(&format!(
+            "doorman-cut-off-{number}"
+        )));
+        let left = project.around.join("left");
+        // The first process of a room lives on in the same way when bwrap is killed before it has set it up.
+        let script = format!(
+            "{starter} /usr/bin/sh -c 'echo $$ > \"{0}.new\"; /usr/bin/mv \"{0}.new\" \"{0}\"; exec /usr/bin/sleep 100' &\n\
+             wait",
+            left.display()
+        );
+        project.stand_in_for_bwrap("bwrap", &script);
+        let reports = Reports::default();
+        let (tent, tent_lives) = io::pipe().unwrap();
+        let (tell, told) = mpsc::channel();
+        let (asked_in, room_reports) = (Arc::clone(&project), Arc::clone(&reports));
+        // A doorman that hangs must not hang the test.
+        thread::spawn(move || {
+            let bwrap = asked_in.around.join("bwrap");
+            let git_path = Path::new("/usr/bin/git");
+            let mut room = rooms(&asked_in, &[], git_path, &bwrap, &room_reports).unwrap();
+            if changes == Changes::Nothing {
+                room.open_questions(None).unwrap();
+            }
+            let run = Run {
+                changes,
+                ..in_room(&asked_in, &["ls-files"])
+            };
+            let ends = Ends {
+                tent: Some(tent.as_fd()),
+                ..Ends::default()
+            };
+            let is_refused = room.run(&run, &ends).is_err();
+            drop(room);
+            tell.send(is_refused).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !left.exists() {
+            assert!(Instant::now() < deadline, "{name}: no room was begun");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let process: i32 = fs::read_to_string(&left).unwrap().trim().parse().unwrap();
+        drop(tent_lives);
+        let is_refused = told.recv_timeout(Duration::from_secs(30));
+
+        let process_folder = PathBuf::from(format!("/proc/{process}"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while is_found && process_folder.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let lives = process_folder.exists();
+        if lives {
+            kill_process(Pid::from_raw(process).unwrap(), Signal::KILL).unwrap();
+        }
+        assert_eq!(is_refused, Ok(true), "{name}: the doorman does not go on");
+        assert_eq!(lives, !is_found, "{name}");
+        let reports = reports.lock().unwrap();
+        let is_told = reports
+            .iter()
+            .any(|words| words.contains("has not ended after 5s"));
+        assert_eq!(is_told, !is_found, "{name}: {reports:?}");
+        for folder in ["commands", "rooms"] {
+            assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());
+        }
+    }
+}
+
+#[test]
+fn a_room_shows_another_checkout_only_when_git_may_need_it() {
+    let project = repository_beside_a_camp("doorman-other-checkout");
+    let around = &project.around;
+    write(&around.join("beside/file"), "beside\n");
+    write(&around.join("beside/other/file"), "other\n");
+    fs::create_dir(around.join("beside/other/.git")).unwrap();
+    fs::create_dir(around.join("tools")).unwrap();
+    let script = around.join("tools/git");
+    // The room lets the script start no process, so it uses only what the shell does itself.
+    install_script(
+        &script,
+        "#!/bin/sh\nfor file in file other/file\n\
+         do line=none; read -r line < \"$GIT_WORK_TREE/../beside/$file\"; echo \"$line\"; done\n",
+    );
+    let places = [
+        ("tools", "read"),
+        ("beside", "write"),
+        ("beside/other/.git", "locked"),
+    ];
+    let bwrap = Path::new("/usr/bin/bwrap");
+    for (settings, want) in [("", "beside\nnone\n"), ("include.path", "beside\nother\n")] {
+        if !settings.is_empty() {
+            git(&project.folder, &["config", settings, "../shared"]);
+        }
+        let mut room = rooms(&project, &places, &script, bwrap, &Reports::default()).unwrap();
+        room.open_questions(None).unwrap();
+        for changes in [Changes::Nothing, Changes::GitFolder] {
+            let run = Run {
+                changes,
+                ..in_room(&project, &[])
+            };
+            let done = room.run(&run, &Ends::default()).unwrap();
+            let output = String::from_utf8_lossy(&done.output);
+            assert_eq!(output, want, "{changes:?} with the setting {settings:?}");
+        }
+    }
 }
 
 #[test]

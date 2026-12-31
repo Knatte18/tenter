@@ -388,6 +388,9 @@ tenter run --write ./fix-cart claude
 - The git doorman follows it: it takes commands in `fix-cart` when that is a whole repository or worktree,
   and nowhere else.
 
+**A program that starts many tents over many worktrees should start each in its own worktree with `--write .`.**
+Each tent can then change only that worktree, and [the locks](paths.md) of the others need not be laid in it.
+
 A running agent cannot get more folders. It must be started again.
 
 ### Fewer packs for one run

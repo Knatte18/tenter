@@ -194,6 +194,28 @@ pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
     done
 }
 
+/// Kills every other process of the session that the process with the number leads.
+/// It waits for the end of the leader, but not for that of the others.
+/// The leader must have been killed and not been waited for by its parent, so that no other process has its number.
+pub(crate) fn kill_rest_of_session(leader: Pid) -> io::Result<()> {
+    if let Some(held) = open(leader)? {
+        // From then on it starts no process that the search would miss.
+        has_ended_within(&held, None)?;
+    }
+    let session = leader.as_raw_nonzero().get();
+    let mut left = Vec::new();
+    look_at_all(|process, stat| {
+        if stat.session == session && process != leader && !stat.has_ended {
+            left.push((process, stat.started));
+        }
+    })?;
+    let mut done = Ok(());
+    for (process, started) in left {
+        done = done.and(signal_started(process, started, &[Signal::KILL]));
+    }
+    done
+}
+
 /// Reports whether a process has not ended yet that is in the group and the session given.
 /// The group is the one of the process with its number that started at the time given, which may have ended:
 /// when another process has that number now, nothing of the group is left.

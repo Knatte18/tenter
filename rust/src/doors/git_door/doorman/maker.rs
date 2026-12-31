@@ -6,10 +6,12 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use rustix::fs::{FlockOperation, flock};
+use rustix::process::Signal;
 
 use super::notes::Broken;
 use super::{ROOMS_FOLDER, read_list};
@@ -180,6 +182,22 @@ impl Folder {
         &self.path
     }
 
+    /// Reports whether the room may have been made whole. Until then, no program was started in it.
+    pub fn may_have_room(&self) -> bool {
+        // This file is written before a program is started.
+        let first = fs::symlink_metadata(self.path.join("first-process"));
+        !first.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    }
+
+    /// Returns the words for the user when `ended` shows that the program that makes the room was killed
+    /// before the room was made. The words are safe to print.
+    pub fn words_if_maker_was_killed(&self, ended: ExitStatus) -> Option<Vec<u8>> {
+        let was_killed = ended.signal() == Some(Signal::KILL.as_raw());
+        (was_killed && !self.may_have_room()).then(|| {
+            words_for_left_bwrap("the program that made a git room was killed before it was made")
+        })
+    }
+
     /// Removes the folder with all that is in it. One that is gone already is no error.
     pub fn remove(mut self) -> Result<(), Vec<u8>> {
         let path = std::mem::take(&mut self.path);
@@ -204,6 +222,11 @@ impl Drop for Folder {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
+}
+
+/// Returns the words for the user when a `bwrap` may be left of a room, since `what` happened.
+pub(super) fn words_for_left_bwrap(what: &str) -> Vec<u8> {
+    format!("{what}: look for a bwrap that was left, and kill it").into_bytes()
 }
 
 /// Returns how the room of the folder went, once the program that made it has ended.
@@ -231,9 +254,8 @@ pub(super) fn how_it_went(
         Ok(Err(refusal)) => return Err(why_not_started(&refusal)),
         Err(error) => error,
     };
-    // This file is written before git is started, so git may have done something when it is there.
-    let first = fs::symlink_metadata(folder.path.join("first-process"));
-    if !first.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+    // Git may then have done something.
+    if folder.may_have_room() {
         return Ok(Went {
             code: EXIT_KILLED,
             is_output_lost: false,

@@ -68,7 +68,7 @@ The tests start tents, so they run outside the tents.
   which it knows by the path of the list, and the camp daemon, the proxy and the door process,
   which it knows by the camp's folder.
   In the tests in Rust, the kernel kills each `tenter` when the test that started it ends.
-- Nothing waits for time to pass, with fourteen exceptions:
+- Nothing waits for time to pass, with fifteen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -82,13 +82,15 @@ The tests start tents, so they run outside the tents.
   the two seconds that a git which ignores `TERM` has before the git doorman kills it, in the tests in Rust,
   the time that a test holds the lock of a camp daemon that is gone, while something waits for that daemon to end,
   the second that a command outside which ignores `TERM` has before the door process kills it,
+  the five seconds after which the git doorman gives up a room that something still holds, in the tests in Rust,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All fourteen are real, since they wait for real processes, files, folders and connections.
+  All fifteen are real, since they wait for real processes, files, folders and connections.
   The tests shorten the first six and that of the command outside,
-  and leave the seventh, the eighth, the ninth, the tenth and the eleventh as they are, since those times are constants.
+  and leave the seventh, the eighth, the ninth, the tenth, the eleventh and the fourteenth as they are,
+  since those times are constants.
   When a login is renewed, and how long a request waits for that, is decided by code without a clock,
   and its test hands it the times.
   The process that renews a login reads the real clock,
@@ -218,8 +220,11 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
 | From the room for questions: start a program, write, use the network or a socket outside, read a closed file, or spy on the program that starts git or on the room's first process | The same attacks outside the room |
 | Have a question end without an answer, or never end | Commit again right after |
+| Hold the worktree up, or leave a process behind, when a command is cut off while a room is made | End such a room |
+| Read a file of another checkout from a git room | Read it when the repository includes a settings file |
+| Have a command fail by removing a folder that its room has a place in | Make the room without it |
 
-For the last two rows, and for the locks of the room that changes files, an attacking program takes the place of git.
+For the rows about questions, and for the locks of the room that changes files, an attacking program takes the place of git.
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
 by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.

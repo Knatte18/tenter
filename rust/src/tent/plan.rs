@@ -40,7 +40,8 @@ pub struct Plan {
 
 /// What a plan holds once it is known that `bwrap` can take it.
 pub struct Finished {
-    pub arguments: Vec<Vec<u8>>,
+    /// The number of the open file that holds the arguments of the plan, each ended by a zero byte.
+    pub arguments: String,
     pub files: Vec<OwnedFd>,
     pub checks: Checks,
 }
@@ -93,7 +94,7 @@ impl Plan {
     }
 
     /// Returns what the plan holds, unless `bwrap` cannot take that many arguments.
-    pub fn finish(self) -> Result<Finished, Refusal> {
+    pub fn finish(mut self) -> Result<Finished, Refusal> {
         let count = self.arguments.len() + ARGUMENTS_BESIDE;
         if count >= MOST_ARGUMENTS {
             return Err(Refusal::new(format!(
@@ -101,8 +102,15 @@ impl Plan {
                  open fewer places, such as with --write"
             )));
         }
+        let mut text = Vec::new();
+        for argument in &self.arguments {
+            text.extend_from_slice(argument);
+            text.push(0);
+        }
+        // A pipe would block this process for as long as nobody reads it, and a user with many pipes gets small ones.
+        let arguments = self.pass(open::content(&text)?)?;
         Ok(Finished {
-            arguments: self.arguments,
+            arguments,
             files: self.files,
             checks: self.checks,
         })

@@ -16,6 +16,9 @@ const MAX_SIZE: u64 = 1 << 20;
 /// The file of a git folder that grows with the history, so that its size has no bound.
 const PACKED_REFS: &str = "packed-refs";
 
+/// What stands in the settings of a repository, in lowercase, when they name a file that git reads.
+const NAMING_A_FILE: [&[u8]; 4] = [b"include", b"excludesfile", b"attributesfile", b"orderfile"];
+
 impl Checkout {
     /// Refuses a checkout where git could wait for ever, or read without end, to learn its settings and branch.
     /// Each file git reads for that must be an ordinary one of a bounded size, but may be missing.
@@ -27,6 +30,23 @@ impl Checkout {
             check_files_of(&self.common_folder)?;
         }
         Ok(())
+    }
+
+    /// Reports whether git may need files that lie neither in the checkout nor in its git folders:
+    /// objects that another repository lends, or a file that the settings of the repository name.
+    /// Settings that cannot be read count as naming one.
+    pub fn may_need_files_elsewhere(&self) -> bool {
+        let names_a_file = |settings: PathBuf| {
+            exists(&settings)
+                && read_small_file(&settings).is_none_or(|content| {
+                    let content = content.to_ascii_lowercase();
+                    let mut names = NAMING_A_FILE.iter();
+                    names.any(|name| content.windows(name.len()).any(|part| part == *name))
+                })
+        };
+        exists(&self.common_folder.join("objects/info/alternates"))
+            || names_a_file(self.common_folder.join("config"))
+            || names_a_file(self.git_folder.join("config.worktree"))
     }
 }
 

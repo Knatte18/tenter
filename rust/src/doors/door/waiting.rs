@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{Errno, ioctl_fionbio};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 /// The most bytes that are kept of what a program of tenter's own writes to its errors.
 pub(crate) const MOST_SAID: usize = 64 << 10;
@@ -267,6 +267,12 @@ impl Running {
     /// Returns the open child, which can be read once it has ended.
     pub fn held(&self) -> BorrowedFd<'_> {
         self.held.as_fd()
+    }
+
+    /// Asks the child to end. It does not wait for that.
+    pub fn ask_to_end(&self) {
+        // This fails only when the child has ended.
+        let _ = pidfd_send_signal(&self.held, Signal::TERM);
     }
 
     /// Kills the child at once, unless it has been waited for.

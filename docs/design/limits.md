@@ -174,6 +174,12 @@ These hold with the limits listed under [Not promised](#not-promised).
   for the locks of every command that was cut off.
   It also holds when you delete the folder of a camp whose record cannot be read, as tenter advises,
   and its camp daemon was killed during a git command.
+- **A `bwrap` can be left behind when the camp daemon or `tenter run` is killed with `KILL`** while it makes a room or a tent.
+  The same holds when the git doorman must kill the program that makes a room,
+  since it has not ended two seconds after it was asked to; the doorman then writes a line in the file of faults.
+  A left `bwrap` waits for ever, does nothing, and holds up no later command. Only `KILL` ends it.
+- **A killed program that makes a git room can hold its worktree up**, when it cannot end, as on a network disk that is gone.
+  The next git command of the worktree waits until it does.
 - **Your own commit can be taken for the agent's**, when you make it with the same message while the agent's commit fails.
   The agent is then told that its commit was made.
 - **An agent can choose the name on its commits** in a repository that it made in an earlier tent,

@@ -1,5 +1,5 @@
 //! Decides what the git rooms hold, the small tents that git runs in for one command:
-//! the asking tent's list without its programs, and the git folder.
+//! the asking tent's list without its programs and without the other checkouts, and the git folder.
 //! The git that does the command can write in the git folder, in the project's files, or in both.
 //! When it can write in the files, no path that an agent can know leads to a git folder that it can write in.
 //! It also runs git in the room for the command, and notes it meanwhile.
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use rustix::event::PollFlags;
 use rustix::fs::{CWD, FileType, fstat};
 use rustix::io::Errno;
-use rustix::process::{Signal, getgid, getuid, pidfd_send_signal};
+use rustix::process::{getgid, getuid};
 
 use super::attributes::take_attributes;
 use super::index::OwnIndex;
@@ -186,7 +186,7 @@ pub struct Room {
     pub(super) checkout: Checkout,
     /// The looked-up path of the working folder.
     pub(super) folder: FullPath,
-    /// Those of the asking tent, without its programs and without anything open for writing.
+    /// Those of the asking tent, without its programs, the other checkouts and anything open for writing.
     pub(super) places: Vec<Place>,
     /// Hide the other repositories in the checkout from the git that does the command. None lies in another.
     pub covers: Vec<Place>,
@@ -228,6 +228,7 @@ impl Room {
             .as_deref()
             .expect("a command works in a checkout that has files");
         let kept = without_programs(&list, &git.path, top.as_os_str().as_bytes());
+        let kept = without_other_checkouts(kept, &list, &checkout, &git.path);
         let places = only_for_reading(kept)?;
         let attributes = take_attributes(&checkout.common_folder)?;
         let name = random_name().map_err(|error| could_not_run(error.to_string().as_bytes()))?;
@@ -278,23 +279,49 @@ impl Room {
     }
 
     /// Runs git in the room for questions, which must be open then, or in a room of its own when it changes something.
-    /// When one of the ends comes, a git that changes nothing is killed with its room, and any other is asked to end
-    /// and killed two seconds later.
-    /// A room that `bwrap` could not make is made once more, since git was never started then.
+    /// When one of the ends comes, a git that changes nothing is killed with its room once that is made,
+    /// and any other git, and a room that is not made yet, is asked to end and killed two seconds later.
+    /// While git was never started, the room is made once more when `bwrap` could not make it,
+    /// and each time that a place of it has gone away meanwhile.
     pub fn run(&mut self, run: &Run, ends: &Ends) -> Result<Done, Vec<u8>> {
-        if run.changes != Changes::Nothing {
-            let mut done = self.run_the_command(run, ends);
-            if matches!(done, Err(Broken::NoRoom(_))) {
-                done = self.run_the_command(run, ends);
+        let is_question = run.changes == Changes::Nothing;
+        let mut may_repeat = true;
+        loop {
+            let done = if is_question {
+                self.run_in_questions(run, ends)
+            } else {
+                self.run_the_command(run, ends)
+            };
+            let broken = match done {
+                Ok(done) => return Ok(done),
+                Err(broken) => broken,
+            };
+            if matches!(broken, Broken::AfterStart(_)) {
+                return Err(broken.into());
             }
-            return Ok(done?);
+            let has_lost_place = self.leave_out_gone_places()?;
+            let is_repeated = matches!(broken, Broken::NoRoom(_)) && may_repeat;
+            if !has_lost_place && !is_repeated {
+                return Err(broken.into());
+            }
+            may_repeat &= !is_repeated;
+            if is_question {
+                self.make_room_for_questions()?;
+            }
         }
-        let mut done = self.run_in_questions(run, ends);
-        if matches!(done, Err(Broken::NoRoom(_))) {
-            self.make_room_for_questions()?;
-            done = self.run_in_questions(run, ends);
+    }
+
+    /// Leaves out the places and covers that are no longer there, and reports whether there was one.
+    /// It refuses a closed place that can no longer be closed.
+    fn leave_out_gone_places(&mut self) -> Result<bool, Vec<u8>> {
+        let before = self.places.len() + self.covers.len();
+        self.places = only_for_reading(std::mem::take(&mut self.places))?;
+        for cover in std::mem::take(&mut self.covers) {
+            if is_still_there(&cover)? {
+                self.covers.push(cover);
+            }
         }
-        Ok(done?)
+        Ok(self.places.len() + self.covers.len() < before)
     }
 
     /// Runs git in the room for questions, which must be open.
@@ -434,6 +461,9 @@ impl Room {
         let outputs = [&mut output, &mut errors];
         let status = follow(&mut program, &mut input, outputs, ends, may_go_on)
             .map_err(|error| Broken::AfterStart(failed(error)))?;
+        if let Some(words) = folder.words_if_maker_was_killed(status) {
+            (self.noting.report)(&words);
+        }
         let went = how_it_went(folder, &errors.kept, Some(status))?;
         Ok(Done {
             is_cut: output.is_cut || errors.is_cut || went.is_output_lost,
@@ -676,8 +706,7 @@ fn follow(
             )?
         };
         if wake.has_ended {
-            // This fails only when the program has ended.
-            let _ = pidfd_send_signal(program.held(), Signal::TERM);
+            program.ask_to_end();
             kill_at = Some(Instant::now() + GRACE_AFTER_ASKING);
             ends = Ends::default();
         }
@@ -721,6 +750,49 @@ fn without_programs(list: &List, git: &[u8], top: &[u8]) -> Vec<Place> {
             _ => true,
         }
     });
+    places
+}
+
+/// Returns the places with every other checkout that has any of its own closed as one folder, or left out
+/// where nothing around it is open. What lies in `checkout` and in its git folders stays as it is.
+/// So does a checkout that holds the looked-up path `git`, and each one when git may need files from elsewhere.
+fn without_other_checkouts(
+    mut places: Vec<Place>,
+    list: &List,
+    checkout: &Checkout,
+    git: &[u8],
+) -> Vec<Place> {
+    if checkout.may_need_files_elsewhere() {
+        return places;
+    }
+    let top = checkout.folder.as_ref();
+    let own: Vec<&[u8]> = [&checkout.git_folder, &checkout.common_folder]
+        .into_iter()
+        .chain(top)
+        .map(|folder| folder.as_os_str().as_bytes())
+        .collect();
+    let is_own = |path: &[u8]| own.iter().any(|folder| is_covered(path, folder));
+    let others = list.repositories.iter();
+    for other in others.filter_map(|one| one.folder.as_ref()) {
+        let other = other.as_bytes();
+        let is_left_out = |place: &Place| {
+            let path = place.path.as_bytes();
+            is_covered(path, other) && !is_own(path)
+        };
+        if is_own(other) || is_covered(git, other) || !places.iter().any(is_left_out) {
+            continue;
+        }
+        places.retain(|place| !is_left_out(place));
+        if nearest(&places, other).is_some_and(|around| around.kind.is_readable()) {
+            places.push(plain(other, Kind::ClosedFolder));
+        }
+    }
+    // The checkout can lie in one that is closed now. Its git folders get places of their own in every room.
+    if let Some(top) = top.map(|top| top.as_os_str().as_bytes())
+        && nearest(&places, top).is_none_or(|around| !around.kind.is_readable())
+    {
+        places.push(plain(top, Kind::Read));
+    }
     places
 }
 

@@ -120,6 +120,10 @@ A system update can replace a file, such as `/etc/ld.so.cache`, at the moment wh
 Git was never started then, [which the doorman knows for sure](rust.md#the-git-rooms), so no command runs twice.
 When the second try fails too, the answer says to run the command again, or what the machine lacks.
 
+**It also makes the room anew when a place of it has gone away meanwhile**, without that place.
+Someone outside can remove a worktree that the room has a place in, while the room is made.
+Each such try has fewer places than the one before, so the tries come to an end.
+
 A room is not one of the camp's tents, and no agent runs in it.
 It has the files of the tent that asks, with the same files closed, and only for reading where nothing else is said,
 but without the listed programs and the links that lead to them.
@@ -127,6 +131,21 @@ Git can start none of them, and each would take time to mount.
 A program stays when it lies in a folder that the tent opens or in the repository's checkout,
 or when the policy opens it by its path. Git itself stays too.
 There is no network.
+
+**A room does not have the other checkouts that the tent opens**, only the one that the command works in and its git folders.
+Each of the others would take time to mount, and could be removed meanwhile.
+Where a folder around one of them is open, a closed folder lies over it.
+Three things keep them in the room:
+
+- The repository borrows objects from another one, through `objects/info/alternates`.
+- Its settings include a file, or name an ignore file, an attributes file or an order file for diffs.
+  The doorman does not work out which file that is, so the room then keeps every checkout.
+- Git itself lies in the checkout. Then only that one is kept.
+
+A checkout inside the command's own checkout or its git folders stays too,
+and the room for the command covers each inner repository, as described further down.
+A checkout without a place of its own in the tent's list stays visible through an open folder around it,
+since it takes no mount.
 
 Git can start programs that a repository's settings name,
 and an agent may have written those settings in an earlier tent.
@@ -220,10 +239,19 @@ The index is then as it was before.
 A stopped `switch`, `checkout` of a branch or commit, `reset --hard`, `merge`, `cherry-pick` or `revert`
 can have changed some of the files, and the index, before `HEAD` or the branch has moved.
 
+A command can also be stopped while one of its rooms is being made.
+The program that makes the room then ends all that it has started of it, and is killed when it has not ended after two seconds.
+A [`bwrap` can then be left](limits.md), and the doorman writes a line in the file of faults.
+When something still holds the room for questions five seconds after the stop, the doorman gives it up,
+lets the next command of the worktree go on, and writes a line in the file of faults.
+The doorman still waits for the program that makes the room,
+so a killed one that cannot end, as on a network disk that is gone, holds the worktree up until it does.
+
 When the camp daemon is asked to end, the doorman stops its commands in this way first.
-The daemon can be killed too, and the kernel then kills each room.
+The daemon can be killed too, and the kernel then kills each room that is made.
 The doorman therefore keeps a note of each command that may write, in the camp's folder, for as long as the command runs.
 The next `tenter up` or `tenter down` kills what is left of a command with a note, and removes its locks and the note.
+A room that is still being made when the daemon is killed [can leave a `bwrap`](limits.md).
 
 A process that was killed can still take long to end, as on a network disk that is gone.
 When it is not gone after five seconds, the doorman removes no lock of its command, and tenter says so.

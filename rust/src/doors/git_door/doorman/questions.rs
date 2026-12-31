@@ -10,9 +10,9 @@ use std::time::Instant;
 
 use rustix::event::PollFlags;
 
-use super::maker::{Folder, Maker, could_not_run, how_it_went};
+use super::maker::{Folder, Maker, could_not_run, how_it_went, words_for_left_bwrap};
 use super::notes::{Broken, LONGEST_ENDING};
-use super::rooms::{Done, Report};
+use super::rooms::{Done, GRACE_AFTER_ASKING, Report};
 use crate::camp::process::kill_started;
 use crate::camp::read_first_process;
 use crate::doors::door::waiting::{Ends, Input, MOST_SAID, Output, Running, read_line, wait};
@@ -30,6 +30,8 @@ pub(super) struct Questions {
     program: Option<Running>,
     said: Output,
     report: Report,
+    /// Whether the user was told that a `bwrap` may be left of the room.
+    is_reported: bool,
     /// The kernel kills the room with the thread that started it, so this stays on that thread.
     thread: PhantomData<*const ()>,
 }
@@ -64,12 +66,14 @@ impl Questions {
             program: Some(program),
             said,
             report,
+            is_reported: false,
             thread: PhantomData,
         })
     }
 
     /// Runs the git of the order in the room, with `input`, and keeps at most `most` bytes of each output.
-    /// The room ends at once when one of the ends comes meanwhile.
+    /// The room is ended when one of the ends comes meanwhile.
+    /// What is left of it after five seconds is given up and reported.
     pub fn run(
         &mut self,
         order: &Order,
@@ -136,6 +140,9 @@ impl Questions {
         let mut rest = Input::new(OwnedFd::from(to_room), rest).map_err(before)?;
 
         let mut ends = *ends;
+        // When a room that was asked to end is killed, and when what still holds the pipes is given up.
+        let mut kill_at: Option<Instant> = None;
+        let mut give_up_at: Option<Instant> = None;
         let mut line = Vec::new();
         let mut answer = None;
         while answer.is_none() || !output.is_done() || !errors.is_done() {
@@ -150,12 +157,34 @@ impl Questions {
                 &mut rest
             };
             let outputs = &mut [&mut output, &mut errors, &mut self.said];
-            let wake = wait(Some(writes), outputs, others, &ends, None).map_err(during)?;
+            let until = [kill_at, give_up_at].into_iter().flatten().min();
+            let wake = wait(Some(writes), outputs, others, &ends, until).map_err(during)?;
+            let now = Instant::now();
             if wake.has_ended {
+                ends = Ends::default();
+                give_up_at = Some(now + LONGEST_ENDING);
+                kill_at = Some(now);
+                if let (Some(program), Some(folder)) = (&self.program, &self.folder)
+                    && !folder.may_have_room()
+                {
+                    // Only the program that makes the room can find all that it has started of it.
+                    program.ask_to_end();
+                    kill_at = Some(now + GRACE_AFTER_ASKING);
+                }
+            }
+            if kill_at.is_some_and(|at| now >= at) {
                 if let Some(program) = &mut self.program {
                     program.kill();
                 }
-                ends = Ends::default();
+                kill_at = None;
+            }
+            if give_up_at.is_some_and(|at| now >= at) {
+                let what = format!(
+                    "the git doorman ended a git room, and a process of it has not ended after {LONGEST_ENDING:?}"
+                );
+                (self.report)(&words_for_left_bwrap(&what));
+                self.is_reported = true;
+                return Err(during(io::ErrorKind::TimedOut.into()));
             }
             if wake.ready.first() == Some(&true) && read_line(socket, &mut line).map_err(during)? {
                 answer = Some(Answer::read(&line).map_err(during)?);
@@ -174,12 +203,25 @@ impl Questions {
 
     /// Ends the room and removes its folder, which stays while its first process cannot be ended.
     fn end(&mut self) -> Result<(), Vec<u8>> {
-        // The program is killed and waited for, and then holds the lock of the folder no longer.
-        self.program = None;
-        self.socket = None;
         let Some(folder) = self.folder.take() else {
             return Ok(());
         };
+        if let Some(mut program) = self.program.take()
+            && !folder.may_have_room()
+        {
+            // Only the program that makes the room can find all that it has started of it.
+            program.ask_to_end();
+            // The program is killed below when this fails.
+            let ended = program.end_by(&mut self.said, Instant::now() + GRACE_AFTER_ASKING);
+            let words = ended
+                .ok()
+                .and_then(|status| folder.words_if_maker_was_killed(status));
+            if let Some(words) = words.filter(|_| !self.is_reported) {
+                (self.report)(&words);
+            }
+        }
+        // The program is killed and waited for by now, and holds the lock of the folder no longer.
+        self.socket = None;
         let ended = read_first_process(folder.path()).and_then(|first| {
             first.map_or(Ok(()), |first| {
                 kill_started(
