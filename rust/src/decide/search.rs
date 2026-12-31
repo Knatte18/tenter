@@ -8,15 +8,14 @@ use std::mem;
 use super::held::is_tenters_own;
 use super::levels::{Level, strongest};
 use super::lines::{
-    ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, Starred, TENTER_NAME,
-    is_always_locked, matches,
+    ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, Source, TENTER_NAME, is_always_locked,
+    matches,
 };
 use super::links_out::LinksIn;
 use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
 use super::made::{is_guarded, is_out_of_reach};
 use super::making::Refused;
 use crate::finished::Skipped;
-use crate::list::is_covered;
 use crate::policy::{Key, PathLine, is_protected};
 use crate::repositories::Checkout;
 
@@ -114,7 +113,6 @@ impl Gathered<'_> {
             }
         }
         self.close_records_in_cache();
-        self.add_links_of_rules();
         Ok(())
     }
 
@@ -180,12 +178,9 @@ impl Gathered<'_> {
     /// Goes through what the rules open, and adds the rules for the names in it.
     fn search_once(&mut self) -> Result<(), Refused> {
         // A folder sorts before what lies in it, so what closes a folder is known before the search
-        // comes to its inside. The targets of links that a * matched come last, when the folders that
-        // names close are known.
-        let mut paths: Vec<Vec<u8>> = self.rules.keys().cloned().collect();
-        paths.sort_by_key(|path| self.is_reached_only_through_starred_links(path));
+        // comes to its inside.
+        let paths: Vec<Vec<u8>> = self.rules.keys().cloned().collect();
         for path in paths {
-            self.drop_starred_in_closed(&path);
             if self.opens(&path).is_none()
                 || self.search.searched.contains(&path)
                 || names(parent(&path)).any(|name| name == GIT_NAME)
@@ -196,16 +191,6 @@ impl Gathered<'_> {
             self.search_below(path, is_folder)?;
         }
         Ok(())
-    }
-
-    /// Reports whether only lines with a `*` lead to the path, each through a link.
-    fn is_reached_only_through_starred_links(&self, path: &[u8]) -> bool {
-        let is_direct = |rule: &Rule| {
-            let starred = rule.starred.as_ref();
-            starred.is_none_or(|starred| starred.named == path)
-        };
-        let rules = self.rules.get(path);
-        !rules.is_some_and(|rules| rules.iter().any(is_direct))
     }
 
     /// Adds the rules for the path and for all that lies in it.
@@ -337,10 +322,7 @@ impl Gathered<'_> {
             }
             bare.is_matched = true;
             let mut rule = Rule::new(bare.level, bare.from.clone());
-            rule.starred = Some(Starred {
-                matched: path.to_vec(),
-                named: path.to_vec(),
-            });
+            rule.is_starred = true;
             self.add_rule(path.to_vec(), rule);
         }
     }
@@ -349,41 +331,6 @@ impl Gathered<'_> {
     fn is_closed(&self, path: &[u8]) -> bool {
         let wins = self.rules.get(path).and_then(|rules| strongest(rules));
         wins.is_some_and(|rule| rule.level == Level::Closed)
-    }
-
-    /// Drops the rules for the path whose `*` matched something in a closed folder.
-    /// This covers a match that a link led from to the path.
-    /// A rule whose `*` matched the closed folder itself stays.
-    fn drop_starred_in_closed(&mut self, path: &[u8]) {
-        let Some(rules) = self.rules.get(path) else {
-            return;
-        };
-        let is_kept: Vec<bool> = rules
-            .iter()
-            .map(|rule| {
-                let starred = rule.starred.as_ref();
-                starred.is_none_or(|starred| !self.is_matched_in_closed(starred))
-            })
-            .collect();
-        let mut is_kept = is_kept.into_iter();
-        if let Some(rules) = self.rules.get_mut(path) {
-            rules.retain(|_| is_kept.next() == Some(true));
-            if rules.is_empty() {
-                self.rules.remove(path);
-            }
-        }
-    }
-
-    /// Reports whether a closed folder lies between what the `*` matched and what the line led to.
-    fn is_matched_in_closed(&self, starred: &Starred) -> bool {
-        let mut folder = parent(&starred.named);
-        while is_covered(folder, &starred.matched) {
-            if self.is_closed(folder) {
-                return true;
-            }
-            folder = parent(folder);
-        }
-        false
     }
 }
 

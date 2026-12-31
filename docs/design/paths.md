@@ -83,7 +83,8 @@ A `read` line inside a folder under `sockets` changes nothing: the sockets there
 A `write` line there covers the sockets that lie in it at the start.
 A `sockets` line that names a [folder tenter locks](#names-tenter-protects) is skipped,
 unless a `sockets` folder around that one opens it.
-A folder that a line opens inside a closed one is therefore open.
+A folder that a line opens inside a closed one is therefore open, also when the line has a `*`:
+`read: ["./*/doc"]` opens `private/doc`, though `exclude: [./private]` closes the folder around it.
 The closed folder around it still cannot be listed, but another name in it then gives "No such file".
 A folder under `scripts` or `commands` is opened for reading, but such a line never takes away what `write` opens.
 Lines from the policy and from its packs are weighed together.

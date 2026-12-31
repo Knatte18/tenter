@@ -59,10 +59,8 @@ impl Source {
 pub struct Rule {
     pub level: Level,
     pub from: Source,
-    /// What a `*` of the line, or its bare name, matched, when one did.
-    pub starred: Option<Starred>,
-    /// The links of a line with a `*`, which are in the tent only when the rule stays.
-    pub links: Vec<Link>,
+    /// Whether a `*` of the line, or its bare name, matched the path or a folder on the way to it.
+    pub is_starred: bool,
     /// Whether a line under `exclude` reaches the path only through a link.
     pub is_through_link: bool,
 }
@@ -73,8 +71,7 @@ impl Rule {
         Self {
             level,
             from,
-            starred: None,
-            links: Vec::new(),
+            is_starred: false,
             is_through_link: false,
         }
     }
@@ -87,15 +84,6 @@ impl Rule {
         };
         Self::new(level, from)
     }
-}
-
-/// Where a `*` of a line matched.
-#[derive(Clone)]
-pub struct Starred {
-    /// The path that the first `*` matched.
-    pub matched: Vec<u8>,
-    /// The path that the line led to before its last link was followed.
-    pub named: Vec<u8>,
 }
 
 /// A link that a line opens something through.
@@ -301,8 +289,7 @@ impl<'a> Gathered<'a> {
         self.add_commands()?;
         self.check_logins()?;
         self.check_protected_writes()?;
-        // The search drops lines with a * in closed folders, and adds rules for repositories,
-        // so the logins are checked twice.
+        // The search adds rules for repositories, so the logins are checked twice.
         self.search_open_folders()?;
         self.check_logins()?;
         self.guard_repositories()?;
@@ -360,20 +347,6 @@ impl<'a> Gathered<'a> {
             self.links
                 .entry(link.path.clone())
                 .or_insert_with(|| (from.clone(), link.target.clone()));
-        }
-    }
-
-    /// Puts the links of the rules that hold them in the tent.
-    pub fn add_links_of_rules(&mut self) {
-        let kept: Vec<(Vec<Link>, Source)> = self
-            .rules
-            .values()
-            .flatten()
-            .filter(|rule| !rule.links.is_empty())
-            .map(|rule| (rule.links.clone(), rule.from.clone()))
-            .collect();
-        for (links, from) in kept {
-            self.add_links(&links, &from);
         }
     }
 
@@ -589,7 +562,7 @@ impl<'a> Gathered<'a> {
             {
                 return Ok(false);
             }
-            self.keep_links(&hit, &mut rule);
+            self.add_links(&hit.links, from);
         }
         if line.key == Key::Scripts && hit.path.contains(&b':') {
             let reason = b" has a : in its path, so it cannot stand in PATH";
@@ -623,24 +596,10 @@ impl<'a> Gathered<'a> {
                 fate: TargetFate::Closed,
             });
         }
-        let starred = hit.starred.as_ref().map(|matched| Starred {
-            matched: matched.clone(),
-            named: hit.named.clone(),
-        });
         Rule {
-            starred,
+            is_starred: hit.starred.is_some(),
             is_through_link,
             ..Rule::new(level_of(line.key), from.clone())
-        }
-    }
-
-    /// Puts the links that lead to the path in the tent.
-    /// Those of a line with a `*` stay with the rule, since a closed folder may yet drop it.
-    pub fn keep_links(&mut self, hit: &Hit, rule: &mut Rule) {
-        if rule.starred.is_some() {
-            rule.links = hit.links.clone();
-        } else {
-            self.add_links(&hit.links, &rule.from);
         }
     }
 

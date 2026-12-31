@@ -149,7 +149,7 @@ impl Gathered<'_> {
                     b" opens it for writing",
                 ];
                 warnings.push(warning.concat());
-            } else if rule.starred.is_none() {
+            } else if !rule.is_starred {
                 let reason: [&[u8]; 4] = [
                     path,
                     b" lies in ",

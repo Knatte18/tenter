@@ -48,9 +48,9 @@ impl Gathered<'_> {
                 if !self.is_to_be_made(&hit.path) {
                     continue;
                 }
-                let mut rule = self.rule_for(held.line, &held.from, hit);
+                let rule = self.rule_for(held.line, &held.from, hit);
                 if held.line.key != Key::Exclude {
-                    self.keep_links(hit, &mut rule);
+                    self.add_links(&hit.links, &held.from);
                 }
                 self.add_rule(hit.path.clone(), rule);
                 is_used = true;
@@ -119,7 +119,7 @@ impl Gathered<'_> {
             }
             let lines = rules
                 .iter()
-                .filter(|rule| rule.level == Level::Sockets && rule.starred.is_none());
+                .filter(|rule| rule.level == Level::Sockets && !rule.is_starred);
             silent.extend(lines.map(|rule| (rule.from.clone(), path.clone())));
         }
         for (from, path) in silent {
