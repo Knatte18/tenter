@@ -8,11 +8,14 @@ use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::os::linux::net::TcpStreamExt;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 use serde_json::json;
@@ -40,10 +43,52 @@ fn read_all(mut from: impl Read) -> Vec<u8> {
     read
 }
 
+/// How many requests are made on the kept connection.
+const ROUNDS: usize = 20;
+
+/// Connects to the port in the tent.
+fn connect(port: u16) -> TcpStream {
+    TcpStream::connect(("127.0.0.1", port)).unwrap()
+}
+
+/// Makes requests on one connection, each answered in two parts, and returns the shortest time that one took.
+/// The second part of an answer is not sent before the first has arrived.
+fn time_requests_on_a_kept_connection() -> Duration {
+    let mut byte = [0];
+    let mut kept = connect(SERVED);
+    // The server takes the connections in turn, so the second is made when it has taken the first.
+    kept.read_exact(&mut byte).unwrap();
+    let mut tells = connect(SERVED);
+    tells.set_nodelay(true).unwrap();
+    let rounds = (0..ROUNDS).map(|_| {
+        let start = Instant::now();
+        // The kernel acknowledges at once now and then, which would hide that a part is held back.
+        kept.set_quickack(false).unwrap();
+        kept.write_all(b"?").unwrap();
+        kept.read_exact(&mut byte).unwrap();
+        tells.write_all(b"!").unwrap();
+        kept.read_exact(&mut byte).unwrap();
+        start.elapsed()
+    });
+    rounds.min().unwrap()
+}
+
+/// Answers the requests on a kept connection in two parts, the second when the first has arrived.
+fn answer_in_two_parts(listener: &UnixListener) {
+    let mut byte = [0];
+    let (mut kept, _) = listener.accept().unwrap();
+    kept.write_all(b"0").unwrap();
+    let (mut tells, _) = listener.accept().unwrap();
+    for _ in 0..ROUNDS {
+        kept.read_exact(&mut byte).unwrap();
+        kept.write_all(b"1").unwrap();
+        tells.read_exact(&mut byte).unwrap();
+        kept.write_all(b"2").unwrap();
+    }
+}
+
 /// Talks to both ports, as the program in a tent.
 fn talk_through_relays() {
-    let connect = |port| TcpStream::connect(("127.0.0.1", port)).unwrap();
-
     let mut asks_first = connect(SERVED);
     asks_first.write_all(&many_bytes()).unwrap();
     asks_first.shutdown(Shutdown::Write).unwrap();
@@ -53,6 +98,10 @@ fn talk_through_relays() {
     assert_eq!(read_all(&hears_first), b"greeting");
     hears_first.write_all(b"after the end").unwrap();
     drop(hears_first);
+
+    // A part that is held back comes some 40 ms late in every round, and a busy machine does not delay them all.
+    let shortest = time_requests_on_a_kept_connection();
+    assert!(shortest < Duration::from_millis(20), "{shortest:?}");
 
     let mut unanswered = connect(NOT_SERVED);
     unanswered.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
@@ -83,6 +132,7 @@ fn relays_carry_bytes_unchanged_and_each_side_ends_alone() {
         greets.write_all(b"greeting").unwrap();
         greets.shutdown(Shutdown::Write).unwrap();
         let after_the_end = read_all(&greets);
+        answer_in_two_parts(&listener);
         let (mut tells, _) = listener.accept().unwrap();
         tells.write_all(b"all read").unwrap();
         (asked, after_the_end)

@@ -46,6 +46,9 @@ pub fn start(relays: &[Relay]) -> io::Result<()> {
 fn accept(listener: &TcpListener, socket: &Path) {
     for connection in listener.incoming() {
         let started = connection.and_then(|connection| {
+            // Otherwise the kernel holds a small part back until the program has acknowledged the one before,
+            // and a program that is waiting for the rest acknowledges late.
+            connection.set_nodelay(true)?;
             let socket: PathBuf = socket.into();
             thread::Builder::new().spawn(move || carry_out(&connection, &socket))
         });
