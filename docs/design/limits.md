@@ -206,9 +206,14 @@ These hold with the limits listed under [Not promised](#not-promised).
   while a tent runs. A plain `mkdir .vscode` says that the folder exists.
   A plain `mv real .vscode` puts the folder inside the held one, as `.vscode/real`, and reports no error.
   `mv -T real .vscode` takes its place, and lifts the lock in the live tents.
-- **Such empty folders can be left behind** when `tenter run` is killed, when a signal cuts its start off,
-  and when the end of a tent cannot read what the tent was started with.
-  The end of the next tent that can write there removes them.
+- **Such empty folders can be left behind** in these cases:
+  - `tenter run` is killed, or a signal cuts its start off.
+  - The end of a tent cannot read what the tent was started with.
+  - You step back to `v1.7.0` or an older version while a tent lives.
+    A tent [ends with the `tenter` that is installed then](rust.md#how-tenter-run-makes-a-tent),
+    and those versions do not know such folders.
+
+  The end of the next tent that can write there removes them, after a step back the next one of the new version.
 - **A start can be refused because of such folders:**
   - One is missing in a checkout of yours that the policy opens for writing and that you have no right to write in.
     An agent can bring this about for later tents by taking the right away.

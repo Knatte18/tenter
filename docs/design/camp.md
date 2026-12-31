@@ -367,6 +367,7 @@ stops it, until you have run `tenter up`.
   also when a signal cut the search off.
   It leaves those that another live tent of any camp has a use for,
   and all of them when it cannot read what another one has.
+  A tent of `v1.0.0` that lives through an update can name empty ones at its end, and they can start nothing.
 
 ### Agents that an agent starts
 
