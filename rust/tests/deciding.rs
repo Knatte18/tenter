@@ -9,6 +9,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::ErrorKind;
+use std::mem::ManuallyDrop;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -1181,6 +1182,9 @@ fn refuses_lines_with_file_and_line() {
     let packed = |policy, pack: &'static str| Asked { policy, pack: pack.as_bytes(), ..ASKED };
     let narrowed = |policy, only_write| Asked { policy, only_write: Some(only_write), ..ASKED };
     let owned = |policy, own| Asked { policy, own: Some(own), ..ASKED };
+    let deep_file = format!("project/shut/{}s", "in/".repeat(200));
+    let deep_name = format!("cache/s = {deep_file}");
+    let deep_folder = format!("project/shut/a/{}", "in/".repeat(200));
     // Each row holds its name, what the tree has beside what every machine here has, what is asked,
     // the file and the line that are refused, and a part of the reason. A line of 0 stands for no line.
     type Row<'a> = (&'a str, &'a [&'a str], Asked<'a>, &'a str, u64, &'a str);
@@ -1245,6 +1249,18 @@ fn refuses_lines_with_file_and_line() {
             asked("read: [.]\nexclude: [.env]"), "policy", 3, ".git/copy"),
         ("file in a closed folder open by another name", &["project/shut/in/s", "cache/s = project/shut/in/s"],
             packed("write: [.]\nexclude: [./shut]", "env: [A=2]\nread: [BASE/cache]"), "policy", 3, "cache/s"),
+        // All that is open is seen long before the file in the closed folder is.
+        ("file deep in a closed folder open by another name", &[&deep_file, &deep_name],
+            packed("write: [.]\nexclude: [./shut]", "env: [A=2]\nread: [BASE/cache]"), "policy", 3, "cache/s"),
+        // The closed name lies right in a folder that holds an open one, and is reached last.
+        ("file in a closed folder open by a name deeper in it",
+            &[&deep_folder, "project/shut/open/s", "project/shut/s = project/shut/open/s"],
+            asked("write: [.]\nexclude: [./shut]\nread: [./shut/open]"), "policy", 3, "project/shut/open/s"),
+        ("folder in a closed one that cannot be read, when an open file has a name that is not open",
+            &["project/shut/in/s", "cache/s = project/shut/in/s"],
+            Asked { unreadable: Some("project/shut/in"),
+                ..packed("write: [.]\nexclude: [./shut]", "env: [A=2]\nread: [BASE/cache]") },
+            "policy", 3, "has a second name that is open: project/shut/in: Permission denied"),
         ("locked file open by another name", &["project/.git/config", "project/copy = project/.git/config"],
             asked("write: [.]"), "policy", 2, "project/copy"),
         ("closed file under a file put in open by another name",
@@ -1419,6 +1435,131 @@ fn refuses_lines_with_file_and_line() {
         } else {
             assert!(said.starts_with(&format!("{file}:{line}: ")), "{name}: {said}");
         }
+    }
+}
+
+/// Holds the folder of the machine in a run of this test program that sees a mount of it.
+const MOUNTED_BASE: &str = "TENTER_TEST_MOUNTED_BASE";
+
+#[test]
+fn looks_through_closed_folders_when_a_mount_shows_a_file_twice() {
+    const NAME: &str = "looks_through_closed_folders_when_a_mount_shows_a_file_twice";
+    // Each row holds its name, what the tree has, the file or folder that is mounted and where,
+    // what is asked, and a part of the refusal when there is one.
+    type Row<'a> = (
+        &'a str,
+        &'a [&'a str],
+        [&'a str; 2],
+        Asked<'a>,
+        Option<&'a str>,
+    );
+    let deep_folder = format!("project/shut/a/{}", "in/".repeat(200));
+    let cases: &[Row] = &[
+        (
+            "closed-folder",
+            &[
+                &deep_folder,
+                "project/shut/s",
+                "project/shut/x",
+                "cache/s = project/shut/s",
+                "mirror/",
+            ],
+            ["project/shut", "mirror"],
+            Asked {
+                policy: "write: [.]\nexclude: [./shut]",
+                pack: b"env: [A=2]\nread: [BASE/cache, BASE/mirror/x]",
+                ..ASKED
+            },
+            Some("can be read as cache/s"),
+        ),
+        // Every name of each open file is open, and a mount over the very path it shows is no second path,
+        // so the folder that cannot be read is not reached.
+        (
+            "over-itself",
+            &["project/shut/in/s", "project/a", "project/b = project/a"],
+            ["project", "project"],
+            Asked {
+                policy: "write: [.]\nexclude: [./shut]",
+                unreadable: Some("project/shut/in"),
+                ..ASKED
+            },
+            None,
+        ),
+        // The mounted file counts as a name of the locked one, and `zcache` is gone through before `project`.
+        (
+            "locked-file",
+            &[
+                "project/.git/config",
+                "project/shut/x/",
+                "zcache/r = project/.git/config",
+                "zcache/m",
+                "project/zz = project/.git/config",
+            ],
+            ["project/.git/config", "zcache/m"],
+            Asked {
+                policy: "write: [.]\nexclude: [./shut]",
+                pack: b"env: [A=2]\nread: [BASE/zcache]",
+                ..ASKED
+            },
+            Some("can be changed as project/zz"),
+        ),
+    ];
+    if let Some(base) = env::var_os(MOUNTED_BASE) {
+        // The folder belongs to the run outside, which removes it.
+        let machine = ManuallyDrop::new(Machine { base: base.into() });
+        let mut rows = cases.iter();
+        let row = rows.find(|row| machine.base.to_str().unwrap().contains(row.0));
+        let &(name, _, _, asked, part) = row.unwrap();
+        let answer = machine.ask(&asked);
+        match part {
+            Some(part) => {
+                let said = machine.short(&answer.refused);
+                assert!(said.contains(part), "{name}: {said}");
+            }
+            None => {
+                assert!(!answer.list.is_null(), "{name}: {answer:?}");
+                let places = [
+                    "locked camp/_tenter",
+                    "write project policy:2",
+                    "closed-folder project/shut policy:3",
+                ];
+                assert_eq!(machine.describe(&answer.list), places, "{name}");
+                assert_eq!(answer.list["warnings"], json!([]), "{name}");
+            }
+        }
+        return;
+    }
+    for &(name, tree, [from, onto], ..) in cases {
+        let machine = Machine::new(name, tree);
+        let program = env::current_exe().unwrap();
+        // The run sees no more of this machine than it needs, so that no mount of the machine counts.
+        let ended = Command::new("bwrap")
+            .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib"])
+            .args([
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+            ])
+            .arg("--ro-bind")
+            .args([&program, &program])
+            .arg("--bind")
+            .args([&machine.base, &machine.base])
+            .arg("--bind")
+            .args([machine.base.join(from), machine.base.join(onto)])
+            .arg(&program)
+            .args(["--exact", NAME])
+            .env(MOUNTED_BASE, &machine.base)
+            .output()
+            .expect("bwrap can be started");
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert!(
+            ended.status.success() && said.contains("1 passed"),
+            "{name}: {ended:?}"
+        );
     }
 }
 

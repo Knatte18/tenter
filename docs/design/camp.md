@@ -508,6 +508,7 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
   and that name is not locked, since the agent could change the file by it;
 - you have no right to read a folder of your own that the policy opens or closes,
   since a file in it can have a second name, or a name that must be locked or closed;
+  one deeper in a closed folder counts only when tenter [must look there](paths.md#what-a-closed-folder-costs);
   give yourself the right with `chmod u+rx`, or move the folder out of what the policy opens and closes;
 - the list has more places than `bwrap` can take; tenter names the folder that holds the most.
   The limit is just under 3000 places that are open or locked, 1800 closed files or 1500 closed folders,

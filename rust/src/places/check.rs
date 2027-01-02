@@ -11,6 +11,7 @@ use rustix::process::Pid;
 
 use crate::escape;
 use crate::list::is_covered;
+use crate::mount_list::Mounted;
 use crate::refusal::Refusal;
 use crate::tent::open::without_links;
 
@@ -280,48 +281,6 @@ fn uncheckable(reason: impl Display) -> Refusal {
     }
 }
 
-/// A line of a list of mounts.
-struct Mounted {
-    number: u64,
-    /// The major and the minor number, with a colon between.
-    device: Vec<u8>,
-    /// The path on the device of what is mounted.
-    top: Vec<u8>,
-    /// Where it is mounted.
-    path: Vec<u8>,
-    is_read_only: bool,
-}
-
-impl Mounted {
-    /// Returns the mount that a line of the list describes, and `None` for a line that describes none.
-    fn parse(line: &[u8]) -> Option<Self> {
-        let fields: Vec<&[u8]> = line.split(|&byte| byte == b' ').collect();
-        // The second is the number of the mount around it, and others follow.
-        let [number, _, device, top, path, options, ..] = fields[..] else {
-            return None;
-        };
-        Some(Self {
-            number: str::from_utf8(number).ok()?.parse().ok()?,
-            device: device.to_vec(),
-            top: unescape(top),
-            path: unescape(path),
-            is_read_only: options
-                .split(|&byte| byte == b',')
-                .any(|option| option == b"ro"),
-        })
-    }
-
-    /// Returns the path on the device of what lies at `path`, which must lie in the mount.
-    fn top_of(&self, path: &[u8]) -> Vec<u8> {
-        let without_slash = |path: &[u8]| path.strip_suffix(b"/").unwrap_or(path).len();
-        let below = &path[without_slash(&self.path)..];
-        if below.is_empty() {
-            return self.top.clone();
-        }
-        [&self.top[..without_slash(&self.top)], below].concat()
-    }
-}
-
 /// Returns the mounts that a list of mounts in `file` holds.
 fn read_mounts(file: &str) -> Result<Vec<Mounted>, Refusal> {
     let content = std::fs::read(file).map_err(uncheckable)?;
@@ -335,27 +294,4 @@ fn read_mounts(file: &str) -> Result<Vec<Mounted>, Refusal> {
             })
         })
         .collect()
-}
-
-/// Returns a path from a list of mounts as it is on the disk, with each `\` and three octal digits turned into its byte.
-fn unescape(text: &[u8]) -> Vec<u8> {
-    let mut path = Vec::with_capacity(text.len());
-    let mut rest = text;
-    while let [first, after @ ..] = rest {
-        if let [
-            b'\\',
-            a @ b'0'..=b'3',
-            b @ b'0'..=b'7',
-            c @ b'0'..=b'7',
-            after @ ..,
-        ] = rest
-        {
-            path.push((a - b'0') << 6 | (b - b'0') << 3 | (c - b'0'));
-            rest = after;
-        } else {
-            path.push(*first);
-            rest = after;
-        }
-    }
-    path
 }

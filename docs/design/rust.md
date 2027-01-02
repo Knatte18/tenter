@@ -326,7 +326,18 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
 - A refusal about a path in such a folder names the path and the folder, and gives the `chmod u+x` that opens it.
   A folder whose name is printed escaped gets no command, since the command would name another path.
   To close the folder under `exclude` is not enough,
-  since the files in a closed folder are searched for second names.
+  since the files in a closed folder [can have to be searched](paths.md#what-a-closed-folder-costs) for second names.
+- The search for second names goes through the closed folders and through what is open in turns,
+  and ends when either shows that no file in a closed folder is open.
+  What is open shows it when every name of each file there is seen.
+  The names that are missing then are first looked for right in the folders around what is open, such as `/usr/bin`,
+  since many programs of the system have several names and a tent opens only some.
+  A name is told by the folder that holds it, since a folder mounted in two places gives two paths for one name.
+  A mount of one file, or of a folder of a mounted folder, can still count as a name,
+  so where `/proc/self/mountinfo` shows one file or folder at two paths, or cannot be read,
+  the closed folders are searched in full.
+  What is open is then also searched in full when a file with several names is closed or locked.
+  A mount over the very path it shows is no second path.
 
 ## The end of a tent
 
@@ -1008,6 +1019,7 @@ These pieces serve more than one other:
 `doors/git_door/table.rs` holds [the table of the git door's commands](#the-git-shim),
 `look_up.rs` follows a path link by link, for the finished list and for the home folder,
 `misspelling.rs` finds the command or the key of a policy that a misspelt word is meant for,
+`mount_list.rs` reads the kernel's list of mounts, for the search for second names and the check of a tent's mounts,
 and `messages.rs` writes what tenter says to the user, for the commands and the end of a tent.
 
 The making of a tent, in `rust/src/tent`, calls these at fixed places:

@@ -91,6 +91,20 @@ The closed folder around it still cannot be listed, but another name in it then 
 A folder under `scripts` or `commands` is opened for reading, but such a line never takes away what `write` opens.
 Lines from the policy and from its packs are weighed together.
 
+### What a closed folder costs
+
+What no line opens is not in the tent, and needs no line under `exclude`.
+Such a line costs time at each `tenter up`, `tenter run`, `tenter show` and `tenter approve`,
+since tenter looks for [a second name](camp.md#the-check-before-the-start) by which a file in the closed folder is open:
+
+- It always reads the closed folder itself.
+- It stops looking in closed folders once it has gone through all that is open,
+  when no file there has a name that it has not found.
+- When an open file has a name that it does not find, such as one in the store of a package manager,
+  it goes through every closed folder in full.
+- It also goes through them in full on a machine where a mount shows a file or folder at a second path,
+  such as a folder mounted a second time with `mount --bind`.
+
 ## Folders that are missing
 
 - A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.

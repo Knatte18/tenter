@@ -38,6 +38,7 @@ mod look_up;
 mod make;
 mod messages;
 mod misspelling;
+mod mount_list;
 pub mod packs;
 mod places;
 pub mod policy;
