@@ -18,7 +18,7 @@ const FIRST_POLICY: &str = "\
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: claude, dotnet, git, go
+packs:   []      # none. You can add: claude, dotnet, git, go, rust
 ";
 
 /// Makes a `_tenter` folder with a policy in the folder given, or in the current one.

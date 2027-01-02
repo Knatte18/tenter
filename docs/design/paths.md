@@ -11,7 +11,8 @@ A file or folder that no line opens does not exist in the tent. Four lists say w
 - `exclude`: closed, though it lies in an opened folder.
   The agent sees the name, and gets "Permission denied" when it opens it.
 
-A pack can also have [`cache`](packs.md#caches), for folders with what a tool fetched or built.
+A pack can also have [`cache`](packs.md#caches), for folders with what a tool fetched or built,
+and for the lock files beside them.
 What is said of `write` here holds for `cache` too, but for the search for [protected names](#names-tenter-protects).
 
 ## How a line is written

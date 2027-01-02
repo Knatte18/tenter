@@ -12,7 +12,7 @@ and has three more: `path`, `packs` and `git`.
 | `packs` | What the packs named there open | Yes | |
 | `git` | [Commands of git](git.md#the-commands-of-the-door) that change a locked `.git` through the git door | Yes, with the pack `git` | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
-| `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
+| `cache` | [Folders with what a tool fetched or built](#caches), and lock files beside them, for writing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
 | `outside` | Nothing in the tent but the names. [Lists commands that the agent can have run outside it](#commands-that-run-outside) | Yes | Yes |
 | `commands` | [Programs](#programs) | Yes | Yes |
@@ -41,7 +41,7 @@ and has three more: `path`, `packs` and `git`.
 - **In [`default`](#the-default-pack)**, which is in every tent:
   small, ordinary programs that suit any project and need no network, such as `patch` and `unzip`.
 - **In a pack of its own:** a tool that needs more than its program, such as folders, addresses or variables.
-  `go`, `dotnet` and `git` are such packs.
+  `go`, `dotnet`, `rust` and `git` are such packs.
 - **In a pack for a purpose**, such as `claude`: what the purpose needs, the ordinary programs included.
 - **Under `commands` in the policy:** a single program that only some projects need, such as `make` or `jq`.
   Tenter ships no pack `dev` for these, since the name would not say what it opens.
@@ -77,7 +77,7 @@ and look at the whole with `tenter show` before you start an agent.
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: claude, dotnet, git, go
+packs:   []      # none. You can add: claude, dotnet, git, go, rust
 ```
 
 It asks nothing, and guesses nothing about the project, since you know which tools it needs.
@@ -130,6 +130,29 @@ NuGet otherwise keeps its locks in `/tmp`, which each tent has for itself.
 Two tents that fetch the same package at once could then break it.
 
 ```yaml
+# rust.yaml
+commands: [cargo, cargo-clippy, cargo-fmt, clippy-driver, rustc, rustdoc, rustfmt, cc, c++, as, ld, ar]
+read:     [~/.rustup, /usr/lib/rust-*, /usr/lib/rustlib, /usr/include, /usr/lib/gcc, /usr/libexec/gcc]
+cache:    [~/.cargo/registry, ~/.cargo/.package-cache*]   # the files are cargo's locks
+network:  [index.crates.io, static.crates.io]
+```
+
+- **Run `cargo fetch` once outside the tents**, in a project with a dependency, before two tents fetch at once.
+  It makes cargo's two lock files, `.package-cache` and `.package-cache-mutate`, and the tents that start after that share them.
+  Without them each tent has locks of its own, and a fetch beside another one can fail.
+  The line has a `*` since it then opens the files only when they are there.
+  Without it, tenter would make folders of those names, and no cargo could use them.
+- Nothing else in `~/.cargo` is in the tent but the listed programs.
+  Cargo there reads neither your `config.toml` nor your login.
+  What the project needs can stand in a `.cargo/config.toml` of its own.
+- A `rust-toolchain.toml` works when its toolchain is installed.
+  Install toolchains and their parts outside, since `~/.rustup` is read-only.
+- A dependency from a git repository needs a `network` line in the policy, and each tent fetches it anew.
+- A crate that looks for a library of the system may need more lines, such as `commands: [pkg-config]`.
+- `/usr/lib/rust-*` is where Ubuntu's own packages put Rust, and `/usr/lib/rustlib` is where others do.
+  The pack has been tried only with Rust from `rustup`.
+
+```yaml
 # news.yaml
 network: [nrk.no, bbc.com, reuters.com]
 ```
@@ -141,7 +164,7 @@ The agent could otherwise replace a program you run yourself.
 
 ## Caches
 
-A `cache` line in a pack opens a folder for writing, by the same rules as `write`,
+A `cache` line in a pack opens a folder or a lock file beside it for writing, by the same rules as `write`,
 and tenter does not search the folder for [the names it protects](paths.md#names-tenter-protects).
 Full Go caches hold over a million names,
 and [searching them](../research/tent-start-time-rust.md) took nearly all the time of a start.
@@ -150,7 +173,9 @@ and [searching them](../research/tent-start-time-rust.md) took nearly all the ti
   [limits.md](limits.md#what-runs-outside-later) says what that means.
   Only the camp's own `_tenter` and `.tenter` stay locked and closed there,
   and those in what the policy, or a pack under `write` or `read`, opens there.
-- **List only a folder that holds nothing but what a tool fetched or built**, never one where you keep code.
+- **List only two kinds of places:** a folder that holds nothing but what a tool fetched or built,
+  and a lock file that the tool keeps beside such a folder.
+  Never list a folder where you keep code.
 - **The policy wins.** What a line of the policy opens is searched,
   also when it lies in a cache, when a cache lies in it, and when it is the same folder.
 - What a pack opens under `write` or `read` inside a cache is searched too.

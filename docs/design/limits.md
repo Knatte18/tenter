@@ -133,6 +133,13 @@ These hold with the limits listed under [Not promised](#not-promised).
   Such an agent can also change what your shell starts, so never open your whole home folder for writing.
 - **It can change a build script** that you run yourself.
 - **It can change a package in the shared package folders**, and the change reaches your other projects and tents.
+  With the pack `rust`, the folder is `~/.cargo/registry`, which holds the crates and cargo's index.
+  Cargo does not notice a change in a crate that is unpacked there,
+  and a build outside then compiles it and runs its build script with all your rights.
+  The agent can also change `config.json` under `~/.cargo/registry/index`,
+  which names the address that crates are downloaded from.
+  A cargo outside can then download from a server the agent chose, until cargo updates its index.
+  Remove `~/.cargo/registry` when you doubt it, and cargo fetches the crates anew.
 - **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as those package folders, is open to the agent.**
   It can change one that lies there, and tenter does not name one that it makes.
   Nobody should work in such a folder,
@@ -292,6 +299,9 @@ These hold with the limits listed under [Not promised](#not-promised).
   This holds also when `--write` or another account gives them different rights.
 - **`dotnet restore` outside the tents can collide with one inside** that fetches the same new package.
   Set `NUGET_SCRATCH` outside too, as [the pack](packs.md#examples) does, and they wait for each other.
+- **Cargos that fetch at once can break each other's fetch** when a tent started before
+  [cargo's lock files](packs.md#examples) were there, or when they were removed while it runs. Running the fetch again helps.
+- **An agent can make every cargo outside wait**, by holding cargo's lock for as long as its tent lives.
 - **`read` stops changes to files, not talk through a pipe.**
   The agent can use a named pipe that lies in any folder the tent opens, and so reach the program at its other end.
 - **An older Linux leaves some sockets outside open** in the folders under `write` and `read`.

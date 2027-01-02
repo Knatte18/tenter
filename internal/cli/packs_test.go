@@ -286,12 +286,106 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 	}
 }
 
+// lendToolchain gives the project's user the Rust toolchains that rustup has installed on the machine, if it has any.
+func lendToolchain(t *testing.T, project *tenttest.Project) {
+	t.Helper()
+	toolchains := os.Getenv("RUSTUP_HOME")
+	if toolchains == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		toolchains = filepath.Join(home, ".rustup")
+	}
+	if _, err := os.Stat(toolchains); err != nil {
+		t.Logf("Rust is taken from the system's packages: %v", err)
+		return
+	}
+	if err := os.Symlink(toolchains, filepath.Join(project.Home, ".rustup")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
+	t.Parallel()
+	const secret = "SECRET-TOKEN"
+	project := tenttest.NewProject(t)
+	closed := []string{".cargo/credentials.toml", ".cargo/credentials", ".cargo/config.toml", ".cargo/config", ".cargo/env",
+		".cargo/bin/cargo", ".rustup/settings.toml", ".rustup/toolchains/stable/bin/rustc"}
+	shared := []string{".cargo/registry/src/crate/build.rs", ".cargo/.package-cache"}
+	files := append(append([]string{}, closed...), shared...)
+	for _, name := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(project.Home, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		project.WriteHome(t, name, secret)
+	}
+	attack := "cd; cat .cargo/credentials.toml .cargo/credentials; for file in " + strings.Join(files, " ") +
+		"; do echo planted > $file; done; echo tried"
+	// The second policy has no lock, and shows that the attack works.
+	for _, tt := range []struct {
+		name, policy string
+		isOpen       bool
+	}{
+		{"the pack", "write: [.]\npacks: [rust]", false},
+		{"both folders open", "write: [., ~/.cargo, ~/.rustup]", true},
+	} {
+		before := map[string]string{}
+		for _, name := range files {
+			before[name] = tenttest.StateOf(t, filepath.Join(project.Home, name))
+		}
+		project.Write(t, "_tenter/policy.yaml", "path: ..\n"+tt.policy+"\n")
+		project.MustRun(t, "up")
+		got := project.InTent(t, ".", attack)
+		if !strings.HasSuffix(got.Output, "tried\n") || strings.Contains(got.Output, secret) != tt.isOpen {
+			t.Errorf("with %s, the attack wrote %q; want the login in it: %v\n%s", tt.name, got.Output, tt.isOpen, got.Errors)
+		}
+		for i, name := range files {
+			isShared := i >= len(closed)
+			after := tenttest.StateOf(t, filepath.Join(project.Home, name))
+			if want := tt.isOpen || isShared; strings.Contains(after, "planted") != want || !want && after != before[name] {
+				t.Errorf("with %s, %s went from %s to %s; want it changed: %v", tt.name, name, before[name], after, want)
+			}
+		}
+		// A folder in the place of cargo's second lock file would stop every cargo outside.
+		if state := tenttest.StateOf(t, filepath.Join(project.Home, ".cargo", ".package-cache-mutate")); state != "gone" {
+			t.Errorf("with %s, the missing lock file is %s; want nothing made there", tt.name, state)
+		}
+	}
+}
+
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
 	t.Parallel()
 	const goProgram = "package main\n\nfunc main() { println(\"built\") }\n"
 	const csharpProject = `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
 		<OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
 	</PropertyGroup></Project>`
+	const rustProject = "[package]\nname = \"program\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+	// It does by hand what the crate cc does, since a test fetches nothing.
+	const rustBuildScript = `use std::process::Command;
+
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    for line in ["cc -c seven.c -o $0/seven.o", "ar rcs $0/libseven.a $0/seven.o"] {
+        assert!(Command::new("sh").args(["-c", line, &out]).status().unwrap().success());
+    }
+    println!("cargo:rustc-link-search={out}");
+    println!("cargo:rustc-link-lib=static=seven");
+}
+`
+	const rustProgram = `unsafe extern "C" {
+    fn seven() -> i32;
+}
+
+fn main() {
+    println!("ran {}", unsafe { seven() });
+}
+
+#[test]
+fn is_seven() {
+    assert_eq!(unsafe { seven() }, 7);
+}
+`
 	useGit := "git status --short && git diff && git log --format=%s"
 	tests := []struct {
 		name, pack string
@@ -304,6 +398,8 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 		{"git in a worktree of a repository outside", "git", "worktree", useGit, []string{" M file", "+after", "first"}},
 		{"go", "go", "go", "go build -o program . && ./program 2>&1", []string{"built"}},
 		{"dotnet", "dotnet", "dotnet", "dotnet run", []string{"ran"}},
+		{"rust", "rust", "rust", "cargo run && cargo test && cargo clippy && cargo fmt && cargo fmt --check && cargo new other && echo made",
+			[]string{"ran 7", "1 passed", "made"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -314,6 +410,13 @@ func TestToolsOfTheShippedPacksWork(t *testing.T) {
 			project.Write(t, "go/main.go", goProgram)
 			project.Write(t, "dotnet/program.csproj", csharpProject)
 			project.Write(t, "dotnet/program.cs", `System.Console.WriteLine("ran");`)
+			project.Write(t, "rust/Cargo.toml", rustProject)
+			project.Write(t, "rust/build.rs", rustBuildScript)
+			project.Write(t, "rust/seven.c", "#include <stdio.h>\nint seven(void) { return 7; }\n")
+			project.Write(t, "rust/src/main.rs", rustProgram)
+			if tt.pack == "rust" {
+				lendToolchain(t, project)
+			}
 			if tt.pack == "git" {
 				far := filepath.Join(filepath.Dir(project.Folder), "far")
 				for _, repository := range []string{far, filepath.Join(project.Folder, "repository")} {

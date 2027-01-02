@@ -31,6 +31,7 @@ impl Collection {
             pack("dotnet", shipped!("dotnet.yaml"), &[]),
             pack("git", shipped!("git.yaml"), &[]),
             pack("go", shipped!("go.yaml"), &[]),
+            pack("rust", shipped!("rust.yaml"), &[]),
         ])
     }
 }

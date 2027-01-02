@@ -90,7 +90,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	}
 	const want = "# There are more keys, such as commands for programs and network for addresses. This page explains them all:\n" +
 		"# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md\n" +
-		"path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: claude, dotnet, git, go\n"
+		"path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: claude, dotnet, git, go, rust\n"
 	if string(first) != want {
 		t.Errorf("the first policy is %q; want %q", first, want)
 	}
