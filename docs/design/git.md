@@ -610,6 +610,13 @@ nothing shows that the two belong together, and an agent could otherwise commit 
 When the file writes the way to that git folder without a link,
 the refusal says to have the command run outside the tent.
 
+**The same holds for a `.git` that is itself a link**, to a git folder or to a `.git` file:
+the git folder it leads to is locked when it lies in an opened folder, and nothing is opened for the link.
+A `.git` file that the link leads to is locked too when it lies in an opened folder.
+No tent starts when the link, or another one on the way to the git folder, lies in a folder open for writing.
+The link can therefore lie only where the agent cannot write, such as in a folder under `read`,
+and the git door takes no command there.
+
 An agent can make a whole false repository, with its worktree, in a folder it can write in.
 What counts as a repository therefore only locks a folder, and never leaves a name in it open that a line closes.
 

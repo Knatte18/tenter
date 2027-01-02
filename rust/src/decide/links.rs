@@ -2,7 +2,7 @@
 
 use super::held::is_tenters_own;
 use super::levels::{Decisions, Level};
-use super::lines::{ExcludedLink, Gathered, RECORDS_NAME, Rule, TargetFate};
+use super::lines::{ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, TargetFate};
 use super::look_up::{
     Link, as_path, explain, is_dead_end, is_folder, is_out_of_reach, look_up, name_of, parent,
     shut_links,
@@ -15,7 +15,7 @@ use crate::policy::PathLine;
 impl<'a> Gathered<'a> {
     /// Refuses the links that `decided` lets an agent replace.
     /// They are those that a line opens something through, those that have the place of a protected name,
-    /// and those on the way that a `.git` file writes.
+    /// and those on the way from a `.git` file or link to its git folder.
     pub fn check_links(&self, decided: &Decisions) -> Result<(), Refused> {
         let replaceable = |path: &[u8]| {
             let around = decided.nearest(parent(path));
@@ -46,15 +46,16 @@ impl<'a> Gathered<'a> {
                         put what it leads to in its place";
             return Err(refuse_at(&around.from, [path, &end[..]].concat()));
         }
-        for (link, git_file) in &self.search.git_file_links {
+        for (link, git_path) in &self.search.links_to_git_folders {
             let Some(around) = replaceable(link) else {
                 continue;
             };
-            let reason: [&[u8]; 4] = [
-                git_file,
+            let reason: [&[u8]; 5] = [
+                git_path,
                 b" leads through the link ",
                 link,
-                b", which an agent can replace: name what the link leads to in that file",
+                b", which an agent can replace: put the path of the git folder itself in ",
+                git_path,
             ];
             return Err(refuse_at(&around.from, reason.concat()));
         }
@@ -65,6 +66,9 @@ impl<'a> Gathered<'a> {
     /// It also keeps a link that has the place of a protected name.
     pub fn match_link(&mut self, path: &[u8], is_in_policy_folder: bool) -> Result<(), Refused> {
         let name = name_of(path);
+        if name == GIT_NAME {
+            self.add_git_path(path);
+        }
         let has_guarded_name = is_guarded(name, is_in_policy_folder);
         if has_guarded_name {
             self.search.protected_names.push(path.to_vec());

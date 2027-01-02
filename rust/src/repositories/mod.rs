@@ -103,43 +103,60 @@ pub fn submodule(folder: &Path, git_folders: &[PathBuf]) -> Option<Checkout> {
     })
 }
 
-/// Where a `.git` file that is not a real worktree's leads.
+/// Where a `.git` that is a link, or a file that is not a real worktree's, leads.
 #[derive(Debug)]
 pub struct SetApart {
     /// The git folder with the history, looked up.
     pub git_folder: PathBuf,
-    /// The full path that the file writes, with the links it goes through.
-    pub written: PathBuf,
+    /// The full paths that are followed to get there, each with the links it goes through.
+    /// They are that of the `.git` itself when it is a link, and the one that a file writes.
+    pub ways: Vec<PathBuf>,
 }
 
 /// Returns the full path that the `.git` file in `folder` writes, with its links and each `..` as written.
 /// It returns nothing when there is no such file, and looks up nothing that the path names.
 pub fn path_in_git_file(folder: &Path) -> Option<PathBuf> {
-    written_path(&folder.join(GIT_NAME), LINK_PREFIX)
+    written_path(&folder.join(GIT_NAME), LINK_PREFIX, folder)
 }
 
 /// Returns the full path of the `.git` file that the worktree's record in `record` writes,
 /// with its links and each `..` as written.
 /// It returns nothing when there is no such record, and looks up nothing that the path names.
 pub fn path_in_record(record: &Path) -> Option<PathBuf> {
-    written_path(&record.join("gitdir"), b"")
+    written_path(&record.join("gitdir"), b"", record)
 }
 
-/// Returns where the `.git` file in `folder` leads, when that is a history and `folder` is no real worktree.
-/// The git folder need not point back, so the file may be false. A submodule has such a file too.
+/// Returns where the `.git` file or link in `folder` leads, when that is a history and `folder` is no real worktree.
+/// The git folder need not point back, so the file or link may be false. A submodule has such a file too.
 /// The path of `folder` must be looked up.
 pub fn set_apart(folder: &Path) -> Option<SetApart> {
-    let written = path_in_git_file(folder)?;
-    if worktree(folder).is_some() {
+    let own = folder.join(GIT_NAME);
+    if files::is_folder(&own) || worktree(folder).is_some() {
         return None;
     }
-    let named = fs::canonicalize(&written).ok()?;
+    let mut ways = Vec::new();
+    let mut named = fs::canonicalize(&own).ok()?;
+    if named != own {
+        ways.push(own);
+    }
+    if !files::is_folder(&named) {
+        // Git starts a relative path where the link lies, and not where the file does.
+        let written = written_path(&named, LINK_PREFIX, folder)?;
+        named = fs::canonicalize(&written).ok()?;
+        ways.push(written);
+    }
     // A worktree that was moved by hand still uses the repository of its old record.
     let git_folder = read_path(&named.join("commondir"), b"").unwrap_or(named);
-    has_history(&git_folder).then_some(SetApart {
-        git_folder,
-        written,
-    })
+    has_history(&git_folder).then_some(SetApart { git_folder, ways })
+}
+
+/// Returns the file that a `.git` link in `folder` leads to, looked up, whatever the file holds.
+/// It returns nothing when `.git` is no link, or leads to no ordinary file.
+/// The path of `folder` must be looked up.
+pub fn file_behind_link(folder: &Path) -> Option<PathBuf> {
+    let own = folder.join(GIT_NAME);
+    let named = fs::canonicalize(&own).ok()?;
+    (named != own && files::is_file(&named)).then_some(named)
 }
 
 /// Reports whether `path` is a git folder with a history of its own,
@@ -212,17 +229,18 @@ fn configured_folder(git_folder: &Path) -> Option<PathBuf> {
 
 /// Returns the looked-up path that `file` holds after `prefix`, when it leads to something.
 fn read_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
-    fs::canonicalize(written_path(file, prefix)?).ok()
+    fs::canonicalize(written_path(file, prefix, folder_of(file))?).ok()
 }
 
 /// Returns the full path that `file` holds after `prefix`, with its links as they are written.
-fn written_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
+/// A relative one starts in `folder`.
+fn written_path(file: &Path, prefix: &[u8], folder: &Path) -> Option<PathBuf> {
     let content = files::read_small_file(file)?;
     let mut path = content.strip_prefix(prefix)?;
     while let [rest @ .., b'\r' | b'\n'] = path {
         path = rest;
     }
-    full_path_from(folder_of(file), path)
+    full_path_from(folder, path)
 }
 
 /// Looks up `path`, which starts in `folder` when it is relative, and returns nothing when it leads to nothing.

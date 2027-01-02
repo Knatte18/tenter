@@ -64,12 +64,12 @@ pub struct Search<'a> {
     searched: HashSet<Vec<u8>>,
     /// The names in each folder that a rule names when the round starts.
     ruled: HashMap<Vec<u8>, HashSet<Vec<u8>>>,
-    /// Each `.git` in the open folders.
+    /// Each `.git` in the open folders, also one that is a link.
     pub git_paths: Vec<Vec<u8>>,
     /// Each link that has the place of a protected name.
     pub linked_names: Vec<Vec<u8>>,
-    /// Each link on the way that a `.git` file writes to its git folder, with that file.
-    pub git_file_links: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Each link on the way from a `.git` file or link to its git folder, with the path of that `.git`.
+    pub links_to_git_folders: Vec<(Vec<u8>, Vec<u8>)>,
     /// Every link in the folders that the search went through.
     pub links: Vec<LinksIn>,
     /// Each link that a bare name under `exclude` covers and that leads to what counts as missing,
@@ -78,9 +78,9 @@ pub struct Search<'a> {
     pub protected_names: Vec<Vec<u8>>,
     pub checkouts: Vec<Checkout>,
     /// The git folder of each repository that a worktree among `checkouts` belongs to,
-    /// and each git folder that another `.git` file leads to.
+    /// and each git folder that another `.git` file or a `.git` link leads to.
     pub common_folders: Vec<Vec<u8>>,
-    /// The git folder and the top folder of each checkout that lies in the git folder its `.git` file leads to.
+    /// The git folder and the top folder of each checkout that lies in the git folder its `.git` file or link leads to.
     pub checkouts_inside: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -170,7 +170,7 @@ impl Gathered<'_> {
         search.searched.clear();
         search.git_paths.clear();
         search.linked_names.clear();
-        search.git_file_links.clear();
+        search.links_to_git_folders.clear();
         search.links.clear();
         search.missing_targets.clear();
         search.protected_names.clear();
@@ -259,13 +259,17 @@ impl Gathered<'_> {
         // What another line opens in a cache has a rule of its own, and the search starts there too.
         let is_passed_over = self.is_closed(path) || !by_policy && self.is_cache(path);
         // A closed .git counts too: the repository that its worktree belongs to must still be locked.
-        if name == GIT_NAME
-            && !is_outside
-            && !self.search.git_paths.iter().any(|known| known == path)
-        {
-            self.search.git_paths.push(path.to_vec());
+        if name == GIT_NAME && !is_outside {
+            self.add_git_path(path);
         }
         (is_folder && name != GIT_NAME && !is_passed_over).then_some(by_policy)
+    }
+
+    /// Records a `.git` in the open folders, once in each round.
+    pub fn add_git_path(&mut self, path: &[u8]) {
+        if !self.search.git_paths.iter().any(|known| known == path) {
+            self.search.git_paths.push(path.to_vec());
+        }
     }
 
     /// Returns a step for each thing in the folder that matters, in the order of their names.

@@ -112,7 +112,7 @@ pub fn opens_socket(list: &List, path: &[u8]) -> Vec<u8> {
     [b"sockets: [", folder, b"] would open it"].concat()
 }
 
-/// Reports whether the list locks the folder by a protected name, or as a git folder that a `.git` file leads to.
+/// Reports whether the list locks the folder by a protected name, or as a git folder that a `.git` file or link leads to.
 fn is_locked_folder(list: &List, folder: &[u8]) -> bool {
     let is_writable = list
         .decide(folder)

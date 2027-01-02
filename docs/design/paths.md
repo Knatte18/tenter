@@ -170,8 +170,9 @@ so that the agent can read them but not change them:
   such as `./.vscode/tasks.json`, is refused.
 - **A repository that a worktree in the project belongs to is locked too**, whatever its folder is called,
   such as `webshop.git` beside the worktrees. [git.md](git.md#worktrees) says how tenter knows it.
-  So is a git folder in the opened folders that any other `.git` file leads to.
-  A line under `write` that points into such a repository, or into a git folder that any `.git` file leads to,
+  So is a git folder in the opened folders that any other `.git` file, or a `.git` that is a link, leads to,
+  and a `.git` file in them that such a link leads to.
+  A line under `write` that points into such a repository, or into a git folder that any `.git` file or link leads to,
   is refused, but one that names a worktree lying in it is not.
 - The same name outside these folders, such as `~/.claude` in your home folder, is not protected.
   A line can open it, or something in it.

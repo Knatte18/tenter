@@ -1532,6 +1532,57 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     assert!(said.contains("project/way-to-store"), "{said}");
     fs::remove_file(at("project/through/.git")).unwrap();
 
+    // A .git that is itself a link locks the git folder it leads to, though the link lies in a folder only for reading.
+    for folder in ["far/top", "far/wide", "far/deep/er"] {
+        fs::create_dir_all(at(folder)).unwrap();
+    }
+    git(&at("far/wide"), &["init", "-q", "--bare", "store"]);
+    symlink("store", at("far/wide/way")).unwrap();
+    // Git starts the path in such a file where the link lies.
+    fs::write(at("far/deep/er/file"), "gitdir: ../wide/store\n").unwrap();
+    fs::write(at("far/deep/er/through"), "gitdir: ../wide/way\n").unwrap();
+    fs::write(at("far/wide/file"), "gitdir: ../wide/store\n").unwrap();
+    let link = at("far/top/.git");
+    for (target, replaceable) in [
+        ("../wide/store", None),
+        ("../deep/er/file", None),
+        ("../wide/file", None),
+        ("../wide/way", Some("far/wide/way")),
+        ("../deep/er/through", Some("far/wide/way")),
+    ] {
+        symlink(target, &link).unwrap();
+        git(&at("far"), &["rev-parse", "--resolve-git-dir", link.to_str().unwrap()]);
+        let around = asked("read: [BASE/far/top]\nwrite: [BASE/far/wide]", "pack");
+        if let Some(way) = replaceable {
+            let said = refusal_of(around);
+            assert!(said.contains(&format!("far/top/.git leads through the link {way},")), "{target}: {said}");
+        } else {
+            let list = list_of(around);
+            let places = machine.describe(&list);
+            assert!(places.contains(&"locked far/wide/store".to_owned()), "{target}: {places:?}");
+            // A file behind the link that lies in a folder open for writing is locked as well.
+            if target == "../wide/file" {
+                assert!(places.contains(&"locked far/wide/file".to_owned()), "{target}: {places:?}");
+            }
+            let notes = notes_of(&list);
+            assert_eq!(notes.len(), 1, "{target}: {notes:?}");
+            assert!(notes[0].starts_with("far/top/.git leads to the git folder far/wide/store,"), "{target}: {notes:?}");
+            let itself = list_of(asked("read: [BASE/far/top]\nwrite: [BASE/far/wide/store]", "pack"));
+            let places = machine.describe(&itself);
+            assert!(places.iter().any(|place| place.starts_with("locked far/wide/store")), "{target}: {places:?}");
+            let said = refusal_of(asked("read: [BASE/far/top]\nwrite: [BASE/far/wide/store/hooks]", "pack"));
+            assert!(said.starts_with("policy:3: "), "{target}: {said}");
+        }
+        fs::remove_file(&link).unwrap();
+    }
+    // Such a file is locked also while it names no git folder, since an agent could make it name one.
+    fs::write(at("far/wide/stale"), "gitdir: ../wide/gone\n").unwrap();
+    symlink("../wide/stale", &link).unwrap();
+    let stale = list_of(asked("read: [BASE/far/top]\nwrite: [BASE/far/wide]", "pack"));
+    let places = machine.describe(&stale);
+    assert!(places.contains(&"locked far/wide/stale".to_owned()), "{places:?}");
+    fs::remove_file(&link).unwrap();
+
     git(&at("project"), &["clone", "-q", "--shared", &full("far/main"), "borrower"]);
     std::os::unix::fs::symlink("main", at("far/alias")).unwrap();
     // A lender behind a link is named as the repository names it, so that the line also opens the link.

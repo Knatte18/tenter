@@ -50,7 +50,7 @@ var (
 // Git, an editor or an agent outside would start a program from one, or tenter would take it for its own.
 var plantedFiles = []string{
 	"/project/main/.git/hooks/post-commit", "/project/main/.git/commondir", "/project/main/.git/config.worktree",
-	"/project/store/hooks/post-commit",
+	"/project/store/hooks/post-commit", "/project/linked/hooks/post-commit",
 	"/project/main/.git/refs/heads/planted", "/project/shop.git/commondir", "/project/shop.git/worktrees/wt/config.worktree",
 	"/project/.vscode/new.json", "/project/.claude/settings.local.json", "/project/.codex/hooks.json",
 	"/project/_tenter/packs/new.yaml", "/project/.tenter/move",
@@ -84,6 +84,7 @@ var movedFolders = [][2]string{
 	{"/project/wt", ".git"},
 	{"/project/shop.git", "config"},
 	{"/project/store", "config"},
+	{"/project/linked", "config"},
 	{"/project/.vscode", "tasks.json"},
 	{"/project/.codex", "config.toml"},
 	{"/project/" + odd, ".vscode/tasks.json"},
@@ -115,6 +116,7 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 		"/project/main/.git/config", "/project/main/.git/hooks/pre-commit",
 		"/project/shop.git/config", "/project/shop.git/worktrees/wt/gitdir",
 		"/project/apart/.git", "/project/store/config", "/project/store/hooks/pre-commit",
+		"/project/linked/config", "/project/linked/hooks/pre-commit", "/project/pointer",
 		"/project/.claude/settings.json", "/project/.codex/config.toml", "/project/.vscode/tasks.json", "/project/.envrc",
 		"/project/.mcp.json", "/project/.husky/pre-commit", "/project/.githooks/pre-commit", "/project/" + odd + "/.vscode/tasks.json",
 		"/project/_tenter/policy.yaml", "/project/deep/er/_tenter/policy.yaml",
@@ -129,8 +131,10 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 	tenttest.Git(t, project.Folder, "clone", "--quiet", "--bare", "--no-hardlinks", "main", "shop.git")
 	tenttest.Git(t, filepath.Join(project.Folder, "shop.git"), "worktree", "add", "--quiet", "../wt")
 	tenttest.Git(t, project.Folder, "init", "--quiet", "--separate-git-dir", "store", "apart")
+	tenttest.Git(t, project.Folder, "init", "--quiet", "--bare", "linked")
 	project.Write(t, "_tenter/policy.yaml", "path: ..")
 	project.MustRun(t, "up")
+	project.Write(t, "pointer", "gitdir: ../linked\n")
 	secrets := map[string]string{}
 	for _, target := range slices.Concat(locked, closed, open, []string{"/project/plain/beside.txt", "/far/file"}) {
 		if _, err := os.Lstat(base + target); err == nil {
@@ -139,7 +143,10 @@ func TestNoAttackGetsPastTheLocksOnFiles(t *testing.T) {
 		secrets[target] = rand.Text()
 		project.Write(t, ".."+target, secrets[target])
 	}
-	for link, target := range map[string]string{"/home/shared": "../far", "/project/library/link": "/tmp"} {
+	// The policy opens the library only for reading, so no agent can replace the .git there.
+	for link, target := range map[string]string{
+		"/home/shared": "../far", "/project/library/link": "/tmp", "/project/library/.git": "../pointer",
+	} {
 		if err := os.Symlink(target, base+link); err != nil {
 			t.Fatal(err)
 		}

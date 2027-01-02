@@ -499,7 +499,7 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 - the policy or a pack has a key it does not know, such as `exlude`, or a value of the wrong kind;
 - a protected name, `_tenter` or `.tenter` that is itself a symbolic link lies in a folder open for writing,
   where the agent could replace it; no new tent starts until the link is gone;
-- a `.git` file writes the way to [its git folder](git.md#worktrees) through a link that lies in such a folder;
+- a `.git` file or link leads to [its git folder](git.md#worktrees) through a link that lies in such a folder;
 - a closed file has a second name, a so-called hard link, in a place the agent reaches, and that name is not closed,
   since the agent could read it by that name;
 - a file in `_tenter` or under a protected name has a second name in a folder the agent can write in,

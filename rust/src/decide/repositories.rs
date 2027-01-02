@@ -1,4 +1,5 @@
-//! Finds the repositories in the open folders, and locks or opens those that `.git` files lead to.
+//! Finds the repositories in the open folders, locks or opens those that `.git` files lead to,
+//! and locks those that `.git` links lead to.
 
 use std::collections::HashSet;
 use std::mem;
@@ -19,7 +20,7 @@ const GIT_PACK: &str = "git";
 impl Gathered<'_> {
     /// Fills in the checkouts that each `.git` in the open folders belongs to.
     /// It adds the rules for the repositories of the worktrees among them,
-    /// and for the git folders that the other `.git` files lead to.
+    /// and for the git folders that the other `.git` files and the `.git` links lead to.
     pub fn find_repositories(&mut self) -> Result<(), Refused> {
         let decided = self.decide()?;
         self.search.checkouts.clear();
@@ -56,19 +57,22 @@ impl Gathered<'_> {
         Ok(())
     }
 
-    /// Locks the git folder that a `.git` file in `folder` leads to, when it lies in the open folders,
+    /// Locks the git folder that a `.git` file or link in `folder` leads to, when it lies in the open folders,
     /// and keeps every line from opening a part of it for writing. A link on the way there may not be replaceable.
-    /// The file may be false, so nothing is opened for it. The user is told of a git folder that was open for writing.
+    /// A file that a `.git` link leads to is locked too when it lies in the open folders, whatever it holds.
+    /// The file or link may be false, so nothing is opened for it.
+    /// The user is told of a git folder that was open for writing.
     fn lock_set_apart(&mut self, folder: &Path, decided: &Decisions) {
+        self.lock_file_behind_link(folder, decided);
         let Some(apart) = repositories::set_apart(folder) else {
             return;
         };
         // Git follows what stands in the place of such a link, such as a git folder of the agent's own.
-        if let Ok(found) = look_up(&apart.written) {
-            let git_file = folder.join(".git");
+        let git_path = folder.join(".git");
+        for found in apart.ways.iter().filter_map(|way| look_up(way).ok()) {
             let links = found.links.into_iter();
-            let links = links.map(|link| (link.path, bytes(&git_file).to_vec()));
-            self.search.git_file_links.extend(links);
+            let links = links.map(|link| (link.path, bytes(&git_path).to_vec()));
+            self.search.links_to_git_folders.extend(links);
         }
         let git_folder = bytes(&apart.git_folder);
         // A checkout that lies in the git folder itself is opened by lines that name it.
@@ -90,6 +94,19 @@ impl Gathered<'_> {
                 b", which is locked: the git door takes no command there",
             ];
             self.search.notes.push(note.concat());
+        }
+    }
+
+    /// Adds the rule that locks the file a `.git` link in `folder` leads to, when `decided` opens that.
+    fn lock_file_behind_link(&mut self, folder: &Path, decided: &Decisions) {
+        // Whoever can rewrite that file chooses where git goes.
+        let Some(git_file) = repositories::file_behind_link(folder) else {
+            return;
+        };
+        let git_file = bytes(&git_file);
+        let around = decided.nearest(git_file);
+        if around.is_some_and(|around| around.kind.is_readable() && around.kind != Kind::Locked) {
+            self.add_found(git_file.to_vec(), Rule::of_tenter(Level::Locked, false));
         }
     }
 
@@ -157,7 +174,7 @@ impl Gathered<'_> {
         true
     }
 
-    /// Records that a `.git` file leads to the repository with the git folder `common`.
+    /// Records that a `.git` file or link leads to the repository with the git folder `common`.
     fn add_common_folder(&mut self, common: &[u8]) {
         if !self
             .search
@@ -169,9 +186,9 @@ impl Gathered<'_> {
         }
     }
 
-    /// Keeps every line from opening something for writing in a repository that a `.git` file leads to.
+    /// Keeps every line from opening something for writing in a repository that a `.git` file or link leads to.
     /// A line without a `*` that does so is refused. The worktrees that lie in such a repository are not part of it,
-    /// and neither is the folder of a `.git` file that lies in it and leads to it.
+    /// and neither is the folder of a `.git` file or link that lies in it and leads to it.
     pub fn guard_repositories(&mut self) -> Result<(), Refused> {
         for common in self.search.common_folders.clone() {
             let is_in_checkout = |path: &[u8]| {
@@ -202,7 +219,7 @@ impl Gathered<'_> {
                 let opener = position_text(rule.from.position.as_ref());
                 let warning: [&[u8]; 4] = [
                     path,
-                    b" is a git folder that a .git file leads to, so it is locked, though ",
+                    b" is a git folder that a .git file or link leads to, so it is locked, though ",
                     &opener,
                     b" opens it for writing",
                 ];
@@ -212,7 +229,7 @@ impl Gathered<'_> {
                     path,
                     b" lies in ",
                     common,
-                    b", a git folder that a .git file leads to, which nothing opens for writing",
+                    b", a git folder that a .git file or link leads to, which nothing opens for writing",
                 ];
                 return Err(refuse_at(&rule.from, reason.concat()));
             } else {

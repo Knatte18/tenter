@@ -11,7 +11,7 @@ These hold with the limits listed under [Not promised](#not-promised).
 - It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
 - It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
   [a cache of a pack](packs.md#caches).
-  Nor can it change [the git folder that a `.git` file there leads to](git.md#worktrees).
+  Nor can it change [the git folder that a `.git` file or link there leads to](git.md#worktrees).
   Commits, and the other commands that the policy lists, go through the git door,
   or to [a doorman of your own](#commits).
 - It cannot change another protected name that lay in a folder the policy opens, unless the policy opens that name.
@@ -93,9 +93,6 @@ These hold with the limits listed under [Not promised](#not-promised).
     one of another user, or one whose record is gone, as after a logout without `enable-linger`.
 - **A submodule you have not fetched can be filled by the agent**,
   and `git status` in your own project can then start what it left there.
-- **A git folder that a `.git` link leads to is open to the agent**
-  when the link lies in a folder that is open only for reading, and the git folder in one that is open for writing.
-  Where the agent can replace the link, no tent starts.
 - **A worktree's record can be open to the agent**, the folder in `worktrees/` that its `.git` file leads to,
   when the repository lies outside the opened folders and a line opens that record for writing.
   The agent can then lead git outside to another repository.
