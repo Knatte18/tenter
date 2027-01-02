@@ -106,6 +106,12 @@ The difference between the modes was then about 180 ms,
 and both were far slower than in the table.
 The cause was not found.
 
+Since the trial, the search for links that lead out looks only once at each folder that the links lead through,
+which makes the start faster.
+It was timed by turns with the code before, with folders of 11 660 links each in place of a real `.venv`.
+The medians of 15 starts on a busy machine were 220 ms in place of 312 with one folder, and 707 in place of 1140 with four.
+Each link is still read by itself, and so is what it leads to, so links still cost more than copies.
+
 ## Whether it works
 
 | What was tried | `copy` | `symlink` |

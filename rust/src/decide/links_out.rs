@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use super::levels::full_path;
 use super::lines::GIT_NAME;
 use super::look_up::{join, names, read_target};
-use crate::finished::{HeldLinks, Kind, LinkOut, List};
+use crate::finished::{Kind, LinkOut, List, PassedFolders};
 
 /// The most links that are named at once.
 const MOST_NAMED: usize = 10;
@@ -23,6 +23,7 @@ pub struct LinksIn {
 pub fn links_out(list: &List, found: &[LinksIn]) -> Vec<LinkOut> {
     let places = list.places.iter().map(|place| place.path.as_bytes());
     let places: HashSet<&[u8]> = places.collect();
+    let passed = PassedFolders::default();
     let mut links = Vec::new();
     for LinksIn { folder, names } in found {
         if !is_searched(list, folder) {
@@ -37,7 +38,7 @@ pub fn links_out(list: &List, found: &[LinksIn]) -> Vec<LinkOut> {
             let Some(target) = read_target(&path) else {
                 continue;
             };
-            if let Some(leads_to) = list.way_out(folder, &target, &HeldLinks::default()) {
+            if let Some(leads_to) = list.way_out_on_disk(folder, &target, &passed) {
                 let path = full_path(&path);
                 links.push(LinkOut { path, leads_to });
             }

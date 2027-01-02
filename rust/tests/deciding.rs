@@ -141,7 +141,7 @@ impl Drop for Machine {
 impl Machine {
     /// Makes a machine with the files in the tree.
     /// A name that ends in a slash is a folder, `a -> b` is a link, and `a = b` is a second name of the file b.
-    /// `\xff` in a name stands for that byte.
+    /// `\xff` in a name stands for that byte, and `BASE` in what a link holds for the machine's folder.
     /// No two machines at one time may have the same name.
     fn new(name: &str, tree: &[&str]) -> Self {
         let base = env::temp_dir().join(format!("tenter-deciding-{name}-{}", process::id()));
@@ -172,7 +172,7 @@ impl Machine {
             }
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             if let Some(target) = target {
-                symlink(target, path).unwrap();
+                symlink(target.replace("BASE", base.to_str().unwrap()), path).unwrap();
             } else if let Some(same_file) = same_file {
                 fs::hard_link(base.join(same_file), path).unwrap();
             } else {
@@ -525,7 +525,11 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
                 "project/missing -> new/../../beside", "project/shut -> closed/x", "project/closed/",
                 "project/hooks -> .git/hooks", "project/.git/out -> /", "project/tmp -> /tmp/x",
                 "project/read -> ../library/x", "library/out -> ../beside", "home/cache/out -> ../../beside",
-                "project/proc -> /proc/self/cwd/x"],
+                "project/proc -> /proc/self/cwd/x",
+                // Links that lead through folders, and a link, that the first of them has gone through.
+                "project/first -> sub/on/x", "project/second -> sub/on/y", "project/sub/on -> ../../beside",
+                "project/third -> BASE/project/sub/on", "project/last -> BASE/beside/z",
+                "project/inside -> BASE/project/sub/x"],
             "write: [.]\nread: [BASE/library]\nexclude: [./closed]", "cache: [~/cache]",
             &["write home/cache pack:1", "read library policy:3", "write project policy:2", "locked project/.git",
                 "closed-folder project/closed policy:4"], &[]),
@@ -558,8 +562,11 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
         if name == "links that lead out" {
             let got = list["links_out"].as_array().unwrap().iter();
             let got: Vec<_> = got.map(|link| (machine.short(&link["path"]), machine.short(&link["leads_to"]))).collect();
-            let want = [("project/hooks", "project/.git/hooks"), ("project/missing", "beside"), ("project/out", "beside"),
-                ("project/proc", "/proc/self/cwd/x"), ("project/shut", "project/closed/x"), ("project/tmp", "/tmp/x")];
+            let want = [("project/first", "beside/x"), ("project/hooks", "project/.git/hooks"),
+                ("project/last", "beside/z"), ("project/missing", "beside"), ("project/out", "beside"),
+                ("project/proc", "/proc/self/cwd/x"), ("project/second", "beside/y"),
+                ("project/shut", "project/closed/x"), ("project/sub/on", "beside"), ("project/third", "beside"),
+                ("project/tmp", "/tmp/x")];
             assert_eq!(got, want.map(|(path, leads_to)| (path.to_owned(), leads_to.to_owned())));
         }
         let widest = list["widest"].as_array().unwrap().iter();

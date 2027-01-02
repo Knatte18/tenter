@@ -325,6 +325,7 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
   It puts a path together only for a folder and for a name that may get a rule.
 - The same search notes the links in the folders open for writing,
   and those that [lead out](paths.md#links-that-lead-out) go in the list.
+  Many links can lead into one folder, so a folder in which the search has looked something up is not looked at again.
 - A folder that it cannot read stops the list.
   The refusal names the folder and the line that decides for it.
   When the folder is your own, it says to give the right back:

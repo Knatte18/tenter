@@ -1,12 +1,13 @@
 //! Tells which links lead out of what a finished list opens, and where they lead.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use super::{Kind, List};
 use crate::list::{FullPath, is_covered};
-use crate::look_up::{follow, read_target};
+use crate::look_up::{follow, parent, read_target};
 
 /// The first version of the list that holds the links that led out when it was made.
 const FIRST_WITH_LINKS_OUT: u64 = 12;
@@ -49,6 +50,29 @@ impl HeldLinks {
     }
 }
 
+/// The folders in which a search has looked something up, none of which counts as a link,
+/// so that none of them is read again.
+/// It holds for one search, since what lies on the disk can change.
+#[derive(Default)]
+pub(crate) struct PassedFolders(RefCell<HashSet<Vec<u8>>>);
+
+impl PassedFolders {
+    /// Returns what the link at the path holds on the disk, when one is there.
+    /// The folder around the path must be looked up.
+    fn target_at(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let mut passed = self.0.borrow_mut();
+        if passed.contains(path) {
+            return None;
+        }
+        // The path itself is left out, since most links lead to a file that no other link leads to.
+        let around = parent(path);
+        if !passed.contains(around) {
+            passed.insert(around.to_vec());
+        }
+        read_lasting_target(path)
+    }
+}
+
 /// Reports whether what lies at the full path depends on who asks, as it does below `/proc` and `/dev`.
 /// Those two folders themselves are the same for every process.
 fn depends_on_asker(path: &[u8]) -> bool {
@@ -69,8 +93,32 @@ impl List {
     /// for reading or writing. A place that is locked or closed, or where the tent has a file of its own, is none.
     /// The folder must be looked up, and the target must hold no zero byte.
     pub fn way_out(&self, folder: &[u8], target: &[u8], held: &HeldLinks) -> Option<FullPath> {
-        let on_disk = |path: &[u8]| held.target_at(path, read_lasting_target);
-        let leads_to = follow(folder, target, &on_disk, &depends_on_asker)?;
+        self.way_out_by(folder, target, &|path| {
+            held.target_at(path, read_lasting_target)
+        })
+    }
+
+    /// Returns where a link in the folder leads when it holds the target and only the links on the disk count,
+    /// when that is no place that the list opens for reading or writing. One `passed` serves the links of one search.
+    /// The folder must be looked up, and the target must hold no zero byte.
+    pub(crate) fn way_out_on_disk(
+        &self,
+        folder: &[u8],
+        target: &[u8],
+        passed: &PassedFolders,
+    ) -> Option<FullPath> {
+        self.way_out_by(folder, target, &|path| passed.target_at(path))
+    }
+
+    /// Returns where the target leads from the folder by the links that `link_at` tells of,
+    /// when that is no place that the list opens.
+    fn way_out_by(
+        &self,
+        folder: &[u8],
+        target: &[u8],
+        link_at: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
+    ) -> Option<FullPath> {
+        let leads_to = follow(folder, target, link_at, &depends_on_asker)?;
         (!self.opens_place_of(&leads_to)).then(|| {
             FullPath::new(leads_to).expect("a followed path is full and holds no zero byte")
         })

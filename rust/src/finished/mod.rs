@@ -22,6 +22,7 @@ use crate::list::{
     objects,
 };
 use crate::look_up::{Found, find_program, follow, look_up, read_target};
+pub(crate) use links_out::PassedFolders;
 pub use links_out::{HeldLinks, LinkOut};
 pub(crate) use network::Network;
 pub(crate) use settled::settled_form;
