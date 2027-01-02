@@ -19,6 +19,7 @@ use rustix::process::{
     Pid, Signal, getpgrp, getpid, getppid, set_parent_process_death_signal, setsid,
 };
 use rustix::termios::tcsetpgrp;
+use signal_hook::low_level::raise;
 
 /// The number of input.
 const INPUT: RawFd = 0;
@@ -137,6 +138,15 @@ fn change_blocked(how: c_int, signals: &SignalSet) -> io::Result<SignalSet> {
         return Err(io::Error::from_raw_os_error(error));
     }
     Ok(before)
+}
+
+/// Sends the signal to this thread, does the work, only then lets the signal take effect, and returns what the work
+/// returns. A signal that stops a process never takes effect when `SIGCONT` comes meanwhile.
+pub fn raise_before<T>(signal: Signal, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let before = change_blocked(ALSO_BLOCK, &SignalSet::of(signal))?;
+    let done = raise(signal.as_raw()).and_then(|()| work());
+    change_blocked(BLOCK_ONLY, &before)?;
+    done
 }
 
 /// Marks every open file above 2, so that no program this process starts gets it by accident.

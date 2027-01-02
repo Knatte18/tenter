@@ -11,20 +11,32 @@ use rustix::process::{
 use signal_hook::consts::SIGTSTP;
 use signal_hook::low_level::raise;
 
-use crate::kernel::{Action, set_action};
+use crate::kernel::{Action, raise_before, set_action};
 
-/// Who stops.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Stopping {
-    ThisProcess,
-    /// The rest of the process group stops first, as with the key `Ctrl-Z`.
-    WholeGroup,
-}
-
-/// Stops this process as `SIGTSTP` does, and returns when it has been continued.
+/// Stops the whole process group as the key `Ctrl-Z` does, and returns when this process has been continued.
 /// It returns at once when nobody could continue the process.
 /// When the last one who could ends meanwhile, it returns too, and the process gets `SIGHUP`.
-pub fn stop(who: Stopping) -> io::Result<()> {
+pub fn stop_group() -> io::Result<()> {
+    stop(|| Ok(kill_current_process_group(Signal::TSTP)?))
+}
+
+/// Stops this process alone, and otherwise does as `stop_group`.
+/// It does not stop when `is_continued` returns true, which must tell whether a `SIGCONT` that was caught came after
+/// what this process stops for. No `SIGCONT` is caught any more when it is called.
+pub fn stop_alone(is_continued: impl FnOnce() -> bool) -> io::Result<()> {
+    stop(|| {
+        if is_continued() {
+            // The kernel drops a waiting signal that is ignored.
+            set_action(Signal::TSTP, &Action::IGNORE)?;
+        }
+        Ok(())
+    })
+}
+
+/// Calls `begin` and stops this process as `SIGTSTP` does, and returns when the process has been continued.
+/// A `SIGCONT` that comes once this stop waits, as it does when `begin` is called, takes it back.
+/// It does not take back a stop that `begin` sends after it.
+fn stop(begin: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let parent = getppid();
     let chosen = parent_process_death_signal()?;
     // The kernel hangs up and continues a stopped group that nobody else can continue, but only looks as a shell ends.
@@ -32,13 +44,16 @@ pub fn stop(who: Stopping) -> io::Result<()> {
     if chosen.is_none() {
         set_parent_process_death_signal(Some(Signal::CONT))?;
     }
-    let at_stop = set_action(Signal::TSTP, &Action::IGNORE)?;
-    if who == Stopping::WholeGroup {
-        kill_current_process_group(Signal::TSTP)?;
-    }
-    set_action(Signal::TSTP, &Action::DEFAULT)?;
-    // The signal that continues this process must not be passed on later, when the program may have stopped again.
-    let at_continue = set_action(Signal::CONT, &Action::DEFAULT)?;
+    let at_stop = set_action(Signal::TSTP, &Action::DEFAULT)?;
+    // A shell can see another process of the group stop, and continue the group before this process has stopped.
+    // The stop must be waiting by then, since only then does the kernel drop it.
+    let at_continue = raise_before(Signal::TSTP, || {
+        // The signal that continues this process must not be passed on later, when the program may have stopped again.
+        // It is caught until the stop waits, so that one that comes before that is not lost.
+        let at_continue = set_action(Signal::CONT, &Action::DEFAULT)?;
+        begin()?;
+        Ok(at_continue)
+    })?;
     let is_hung_up = stop_until_continued(parent)?;
     set_action(Signal::CONT, &at_continue)?;
     set_action(Signal::TSTP, &at_stop)?;
@@ -49,12 +64,12 @@ pub fn stop(who: Stopping) -> io::Result<()> {
     Ok(())
 }
 
-/// Stops this process by the default action of `SIGTSTP`, which the kernel does not carry out when nobody could
-/// continue the process. `parent` is the parent from before the kernel was asked to tell of its end.
+/// Stops this process again for as long as only the end of its parent has continued it.
+/// It must have been stopped once, by the default action of `SIGTSTP`, which the kernel does not carry out when nobody
+/// could continue the process. `parent` is the parent from before the kernel was asked to tell of its end.
 /// Returns whether the last one who could continue the process has ended meanwhile.
 fn stop_until_continued(mut parent: Option<Pid>) -> io::Result<bool> {
     loop {
-        raise(SIGTSTP)?;
         let now = getppid();
         if now == parent {
             return Ok(false);
@@ -64,6 +79,7 @@ fn stop_until_continued(mut parent: Option<Pid>) -> io::Result<bool> {
         if is_group_orphaned()? {
             return Ok(true);
         }
+        raise(SIGTSTP)?;
     }
 }
 

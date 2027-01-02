@@ -332,20 +332,22 @@ func TestDaemonEndsWithTheFolderOfItsCamp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			project := tenttest.NewCamp(t, "write: [.]")
-			campFolder := project.CampFolder(t)
+			campFolder, daemon := project.CampFolder(t), project.ProgramID(t)
 			lock, err := os.Open(filepath.Join(campFolder, "program.lock"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { lock.Close() })
 			script := exec.Command("sh", "-ec", tt.script)
 			script.Dir, script.Env = project.Folder, append(os.Environ(), "CAMP="+campFolder)
 			if got := tenttest.Run(t, script); got.Code != 0 {
 				t.Fatal(got.Errors)
 			}
+			waitUntilEnded(t, daemon)
 			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)
 			}
+			// The clean-up finds the lock taken for a while, though the daemon is gone.
+			time.AfterFunc(500*time.Millisecond, func() { lock.Close() })
 			if tt.fault == "" {
 				if target, err := os.ReadFile(filepath.Join(project.Folder, "target")); len(target) > 0 {
 					t.Errorf("the daemon wrote %q, %v through the link", target, err)

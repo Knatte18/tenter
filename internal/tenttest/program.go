@@ -6,6 +6,7 @@ package tenttest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -210,7 +211,9 @@ func endProcess(t *testing.T, files string, signal syscall.Signal) {
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
 		return
 	}
-	if err := syscall.Kill(readProcessID(t, files+".json"), signal); err != nil {
+	// The process of the camp can be gone while the lock is still taken.
+	// A process that another test is starting can hold a copy of the open file for a moment.
+	if err := syscall.Kill(readProcessID(t, files+".json"), signal); err != nil && !errors.Is(err, syscall.ESRCH) {
 		t.Error(err)
 	} else if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Error(err)

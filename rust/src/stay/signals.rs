@@ -3,12 +3,13 @@
 use std::ffi::c_int;
 use std::fs;
 use std::io;
+use std::mem;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::process;
 use std::thread;
 
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use signal_hook::consts::{
     SIGCONT, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGUSR1, SIGUSR2, SIGWINCH,
@@ -16,7 +17,7 @@ use signal_hook::consts::{
 use signal_hook::iterator::backend::SignalDelivery;
 use signal_hook::iterator::exfiltrator::SignalOnly;
 
-use super::stop::{Stopping, stop};
+use super::stop::{stop_alone, stop_group};
 use crate::NOT_STARTED;
 use crate::first::{Arriving, Message};
 use crate::refusal::Refusal;
@@ -26,12 +27,31 @@ use crate::terminal::Terminal;
 /// All but `SIGWINCH`, which tells of a new size of the window, are for the program.
 const CAUGHT: [c_int; 7] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2, SIGWINCH];
 
+/// At once, as the longest wait for a file.
+const NO_WAIT: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
+
+/// What `SIGTSTP` and `SIGCONT` have asked of this process since it stopped last.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Nothing,
+    ToStop,
+    /// `SIGCONT` came after `SIGTSTP`, and before this process had stopped.
+    ToGoOnAfterAll,
+}
+
 /// The signals for the program, which are caught for as long as this process lives.
 /// `SIGTSTP` stops this process by itself until the program is about to start.
 pub struct Signals {
     caught: SignalDelivery<UnixStream, SignalOnly>,
     /// Whether this process was started to ignore `SIGTSTP`.
     ignores_stop: bool,
+    asked: Asked,
+    /// Signals that came while this process was about to stop, and that nobody has acted on yet.
+    /// `SIGTSTP` and `SIGCONT` are never among them.
+    late: Vec<c_int>,
 }
 
 impl Signals {
@@ -47,6 +67,8 @@ impl Signals {
         Ok(Self {
             caught,
             ignores_stop: ignored.has(SIGTSTP),
+            asked: Asked::Nothing,
+            late: Vec::new(),
         })
     }
 
@@ -99,7 +121,7 @@ impl Signals {
                 return Ok(Some(number));
             }
             if is_stopped {
-                stop(Stopping::ThisProcess)?;
+                self.stop_unless_continued()?;
             }
             if readable[0] {
                 return Ok(None);
@@ -145,7 +167,7 @@ impl Signals {
             match arriving.read(socket) {
                 Ok(Some(Message::Ended(code))) => return Ok(Some(code)),
                 Ok(Some(Message::Stopped)) => {
-                    stop_without_terminal(terminal)?;
+                    self.stop_without_terminal(terminal)?;
                     send(SIGCONT);
                 }
                 Ok(_) => {}
@@ -160,7 +182,7 @@ impl Signals {
         loop {
             let (caught, readable) = self.wait_beside(&[file.as_fd()])?;
             if caught.contains(&SIGTSTP) {
-                stop_without_terminal(terminal)?;
+                self.stop_without_terminal(terminal)?;
             }
             if readable[0] {
                 return Ok(());
@@ -189,14 +211,57 @@ impl Signals {
         }
     }
 
+    /// Stops this process, without the terminal outside, and returns when it has been continued.
+    fn stop_without_terminal(&mut self, terminal: &mut Terminal) -> io::Result<()> {
+        // With changed settings, the key Ctrl-Z stopped nobody outside.
+        if terminal.give_back() {
+            stop_group()?;
+            self.asked = Asked::Nothing;
+        } else {
+            self.stop_unless_continued()?;
+        }
+        terminal.take();
+        Ok(())
+    }
+
+    /// Stops this process alone, unless `SIGCONT` has come after the `SIGTSTP` that asked for it.
+    /// Returns when the process has been continued.
+    fn stop_unless_continued(&mut self) -> io::Result<()> {
+        stop_alone(|| {
+            let caught = self.take_caught().into_iter();
+            // The stop, or going on after all, answers both of these.
+            let late = caught.filter(|signal| !matches!(*signal, SIGTSTP | SIGCONT));
+            self.late.extend(late);
+            self.asked == Asked::ToGoOnAfterAll
+        })?;
+        self.asked = Asked::Nothing;
+        Ok(())
+    }
+
+    /// Returns the signals that have come and were not returned before, and notes what they ask of this process.
+    fn take_caught(&mut self) -> Vec<c_int> {
+        let mut caught: Vec<c_int> = self.caught.pending().collect();
+        // The library loses the order the signals came in. A program that goes on by mistake can be stopped again,
+        // while one that stays stopped looks hung, so SIGCONT goes last.
+        caught.sort_by_key(|&signal| signal == SIGCONT);
+        if caught.contains(&SIGTSTP) {
+            self.asked = Asked::ToStop;
+        }
+        if caught.contains(&SIGCONT) && self.asked == Asked::ToStop {
+            self.asked = Asked::ToGoOnAfterAll;
+        }
+        caught
+    }
+
     /// Waits until a signal has come or one of the files can be read.
     /// Returns the signals, and for each file, in their order, whether it can be read.
     fn wait_beside(&mut self, files: &[BorrowedFd]) -> io::Result<(Vec<c_int>, Vec<bool>)> {
         let mut watched = vec![PollFd::new(self.caught.get_read(), PollFlags::IN)];
         let files = files.iter();
         watched.extend(files.map(|&file| PollFd::from_borrowed_fd(file, PollFlags::IN)));
+        let longest = (!self.late.is_empty()).then_some(&NO_WAIT);
         loop {
-            match poll(&mut watched, None) {
+            match poll(&mut watched, longest) {
                 Ok(_) => break,
                 Err(Errno::INTR) => {}
                 Err(error) => return Err(error.into()),
@@ -206,10 +271,8 @@ impl Signals {
             .iter()
             .map(|file| !file.revents().is_empty())
             .collect();
-        let mut caught: Vec<c_int> = self.caught.pending().collect();
-        // The library loses the order the signals came in. A program that goes on by mistake can be stopped again,
-        // while one that stays stopped looks hung, so SIGCONT goes last.
-        caught.sort_by_key(|&signal| signal == SIGCONT);
+        let mut caught = mem::take(&mut self.late);
+        caught.extend(self.take_caught());
         Ok((caught, readable))
     }
 }
@@ -227,19 +290,6 @@ fn find_an_end(caught: impl IntoIterator<Item = c_int>) -> Option<c_int> {
     caught
         .into_iter()
         .find(|signal| !matches!(*signal, SIGTSTP | SIGCONT | SIGWINCH))
-}
-
-/// Stops this process, without the terminal outside, and returns when it has been continued.
-fn stop_without_terminal(terminal: &mut Terminal) -> io::Result<()> {
-    // With changed settings, the key Ctrl-Z stopped nobody outside.
-    let who = if terminal.give_back() {
-        Stopping::WholeGroup
-    } else {
-        Stopping::ThisProcess
-    };
-    stop(who)?;
-    terminal.take();
-    Ok(())
 }
 
 /// Gives `send` a signal that is for the program, and what the program needs to act on it.

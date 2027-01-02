@@ -3,6 +3,7 @@
 package cli_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,14 +75,17 @@ func TestRunFromATerminal(t *testing.T) {
 	terminal.WaitFor(t, "interrupted 2")
 	terminal.Type(t, "fetch\r")
 	terminal.WaitFor(t, `200 "served"`)
-	terminal.Type(t, "\x1a")
-	terminal.WaitFor(t, "Stopped")
-	// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.
-	terminal.WaitFor(t, "$ ")
-	terminal.Type(t, "fg\r")
-	terminal.WaitFor(t, "fg\r\nsh outside.sh")
-	terminal.Type(t, "typed\r")
-	terminal.WaitFor(t, "<typed>")
+	// The shell sees only the script stop, and can continue both before tenter run itself has stopped.
+	for round := range 30 {
+		terminal.Type(t, "\x1a")
+		terminal.WaitFor(t, "Stopped")
+		// The terminal shows what is typed at once, so "fg" typed before the prompt would not stand next to the job's name.
+		terminal.WaitFor(t, "$ ")
+		terminal.Type(t, "fg\r")
+		terminal.WaitFor(t, "fg\r\nsh outside.sh")
+		terminal.Type(t, fmt.Sprintf("typed%d\r", round))
+		terminal.WaitFor(t, fmt.Sprintf("<typed%d>", round))
+	}
 	terminal.Type(t, "end\r")
 	terminal.WaitFor(t, "code 3")
 	if after := terminal.Settings(t); after != before {
@@ -224,6 +228,33 @@ func TestSignalsAndLimitsReachTheProgram(t *testing.T) {
 	if err := caught.Wait(); caught.ProcessState.ExitCode() != 9 {
 		t.Errorf("a program that lives through TERM gave %v; want its own exit status 9", err)
 	}
+
+	// The program stops only after CONT has come, so tenter run has not stopped by then either.
+	continued := project.Command("run", "sh", "-c", `
+		trap 'asked=1' TSTP
+		trap 'continued=1' CONT
+		echo ready
+		# TSTP would stop a program that waits, so the shell itself does.
+		until test "$asked"; do :; done
+		echo > asked
+		until test "$continued"; do sleep 0.01; done
+		kill -STOP $$
+		exit 7`)
+	// The kernel stops a process group only when a member has a parent in another group of the same session.
+	continued.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	tenttest.StartReady(t, continued)
+	if err := continued.Process.Signal(syscall.SIGTSTP); err != nil {
+		t.Fatal(err)
+	}
+	waitForFile(t, filepath.Join(project.Folder, "asked"))
+	if err := continued.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	hung := time.AfterFunc(20*time.Second, func() { _ = continued.Process.Kill() })
+	if err := continued.Wait(); continued.ProcessState.ExitCode() != 7 {
+		t.Errorf("tenter run that was continued before it had stopped gave %v; want the program's exit status 7", err)
+	}
+	hung.Stop()
 
 	const memory = "8000000"
 	command := project.Command("run", "sh", "-c", "ulimit -v")

@@ -157,7 +157,7 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Make a new namespace, mount a folder, use the processor's other sets of call numbers, or raise the limit on core dumps | Start programs, threads and pipes |
 | Type into the terminal outside | Use the terminal, `Ctrl-C`, `Ctrl-Z` with `fg`, and the window's size, and find the terminal's settings unchanged after |
 | Live on after the program ends, also with `setsid`, and when `tenter run` is killed | Run in the background until then |
-| Stay stopped for good when the shell outside is gone | Go on after a hangup that the program catches |
+| Stay stopped for good when the shell outside is gone, or when it is continued before it has stopped | Go on after a hangup that the program catches |
 | Read a variable or an open file from outside | Read a variable under `env`, and use input and output through pipes |
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
