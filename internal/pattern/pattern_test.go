@@ -411,6 +411,8 @@ func TestDirectLibrariesAreTheListedOnes(t *testing.T) {
 		{"go.mod", goLibraries, []string{"golang.org/x/sys"}},
 		{"rust/Cargo.toml", rustLibraries, []string{
 			"base64",
+			"clap",
+			"clap_complete",
 			"jiff",
 			"landlock",
 			"rustix",

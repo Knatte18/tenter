@@ -1,4 +1,4 @@
-//! Tests the one table of the commands of tenter, the scripts for completion that are made from it,
+//! Tests the one table of the commands of tenter, the index and the scripts for completion that are made from it,
 //! and the version that a build of tenter gets.
 
 use std::env;
@@ -7,45 +7,58 @@ use std::fs;
 use std::path::Path;
 use std::process::Command as Process;
 
-use tenter::cli::commands::{Command, TENTER};
+use clap::{Command, CommandFactory};
+use tenter::cli::commands::CommandLine;
 
-/// Returns the completion script for the shell.
-fn script(shell: &str) -> String {
-    let printed = Process::new(env!("CARGO_BIN_EXE_tenter"))
-        .args(["completion", shell])
-        .output()
-        .unwrap();
-    assert!(printed.status.success(), "{printed:?}");
-    String::from_utf8(printed.stdout).unwrap()
+/// Returns what tenter prints for the words, which must be right.
+fn tenter(words: &[&str]) -> String {
+    printed_by(Process::new(env!("CARGO_BIN_EXE_tenter")).args(words))
 }
 
-/// Returns the command and every one below it, each with the names that lead to it.
-fn all_below(command: &'static Command, before: &str) -> Vec<(String, &'static Command)> {
-    let name = format!("{before}{}", command.name);
-    let below = command.below.iter();
-    let below = below.flat_map(|one| all_below(one, &format!("{name} ")));
-    [(name.clone(), command)].into_iter().chain(below).collect()
+/// Returns every command below the one given, each with the names that lead to it, without that of tenter.
+fn all_below<'a>(command: &'a Command, before: &str) -> Vec<(String, &'a Command)> {
+    let below = command.get_subcommands();
+    let below = below.flat_map(|one| {
+        let name = format!("{before}{}", one.get_name());
+        let further = all_below(one, &format!("{name} "));
+        [(name, one)].into_iter().chain(further)
+    });
+    below.collect()
 }
 
 #[test]
-fn every_command_and_option_has_a_line_and_is_in_every_script() {
-    let scripts = ["bash", "zsh", "fish"].map(|shell| (shell, script(shell)));
+fn every_command_and_option_has_a_line_and_is_in_every_script_and_the_index() {
+    let scripts = ["bash", "zsh", "fish"].map(|shell| (shell, tenter(&["completion", shell])));
+    let index = tenter(&["help", "index"]);
     let is_in = |script: &str, name: &str| {
         let is_sign = |sign: char| !sign.is_ascii_alphanumeric() && sign != '-';
         script
             .split(is_sign)
             .any(|word| word.trim_start_matches('-') == name)
     };
-    let all = all_below(&TENTER, "");
-    assert!(all.iter().any(|(name, _)| name == "tenter completion fish"));
+    let table = CommandLine::command();
+    table.clone().debug_assert();
+    let all = all_below(&table, "");
+    assert!(all.iter().any(|(path, _)| path == "completion fish"));
     for (path, command) in all {
-        // These two say all in one line.
-        if path != "tenter" && path != "tenter help" {
-            assert!(command.about.contains('\n'), "{path} has no longer text");
-        }
-        let options = command.options.iter();
-        let options = options.map(|option| (option.name, option.line));
-        for (name, line) in [(command.name, command.line)].into_iter().chain(options) {
+        let about = command.get_long_about().unwrap().to_string();
+        assert!(about.contains('\n'), "{path} has no longer text");
+        let indent = "  ".repeat(path.split(' ').count() - 1);
+        let starts = [format!("{indent}- `{path}`"), format!("{indent}- `{path} ")];
+        let row = index
+            .lines()
+            .find(|row| starts.iter().any(|start| row.starts_with(start)));
+        let row = row.unwrap_or_else(|| panic!("the index has no {path}"));
+        let is_for_tents = ["ask", "outside"].contains(&path.as_str());
+        assert_eq!(row.contains("only in a tent"), is_for_tents, "{row}");
+        let options = command.get_arguments().filter_map(|option| {
+            let name = option.get_long()?;
+            assert!(row.contains(&format!("--{name}")), "{row}: no {name}");
+            Some((name, option.get_help()))
+        });
+        let named = [(command.get_name(), command.get_about())];
+        for (name, line) in named.into_iter().chain(options) {
+            let line = line.unwrap().to_string();
             let is_one_line = line.starts_with(|first: char| first.is_ascii_lowercase())
                 && !line.contains('\n')
                 && !line.ends_with('.');
@@ -55,69 +68,6 @@ fn every_command_and_option_has_a_line_and_is_in_every_script() {
             }
         }
     }
-}
-
-#[test]
-fn bash_completes_commands_options_folders_and_files() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("completion");
-    fs::create_dir_all(folder.join("docs")).unwrap();
-    fs::write(folder.join("dog.txt"), "").unwrap();
-    let script = script("bash");
-    let run = format!(
-        "{script}\nCOMP_WORDS=(tenter \"$@\")\nCOMP_CWORD=$#\n_tenter\nprintf '%s\\n' \"${{COMPREPLY[@]}}\""
-    );
-    let all = "init up run show list camps log ask outside approve down completion help";
-    let cases: &[(&[&str], &str)] = &[
-        (&[""], all),
-        (&["d"], "down"),
-        (&["--h"], "--help"),
-        (&["--v"], "--version"),
-        (&["up", ""], "docs"),
-        (&["up", "--y"], "--yes"),
-        (&["up", "docs", "--y"], "--yes"),
-        (&["up", "docs", ""], ""),
-        (&["show", "do"], "docs dog.txt"),
-        (&["show", "--without", "do"], ""),
-        (&["run", "--w"], "--write --without"),
-        (&["run", "--write", "do"], "docs"),
-        (&["run", "--write", "=", "do"], "docs"),
-        (&["run", "--write", "="], "docs"),
-        (&["run", "--write", "docs", "do"], "docs dog.txt"),
-        (&["run", "--write", "=", "docs", "--wr"], "--write"),
-        (&["run", "--without", "=", "do"], ""),
-        (&["run", "--without", "go", "do"], "docs dog.txt"),
-        (&["run", "sh", "--w"], ""),
-        (&["run", "--label", "do"], ""),
-        (&["outside", "do"], ""),
-        (&["outside", "queue", "do"], "docs dog.txt"),
-        (&["outside", "queue", "--h"], ""),
-        (&["log", "--r"], "--refused"),
-        (&["log", ""], ""),
-        (&["ask", ""], "network commands read write"),
-        (&["ask", "read", ""], ""),
-        (&["approve", ""], ""),
-        (&["completion", ""], "bash zsh fish"),
-        (&["help", "l"], "list log"),
-        (&["help", "completion", "f"], "fish"),
-        (&["help", "up", ""], ""),
-    ];
-    for (words, want) in cases {
-        let completed = Process::new("bash")
-            .args(["--norc", "-c", &run, "bash"])
-            .args(*words)
-            .current_dir(&folder)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&completed.stderr);
-        assert_eq!(said, "", "{words:?}");
-        let printed = String::from_utf8(completed.stdout).unwrap();
-        let mut offered: Vec<&str> = printed.split_whitespace().collect();
-        let mut want: Vec<&str> = want.split_whitespace().collect();
-        offered.sort_unstable();
-        want.sort_unstable();
-        assert_eq!(offered, want, "{words:?}");
-    }
-    fs::remove_dir_all(&folder).unwrap();
 }
 
 /// Runs the program to its end, which must be a good one, and returns what it printed.

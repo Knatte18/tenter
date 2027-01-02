@@ -403,7 +403,10 @@ The names lead to the end of the key in the file, one for each level.
 
 - **The one table of commands** is `rust/src/cli/commands.rs`.
   It has every command, with its options and a line of help for each.
-  The help and the completion scripts are made from it.
+  `clap` reads the command line by it, and prints the help. The completion scripts and `tenter help index` are made from it too.
+  The index marks the commands that work only in a tent.
+- **A command line that is refused ends with 125**, where `clap` by itself gives 2.
+  Its message is put on one line, and what the user wrote in it is made safe to print.
 - **A completion script is fixed text.** It offers commands, options, and folders and files, and starts no program of tenter's.
   It offers no packs after `--without`, since it does not read the policy.
 - **No command runs as root, and only `tenter ask` and `tenter outside` run in a tent.**
@@ -905,6 +908,8 @@ These are the direct libraries of `tenter`, and [`PATTERN.md`](../../PATTERN.md)
 | --- | --- |
 | `saphyr-parser` | Read YAML with the line of each part, and with the anchors and tags that a policy may not have |
 | `serde`, `serde_json` | Read the list, and refuse what is unknown or comes twice |
+| `clap` | Read the command line, print the help, and suggest a near name for a misspelt one |
+| `clap_complete` | Write the completion scripts |
 | `base64` | Bytes in the list |
 | `jiff` | Read the date that a key ends at and the times in the network log, and print times in the time zone of the user |
 | `rustix` | Kernel calls without `unsafe` |
@@ -912,6 +917,7 @@ These are the direct libraries of `tenter`, and [`PATTERN.md`](../../PATTERN.md)
 | `signal-hook` | Catch signals without `unsafe` |
 | `seccompiler` | The form of a step in a filter, and to set the filter for each order in a tent that already runs |
 
+`clap` brings `clap_builder`, `clap_lex`, `anstyle` and `strsim` along, and `clap_derive` with `heck` for the build alone.
 `jiff` brings `jiff-core` along.
 `log`, `jiff-static`, `portable-atomic` and `portable-atomic-util` stand in `Cargo.lock` because of it too,
 but no build for Linux on `amd64` compiles them.

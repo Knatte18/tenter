@@ -84,7 +84,7 @@ func TestReleasedFilesMakeACommitTogether(t *testing.T) {
 	if got := tenttest.Run(t, build); got.Code != 0 {
 		t.Fatalf("go build ended with %d: %s", got.Code, got.Errors)
 	}
-	mustSay("\nUsage:\n  tenter ", 0, tenter, "--help")
+	mustSay("\nUsage: tenter ", 0, tenter, "--help")
 	mustSay("tenter up starts it", 125, proxy, "--help")
 
 	campFolder := project.CampFolder(t)

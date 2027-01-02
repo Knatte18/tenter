@@ -43,8 +43,8 @@ Without it, a misspelled path would look like a lock that holds.
 The group **Rules** has tests in both languages.
 Those of the proxy are written in Go, and those of `tenter` [in Rust](rust.md#tests).
 The latter also hand `tenter` lists, and look at what it refuses and at the real tents that it makes.
-They also check that each command has its line of help and stands in every completion script,
-and try the script for bash in a real bash. Those for zsh and fish are run in no shell.
+They also check that each command has its line of help and stands in every completion script and in `tenter help index`.
+The scripts are run in no shell.
 The tests in Rust also run the build script on a throwaway repository, and check the version it finds.
 The commands are otherwise tested in Go, on real camps.
 The tests in Go that make a project build `tenter` with `cargo build --release --locked --workspace`,

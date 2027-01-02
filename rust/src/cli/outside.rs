@@ -15,5 +15,10 @@ pub fn outside(machine: &Machine, arguments: &[OsString]) -> Result<ExitCode, Re
             "tenter outside works only in a tent: outside, run the command itself",
         ));
     }
+    if arguments.is_empty() {
+        return Err(Refusal::new(
+            "name a command, as in tenter outside start-db: /etc/tenter names those that this tent has",
+        ));
+    }
     run_outside(arguments.iter().cloned()).map(ExitCode::from)
 }

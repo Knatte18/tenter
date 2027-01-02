@@ -2,7 +2,6 @@
 //! the scripts for completion, and what each command does.
 
 mod approve;
-mod arguments;
 mod ask;
 mod camps;
 mod certificates;
@@ -16,6 +15,7 @@ mod help;
 mod init;
 mod list;
 mod missing_folders;
+mod mistake;
 mod one_path;
 mod output;
 mod outside;
@@ -36,11 +36,13 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
+use std::iter;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use clap::Parser;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rustix::process::{Signal, geteuid};
@@ -51,8 +53,7 @@ use crate::helper::Waits;
 use crate::kernel::{self, Action};
 use crate::list::Text;
 use crate::refusal::Refusal;
-use arguments::Asked;
-use commands::Does;
+use commands::{Command, CommandLine, FOR_TENTS};
 use output::Output;
 
 /// What a cell shows when it has no value.
@@ -60,9 +61,6 @@ const NO_VALUE: &str = "-";
 
 /// What a cell shows when its value is not known.
 const UNKNOWN: &str = "unknown";
-
-/// The line that says which version this is.
-const VERSION_LINE: &str = concat!("tenter ", env!("TENTER_VERSION"), "\n");
 
 /// The full name of the commit that this program was built from, which is empty when that is not known.
 const COMMIT: &str = env!("TENTER_COMMIT");
@@ -181,92 +179,117 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
     kernel::set_action(Signal::PIPE, &Action::DEFAULT)
         .map_err(|error| Refusal::because("a signal cannot be set", error))?;
     let checked = machine.check();
-    let asked = match Asked::read(line) {
-        Ok(asked) => asked,
-        Err(wrong) if wrong.command.does.is_for_tents() && machine.is_tent()? => {
-            return Err(wrong.refusal);
+    let name = OsString::from("tenter");
+    let command = match CommandLine::try_parse_from(iter::once(&name).chain(line)) {
+        Ok(asked) => asked.command,
+        Err(text) if !text.use_stderr() => {
+            if let Some(refusal) = mistake::mistaken_option(line) {
+                return Err(told(line, machine, checked, refusal)?);
+            }
+            print(&text.to_string())?;
+            return Ok(ExitCode::SUCCESS);
         }
-        Err(wrong) => return Err(checked.err().unwrap_or(wrong.refusal)),
+        Err(mistake) => {
+            let refusal = mistake::refusal_of(mistake);
+            return Err(told(line, machine, checked, refusal)?);
+        }
     };
     let camps = Camps {
         folder: machine.runtime_folder.clone(),
     };
-    match asked.command().does {
-        _ if asked.wants_help => print(&help::text(&asked.path))?,
-        _ if asked.wants_version() => print(VERSION_LINE)?,
-        Does::Help => match help::asked_for(&asked.arguments) {
+    match command {
+        Command::Help { names } => match help::asked_for(&names) {
             Ok(text) => print(&text)?,
             Err(wrong) => return Err(checked.err().unwrap_or(wrong)),
         },
-        Does::Script(shell) => {
-            let is_described = !asked.is_on("no-descriptions");
-            print(&completion::script(shell, is_described))?;
-        }
-        Does::Init => {
+        Command::Completion { script } => print(&completion::script(&script))?,
+        Command::Init { folder } => {
             checked?;
-            init::init(asked.arguments.first().map(Path::new))?;
+            init::init(folder.as_deref())?;
         }
-        Does::Up => {
+        Command::Up { folder, yes } => {
             checked?;
-            let folder = asked.arguments.first().map(OsString::as_os_str);
-            return up::up(&camps, machine, folder, asked.is_on("yes"));
+            let folder = folder.as_deref().map(Path::as_os_str);
+            return up::up(&camps, machine, folder, yes);
         }
-        Does::Run => {
+        Command::Run {
+            write,
+            left_out,
+            label,
+            program,
+        } => {
             checked?;
-            let [program, arguments @ ..] = asked.arguments.as_slice() else {
-                unreachable!("a line that names no program is refused");
-            };
-            let asked = run::Asked {
-                program,
-                arguments,
-                only_write: asked.values_for("write"),
-                without: left_out(&asked),
-                label: asked.values_for("label").pop(),
+            let asked = match program.as_slice() {
+                [program, arguments @ ..] if !program.is_empty() => run::Asked {
+                    program,
+                    arguments,
+                    only_write: write.iter().map(|folder| folder.as_os_str()).collect(),
+                    without: each_once(&left_out.packs),
+                    label: label.as_deref(),
+                },
+                _ => {
+                    return Err(Refusal::new("name a program, as in tenter run bash"));
+                }
             };
             match run::run(&camps, machine, &asked)? {}
         }
-        Does::List => {
+        Command::List => {
             checked?;
             list::list(&camps)?;
         }
-        Does::Camps => {
+        Command::Camps { json } => {
             checked?;
-            camps::camps(&camps, asked.is_on("json"))?;
+            camps::camps(&camps, json)?;
         }
-        Does::Show => {
+        Command::Show { path, left_out } => {
             checked?;
-            let path = asked.arguments.first().map(OsString::as_os_str);
-            show::show(&camps, machine, path, left_out(&asked))?;
+            let path = path.as_deref().map(Path::as_os_str);
+            show::show(&camps, machine, path, each_once(&left_out.packs))?;
         }
-        Does::Log => {
+        Command::Log { refused } => {
             checked?;
             let found = current_camp(&camps, ": tenter up starts one")?;
-            if asked.is_on("refused") {
+            if refused {
                 refused::show(&found)?;
             } else {
                 requests::show(&found)?;
             }
         }
-        Does::Ask => propose::propose(machine, &asked.arguments)?,
-        Does::Outside => return outside::outside(machine, &asked.arguments),
-        Does::Approve => {
+        Command::Ask { proposal } => propose::propose(machine, &proposal)?,
+        Command::Outside { words } => return outside::outside(machine, &words),
+        Command::Approve { number } => {
             checked?;
-            let number = asked.arguments.first().map(OsString::as_os_str);
-            return approve::approve(&camps, machine, number);
+            return approve::approve(&camps, machine, number.as_deref());
         }
-        Does::Down => {
+        Command::Down { yes } => {
             checked?;
-            down::down(&camps, machine.stop_waits, asked.is_on("yes"))?;
+            down::down(&camps, machine.stop_waits, yes)?;
         }
-        Does::Group => unreachable!("a line that names no command of a group is refused"),
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// Returns the names given with `--without`, each once.
-fn left_out(asked: &Asked) -> Vec<Text> {
+/// Returns what to tell about a line that is not written right: the refusal of the line itself in a tent,
+/// when the line begins with a command for tents, and elsewhere first why tenter may not run, if it may not.
+fn told(
+    line: &[OsString],
+    machine: &Machine,
+    checked: Result<(), Refusal>,
+    of_line: Refusal,
+) -> Result<Refusal, Refusal> {
+    let is_for_tents = line
+        .first()
+        .is_some_and(|word| FOR_TENTS.iter().any(|name| word == name));
+    if is_for_tents && machine.is_tent()? {
+        return Ok(of_line);
+    }
+    Ok(checked.err().unwrap_or(of_line))
+}
+
+/// Returns the names in their order, each once.
+fn each_once(given: &[OsString]) -> Vec<Text> {
     let mut names: Vec<Text> = Vec::new();
-    for name in asked.values_for("without") {
+    for name in given {
         let name = Text::new(name.as_bytes().to_vec()).expect("no argument holds a zero byte");
         if !names.contains(&name) {
             names.push(name);

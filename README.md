@@ -241,6 +241,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter outside <name>` | Run by the agent in its tent. Has a command that the policy lists under `outside` run outside the tent, [with all your rights](docs/design/packs.md#commands-that-run-outside) |
 | `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
 | `tenter down` | Stops the camp and its tents, and takes back the yes to its logins and commands. `--yes` skips the question about running tents |
+| `tenter help index` | Lists every command with its arguments and options, as a markdown list |
 | `tenter --version` | Prints the version of tenter |
 
 Without a folder, `init` and `up` use the one you stand in.

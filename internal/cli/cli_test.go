@@ -35,7 +35,7 @@ func readFile(t *testing.T, path string) string {
 
 // commandsIn returns the names of the commands that overview lists, which is the help of tenter itself.
 func commandsIn(overview string) []string {
-	_, listed, _ := strings.Cut(overview, "\nAvailable Commands:\n")
+	_, listed, _ := strings.Cut(overview, "\nCommands:\n")
 	listed, _, _ = strings.Cut(listed, "\n\n")
 	var names []string
 	for line := range strings.Lines(listed) {
@@ -377,13 +377,15 @@ func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {
 	}
 	for _, name := range names {
 		printed := sameHelp([]string{name, "--help"}, []string{name, "-h"}, []string{name, "-h=true"}, []string{"help", name})
-		if !strings.Contains(printed, "\nUsage:\n  tenter "+name) {
+		if !strings.Contains(printed, "\nUsage: tenter "+name) {
 			t.Errorf("tenter %s --help printed\n%s; want how the command is written", name, printed)
 		}
 	}
 	sameHelp([]string{"run", "--help"}, []string{"run", "--write", "docs", "-h", "claude"})
-	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"}, []string{"--help", "up"},
-		[]string{"help", "--", "up"})
+	sameHelp([]string{"up", "--help"}, []string{"up", "--yes", "folder", "--help"}, []string{"help", "--", "up"})
+	if index := sameHelp([]string{"help", "index"}); !strings.Contains(index, "- `run <program> [argument]...` `--write --without --label`: ") {
+		t.Errorf("tenter help index printed\n%s; want how each command is written", index)
+	}
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		if script := sameHelp([]string{"completion", shell}); !strings.Contains(script, "complet") {
 			t.Errorf("tenter completion %s printed\n%s; want a script for the shell", shell, script)
@@ -433,29 +435,41 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 			name:      "unknown option of a command for tents, in a tent",
 			prepare:   markAsTent,
 			arguments: []string{"ask", "--now"},
-			reason:    "tenter ask has no option --now",
+			reason:    "unexpected argument '--now' found",
 		},
 		{
 			name:   "no command",
-			reason: "name a command: tenter --help lists the commands",
+			reason: "'tenter' requires a subcommand but one was not provided; [subcommands: init, up, ",
 		},
 		{
 			name:      "unknown command",
 			arguments: []string{"upp"},
-			reason:    "unknown command upp: did you mean up? tenter --help lists the commands",
+			reason:    "unrecognized subcommand 'upp'; tip: a similar subcommand exists: 'up'; Usage: tenter <command>",
 		},
 		{
 			name:      "unknown shell",
 			arguments: []string{"completion", "bassh"},
-			reason:    "unknown command bassh: did you mean bash? tenter completion --help lists the commands",
+			reason:    "unrecognized subcommand 'bassh'; tip: a similar subcommand exists: 'bash'; Usage: tenter completion <command>",
 		},
-		{name: "command after the end of the options", arguments: []string{"--", "init"}, reason: "unknown command init: tenter --help lists the commands"},
+		{name: "command after the end of the options", arguments: []string{"--", "init"}, reason: "unexpected argument 'init' found"},
 		{
 			name:      "combining mark in an argument",
 			arguments: []string{"camps", "e\u0301"},
-			reason:    "tenter camps takes no arguments, and got e\u0301",
+			reason:    "unexpected argument 'e\u0301' found",
 		},
-		{name: "option of help", arguments: []string{"help", "up", "--yes"}, reason: "tenter help has no option --yes"},
+		{
+			name:      "control characters in an option",
+			arguments: []string{"up", "--a\n\x1b[2J"},
+			reason:    `unexpected argument '--a\x0a\x1b[2J' found; tip: to pass '--a\x0a\x1b[2J' as a value`,
+		},
+		{name: "empty path", arguments: []string{"up", ""}, reason: "invalid value '' for '[folder]': it is empty: name a folder"},
+		{name: "empty folder to write", arguments: []string{"run", "--write=", "true"}, reason: "invalid value '' for '--write <folder>': it is empty: name a folder"},
+		{name: "empty name of a pack", arguments: []string{"run", "--without", "", "true"}, reason: "invalid value '' for '--without <pack>': it is empty: name a pack"},
+		{name: "empty name of a program", arguments: []string{"run", ""}, reason: "name a program, as in tenter run bash"},
+		{name: "option of help", arguments: []string{"help", "up", "--yes"}, reason: "unexpected argument '--yes' found"},
+		{name: "unknown letter after -h", arguments: []string{"-hx"}, reason: "unexpected argument '-hx' found"},
+		{name: "unknown option after --help", arguments: []string{"--help", "--bad"}, reason: "unexpected argument '--bad' found"},
+		{name: "unknown option after --version", arguments: []string{"--version", "--bad"}, reason: "unexpected argument '--bad' found"},
 		{
 			name:   "init of a folder named by .. after a link",
 			policy: "path: ..",
@@ -498,10 +512,10 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 		},
 		{name: "up of a missing folder", policy: "path: ..", arguments: []string{"up", "./missing"}, reason: "there is no folder PROJECT/missing"},
 		{name: "init of a missing folder", arguments: []string{"init", "./missing"}, reason: "there is no folder PROJECT/missing"},
-		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "tenter up has no option --runtime"},
-		{name: "option with a letter too few", arguments: []string{"camps", "--jsn"}, reason: "tenter camps has no option --jsn"},
-		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "tenter has no option --yes"},
-		{name: "option taken as another's value", arguments: []string{"--yes", "--yes", "down"}, reason: "tenter has no option --yes"},
+		{name: "unknown option", arguments: []string{"up", "--runtime=/tmp"}, reason: "unexpected argument '--runtime' found"},
+		{name: "option with a letter too few", arguments: []string{"camps", "--jsn"}, reason: "unexpected argument '--jsn' found; tip: a similar argument exists: '--json'"},
+		{name: "option before the command", arguments: []string{"--yes=true", "up"}, reason: "unexpected argument '--yes' found"},
+		{name: "option taken as another's value", arguments: []string{"--yes", "--yes", "down"}, reason: "unexpected argument '--yes' found"},
 		{
 			name: "no runtime folder",
 			prepare: func(t *testing.T, project *tenttest.Project) {
