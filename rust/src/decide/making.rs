@@ -18,6 +18,9 @@ use crate::finished::{Kind, List, VERSION};
 use crate::list::{Bytes, FullPath, Text, is_covered};
 use crate::policy::{LineError, Position};
 
+/// The number of places from which the user is told that they make the start slower.
+const MANY_PLACES: usize = 1000;
+
 /// What a finished list is made from.
 pub struct Input<'a> {
     pub sources: &'a Sources,
@@ -185,6 +188,7 @@ impl Gathered<'_> {
             narrowed = self.decide()?;
         }
         list.places = self.places(&narrowed);
+        self.warn_of_many_places(list.places.len());
         self.skip_sockets_of_locked_folders(&list);
         self.list_repositories(&mut list, &narrowed, &widest);
         self.add_link_warnings(&narrowed);
@@ -212,6 +216,18 @@ impl Gathered<'_> {
         list.skipped = mem::take(&mut self.skipped);
         list.folders_to_make = mem::take(&mut self.folders_to_make);
         Ok(list)
+    }
+
+    /// Warns when a list with `count` places makes the start of its tent slower.
+    fn warn_of_many_places(&mut self, count: usize) {
+        if count >= MANY_PLACES {
+            let warning = format!(
+                "this tent has {count} places, and from {MANY_PLACES} on they make the start slower: \
+                 --write gives fewer that are open or locked, \
+                 and closing a whole folder in place of what lies in it gives fewer that are closed"
+            );
+            self.warn(warning.into_bytes());
+        }
     }
 
     /// Returns the words for what the git door takes: those that the policy lists, or the usual ones.

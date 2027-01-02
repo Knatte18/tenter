@@ -6,6 +6,7 @@ use super::ground::Ground;
 use super::open;
 use crate::doors::git_door::shim;
 use crate::doors::outside_door::caller;
+use crate::escape::readable;
 use crate::filter::Made;
 use crate::list::{FullPath, List};
 use crate::places::{self, Checks};
@@ -94,12 +95,15 @@ impl Plan {
     }
 
     /// Returns what the plan holds, unless `bwrap` cannot take that many arguments.
-    pub fn finish(mut self) -> Result<Finished, Refusal> {
-        let count = self.arguments.len() + ARGUMENTS_BESIDE;
-        if count >= MOST_ARGUMENTS {
+    /// The list must be the one that the plan was made from.
+    pub fn finish(mut self, list: &List) -> Result<Finished, Refusal> {
+        if self.arguments.len() + ARGUMENTS_BESIDE >= MOST_ARGUMENTS {
+            let count = list.finished.places.len();
+            let (folder, most) = places::fullest_folder(list);
+            let folder = readable(folder);
             return Err(Refusal::new(format!(
-                "the tent takes {count} arguments, and bwrap takes fewer than {MOST_ARGUMENTS}: \
-                 open fewer places, such as with --write"
+                "the tent has {count} places, which is more than bwrap can take, and {most} of them lie in {folder}: \
+                 open or close a whole folder in place of what lies in it, or open fewer places with --write"
             )));
         }
         let mut text = Vec::new();

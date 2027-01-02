@@ -5,7 +5,7 @@ mod check;
 mod covers;
 mod sockets;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustix::process::Pid;
 
@@ -198,6 +198,17 @@ pub fn decide<'a>(list: &'a List, path: &[u8]) -> Option<&'a Place> {
     // A folder comes before what lies in it, so the last one is the nearest.
     let mut places = list.finished.places.iter();
     places.rfind(|place| place.path.covers(path))
+}
+
+/// Returns the folder that the most places of the list lie right in, and how many do.
+/// Of several such folders it is the first by path, and without any place it is the top folder.
+pub fn fullest_folder(list: &List) -> (&[u8], usize) {
+    let mut counts: BTreeMap<&[u8], usize> = BTreeMap::new();
+    for place in &list.finished.places {
+        *counts.entry(parent(place.path.as_bytes())).or_default() += 1;
+    }
+    let fullest = counts.into_iter().rev().max_by_key(|&(_, count)| count);
+    fullest.unwrap_or((b"/", 0))
 }
 
 /// Returns the folder that the full path `path` lies in. The top folder lies in itself.

@@ -308,7 +308,7 @@ impl Tent {
             arguments,
             files,
             checks,
-        } = plan.finish()?;
+        } = plan.finish(list)?;
         let (streams, inside) = terminal::open().map_err(failed)?;
 
         let mut command = Command::new(OsStr::from_bytes(list.bwrap.as_bytes()));

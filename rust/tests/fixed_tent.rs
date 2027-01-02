@@ -562,7 +562,8 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
     };
     let mut with_a_home_that_is_no_folder = project.list("echo started");
     with_a_home_that_is_no_folder["user"]["home"] = raw("/dev/null");
-    let many_links = (0..3000).map(|number| link(format!("/{number:04}"), "a"));
+    let many_links = (0..3000).map(|number| link(format!("/many\n/{number:04}"), "a"));
+    let many_links = many_links.chain([link("/one/link", "a")]);
     let cases = [
         (
             "a link on the way to a place",
@@ -586,7 +587,7 @@ fn a_tent_that_cannot_be_as_the_list_says_is_refused() {
             "more arguments than bwrap takes",
             with_places(many_links.collect()),
             USUAL_LIMITS,
-            "bwrap takes fewer than 9000",
+            r"the tent has 3001 places, which is more than bwrap can take, and 3000 of them lie in /many\x0a:",
         ),
         (
             "more open files than the hard limit",

@@ -835,13 +835,22 @@ fn holds_only_so_many_checkouts_that_are_not_around_the_start_folder() {
         let left_out = format!("{}, the first of them {}", 22 - held, others[held]);
         let note = machine.short(&notes[0]);
         assert!(note.contains(&left_out), "{note}");
+        list
     };
-    check(20);
+    assert_eq!(check(20)["warnings"], json!([]));
     // Beside _tenter, the project, 24 git folders and the one with the mark, there are then 987 places.
     for at in 0..960 {
         fs::write(machine.base.join(format!("project/pem/{at}.pem")), "").unwrap();
     }
-    check(2);
+    let list = check(2);
+    // Six folders are then held in each of the two checkouts around the start folder and of two others.
+    let warnings = list["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let warning = machine.short(&warnings[0]);
+    assert!(
+        warning.starts_with("this tent has 1011 places,"),
+        "{warning}"
+    );
 }
 
 #[test]

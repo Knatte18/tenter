@@ -509,8 +509,15 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 - you have no right to read a folder of your own that the policy opens or closes,
   since a file in it can have a second name, or a name that must be locked or closed;
   give yourself the right with `chmod u+rx`, or move the folder out of what the policy opens and closes;
-- the list has more places than `bwrap` can take, just under 3000; tenter names the folder that holds the most.
-  From 1000 places the start takes about a second longer. Tenter then says so, and that `--write` gives fewer.
+- the list has more places than `bwrap` can take; tenter names the folder that holds the most.
+  The limit is just under 3000 places that are open or locked, 1800 closed files or 1500 closed folders,
+  since a closed place takes more of the arguments that `bwrap` has room for.
+  What every tent has takes some of that room too,
+  and so does each folder between a place and the folder open for writing that it lies in.
+  When each place lies in such a folder of its own, the limits are about 1500, 1100 and 1000.
+  From 1000 places the start takes about a second longer.
+  Tenter then says so, and that `--write` gives fewer that are open or locked.
+  What is closed stays closed with `--write`, and closing a whole folder in place of what lies in it gives fewer.
 
 **A missing program or path never stops the start.**
 It is skipped, but for [the folders tenter makes](paths.md#folders-that-are-missing).
