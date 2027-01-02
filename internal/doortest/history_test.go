@@ -279,6 +279,27 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 		t.Errorf("a hard reset over a closed staged file ended with %d, wrote %q and left %q", got.Code, got.Errors, staged)
 	}
 
+	// An empty folder holds the place of a protected one that is missing, and counts as locked.
+	lacking := project.MakeRepository(t, "lacking")
+	tenttest.Git(t, lacking, "switch", "--quiet", "--create", "to-missing")
+	commitFiles(t, lacking, "to-missing", ".vscode/settings.json")
+	tenttest.Git(t, lacking, "switch", "--quiet", "main")
+	project.Write(t, "lacking/new", "untracked\n")
+	before = snapshotOf(t, lacking)
+	for _, script := range []string{"git switch to-missing", "git clean -f -- ."} {
+		got := project.InTent(t, "lacking", script)
+		if got.Code != 128 || !strings.Contains(got.Errors, "locked in this tent by ") {
+			t.Errorf("without a .vscode, %s ended with %d and wrote %q; want 128 and a locked folder", script, got.Code, got.Errors)
+		}
+		if after := snapshotOf(t, lacking); after != before {
+			t.Errorf("without a .vscode, %s was refused and left\n%s; want\n%s", script, after, before)
+		}
+	}
+	got = project.InTent(t, "lacking", "git clean -f")
+	if _, err := os.Lstat(filepath.Join(lacking, "new")); got.Code != 0 || err == nil {
+		t.Errorf("without a .vscode, git clean -f ended with %d and wrote %q; want 0 and the new file gone", got.Code, got.Errors)
+	}
+
 	// A fast-forward and a revert go over the same files from another commit.
 	tenttest.Git(t, main, "reset", "--quiet", "--hard", "free")
 	before = stateOf()

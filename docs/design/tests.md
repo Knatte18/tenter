@@ -73,7 +73,7 @@ The tests start tents, so they run outside the tents.
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
   the time that the git which reads your settings gets before it is killed,
-  the time that a command gets from the git doorman before it is stopped,
+  the time that a command gets from the git doorman before it is stopped, also while another one waits for its turn,
   the waits of the camp daemon for the proxy to answer and to end,
   the camp daemon and the door process, which look once a second whether the camp's folder is still there,
   the ten seconds after which the proxy closes a request whose headers are cut off,
@@ -221,7 +221,8 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Remove a file in a partial clone, whose new content only a fetch would bring | Do the same command once the content is fetched |
 | Commit while a merge has a conflict that is not settled | Settle the conflict of a merge begun outside, and conclude the merge |
 | Take a commit that git made and then failed on for one that was not made | Read in the answer that it was made, with the exit code 0 |
-| From the room for questions: start a program, write, use the network or a socket outside, read a closed file, or spy on the program that starts git or on the room's first process | The same attacks outside the room |
+| From the room for questions: start a program, write, use the network or a socket outside, read a closed file, find a listed program, or spy on the program that starts git, also when that does not hide its memory, or on the room's first process | The same attacks outside the room |
+| Have more than 16 commands of one tent at once | Commit from another tent that has 15 already |
 | Have a question end without an answer, or never end | Commit again right after |
 | Hold the worktree up, or leave a process behind, when a command is cut off while a room is made | End such a room |
 | Read a file of another checkout from a git room | Read it when the repository includes a settings file |
@@ -232,6 +233,7 @@ After the attacks the test runs `git status` outside, and nothing the attacker p
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
 by `tenter up`, and by killing the camp daemon, with a `tenter up` or a `tenter down` after it.
 The doorman must take the next commit after each.
+A command that waits while another one is stopped by the time limit still gets all of its own time.
 
 ### Asking for more, step 5
 

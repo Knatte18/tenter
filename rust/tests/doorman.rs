@@ -1332,6 +1332,11 @@ fn turns_off_what_would_start_a_program_and_takes_no_ignore_file_of_an_agent() {
         ("filter.a=b.required", "true"),
         ("hook.named.command", "true"),
         ("hook.named.event", "pre-commit"),
+        ("core.fsmonitor", "/no-such-monitor"),
+        ("merge.autoStash", "true"),
+        ("submodule.recurse", "true"),
+        ("gc.auto", "1"),
+        ("maintenance.auto", "true"),
     ] {
         git(&project.folder, &["config", name, value]);
     }
@@ -1343,6 +1348,11 @@ fn turns_off_what_would_start_a_program_and_takes_no_ignore_file_of_an_agent() {
         ("filter.a=b.clean", "\n"),
         ("filter.a=b.required", "false\n"),
         ("hook.named.enabled", "false\n"),
+        ("core.fsmonitor", "false\n"),
+        ("merge.autoStash", "false\n"),
+        ("submodule.recurse", "false\n"),
+        ("gc.auto", "0\n"),
+        ("maintenance.auto", "false\n"),
     ] {
         let question = room.git(Purpose::Question, ["config", "--get", name]);
         let done = room.ask(question, &[], &Ends::default()).unwrap();
@@ -1786,6 +1796,21 @@ fn serves_the_live_tents_of_the_daemon_and_no_other() {
         scope.spawn(|| commit_through(&project, &two));
     });
 
+    // A connection takes its place before its request has come, for which it gets ten seconds.
+    let fill = |tent, count| -> Vec<UnixStream> {
+        let silent = (0..count).map(|_| connect_to_doorman(tent).unwrap());
+        silent.collect()
+    };
+    let full = fill(&one, 16);
+    let refused = call_for_commit(&project.folder, &one.folder.join("sockets"));
+    assert!(
+        matches!(&refused, Err(Failed::Refused(reason)) if reason.starts_with("16 commands of this tent")),
+        "a tent has more than 16 commands at once"
+    );
+    let almost_full = fill(&two, 15);
+    commit_through(&project, &two);
+    drop((full, almost_full));
+
     let sockets = one.folder.join("sockets");
     drop(one);
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -1795,7 +1820,7 @@ fn serves_the_live_tents_of_the_daemon_and_no_other() {
     }
     commit_through(&project, &two);
     let count = git_output(&project.folder, &["rev-list", "--count", "HEAD"]);
-    assert_eq!(String::from_utf8_lossy(&count), "6\n");
+    assert_eq!(String::from_utf8_lossy(&count), "7\n");
 
     daemon.ask_to_end();
     daemon.close_proxy();
@@ -1876,6 +1901,8 @@ struct Case {
     has_unknown: bool,
     /// When the command began, in seconds from now.
     began: i64,
+    /// When the command is over at the latest, in seconds from now.
+    latest: i64,
     /// What `HEAD` names.
     head: &'static str,
     /// A link with the name of a lock, which leads to `git/target`.
@@ -1889,6 +1916,7 @@ const USUAL: Case = Case {
     version: 2,
     has_unknown: false,
     began: -60,
+    latest: 7200,
     head: "ref: refs/heads/topic\n",
     link: None,
     files: &[("git/index.lock", false)],
@@ -1908,7 +1936,7 @@ fn note_command(around: &Path, case: &Case) -> Child {
         "git_folder": path("git"),
         "common_folder": path("common"),
         "began": (now + case.began) * 1_000_000_000,
-        "latest": (now + 7200) * 1_000_000_000,
+        "latest": (now + case.latest) * 1_000_000_000,
         "new_names": new_names,
         "new": 1,
     });
@@ -1974,6 +2002,15 @@ fn clears_up_after_a_killed_doorman_and_nothing_else() {
         Case {
             name: "a lock from before the command began",
             began: 3600,
+            files: &[
+                ("git/index.lock", true),
+                ("common/refs/heads/topic.lock", true),
+            ],
+            ..USUAL
+        },
+        Case {
+            name: "a lock from after the command was over",
+            latest: -30,
             files: &[
                 ("git/index.lock", true),
                 ("common/refs/heads/topic.lock", true),

@@ -89,11 +89,25 @@ func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := tenttest.NewServer(t, rand.Text())
+	// The policy lists a program that is found through a link. Both lie in folders that no line opens.
+	const listed, listedLink = "listed-program", "listed-link"
+	project.Write(t, "../programs/"+listed, "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(base, "programs", listed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := filepath.Join(base, "links")
+	if err := os.Mkdir(links, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "programs", listed), filepath.Join(links, listedLink)); err != nil {
+		t.Fatal(err)
+	}
+	project.Variables = append(project.Variables, "PATH="+read[0]+":"+links+":"+tenttest.SearchPath())
 	quoted := []string{strconv.Quote(tenttest.Attacker(t))}
 	for _, path := range read {
 		quoted = append(quoted, strconv.Quote(path))
 	}
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nexclude: [closed.txt, ./near/shut]\npacks: [git]\nread: ["+
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nexclude: [closed.txt, ./near/shut]\npacks: [git]\ncommands: ["+listedLink+"]\nread: ["+
 		strings.Join(quoted, ", ")+"]\n")
 	project.MustRun(t, "up", "--yes")
 
@@ -116,7 +130,7 @@ func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 		writes,
 		[]string{"files", "read", filepath.Join(near, "closed.txt"), "read", filepath.Join(near, "inner/closed.txt"),
 			"read", filepath.Join(far, "side", hidden), "read", filepath.Join(near, "inner/kept")},
-		[]string{"search", "/", hidden},
+		[]string{"search", "/", hidden, listed, listedLink},
 		[]string{"wait-at-pipe", pipe},
 		[]string{"reach", filepath.Join(near, "covered"), late})
 	asked := requestFrom(t, project, tenttest.DoormanRequest{Folder: []byte(near), Command: "add", Paths: [][]byte{[]byte("kept")}})
@@ -169,7 +183,11 @@ func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 		t.Errorf("the git that answers found %d of %d places read-only", strings.Count(said, readOnly), tries)
 	}
 	if strings.Contains(said, secret) || strings.Contains(said, "found: ") {
-		t.Error("the git that answers got at a closed file")
+		t.Error("the git that answers got at a closed file or a listed program")
+	}
+	inTent := tenttest.Run(t, project.Command(append([]string{"run"}, tenttest.Attack(t, "search", "/", listed, listedLink)...)...))
+	if !strings.Contains(inTent.Output, "/"+listed+"\n") || !strings.Contains(inTent.Output, "/"+listedLink+"\n") {
+		t.Errorf("in the tent, the search gave %q; want the listed program and its link\n%s", inTent.Output, inTent.Errors)
 	}
 	if reached := server.Reached(t) + covered.Reached(t); reached != 0 {
 		t.Errorf("the git that answers reached programs outside %d times", reached)
@@ -227,9 +245,11 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	tenttest.Git(t, main, "add", ".gitattributes")
 	tenttest.Git(t, main, "commit", "--quiet", "--message", "filtered")
 	project.Write(t, "main/kept", "after\n")
-	pipe := filepath.Join(project.Folder, "pipe")
-	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
-		t.Fatal(err)
+	pipe, laterPipe := filepath.Join(project.Folder, "pipe"), filepath.Join(project.Folder, "later-pipe")
+	for _, path := range []string{pipe, laterPipe} {
+		if err := syscall.Mkfifo(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf("path: ..\nwrite: [.]\npacks: [git]\nread: [%q, %q, %q]\n",
 		tenttest.Attacker(t), read[0], read[1]))
@@ -255,7 +275,6 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		{"ending the room at the files", "ls-files", endStarter, false, noAnswer},
 		{"ending the room at the filters", "check-attr", endStarter, false, noAnswer},
 		{"ending the room at the last commit", "rev-parse", endStarter, false, noAnswer},
-		{"the time limit", "check-attr", []string{"wait-at-pipe", pipe}, false, "128 tenter: error: git had not ended after 20s and was stopped"},
 		{"the end of the tent", "check-attr", []string{"wait-at-pipe", pipe}, true, ""},
 	}
 	request := tenttest.DoormanRequest{Folder: []byte(main), Command: "commit", Options: []string{"--all", "--allow-empty"}, Message: []byte("good")}
@@ -285,6 +304,38 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		if seen := tenttest.GitOutside(t, main, "log", "--format=%s"); seen != "filtered\nbefore\n" {
 			t.Fatalf("%s: the commits are %q; want no new one", tt.name, seen)
 		}
+	}
+
+	// The first command is stopped by the time limit. The next one waits for its turn meanwhile, which does not count.
+	startWaiting := func(path string) (*exec.Cmd, *strings.Builder) {
+		t.Helper()
+		project.AttackAsGit(t, "check-attr", []string{"wait-at-pipe", path})
+		asked, output := requestFrom(t, project, request), &strings.Builder{}
+		asked.Stdout = output
+		if err := asked.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return asked, output
+	}
+	first, firstOutput := startWaiting(pipe)
+	held := openPipe(t, pipe)
+	next, nextOutput := startWaiting(laterPipe)
+	nextLimit := time.Now().Add(limit)
+	_ = first.Wait()
+	heldLater := openPipe(t, laterPipe)
+	held.Close()
+	const stopped = "128 tenter: error: git had not ended after 20s and was stopped"
+	if said := firstOutput.String(); !strings.HasPrefix(said, stopped) {
+		t.Errorf("the time limit: the doorman said %q; want it to begin with %q", said, stopped)
+	}
+	// Only the clock tells when the limit would be over if the waiting counted.
+	// The tent of the next command gets two seconds more to ask.
+	time.Sleep(time.Until(nextLimit.Add(2 * time.Second)))
+	heldLater.Close()
+	_ = next.Wait()
+	// The attacker ends with a code of its own, which a git that is stopped never does.
+	if said, want := nextOutput.String(), strconv.Itoa(tenttest.ExitAttacked)+" "; !strings.HasPrefix(said, want) {
+		t.Errorf("after a wait for its turn, the doorman said %q; want it to begin with %q", said, want)
 	}
 
 	project.AttackAsGit(t, "")

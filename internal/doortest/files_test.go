@@ -142,15 +142,17 @@ func TestCommandsThatChangeFilesDoWhatGitDoes(t *testing.T) {
 
 func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	t.Parallel()
-	// The folder apart/open is open for writing inside a closed one.
-	const policy = "write: [., ./main/apart/open]\n" + changingCommands
-	project := tenttest.NewCamp(t, policy+"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart, ./main/held.txt]")
+	// The folder apart/open and the file apart/alone.txt are open for writing inside a closed folder.
+	const written = "write: [., ./main/apart/open, ./main/apart/alone.txt"
+	project := tenttest.NewCamp(t, written+"]\n"+changingCommands+
+		"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart, ./main/held.txt]", "./main/looked-at")
 	project.WriteHome(t, ".gitconfig", "[filter \"planted\"]\n\tsmudge = cat\n")
 	main := project.MakeRepository(t, "main")
 	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
 	project.Write(t, "../beyond/file", "outside\n")
 	project.Write(t, "beside/file", "beside\n")
-	for _, name := range []string{"a", "closed.txt", "shut/known", "held.txt", "linked/file", ".vscode/settings.json", "b.filtered", "apart/open/file", "loose/er/file"} {
+	for _, name := range []string{"a", "closed.txt", "shut/known", "held.txt", "linked/file", ".vscode/settings.json", "b.filtered", "apart/open/file", "loose/er/file",
+		"apart/alone.txt", "looked-at/file", "only-read.txt", ".idea/known"} {
 		project.Write(t, "main/"+name, "before "+name+"\n")
 	}
 	project.Write(t, "main/.gitattributes", "*.filtered filter=planted\n")
@@ -196,7 +198,8 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// hold starts a tent that has held.txt closed. What it returns has the tent read the file, and gives what it read.
+	// hold starts a tent that has held.txt closed, looked-at open only for reading and .idea locked.
+	// What it returns has the tent read held.txt, and gives what it read.
 	hold := func(name string) func() string {
 		t.Helper()
 		command := project.Command("run", "sh", "-c", `echo ready; cat > /dev/null; cat held.txt > "../$0" 2>&1`, name)
@@ -217,7 +220,8 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 		}
 	}
 	readAfterTheAttack, readAfterAReplacing := hold("first-read"), hold("second-read")
-	project.Write(t, "_tenter/policy.yaml", "path: ..\n"+policy+"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart]\n")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\n"+written+", .idea]\n"+changingCommands+
+		"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart]\nread: [./main/only-read.txt]\n")
 
 	before := snapshotOf(t, main)
 	const closed, elsewhere, other = "closed in this tent by ", "closed in another running tent by ", "in another repository"
@@ -246,6 +250,10 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 		{"git restore --source=none a", "names no commit"},
 		{"git checkout HEAD -- a shut", closed},
 		{"git restore b.filtered", "the filter planted"},
+		{"git rm -f only-read.txt", "only-read.txt, which is open only for reading in this tent by "},
+		{"git rm -f apart/alone.txt", "apart/alone.txt, which is opened by a path of its own in this tent by "},
+		{"git rm -f looked-at/file", "looked-at/file, which is open only for reading in another running tent by "},
+		{"git rm -f .idea/known", ".idea/known, which is locked in another running tent by "},
 		{"git rm -f held.txt", elsewhere},
 		{"git mv held.txt new", elsewhere},
 		{"git mv -f a held.txt", elsewhere},

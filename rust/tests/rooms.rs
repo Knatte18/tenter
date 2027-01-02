@@ -3,12 +3,14 @@
 mod lists;
 mod tents;
 
+use std::fs;
 use std::io::{self, BufRead, BufReader, IoSlice, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 
+use landlock::{AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
 use rustix::cmsg_space;
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use rustix::process::{Pid, Signal, kill_process};
@@ -211,6 +213,74 @@ fn each_kind_of_room_keeps_its_program_from_what_works_in_a_tent() {
         let said = String::from_utf8_lossy(&ended.stdout);
         assert_eq!(said, want, "{name}: {ended:?}");
     }
+}
+
+/// The steps of a filter that has a process believe that it has hidden its memory, and leaves every other call
+/// to the steps after them. Each is a code, two jumps and a value.
+const NOTHING_IS_HIDDEN: [(u16, u8, u8, u32); 5] = [
+    (0x20, 0, 0, 0),           // the number of the call
+    (0x15, 0, 3, 157),         // prctl
+    (0x20, 0, 0, 16),          // its first argument
+    (0x15, 0, 1, 4),           // PR_SET_DUMPABLE
+    (0x06, 0, 0, 0x0005_0000), // the answer 0, without the call
+];
+
+/// Becomes `bwrap`, once the filter that it gets begins with the steps in the file `steps` beside the script.
+/// Its first two arguments are `--args` and the number of the open file with the others.
+const WITH_MORE_STEPS: &str = r#"
+filter=$(/usr/bin/tr '\000' '\n' <"/proc/self/fd/$2" | /usr/bin/sed -n '/^--seccomp$/{n;p;}')
+folder=${0%/*}
+/usr/bin/cat "$folder/steps" "/proc/self/fd/$filter" >"$folder/both"
+/usr/bin/cat "$folder/both" >"/proc/self/fd/$filter"
+exec /usr/bin/bwrap "$@"
+"#;
+
+/// Says whether the process that started the shell lets others of its user read it, and writes a part of its memory.
+const READ_THE_STARTER: &str = r#"
+[ -O "/proc/$PPID/auxv" ] && echo readable
+exec /usr/bin/cat "/proc/$PPID/auxv"
+"#;
+
+#[test]
+fn no_program_of_an_order_reads_the_memory_of_another_process_in_the_room() {
+    let project = Project::new("alone-in-memory");
+    let steps = NOTHING_IS_HIDDEN
+        .iter()
+        .flat_map(|&(code, yes, no, value)| {
+            let [code_0, code_1] = code.to_ne_bytes();
+            let [value_0, value_1, value_2, value_3] = value.to_ne_bytes();
+            [code_0, code_1, yes, no, value_0, value_1, value_2, value_3]
+        });
+    fs::write(project.around.join("steps"), steps.collect::<Vec<u8>>()).unwrap();
+    let mut list = list_with_orders(&project);
+    // The first program is the only other one that runs under the same lock on sockets, and it hides its memory.
+    list["bwrap"] = project.stand_in_for_bwrap("bwrap", WITH_MORE_STEPS);
+    let (_tent, orders) = begin(&project, &list);
+    let done = carry_out(&orders, &order(READ_THE_STARTER), "");
+    let memory = done.output.strip_prefix(b"readable\n");
+    let memory = memory.unwrap_or_else(|| panic!("the first program is hidden: {done:?}"));
+    let has_landlock = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::Execute)
+        .is_ok();
+    // Nothing but Landlock stands in the way.
+    assert_eq!(memory.is_empty(), has_landlock, "{done:?}");
+    assert_eq!(
+        done.errors.contains("Permission denied"),
+        has_landlock,
+        "{done:?}"
+    );
+
+    // The same attack succeeds outside, where this process is the one that started the shell.
+    let outside = Command::new("/usr/bin/sh")
+        .args(["-c", READ_THE_STARTER])
+        .output()
+        .unwrap();
+    let memory = outside.stdout.strip_prefix(b"readable\n");
+    assert!(
+        memory.is_some_and(|memory| !memory.is_empty()),
+        "{outside:?}"
+    );
 }
 
 #[test]

@@ -1477,6 +1477,11 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     list_of(asked("write: [., BASE/far/bare/other/src]", "pack"));
     let closed_git = list_of(asked("write: [.]\nexclude: [.git]", "pack"));
     assert!(machine.describe(&closed_git).contains(&"locked project/shop.git".to_owned()));
+    // An agent could have made a folder in worktrees/ that a line opens for writing, so it vouches for nothing.
+    let open_folder = list_of(asked("write: [., BASE/far/bare/worktrees/near]", "git"));
+    let places = machine.describe(&open_folder);
+    assert!(places.contains(&"locked project/near/.git".to_owned()), "{places:?}");
+    assert!(!places.contains(&"read far/bare".to_owned()), "{places:?}");
 
     git(&at("project"), &["clone", "-q", "--shared", &full("far/main"), "borrower"]);
     std::os::unix::fs::symlink("main", at("far/alias")).unwrap();

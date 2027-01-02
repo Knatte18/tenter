@@ -555,12 +555,24 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 	project.WriteHome(t, ".gitconfig", yourName)
 	main := project.MakeRepository(t, "main")
 	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
+	// What the links lead to is itself a link, and no answer may tell the agent where that leads.
+	if err := os.Symlink("hidden", beyond); err != nil {
+		t.Fatal(err)
+	}
 	link := func(target, name string) {
 		t.Helper()
 		if err := os.Symlink(target, filepath.Join(main, name)); err != nil {
 			t.Fatal(err)
 		}
 		tenttest.Git(t, main, "add", name)
+	}
+	// loseContent removes the object that says what the staged link holds.
+	loseContent := func(name string) {
+		t.Helper()
+		id := strings.TrimSpace(tenttest.GitOutside(t, main, "rev-parse", ":"+name))
+		if err := os.Remove(filepath.Join(main, ".git", "objects", id[:2], id[2:])); err != nil {
+			t.Fatal(err)
+		}
 	}
 	commitFiles(t, main, "first", "a/b/file", "turn/file")
 	if err := os.RemoveAll(filepath.Join(main, "turn")); err != nil {
@@ -679,13 +691,19 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 		}
 	}
 
+	// Nobody can tell where a new link leads when the repository lacks what it holds.
+	link("../../unseen", "unseen")
+	loseContent("unseen")
+	const unseen = "git cannot read what the link unseen holds: nothing was changed"
+	if got := project.InTent(t, "main", "git commit -qm x"); got.Code != 128 || !strings.Contains(got.Errors, unseen) {
+		t.Errorf("a commit of a new link that cannot be read ended with %d and wrote %q; want 128 and %q", got.Code, got.Errors, unseen)
+	}
+	tenttest.Git(t, main, "rm", "--quiet", "--force", "unseen")
+
 	// The repository lacks what an old link holds, as a partial clone can.
 	link("../../elsewhere", "unread")
 	tenttest.Git(t, main, "commit", "--quiet", "--message", "unread")
-	id := strings.TrimSpace(tenttest.GitOutside(t, main, "rev-parse", "HEAD:unread"))
-	if err := os.Remove(filepath.Join(main, ".git", "objects", id[:2], id[2:])); err != nil {
-		t.Fatal(err)
-	}
+	loseContent("unread")
 	if got := project.InTent(t, "main", "echo again > kept && git add kept"); got.Code != 0 {
 		t.Errorf("git add beside an old link that cannot be read ended with %d and wrote %q; want 0", got.Code, got.Errors)
 	}
