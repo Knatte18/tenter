@@ -1646,6 +1646,64 @@ fn looks_through_closed_folders_when_a_mount_shows_a_file_twice() {
 
 #[test]
 #[rustfmt::skip]
+fn opens_the_worktree_that_the_tent_is_started_in() {
+    const OWN: &str = "write: ['${worktree}']\nread: [.]";
+    let tree = [
+        "project/main/deep/er/", "project/main/shut/", "project/plain/deep/", "far/docs/", "elsewhere/",
+    ];
+    let machine = Machine::new("own-worktree", &tree);
+    let at = |path: &str| machine.base.join(path);
+    git(&at("project/main"), &["init", "-q"]);
+    git(&at("project/main"), &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&at("project/main"), &["worktree", "add", "-q", "../tree"]);
+    let asked = |start, policy| Asked { policy, start: Some(start), ..ASKED };
+    // Returns the places that a line of the policy decides.
+    let opened = |start, policy| -> Vec<String> {
+        let answer = machine.ask(&asked(start, policy));
+        assert!(!answer.list.is_null(), "{start}, {policy}: {answer:?}");
+        let places = machine.describe(&answer.list).into_iter();
+        places.filter(|place| place.contains(" policy:")).collect()
+    };
+
+    let all_read = "read project policy:3";
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        ("deep in a repository", "project/main/deep/er", OWN, &[all_read, "write project/main policy:2"]),
+        ("worktree", "project/tree", OWN, &[all_read, "write project/tree policy:2"]),
+        ("outside git", "project/plain/deep", OWN, &[all_read, "write project/plain/deep policy:2"]),
+        ("top of the project, outside git", "project", OWN, &["write project policy:2"]),
+        ("outside the project", "elsewhere", OWN, &["write project policy:2"]),
+        ("more behind it, and under the other keys", "project/main",
+            "write: ['${worktree}']\nread: [., '${worktree}/deep']\nexclude: ['${worktree}/shut']",
+            &[all_read, "write project/main policy:2", "read project/main/deep policy:3",
+                "closed-folder project/main/shut policy:4"]),
+        ("folder that another line holds to reading", "project/main",
+            "write: ['${worktree}']\nread: [., ./main]", &[all_read]),
+    ];
+    for (name, start, policy, want) in cases {
+        assert_eq!(opened(start, policy), *want, "{name}");
+    }
+
+    // An agent in the other worktree can make a link there, and replace a program.
+    symlink("../../far", at("project/tree/way")).unwrap();
+    let through_link = "write: ['${worktree}']\nread: [., ./tree/way/docs]";
+    let refused = machine.ask(&asked("project/main", through_link)).refused;
+    assert!(!refused.is_null());
+    let said = machine.short(&refused);
+    assert!(said.starts_with("policy:3: ") && said.contains("project/tree/way, which an agent could have made"), "{said}");
+    let places = opened("project/main", "write: [./main]\nread: [., ./tree/way/docs]");
+    assert!(places.contains(&"read far/docs policy:3".to_owned()), "{places:?}");
+    fs::write(at("project/tree/bwrap"), "").unwrap();
+    for (policy, is_refused) in [(OWN, true), ("write: [./main]\nread: [.]", false)] {
+        let answer = machine.ask(&Asked { own: Some("project/tree/bwrap"), ..asked("project/main", policy) });
+        assert_eq!(answer.list.is_null(), is_refused, "{policy}: {answer:?}");
+    }
+
+    git(&machine.base, &["init", "-q"]);
+    assert_eq!(opened("project/plain/deep", OWN), ["write project policy:2"], "top above the project");
+}
+
+#[test]
+#[rustfmt::skip]
 fn locks_or_opens_the_repositories_of_worktrees() {
     let tree = [
         "project/main/", "project/false/", "project/made/", "far/main/", "project/fake/HEAD", "project/fake/objects/",

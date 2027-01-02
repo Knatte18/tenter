@@ -96,6 +96,11 @@ so the process that waits while the tent lives has read no policy and holds litt
   and `systemd-run` when the policy has the line `memory`;
 - that no agent can write in `/sys/fs/cgroup` when the policy has that line.
 
+With [`${worktree}`](paths.md#the-tents-own-worktree) under `write`, each tent has other folders open for writing.
+For the programs, the links on the way to a place and those on the way to a git folder,
+what the lines open only for reading in the folder that the camp covers then counts as open for writing too,
+since a tent can be started there.
+
 It names the file and the line.
 No tent is ever made from a list that opens one of these for writing, or a link that leads to it,
 so no agent in a tent gets to replace it.

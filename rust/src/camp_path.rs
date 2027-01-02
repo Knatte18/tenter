@@ -146,6 +146,7 @@ fn look_up(line: &PathLine, home: &[u8], start: &FullPath) -> Result<Vec<u8>, Li
     let named = match resolved.form {
         PathForm::Relative => [start.as_bytes(), &resolved.text].join(&b'/'),
         PathForm::Full | PathForm::Bare => resolved.text,
+        PathForm::Worktree => unreachable!("the path line takes no worktree"),
     };
     let unusable = |error: io::Error| {
         let start = b"the path cannot be used: ";

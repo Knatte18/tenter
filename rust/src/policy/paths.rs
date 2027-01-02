@@ -9,6 +9,9 @@ use crate::held_folders;
 /// The word in a path or a value that stands for the folder a tent is started in, written as one name.
 pub const FOLDER_AS_NAME: &str = "${folder-as-name}";
 
+/// The word at the start of a path that stands for the worktree a tent is started in.
+const WORKTREE: &str = "${worktree}";
+
 /// What a variable in a path line begins with.
 pub(super) const VARIABLE_START: &str = "${env:";
 
@@ -21,6 +24,8 @@ const PROTECTED_FILES: [&str; 2] = [".envrc", ".mcp.json"];
 pub enum PathForm {
     /// In the folder that the policy's path line names. The path line itself starts in the folder with the policy.
     Relative,
+    /// In the top folder of the worktree that the tent is started in.
+    Worktree,
     Full,
     /// The path is a name, and covers every file and folder that has it.
     Bare,
@@ -153,6 +158,11 @@ impl PathLine {
         self.classify(&text, &text)
     }
 
+    /// Reports whether the path starts in the worktree that a tent is started in.
+    pub(crate) fn starts_in_worktree(&self) -> bool {
+        self.text.starts_with(WORKTREE)
+    }
+
     /// Refuses a line that breaks a rule whatever its variable holds.
     fn check_without_environment(&self) -> Result<(), LineError> {
         let text = self.filled_in(b"/home", |variable| {
@@ -161,7 +171,8 @@ impl PathLine {
         self.classify(&text, self.text.as_bytes()).map(drop)
     }
 
-    /// Returns the text of the line, with `home` for a leading `~` and what `value_of` returns for the variable.
+    /// Returns the text of the line, with `home` for a leading `~`, a `.` for the worktree
+    /// and what `value_of` returns for the variable.
     fn filled_in(
         &self,
         home: &[u8],
@@ -174,6 +185,9 @@ impl PathLine {
             let variable = self.split_variable()?;
             written = variable.rest;
             text = [&value_of(&variable)?, written.as_bytes()].concat();
+        } else if self.starts_in_worktree() {
+            written = self.path_in_worktree()?;
+            text = [b".", written.as_bytes()].concat();
         }
         if text == b"~" || text.starts_with(b"~/") {
             text = [home, &text[1..]].concat();
@@ -217,14 +231,36 @@ impl PathLine {
         })
     }
 
-    /// Refuses a `${` that a path cannot hold in what is written after the variable at the start.
+    /// Returns what follows the worktree that the line starts with, which is empty or begins with a slash.
+    fn path_in_worktree(&self) -> Result<&str, LineError> {
+        let rest = &self.text[WORKTREE.len()..];
+        let reason = if self.is_in_pack {
+            format!("only a policy can hold {WORKTREE}, and not a pack")
+        } else if !matches!(self.key, Key::Write | Key::Read | Key::Exclude) {
+            let key = self.key.word();
+            format!("{key} cannot hold {WORKTREE}, which works only under write, read and exclude")
+        } else if !rest.is_empty() && !rest.starts_with('/') {
+            format!("{WORKTREE} stands for a folder, so only a / can follow it")
+        } else {
+            return Ok(rest);
+        };
+        Err(self.position.refuse(reason))
+    }
+
+    /// Refuses a `${` that a path cannot hold in what is written after the variable or the worktree at the start.
     fn check_words(&self, written: &str) -> Result<(), LineError> {
         let reason = if written.contains(VARIABLE_START) {
             "a variable holds a full path, so ${env:} can stand only once, first in the line".into()
         } else if self.key == Key::Path && written.contains(FOLDER_AS_NAME) {
             format!("path cannot hold {FOLDER_AS_NAME}, since it is the same for every tent")
+        } else if written.contains(WORKTREE) {
+            format!(
+                "{WORKTREE} stands for a full path, so it can stand only once, first in the line"
+            )
         } else if written.replace(FOLDER_AS_NAME, "").contains("${") {
-            format!("the line holds a ${{ that is neither ${{env:NAME}} nor {FOLDER_AS_NAME}")
+            format!(
+                "the line holds a ${{ that is none of ${{env:NAME}}, {FOLDER_AS_NAME} and {WORKTREE}"
+            )
         } else {
             return Ok(());
         };
@@ -237,6 +273,7 @@ impl PathLine {
         let parts: Vec<&[u8]> = text.split(|&byte| byte == b'/').collect();
         let form = match parts[0] {
             b"" => PathForm::Full,
+            b"." if self.starts_in_worktree() => PathForm::Worktree,
             b"." => PathForm::Relative,
             b".." if self.key == Key::Path => PathForm::Relative,
             _ => PathForm::Bare,
@@ -287,7 +324,8 @@ impl PathLine {
             let reason = b" leads to a .git, and nothing opens a .git for writing";
             return Err(self.refuse(&[shown, reason]));
         }
-        if form == PathForm::Relative && parts.iter().any(|part| is_protected(part)) {
+        let is_in_camp = matches!(form, PathForm::Relative | PathForm::Worktree);
+        if is_in_camp && parts.iter().any(|part| is_protected(part)) {
             let reason =
                 b" leads to a name that tenter protects, which only its bare name opens, as in write: [.vscode]";
             return Err(self.refuse(&[shown, reason]));

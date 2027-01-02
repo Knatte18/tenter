@@ -21,6 +21,7 @@ and for [what is made when it is missing](#folders-that-are-missing).
 | Form | Example | What it covers |
 | --- | --- | --- |
 | Relative | `.`, `./docs` | A place under the policy's `path` |
+| Worktree | `"${worktree}"`, `"${worktree}/docs"` | [The worktree the tent is started in](#the-tents-own-worktree), or a place in it. Only in a policy, under `write`, `read` and `exclude` |
 | Full | `~/Code/shared-lib`, `/usr/lib/dotnet` | That place |
 | Bare name | `.env` | Every file and folder of that name in the folders the policy itself opens, and such a folder itself. Only under `exclude` |
 
@@ -66,6 +67,31 @@ the full path, with a `-` for every character that is not a letter from a to z, 
 `~/Code/webshop` becomes `-home-me-Code-webshop`.
 Some programs, such as Claude, name their folders that way. It works in paths and in the values under `env`.
 
+### The tent's own worktree
+
+```yaml
+write: ["${worktree}"]   # only the worktree the tent is started in
+read:  [.]               # the rest of the project can be read
+```
+
+`${worktree}` is the top folder of the git worktree that `tenter run` is started in,
+also when it is started in a folder deeper in it.
+It stands first in the line, alone or with more behind it, as in `"${worktree}/docs"`.
+The line needs the quotes, since `{` has a meaning of its own in YAML.
+
+- A repository's main checkout and a submodule count as worktrees too, when [tenter knows them](git.md#worktrees).
+  `${repository}` in [the files of a pack](packs.md#files-a-pack-puts-in-the-tent) is another folder:
+  in a worktree it names the main checkout.
+- **Outside git it is the folder `tenter run` is started in.**
+  A tent started at the top of a folder that holds the worktrees can therefore change all of them.
+- It opens nothing outside the policy's `path`.
+  When the top of the worktree lies above that folder, `${worktree}` stands for the folder that `path` names.
+- A worktree that lies inside another one is a part of it for a tent that is started in the outer one.
+- No tent is made in a worktree that lies under a [protected name](#names-tenter-protects) in the project,
+  such as `.claude/worktrees/fix`, unless the policy lists that name bare under `write`.
+- [`--write`](camp.md#fewer-folders-for-one-run) narrows it further.
+- `tenter show` shows the folder that it stands for, seen from the folder you run it in.
+
 ## Which line wins
 
 The most precise line wins, whichever list it stands in:
@@ -80,6 +106,10 @@ A bare name, or a line with `*`, is as precise as the file it matches,
 so `.env` under `exclude` wins over the folder around it.
 Between two equally precise lines, the strictest wins.
 So `exclude: [lib]` also closes the folder that `write: [~/lib]` opens.
+There is one exception: when `${worktree}` under `write` stands for the very folder that `path` names,
+as in a project that is one repository, it wins over `read: [.]`.
+Any other folder named under `read` stays so for a tent that is started in it:
+with `read: [., ./library]` no tent changes `library`.
 When bare names close all that a line opens, `tenter run` names that line.
 `sockets` wins over an equally precise `write` or `read`, and `exclude` over all three.
 An equally precise `write` wins over `cache`, so the folder is searched.
@@ -137,6 +167,8 @@ A symbolic link is a file that points to another place.
   and names the line and the link.
   An agent could have made it, to open something else.
   This holds also when `--write` leaves that folder out, since an agent in another tent may have made the link.
+  With `${worktree}` under `write`, a tent can be started in any folder of the project,
+  so a link in a folder of the project that is not closed or locked counts as one that an agent could have made.
 - A link under `exclude` never stops the start, whether a line names it or a bare name matches it.
   What it leads to is closed when it is open in the tent, and tenter names the link and what it closed.
   List that place itself too: an agent that can remove the link opens the place in the next tent.

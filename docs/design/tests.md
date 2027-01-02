@@ -148,6 +148,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
 | Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
 | Change what `--write` leaves out | Change what it names |
+| With [`${worktree}`](paths.md#the-tents-own-worktree) under `write`, change another worktree, or anything above the policy's `path` | Read the other worktree, change one's own, also from a folder deep in it, and change both with `write: [.]` |
 | Start a tent where a line, but for one under `exclude`, leads through a link in a folder open for writing | Start one with a link in a folder open for reading, or under `exclude` |
 | Start a tent when a link is put in while it is made | Start one when nothing is changed meanwhile |
 | Start a tent where a closed or locked file has a second name the agent reaches | Start one where the second name is locked or closed too |
@@ -221,6 +222,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | --- | --- |
 | Start a program through git: hooks, `core.fsmonitor`, filters, a new repository, a submodule, or `commondir` | `git add` and `git commit` in a repository, a worktree and a submodule |
 | Commit in a repository the tent cannot write in, or through a `.git` file the agent made | Commit in one it can |
+| Commit in another worktree than the tent's own, with `${worktree}` under `write` | Commit in its own, and in both with `write: [.]` |
 | Change a hook or a setting in a git folder that lies apart from its checkout | Change the same files where nothing locks them |
 | Commit a closed file, or a file that needs a filter | The rest is committed, and the file is named |
 | Have git read a closed settings file that the repository includes | Commit with an included settings file that is open, and with objects that another repository lends |

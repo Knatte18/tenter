@@ -1,19 +1,21 @@
 //! Does `tenter approve`, which shows what agents ask for and changes the policy by what the user agrees to.
 
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::ask::{ask, can_ask};
 use super::output::{readable, tell, warn};
 use super::show::read_list;
-use super::{Machine, current_camp, looked_up_folder, print, unread};
+use super::{Machine, current_camp, print, unread};
 use crate::NOT_STARTED;
 use crate::ask::{Bounds, Change, Line, NotChanged, Proposal, Proposals};
 use crate::camp::{Camp, Camps, lock_records};
 use crate::camp_path::POLICY_NAME;
+use crate::list::is_covered;
 use crate::look_up::{as_path, join};
 use crate::refusal::Refusal;
 
@@ -21,9 +23,14 @@ use crate::refusal::Refusal;
 struct Answering<'a> {
     machine: &'a Machine,
     camp: Camp,
-    /// The looked-up path of the current folder.
-    folder: PathBuf,
     proposals: Proposals,
+}
+
+/// What the policy says about the lines that agents ask for, in tents that are started in one folder.
+struct Judging {
+    /// The looked-up path of the folder.
+    folder: PathBuf,
+    bounds: Bounds,
 }
 
 /// What tenter says when the policy has got a line.
@@ -52,7 +59,6 @@ pub fn approve(
     let camp = current_camp(camps, ": tenter up starts one")?;
     let answering = Answering {
         machine,
-        folder: looked_up_folder()?,
         proposals: Proposals::in_records(camp.records_folder()),
         camp,
     };
@@ -88,9 +94,24 @@ fn number_in(argument: &OsStr) -> Result<u64, Refusal> {
 }
 
 impl Answering<'_> {
-    /// Returns what the policy as it is now says about the lines that an agent can ask for.
-    fn bounds(&self) -> Result<Bounds, Refusal> {
-        let read = read_list(self.machine, &self.camp, &self.folder, Vec::new())?;
+    /// Returns the looked-up folder that the agent of the proposal works in,
+    /// and the one that the camp covers when that folder lies outside it or is gone.
+    fn folder_of(&self, proposal: &Proposal) -> PathBuf {
+        let folder = fs::canonicalize(proposal.folder.as_path()).ok();
+        let folder = folder.filter(|folder| {
+            folder.is_dir() && is_covered(folder.as_os_str().as_bytes(), &self.camp.path)
+        });
+        folder.unwrap_or_else(|| self.covered_folder())
+    }
+
+    /// Returns the looked-up folder that the camp covers.
+    fn covered_folder(&self) -> PathBuf {
+        as_path(&self.camp.path).to_path_buf()
+    }
+
+    /// Returns what the policy as it is now says about the lines that an agent in a tent started in the folder can ask for.
+    fn bounds(&self, folder: &Path) -> Result<Bounds, Refusal> {
+        let read = read_list(self.machine, &self.camp, folder, Vec::new())?;
         if let Err(refused) = &read.list {
             return Err(Refusal::new(readable(&refused.words())));
         }
@@ -98,43 +119,56 @@ impl Answering<'_> {
     }
 
     /// Returns the same as `bounds`, while no other tenter changes the policy or the packs.
-    fn bounds_now(&self) -> Result<Bounds, Refusal> {
+    fn bounds_now(&self, folder: PathBuf) -> Result<Judging, Refusal> {
         let _lock = self
             .camp
             .share_records()
             .map_err(|failure| unread(&failure))?;
-        self.bounds()
+        let bounds = self.bounds(&folder)?;
+        Ok(Judging { folder, bounds })
     }
 
     /// Returns the proposal with the number when it keeps every rule.
-    /// The error names its file and says what is wrong, in words that are not safe to print.
-    fn checked(&self, number: u64, bounds: &Bounds) -> Result<Proposal, Vec<u8>> {
+    /// `judging` is replaced when it does not hold for the folder that the agent of the proposal works in.
+    /// The inner error names the file of the proposal and says what is wrong, in words that are not safe to print.
+    fn checked(
+        &self,
+        number: u64,
+        judging: &mut Judging,
+    ) -> Result<Result<Proposal, Vec<u8>>, Refusal> {
         let read = self.proposals.read(number);
+        if let Ok(proposal) = &read {
+            let folder = self.folder_of(proposal);
+            if folder != judging.folder {
+                *judging = self.bounds_now(folder)?;
+            }
+        }
         let checked = read.and_then(|proposal| {
-            bounds.check(&proposal.line)?;
+            judging.bounds.check(&proposal.line)?;
             Ok(proposal)
         });
-        checked.map_err(|fault| {
+        Ok(checked.map_err(|fault| {
             let file = self.proposals.file(number);
             let words = format!(": this proposal cannot be approved, so remove the file: {fault}");
             [file.as_os_str().as_bytes(), words.as_bytes()].concat()
-        })
+        }))
     }
 
     /// Asks about each of the proposals, and does what the user answers. One that breaks a rule is only named.
     /// Reports whether every yes was carried out.
     fn ask_about(&self, waiting: &[u64]) -> Result<bool, Refusal> {
-        let mut bounds = self.bounds_now()?;
+        let mut judging = self.bounds_now(self.covered_folder())?;
         let mut is_all_done = true;
         for &number in waiting {
-            let proposal = match self.checked(number, &bounds) {
+            let proposal = match self.checked(number, &mut judging)? {
                 Ok(proposal) => proposal,
                 Err(words) => {
                     warn(&words);
                     continue;
                 }
             };
-            write!(io::stderr(), "{}", shown(number, &proposal, &bounds)).map_err(|error| {
+            let question = shown(number, &proposal, &judging.bounds);
+            write!(io::stderr(), "{question}").map_err(|error| {
                 Refusal::because(
                     "the proposal cannot be shown, so nothing was changed",
                     error,
@@ -148,7 +182,7 @@ impl Answering<'_> {
                 Yes::Added => {
                     tell(ADDED);
                     // The next proposal is judged by the policy with this line in it.
-                    bounds = self.bounds_now()?;
+                    judging = self.bounds_now(judging.folder)?;
                 }
                 Yes::Needless(why) => tell(needless(number, &why).as_bytes()),
                 Yes::NotKept(words) => {
@@ -162,10 +196,10 @@ impl Answering<'_> {
 
     /// Prints each of the proposals that keeps every rule, and names the others.
     fn print_all(&self, waiting: &[u64]) -> Result<(), Refusal> {
-        let bounds = self.bounds_now()?;
+        let mut judging = self.bounds_now(self.covered_folder())?;
         for &number in waiting {
-            match self.checked(number, &bounds) {
-                Ok(proposal) => print(&shown(number, &proposal, &bounds))?,
+            match self.checked(number, &mut judging)? {
+                Ok(proposal) => print(&shown(number, &proposal, &judging.bounds))?,
                 Err(words) => warn(&words),
             }
         }
@@ -181,11 +215,11 @@ impl Answering<'_> {
             let end = format!(". Proposal {number} still waits");
             refuse([b"nothing was changed: ".as_slice(), why, end.as_bytes()].concat())
         };
-        let bounds = self
-            .bounds_now()
-            .map_err(|refusal| stopped(refusal.to_string().as_bytes()))?;
+        let unread = |refusal: Refusal| stopped(refusal.to_string().as_bytes());
+        let mut judging = self.bounds_now(self.covered_folder()).map_err(unread)?;
         let proposal = self
-            .checked(number, &bounds)
+            .checked(number, &mut judging)
+            .map_err(unread)?
             .map_err(|words| stopped(&words))?;
         match self.accept(number, &proposal)? {
             Yes::Added => {
@@ -222,7 +256,7 @@ impl Answering<'_> {
             Ok(lock) => lock,
             Err(failure) => return Ok(Yes::NotKept(unchanged(number, &failure.text()))),
         };
-        let yes = match self.add_line(number, &proposal.line) {
+        let yes = match self.add_line(number, &proposal.line, &self.folder_of(proposal)) {
             Ok(yes) => yes,
             Err(words) => return Ok(Yes::NotKept(words)),
         };
@@ -233,10 +267,11 @@ impl Answering<'_> {
     /// Adds the line to the policy, when the proposal with the number still waits, the policy as it is now
     /// lets an agent ask for the line, does not open it already and does not hold its path to reading,
     /// the line takes writing away from no place, and the policy with the line still lets a tent start.
+    /// All of it is judged for a tent that is started in the folder.
     /// The caller must hold the lock on the records.
     /// The error says why the policy lacks the line or must be mended, and what became of the proposal,
     /// in words that are not safe to print.
-    fn add_line(&self, number: u64, line: &Line) -> Result<Yes, Vec<u8>> {
+    fn add_line(&self, number: u64, line: &Line, folder: &Path) -> Result<Yes, Vec<u8>> {
         let unchanged = |why: &[u8]| unchanged(number, why);
         let waiting = self.proposals.numbers();
         if !waiting
@@ -247,7 +282,7 @@ impl Answering<'_> {
             return Err(words.into_bytes());
         }
         let bounds = self
-            .bounds()
+            .bounds(folder)
             .map_err(|refusal| unchanged(refusal.to_string().as_bytes()))?;
         bounds.check(line).map_err(|fault| {
             let start = format!(
@@ -275,7 +310,7 @@ impl Answering<'_> {
             Err(reason) => return Err(unchanged(why_not_changed(reason, line).as_bytes())),
         };
         // A line can pass the check and still stop every tent, such as a path through a link that an agent made.
-        let Some(refused) = self.refusal_now(&policy) else {
+        let Some(refused) = self.refusal_now(&policy, folder) else {
             return Ok(Yes::Added);
         };
         Err(match undo.make() {
@@ -299,10 +334,11 @@ impl Answering<'_> {
         })
     }
 
-    /// Returns why no tent can start by the policy at the path as it is now, in words that are not safe to print.
+    /// Returns why no tent can start in the folder by the policy at the path as it is now,
+    /// in words that are not safe to print.
     /// They do not begin with a line of that policy. There is nothing when a tent can start.
-    fn refusal_now(&self, policy: &[u8]) -> Option<Vec<u8>> {
-        match read_list(self.machine, &self.camp, &self.folder, Vec::new()) {
+    fn refusal_now(&self, policy: &[u8], folder: &Path) -> Option<Vec<u8>> {
+        match read_list(self.machine, &self.camp, folder, Vec::new()) {
             Ok(read) => read.list.err().map(|refused| refused.words_beside(policy)),
             Err(refusal) => Some(refusal.to_string().into_bytes()),
         }

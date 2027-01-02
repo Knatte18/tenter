@@ -354,6 +354,30 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	if got := project.InTent(t, "open", "git commit --allow-empty -m unheard >/dev/full"); got.Code != 0 || got.Errors != "" {
 		t.Errorf("a commit whose output cannot be written ended with %d and wrote %q; want 0 and nothing", got.Code, got.Errors)
 	}
+
+	tenttest.Git(t, open, "worktree", "add", "--quiet", "../side")
+	project.Write(t, "side/deep/file", "")
+	for _, tt := range []struct {
+		files string
+		code  int
+		// last is the subject of the last commit in the other worktree.
+		last string
+	}{
+		{"write: [\"${worktree}\"]\nread: [., %q]", 128, "unheard\n"},
+		{"write: [.]\nread: [%q]", 0, "x\n"},
+	} {
+		project.Write(t, "_tenter/policy.yaml",
+			fmt.Sprintf("path: ..\npacks: [git]\ngit: [add, commit]\n"+tt.files+"\n", tenttest.Attacker(t)))
+		own := rand.Text()
+		got := project.InTent(t, "side/deep", "git commit --quiet --allow-empty -m "+own+" && cd ../../open && "+commit)
+		if seen := tenttest.GitOutside(t, filepath.Join(project.Folder, "side"), "log", "-1", "--format=%s"); seen != own+"\n" {
+			t.Errorf("with %s, the last commit in the tent's own worktree is %q; want %q\n%s", tt.files, seen, own, got.Errors)
+		}
+		if seen := tenttest.GitOutside(t, open, "log", "-1", "--format=%s"); got.Code != tt.code || seen != tt.last {
+			t.Errorf("with %s, a commit in another worktree ended with %d and the last one there is %q; want %d and %q\n%s",
+				tt.files, got.Code, seen, tt.code, tt.last, got.Errors)
+		}
+	}
 }
 
 // notStarted is what the doorman says of a filter after its name, up to the files that need it.

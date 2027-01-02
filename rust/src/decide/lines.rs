@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 
@@ -19,11 +20,12 @@ use super::network::GatheredEntry;
 use super::programs::{FoundProgram, ReplacedValue};
 use super::search::{BareName, Search};
 use crate::finished::{self, Folder, Skipped};
-use crate::list::Text;
+use crate::list::{Text, is_covered};
 use crate::policy::{
     self, Address, Environment, FOLDER_AS_NAME, Key, Lines, PathForm, PathLine, Position,
     is_protected,
 };
+use crate::repositories;
 
 pub const GIT_NAME: &[u8] = b".git";
 pub const TENTER_NAME: &[u8] = b"_tenter";
@@ -212,6 +214,8 @@ enum Reached {
 pub struct Gathered<'a> {
     pub input: &'a Input<'a>,
     pub start_name: Vec<u8>,
+    /// The looked-up path of the folder that lines about the tent's own worktree start in.
+    worktree: Vec<u8>,
     /// The looked-up path of tenter's folder in `/run/user/<number>`.
     pub runtime_folder: Vec<u8>,
     /// The rules for each looked-up path.
@@ -257,6 +261,7 @@ impl<'a> Gathered<'a> {
         Self {
             input,
             start_name: folder_as_name(input.start_folder.as_bytes()),
+            worktree: worktree_of(input),
             runtime_folder: Vec::new(),
             rules: BTreeMap::new(),
             links: BTreeMap::new(),
@@ -410,9 +415,11 @@ impl<'a> Gathered<'a> {
             });
             return Ok(());
         }
+        let worktree = self.worktree.clone();
         let start = match path.form {
             PathForm::Relative => self.input.project_folder.as_bytes(),
-            _ => b"/",
+            PathForm::Worktree => &worktree,
+            PathForm::Full | PathForm::Bare => b"/",
         };
         let names: Vec<&[u8]> = names(&resolved).collect();
         let top = Hit::of(start);
@@ -637,11 +644,31 @@ impl<'a> Gathered<'a> {
                 fate: TargetFate::Closed,
             });
         }
+        let level = if self.yields_to_worktree(line, hit) {
+            Level::ReadUnlessOpen
+        } else {
+            level_of(line.key)
+        };
         Rule {
             is_starred: hit.starred.is_some(),
             is_through_link,
-            ..Rule::new(level_of(line.key), from.clone())
+            ..Rule::new(level, from.clone())
         }
+    }
+
+    /// Reports whether the line opens for reading the very folder that the camp covers,
+    /// while the tent's own worktree is that folder and another line opens it for writing.
+    /// The line then speaks of what lies around the other worktrees, and takes no writing away.
+    fn yields_to_worktree(&self, line: &PathLine, hit: &Hit) -> bool {
+        line.key == Key::Read
+            && !line.is_in_pack
+            && !line.starts_in_worktree()
+            && hit.path == self.input.project_folder.as_bytes()
+            && self.written.iter().any(|written| {
+                written.line.starts_in_worktree()
+                    && written.line.key == Key::Write
+                    && written.path == hit.path
+            })
     }
 
     /// Keeps a rule that opens a path from opening what tenter closes or locks wherever it lies.
@@ -717,6 +744,7 @@ impl<'a> Gathered<'a> {
                     continue;
                 }
                 PathForm::Relative => self.input.project_folder.as_bytes(),
+                PathForm::Worktree => &self.worktree,
                 PathForm::Full => b"/",
             };
             let names: Vec<&[u8]> = names(&resolved).collect();
@@ -907,6 +935,21 @@ pub fn is_always_locked(name: &[u8]) -> bool {
 fn refuse_lookup(line: &policy::PathLine, reason: &[u8]) -> Refused {
     let reason = [b"the path cannot be looked up: ", reason].concat();
     line.position.refuse(reason).into()
+}
+
+/// Returns the top folder of the repository, worktree or submodule that the tent is started in,
+/// and the folder that it is started in when there is none.
+/// When that folder does not lie in the one that the camp covers, it is the latter.
+fn worktree_of(input: &Input) -> Vec<u8> {
+    let start = input.start_folder.as_path();
+    let top = repositories::around(start).and_then(|checkout| checkout.folder);
+    let folder = top.as_deref().unwrap_or(start).as_os_str().as_bytes();
+    let covered = input.project_folder.as_bytes();
+    if is_covered(folder, covered) {
+        folder.to_vec()
+    } else {
+        covered.to_vec()
+    }
 }
 
 /// Returns the path as one name, with a `-` for each character that is not an English letter or a digit.

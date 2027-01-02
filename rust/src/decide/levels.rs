@@ -8,7 +8,7 @@ use super::lines::{Gathered, Rule, Source};
 use super::look_up::{as_path, explain, parent};
 use super::making::Refused;
 use crate::finished::{Kind, Place};
-use crate::list::FullPath;
+use crate::list::{FullPath, is_covered};
 
 /// What a rule does with its path. Of two rules for one path, the one with the highest level wins.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -111,9 +111,41 @@ impl Gathered<'_> {
 
     /// Weighs the rules for every path.
     pub fn decide(&self) -> Result<Decisions, Refused> {
+        self.weigh(&self.rules)
+    }
+
+    /// Weighs the rules for every path as they hold for the tents of the camp together,
+    /// when each of them can change only the worktree that it is started in.
+    /// Another tent can be started in any folder that the camp covers,
+    /// so what the lines open there for reading alone counts as open for writing.
+    /// There is nothing when the same folders are open for writing in every tent.
+    pub fn decide_for_all_tents(&self) -> Result<Option<Decisions>, Refused> {
+        let mut written = self.input.sources.policy.lines.write.iter();
+        let Some(line) = written.find(|line| line.starts_in_worktree()) else {
+            return Ok(None);
+        };
+        let from = Source {
+            position: Some(line.position.clone()),
+            in_policy: true,
+        };
+        let covered = self.input.project_folder.as_bytes();
+        let mut all = self.rules.clone();
+        let inside = all.iter_mut().filter(|(path, _)| is_covered(path, covered));
+        for rule in inside.flat_map(|(_, rules)| rules) {
+            if matches!(rule.level, Level::ReadUnlessOpen | Level::Read) {
+                *rule = Rule::new(Level::Write, from.clone());
+            }
+        }
+        let around = all.entry(covered.to_vec()).or_default();
+        around.push(Rule::new(Level::Write, from));
+        self.weigh(&all).map(Some)
+    }
+
+    /// Weighs the rules given for every path.
+    fn weigh(&self, rules: &BTreeMap<Vec<u8>, Vec<Rule>>) -> Result<Decisions, Refused> {
         let mut decided = Decisions(BTreeMap::new());
         // A folder sorts before what lies in it, so what lies around a path is decided before the path.
-        for (path, rules) in &self.rules {
+        for (path, rules) in rules {
             let Some(wins) = strongest(rules) else {
                 continue;
             };

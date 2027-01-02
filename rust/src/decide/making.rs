@@ -192,9 +192,11 @@ impl Gathered<'_> {
         self.gather_rules()?;
         self.check_outside_names()?;
         let widest = self.decide()?;
-        self.check_own_programs(&widest)?;
+        let by_all = self.decide_for_all_tents()?;
+        let by_all = by_all.as_ref().unwrap_or(&widest);
+        self.check_own_programs(by_all)?;
         self.check_groups(&widest)?;
-        self.check_links(&widest)?;
+        self.check_links(&widest, by_all)?;
         self.check_second_names(&widest)?;
         let mut list = empty_list(self.input);
         list.widest = self.places(&widest);

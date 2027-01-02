@@ -168,6 +168,14 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("variable grown to another name", Policy, "path: ..\nread: ['${env:SHARED}x']", 2, "follow"),
         ("variable in a value", Policy, "path: ..\nenv: ['A=${env:SHARED}']", 2, "paths"),
         ("unknown word", Policy, "path: ..\nread: ['/a/${repository}']", 2, "${"),
+        ("worktree inside a path", Policy, "path: ..\nread: ['/a/${worktree}']", 2, "first"),
+        ("worktree grown to another name", Policy, "path: ..\nwrite: ['${worktree}x']", 2, "follow"),
+        ("path that leads out of the worktree", Policy, "path: ..\nwrite: ['${worktree}/../other']", 2, ".."),
+        ("path in the worktree into a .git", Policy, "path: ..\nwrite: ['${worktree}/.git/hooks']", 2, ".git"),
+        ("path in the worktree into a protected name", Policy, "path: ..\nwrite: ['${worktree}/.vscode/tasks.json']", 2, "bare name"),
+        ("worktree as the path", Policy, "path: '${worktree}'", 1, "under write, read and exclude"),
+        ("worktree with scripts", Policy, "path: ..\nscripts: ['${worktree}/scripts']", 2, "under write, read and exclude"),
+        ("worktree in a pack", Pack, "read: [/a]\nwrite: ['${worktree}']", 2, "only a policy"),
 
         ("bare name under write", Policy, "path: ..\nwrite: [docs]", 2, "./docs"),
         ("bare name under read", Policy, "path: ..\nread: [.vscode]", 2, "bare"),
@@ -392,7 +400,7 @@ fn refuses_text_that_readers_of_yaml_take_in_different_ways() {
 fn makes_typed_lines_of_a_policy() {
     let content = r#"path: ${env:MISSING:-..}
 packs: [go, my-pack]
-write: [., .vscode, ~/.claude]
+write: [., .vscode, ~/.claude, "${worktree}", "${worktree}//docs/"]
 read:
   - ${env:SHARED}/prices
   - "${env:EMPTY:-~/shared}/prices"
@@ -422,6 +430,8 @@ outside:
         (3, PathForm::Relative, ".", false),
         (3, PathForm::Bare, ".vscode", false),
         (3, PathForm::Full, "/home/me/.claude", false),
+        (3, PathForm::Worktree, ".", false),
+        (3, PathForm::Worktree, "docs", true),
         (5, PathForm::Full, "/data/prices", false),
         (6, PathForm::Full, "/home/me/shared/prices", false),
         (7, PathForm::Bare, ".env", false),

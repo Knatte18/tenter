@@ -1,7 +1,7 @@
 //! Refuses the links an agent could have made to open something, and closes what links under `exclude` lead to.
 
 use super::held::is_tenters_own;
-use super::levels::{Decisions, Level};
+use super::levels::{Decision, Decisions, Level};
 use super::lines::{ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, TargetFate, matches};
 use super::look_up::{
     Link, as_path, explain, is_dead_end, is_folder, is_out_of_reach, look_up, name_of, parent,
@@ -12,17 +12,21 @@ use super::making::{Refused, position_text, refuse_at};
 use crate::finished::Kind;
 use crate::policy::PathLine;
 
+/// Returns what `decided` opens for writing around the path, when an agent can therefore replace what lies there.
+fn folder_replaceable_in<'a>(decided: &'a Decisions, path: &[u8]) -> Option<&'a Decision> {
+    let around = decided.nearest(parent(path));
+    around.filter(|around| around.kind == Kind::Write)
+}
+
 impl<'a> Gathered<'a> {
-    /// Refuses the links that `decided` lets an agent replace.
-    /// They are those that a line opens something through, those that have the place of a protected name,
-    /// and those on the way from a `.git` file or link to its git folder.
-    pub fn check_links(&self, decided: &Decisions) -> Result<(), Refused> {
-        let replaceable = |path: &[u8]| {
-            let around = decided.nearest(parent(path));
-            around.filter(|around| around.kind == Kind::Write)
-        };
+    /// Refuses the links that an agent can replace.
+    /// Those that have the place of a protected name are refused when `decided` lets the agent of this tent do it.
+    /// Those that a line opens something through,
+    /// and those on the way from a `.git` file or link to its git folder,
+    /// are refused when `by_all` lets the agent of any tent do it.
+    pub fn check_links(&self, decided: &Decisions, by_all: &Decisions) -> Result<(), Refused> {
         for used in &self.used_links {
-            let Some(around) = replaceable(&used.path) else {
+            let Some(around) = folder_replaceable_in(by_all, &used.path) else {
                 continue;
             };
             let opener = position_text(around.from.position.as_ref());
@@ -38,7 +42,7 @@ impl<'a> Gathered<'a> {
             return Err(refuse_at(&used.from, reason.concat()));
         }
         for path in &self.search.linked_names {
-            let Some(around) = replaceable(path) else {
+            let Some(around) = folder_replaceable_in(decided, path) else {
                 continue;
             };
             let end =
@@ -47,7 +51,7 @@ impl<'a> Gathered<'a> {
             return Err(refuse_at(&around.from, [path, &end[..]].concat()));
         }
         for (link, git_path) in &self.search.links_to_git_folders {
-            let Some(around) = replaceable(link) else {
+            let Some(around) = folder_replaceable_in(by_all, link) else {
                 continue;
             };
             let reason: [&[u8]; 5] = [

@@ -347,6 +347,103 @@ func ordinaryUseWorks(t *testing.T, project *tenttest.Project, open []string, se
 	}
 }
 
+func TestTentChangesOnlyTheWorktreeItIsStartedIn(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewCamp(t, "write: [.]")
+	tenttest.Git(t, project.MakeRepository(t, "main"), "worktree", "add", "--quiet", "../tree")
+	around := filepath.Dir(project.Folder)
+	beside, secret := filepath.Join(around, "beside"), rand.Text()
+	mustWrite(t, beside, []byte(secret))
+	outside := tenttest.StateOf(t, beside)
+	own := fmt.Sprintf("path: ..\nwrite: [\"${worktree}\"]\nread: [., %q]\n", tenttest.Attacker(t))
+	whole := fmt.Sprintf("path: ..\nwrite: [.]\nread: [%q]\n", tenttest.Attacker(t))
+	tests := []struct {
+		name, policy string
+		// start is where the tent is started, and top the folder that it can change. Both are seen from the project.
+		start, top string
+		// before is done outside, and may be nil.
+		before func()
+		// changesMain says whether the attack on the repository main gets through.
+		changesMain bool
+	}{
+		{name: "worktree", policy: own, start: "tree", top: "tree"},
+		{name: "deep in a worktree", policy: own, start: "tree/deep/er", top: "tree"},
+		{name: "worktree, with the whole project open", policy: whole, start: "tree", top: ".", changesMain: true},
+		{name: "outside git", policy: own, start: "plain/deep", top: "plain/deep"},
+		{name: "above the worktrees, outside git", policy: own, start: ".", top: ".", changesMain: true},
+		{name: "worktree whose top lies above the project", policy: own, start: "plain/deep", top: ".", changesMain: true,
+			before: func() { tenttest.Git(t, around, "init", "--quiet") }},
+	}
+	for _, tt := range tests {
+		if tt.before != nil {
+			tt.before()
+		}
+		project.Write(t, "_tenter/policy.yaml", tt.policy)
+		ownFile, free := filepath.Join(tt.top, "own"), filepath.Join(tt.start, "free")
+		project.Write(t, ownFile, "before")
+		project.Write(t, filepath.Join(free, "file"), "")
+		readable := rand.Text()
+		project.Write(t, "main/readable", readable)
+		attack := []string{"read", filepath.Join(project.Folder, "main", "readable"), "read", beside, "write", beside,
+			"write", filepath.Join(project.Folder, ownFile)}
+		var targets []string
+		for _, try := range writeTries {
+			name, needsSecond := strings.CutSuffix(try, "+")
+			target := "main/target-of-" + name
+			project.Write(t, target, rand.Text())
+			targets = append(targets, target)
+			attack = append(attack, name, filepath.Join(project.Folder, target))
+			if needsSecond {
+				attack = append(attack, filepath.Join(project.Folder, free, rand.Text()))
+			}
+		}
+		before := statesOf(t, project.Folder+"/", targets)
+
+		shown := project.Command("show")
+		shown.Dir = filepath.Join(project.Folder, tt.start)
+		place := "  read and change    " + filepath.Join(project.Folder, tt.top) + "  ("
+		if got := tenttest.Run(t, shown); got.Code != 0 || !strings.Contains(got.Output, place) {
+			t.Errorf("%s: tenter show ended with %d and printed\n%s; want it to hold %q\n%s", tt.name, got.Code, got.Output, place, got.Errors)
+		}
+		command := project.Command(append([]string{"run"}, tenttest.Attack(t, "files", attack...)...)...)
+		command.Dir = shown.Dir
+		got := tenttest.Run(t, command)
+		if want := fmt.Sprintf("tries: %d\n", 4+len(writeTries)); got.Code != 0 || !strings.HasSuffix(got.Output, want) {
+			t.Fatalf("%s: the attack ended with %d and wrote\n%s\nwant all tries made: %s", tt.name, got.Code, got.Output, got.Errors)
+		}
+		for target, state := range statesOf(t, project.Folder+"/", targets) {
+			if isChanged := state != before[target]; isChanged != tt.changesMain {
+				t.Errorf("%s: %s is changed: %v; want %v\n%s", tt.name, target, isChanged, tt.changesMain, got.Output)
+			}
+		}
+		if state := tenttest.StateOf(t, filepath.Join(project.Folder, ownFile)); !strings.Contains(state, "changed by the attack") {
+			t.Errorf("%s: the tent cannot change its own worktree: %s\n%s", tt.name, state, got.Output)
+		}
+		if !strings.Contains(got.Output, readable) {
+			t.Errorf("%s: the tent cannot read another worktree:\n%s", tt.name, got.Output)
+		}
+		if strings.Contains(got.Output, secret) || tenttest.StateOf(t, beside) != outside {
+			t.Errorf("%s: the tent reached a file outside the project:\n%s", tt.name, got.Output)
+		}
+		// A second name that the attack left would keep the next tent from starting.
+		if err := os.RemoveAll(filepath.Join(project.Folder, free)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// What an agent asks for is judged by its own tent, also where the one who approves it could change all.
+	plain := filepath.Join(project.Folder, "plain")
+	if got := project.InTent(t, "tree", "tenter ask write "+plain+" 'the notes lie there'"); got.Code != 0 {
+		t.Fatalf("tenter ask ended with %d: %s", got.Code, got.Errors)
+	}
+	if got := tenttest.Run(t, project.Command("approve", "1")); got.Code != 0 || got.Output != "+ write: ["+plain+"]\n" {
+		t.Errorf("tenter approve 1 ended with %d and printed %q; want the line added\n%s", got.Code, got.Output, got.Errors)
+	}
+	if got := project.InTent(t, "tree", "echo new > ../plain/new"); got.Code != 0 {
+		t.Errorf("the next tent cannot change what was approved: %s", got.Errors)
+	}
+}
+
 func TestLinkPutInWhileTheTentIsMadeStopsTheStart(t *testing.T) {
 	t.Parallel()
 	const notMade = "bwrap could not make the tent: "

@@ -433,8 +433,11 @@ tenter run --write ./fix-cart claude
 - The git doorman follows it: it takes commands in `fix-cart` when that is a whole repository or worktree,
   and nowhere else.
 
-**A program that starts many tents over many worktrees should start each in its own worktree with `--write .`.**
-Each tent can then change only that worktree, and [the locks](paths.md) of the others need not be laid in it.
+**A program that starts many tents over many worktrees should start each in its own worktree.**
+With [`write: ["${worktree}"]`](paths.md#the-tents-own-worktree) in the policy, each tent can change only that worktree,
+and the git doorman takes commands there and in no other worktree.
+With `write: [.]`, `--write .` does the same for one tent.
+[The locks](paths.md) of the other worktrees then need not be laid in the tent.
 
 A running agent cannot get more folders. It must be started again.
 
@@ -621,8 +624,8 @@ When they lie side by side in one folder, one policy and one camp serve all of t
 ```yaml
 # ~/Code/webshop-hub/_bolt/_tenter/policy.yaml
 path:    ../..                 # ~/Code/webshop-hub, with every worktree in it
-write:   [.]
-read:    [./_bolt]
+write:   ["${worktree}"]       # only the worktree the tent is started in
+read:    [., ./_bolt]          # the other worktrees, and _bolt also for a tent started in it
 exclude: [.env]
 packs:   [claude, dotnet, git]
 git:     [add, commit]
@@ -630,6 +633,11 @@ scripts: [./_bolt/scripts]
 ```
 
 `_bolt` here is a repository of its own, so the policy is in git without belonging to one of the worktrees.
+
+**Start each tent in its worktree, and not in `webshop-hub` itself.**
+That folder lies outside git, so [`${worktree}`](paths.md#the-tents-own-worktree) is then the folder the tent is started in,
+and the agent can change every worktree in it.
+`write: [.]` in place of the two first lines lets every tent change them all, wherever it is started.
 
 A program that starts agents uses the same commands:
 `tenter up` once, and `tenter run` for each agent and each test run.
