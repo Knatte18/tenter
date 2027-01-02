@@ -7,19 +7,33 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use super::add::shipped_packs;
 use super::output::{readable, tell};
+use crate::doors::git_door::table::{FIRST_WORDS, words_beside};
 use crate::look_up;
 use crate::refusal::Refusal;
 
-/// Opens the project but for `.env`, and names no pack, since only the user knows which tools it needs.
-const FIRST_POLICY: &str = "\
+/// Returns a policy that opens the project but for `.env`.
+/// It lists no pack and no command of git, since only the user knows what the project needs, and says how to add them.
+fn first_policy() -> String {
+    format!(
+        "\
 # There are more keys, such as commands for programs and network for addresses. This page explains them all:
 # https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: claude, dotnet, git, go, rust
-";
+# tenter add <pack> puts a pack in this list: {}
+packs:   []
+# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:
+# {}
+# git: [{}]
+",
+        shipped_packs().join(", "),
+        words_beside(&FIRST_WORDS).join(", "),
+        FIRST_WORDS.join(", ")
+    )
+}
 
 /// Makes a `_tenter` folder with a policy in the folder given, or in the current one.
 pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
@@ -50,7 +64,7 @@ pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
     let file = tenter_folder.join("policy.yaml");
     let mut options = File::options();
     let opened = options.write(true).create_new(true).mode(0o644).open(&file);
-    if let Err(error) = opened.and_then(|mut opened| opened.write_all(FIRST_POLICY.as_bytes())) {
+    if let Err(error) = opened.and_then(|mut opened| opened.write_all(first_policy().as_bytes())) {
         let reason = failed(&file)(error);
         // The next tenter init would otherwise refuse the folder.
         return Err(match fs::remove_dir_all(&tenter_folder) {
@@ -64,7 +78,7 @@ pub fn init(folder: Option<&Path>) -> Result<(), Refusal> {
     let words: [&[u8]; 4] = [
         b"made ",
         file.as_os_str().as_bytes(),
-        b": read it, and then run ",
+        b": read it, put in the packs you need, as with tenter add git, and then run ",
         &command_for("tenter up", given),
     ];
     tell(&words.concat());

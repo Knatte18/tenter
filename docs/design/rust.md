@@ -473,7 +473,7 @@ It refuses a field that is unknown or there twice, and also a text with a zero b
 So a live tent from before an update keeps its network.
 The git shim of a tent with version 8, 9 or 10 asks the git doorman in an older form.
 The doorman does not listen for such a tent, and `tenter up` names it as one to start again.
-A list without `git_commands`, as every one of version 8, counts as one with `add` and `commit`.
+A list without `git_commands`, as every one of version 8, counts as one with none.
 One without `outside`, as every one of version 8 or 9, has no commands that run outside.
 One without `links_out`, as every one before version 12, does not tell which links led out at the start,
 so the end of its tent names none.
@@ -962,7 +962,7 @@ These pieces decide what a tent holds, and what git may do:
 | Piece | What it does |
 | --- | --- |
 | `camp_path.rs` | Settles the camp's path for `tenter up` |
-| `policy` | Holds the rules of a policy and a pack, and adds one value to the text of a policy |
+| `policy` | Holds the rules of a policy and a pack, and adds one value, or packs, to the text of a policy |
 | `packs` | Copies and replaces the shipped packs |
 | `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them, the git folder that any other `.git` file, or a `.git` that is a link, leads to, and which repositories lend objects to one |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
@@ -976,7 +976,7 @@ These are the camp daemon, and renew a login:
 | --- | --- |
 | `daemon` | Decides which tents are served, takes the requests at the camp's socket, has logins renewed, and says when the daemon ends. It also starts the daemon for `tenter up` |
 | `doors/git_door/doorman` | Also [answers the calls for git](#the-camp-daemon), which `doorway` hands it |
-| `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
+| `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too, and `tenter add` changes the policy with the same code |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
 | `faults` | Writes the file of faults in `.tenter`, also a line when the process aborts for lack of memory, tells `tenter up` whether the file says why a process ended, puts what failed with a path in words, and catches panics |
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |

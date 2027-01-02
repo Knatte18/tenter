@@ -1,6 +1,7 @@
 //! The command line of `tenter`: the one table of its commands, the reading of what a user wrote, the help,
 //! the scripts for completion, and what each command does.
 
+mod add;
 mod approve;
 mod ask;
 mod camps;
@@ -206,6 +207,10 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
         Command::Init { folder } => {
             checked?;
             init::init(folder.as_deref())?;
+        }
+        Command::Add { packs } => {
+            checked?;
+            add::add(&camps, &packs)?;
         }
         Command::Up { folder, yes } => {
             checked?;

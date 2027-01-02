@@ -178,7 +178,13 @@ impl<'a> Asked<'a> {
         });
         let lacking = table::Command::named(self.word).find(|command| !command.is_let_in_by(taken));
         let more = if let Some(command) = lacking {
-            let listed = table::in_order(&[taken, &[command.name]].concat());
+            let lacks_first = table::FIRST_WORDS.contains(&command.name);
+            let first: &[&str] = if lacks_first {
+                &table::FIRST_WORDS
+            } else {
+                &[]
+            };
+            let listed = table::in_order(&[taken, &[command.name], first].concat());
             format!(
                 " Someone outside can let git {} in for the next tent, with the pack git and the line git: [{}] in the policy.",
                 command.name,

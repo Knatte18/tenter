@@ -3,7 +3,8 @@
 use serde_json::Value;
 use tenter::policy::{
     AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, OutsideLine,
-    Path, PathForm, PathLine, Position, Request, Variable, add_value, read_pack, read_policy,
+    Path, PathForm, PathLine, Position, Request, Variable, add_packs, add_value, lines_with_packs,
+    read_pack, read_policy,
 };
 
 /// The name of the file that is read, in every position.
@@ -468,6 +469,15 @@ outside:
     assert_eq!(open.lines.every_address, Some(at(2)));
 }
 
+/// The name of a case, a policy, the packs put in it, what the policy becomes, and the lines that came.
+type PacksAdded = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+);
+
 #[test]
 fn adds_one_value_and_keeps_every_other_byte() {
     // Each is a policy, the key and the value, and what the policy becomes. There is nothing when it stays as it is.
@@ -554,6 +564,72 @@ fn adds_one_value_and_keeps_every_other_byte() {
         let new = new.map(|new| String::from_utf8(new).unwrap());
         assert_eq!(new.as_deref(), want, "{name}");
     }
+
+    let of_packs: [PacksAdded; 7] = [
+        (
+            "line git before the pack for git, which is named last",
+            "path: ..\npacks: []\ngit: [add]\n",
+            &["claude", "git"],
+            "path: ..\npacks: [git, claude]\ngit: [add]\n",
+            &["packs: [git]", "packs: [claude]"],
+        ),
+        (
+            "git and a pack of the user's own",
+            "path: .. # here\npacks:   []\n# git: [add]\nread: [/a]\n",
+            &["git", "my-pack"],
+            "path: .. # here\npacks:   [git, my-pack]\n# git: [add]\nread: [/a]\ngit: [add, commit]\n",
+            &["packs: [git]", "packs: [my-pack]", "git: [add, commit]"],
+        ),
+        (
+            "git without its line",
+            "packs:\n- git # mine\npath: ..\n",
+            &["git"],
+            "packs:\n- git # mine\npath: ..\ngit: [add, commit]\n",
+            &["git: [add, commit]"],
+        ),
+        (
+            "another pack beside git without its line",
+            "path: ..\npacks: [git]\n",
+            &["go"],
+            "path: ..\npacks: [git, go]\n",
+            &["packs: [go]"],
+        ),
+        (
+            "empty line git",
+            "path: ..\npacks: [git]\ngit: []\n",
+            &["git"],
+            "path: ..\npacks: [git]\ngit: []\n",
+            &[],
+        ),
+        (
+            "line git without the pack",
+            "path: ..\ngit: [rm]\n",
+            &["git"],
+            "path: ..\ngit: [rm]\npacks: [git]\n",
+            &["packs: [git]"],
+        ),
+        (
+            "no packs",
+            "path: ..",
+            &["claude"],
+            "path: ..\npacks: [claude]\n",
+            &["packs: [claude]"],
+        ),
+    ];
+    for (name, old, packs, want, lines) in of_packs {
+        let added = add_packs(old.as_bytes(), packs).unwrap();
+        assert_eq!(String::from_utf8(added.content).unwrap(), want, "{name}");
+        assert_eq!(added.lines, lines, "{name}");
+        read_policy(FILE, want.as_bytes()).unwrap();
+    }
+    // The pack would fit in the braces, but the line for its commands would not.
+    let in_braces = b"{path: .., packs: [go]}\n";
+    assert_eq!(add_packs(in_braces, &["git"]), None);
+    let policy = read_policy(FILE, in_braces).unwrap();
+    assert_eq!(
+        lines_with_packs(&policy, &["git"]),
+        ["packs: [go, git]", "git: [add, commit]"]
+    );
 }
 
 /// Returns the address that a line of the file names.

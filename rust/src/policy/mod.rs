@@ -4,6 +4,7 @@
 //! A path line keeps its text as written until it is resolved with the variables and the home folder of a run.
 
 mod adding;
+mod adding_packs;
 mod entries;
 mod keys;
 mod misspaced;
@@ -16,6 +17,7 @@ mod yaml;
 use std::sync::Arc;
 
 pub use adding::{add_value, line_with, lists_value};
+pub use adding_packs::{AddedPacks, add_packs, lines_with_packs};
 pub use entries::{AddedHeader, Entry, Login, Request};
 use keys::{PACK_KEYS, POLICY_KEYS};
 pub use outside::OutsideLine;
@@ -64,6 +66,13 @@ pub struct Policy {
     /// The commands that the git door takes, when the policy lists them.
     pub git: Option<Vec<Name>>,
     pub lines: Lines,
+}
+
+impl Policy {
+    /// Reports whether the policy lists the pack for git and has no line for its commands, not even an empty one.
+    pub fn lacks_git_line(&self) -> bool {
+        self.git.is_none() && self.packs.iter().any(|pack| pack.text == GIT_PACK)
+    }
 }
 
 /// What a policy and a pack can both list, each in the order of the file.
@@ -156,6 +165,11 @@ pub fn read_pack(file: &[u8], content: &[u8]) -> Result<Lines, LineError> {
     Ok(lines)
 }
 
+/// Reports whether a policy can list a pack with the name.
+pub(crate) fn is_pack_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphanumeric()) && has_only(name, "-_.")
+}
+
 /// Refuses a lock file that does not lie beside a folder under `cache` in the same pack.
 fn check_lock_files(lines: &Lines) -> Result<(), LineError> {
     let caches = lines.cache.iter().filter(|line| !line.text.contains('*'));
@@ -236,9 +250,7 @@ impl Reader {
     /// Returns the packs that a list names.
     fn pack_names(&self, value: &Node) -> Result<Vec<Name>, LineError> {
         self.names("packs", value, |name| {
-            let is_name = name.starts_with(|first: char| first.is_ascii_alphanumeric())
-                && has_only(name, "-_.");
-            (!is_name).then(|| {
+            (!is_pack_name(name)).then(|| {
                 format!(
                     "{name} cannot be the name of a pack: use letters, digits, '-', '_' and '.'"
                 )

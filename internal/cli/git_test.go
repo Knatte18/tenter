@@ -17,7 +17,7 @@ import (
 
 func TestGitInATentSaysWhatTheLockStops(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit]")
 	project.Write(t, "file", "before")
 	tenttest.Git(t, project.Folder, "init", "--quiet")
 	tenttest.Git(t, project.Folder, "add", "file")
@@ -121,6 +121,34 @@ done`
 			t.Errorf("with commands on branches, the tent was told\n%s\n%s; want %q", told.Output, told.Errors, want)
 		}
 	}
+
+	// A tent has the commands that its policy lists, and no others.
+	const none = "none: git only reads"
+	for _, tt := range []struct{ lines, commands string }{
+		{"packs: [git]", none},
+		{"packs: [git]\ngit: []", none},
+		{"packs: [claude]", none},
+		{"packs: [claude, git]", none},
+		{"packs: [claude, git]\ngit: [commit]", "commit\ncommands that run outside"},
+	} {
+		project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\n"+tt.lines+"\n")
+		if shown, code := project.Tenter(t, "show"); code != 0 || !strings.Contains(shown, "commands of the git door:\n  "+tt.commands) {
+			t.Errorf("with %q, tenter show ended with %d and printed\n%s; want the commands %q", tt.lines, code, shown, tt.commands)
+		}
+	}
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\n")
+	const line = "with the pack git and the line git: [add, commit] in the policy.\n"
+	for _, command := range []string{"git add file", "git commit -qam x"} {
+		if got := project.InTent(t, ".", command); got.Code != 128 || !strings.HasSuffix(got.Errors, line) {
+			t.Errorf("without a line git, %s ended with %d and wrote %q; want 128 and %q at the end", command, got.Code, got.Errors, line)
+		}
+	}
+	const inNew = "git status --short && git init -q /tmp/new && cd /tmp/new && touch a && git add a && " +
+		"git -c user.name=a -c user.email=a@example.com commit -qm made && git log --format=%s"
+	if got := project.InTent(t, ".", inNew); got.Code != 0 || !strings.HasSuffix(got.Output, "made\n") {
+		t.Errorf("without a line git, what asks and a new repository ended with %d and wrote %q; want 0 and the commit\n%s",
+			got.Code, got.Output, got.Errors)
+	}
 }
 
 func TestDoormanOfTheUserTakesThePlaceOfTheGitDoorman(t *testing.T) {
@@ -132,7 +160,7 @@ func TestDoormanOfTheUserTakesThePlaceOfTheGitDoorman(t *testing.T) {
 esac
 exec git -c user.name=Doorman -c user.email=doorman@example.com "$@"`)
 	main := project.MakeRepository(t, "main")
-	policy := "path: ..\nwrite: [.]\npacks: [git]\nread: [" + strconv.Quote(tenttest.Attacker(t)) + "]\n"
+	policy := "path: ..\nwrite: [.]\npacks: [git]\ngit: [add, commit]\nread: [" + strconv.Quote(tenttest.Attacker(t)) + "]\n"
 	const newForm = "outside:\n  greet: echo hello\n  git: {doorman: my-git}\n"
 	project.Write(t, "_tenter/policy.yaml", policy+newForm)
 	if said, code := project.Tenter(t, "up"); code != 3 || !strings.Contains(said, replaces) {

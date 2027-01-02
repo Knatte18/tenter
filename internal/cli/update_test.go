@@ -115,6 +115,7 @@ func TestCampOfTheVersionBeforeGoesOnAfterUp(t *testing.T) {
 	const address, refused = "http://old.example.com/", "network: [old.example.com:80]"
 	project := tenttest.NewCamp(t, `write: [.]
 packs: [git]
+git: [add, commit]
 env: [MODE=a]
 outside:
   greet: echo hello there

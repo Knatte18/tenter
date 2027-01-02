@@ -15,7 +15,7 @@ import (
 
 func TestNoAgentCanReplaceTheProgramThatMakesTheRooms(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	main := project.MakeRepository(t, "main")
 	waitFor := func(name string) {
@@ -51,7 +51,7 @@ while [ ! -e ../again ]; do sleep 0.01; done; git commit --quiet --allow-empty -
 	if err := errors.Join(os.Remove(maker), os.Symlink(replaceable, maker)); err != nil {
 		t.Fatal(err)
 	}
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [./main]\npacks: [git]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]\n")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [./main]\npacks: [git]\ngit: [add, commit]\nread: ["+strconv.Quote(tenttest.Attacker(t))+"]\n")
 	project.MustRun(t, "up", "--yes")
 	project.Write(t, "again", "")
 	_ = early.Wait()

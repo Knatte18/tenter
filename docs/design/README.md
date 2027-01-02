@@ -36,6 +36,7 @@ read:    [~/Code/shared-lib]   # see, not change
 exclude: [.env, ./private]     # closed
 
 packs:   [claude, dotnet, git]
+git:     [add, commit]         # what the agent may change with git
 network: [learn.microsoft.com]
 ```
 

@@ -59,6 +59,29 @@ https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md",
         folder: Option<PathBuf>,
     },
     #[command(
+        about = "put packs into the policy",
+        long_about = "Puts packs into the policy.
+The policy is that of the camp that covers the folder you stand in.
+Without such a camp, it is the one that tenter up would start a camp from.
+A pack is one that tenter ships, such as go, or one of your own in _tenter/packs.
+tenter add git also writes the line git: [add, commit], which lets an agent commit, when there is no line git.
+What the policy says already stays as it is, comments included, and each line that is added is printed.
+Read the policy before tenter up or the next tent: a change holds from the next tent.",
+        after_help = "Examples:
+  tenter add git
+  tenter add claude git go"
+    )]
+    Add {
+        #[arg(
+            value_name = "pack",
+            value_hint = ValueHint::Other,
+            value_parser = filled("name a pack, as in tenter add git"),
+            required = true,
+            help = "the packs to put in"
+        )]
+        packs: Vec<OsString>,
+    },
+    #[command(
         about = "start the camp of the project in the folder",
         long_about = "Starts the camp of the project in the folder.
 The folder is a _tenter folder, or one that holds a _tenter folder.

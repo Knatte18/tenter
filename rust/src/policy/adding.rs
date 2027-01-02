@@ -12,7 +12,14 @@ const EMPTY_WORD: &str = "null";
 /// Returns the line that lists the value alone under the key, as in `network: [nrk.no]`.
 /// The value must hold no control character.
 pub fn line_with(key: &str, value: &str) -> String {
-    format!("{key}: [{}]", written(value))
+    line_of(key, &[value])
+}
+
+/// Returns the line that lists the values under the key, as in `packs: [git, go]`.
+/// No value may hold a control character.
+pub(super) fn line_of(key: &str, values: &[&str]) -> String {
+    let values: Vec<String> = values.iter().map(|value| written(value)).collect();
+    format!("{key}: [{}]", values.join(", "))
 }
 
 /// Reports whether the list under the key of a policy holds the value as a text.

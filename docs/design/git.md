@@ -3,9 +3,10 @@
 Part of [the design](README.md).
 
 The agent uses `git` as usual.
-It can look at the history and the changes, and commit in the repositories it can write in.
-When [the policy lists the commands for it](#the-commands-of-the-door), it can also remove, move and restore files with git,
-make and check out branches, make tags, and take over, take back and drop commits.
+It can look at the history and the changes.
+When [the policy lists the commands for it](#the-commands-of-the-door), it can also commit in the repositories it can write in,
+remove, move and restore files with git, make and check out branches, make tags,
+and take over, take back and drop commits.
 It cannot push, and it cannot change the project's `.git` in any other way. No policy can open it for writing.
 The policy must list the pack `git`.
 
@@ -31,7 +32,7 @@ the shim adds one line that says so, names the commands that this tent has, and 
 It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 
 - When the policy can let the command in, the line also names the pack `git` and gives the line `git`,
-  which together do so and keep what the tent has already.
+  which together do so and keep what the tent has already. For `add` or `commit`, that line has both.
 - `git config` that ends with 1 gets no line, since that is its answer when a setting is not there.
 - An alias, such as one for `commit`, does not reach the doorman. The line then says to write the command out.
 - `git branch` and `git tag` that only list something, such as `git branch --merged`, run in the tent too.
@@ -78,7 +79,10 @@ git:   [add, commit, restore, switch, cherry-pick]
 | `clean` | `git clean`. **It deletes files that are in no commit** |
 | `merge` | `git merge --ff-only`, which moves the branch forward and makes no commit |
 
-- Without the line, a tent that holds `git` has `add` and `commit`, and none of the others.
+- **A tent has the commands that the line lists, and no others.**
+  Without the line, or with `git: []`, git can only read where `.git` is locked.
+  [`tenter add git`](packs.md#adding-a-pack) writes the pack and the line `git: [add, commit]`.
+- `tenter up` says so when the policy lists the pack `git` and has no line `git`. `git: []` silences it.
 - With `-f`, `git switch` and `git checkout` delete changes that are in no commit too,
   and so do `git restore` and `git checkout` with paths.
 - **An agent with both `switch` and `reset` can move any branch that no worktree has checked out**, and so can one
@@ -91,7 +95,7 @@ git:   [add, commit, restore, switch, cherry-pick]
 - `config`, `remote`, `submodule`, `worktree`, `bisect`, `filter-branch`, `gc` and others like them are refused,
   whatever the policy says, since such a command can change what runs outside the tent.
 - What only asks, such as `git status`, needs no line.
-- `tenter show` names the commands. A changed line holds from the next tent.
+- `tenter show` names the commands, and says so when there are none. A changed line holds from the next tent.
 
 ## The git door
 

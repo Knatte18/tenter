@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::doors::git_door::table;
 pub use crate::list::KindWord as Kind;
 use crate::list::{
     Bytes, FullPath, Object, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object,
@@ -42,6 +41,9 @@ const OLD_NAME: &str = "file";
 
 /// The first version of a tent whose git asks the git doorman in the form that the doorman takes.
 const FIRST_THAT_CALLS_DOORMAN: u64 = 11;
+
+/// The first version whose list says which commands of git the tent takes.
+const FIRST_WITH_GIT_COMMANDS: u64 = 9;
 
 /// The name that git is listed by, among the programs and among the commands that run outside.
 pub(crate) const GIT_NAME: &[u8] = b"git";
@@ -76,7 +78,7 @@ pub struct List {
     #[serde(deserialize_with = "objects")]
     pub programs: Vec<Program>,
     /// The words of the policy for what the git door takes. They count only in a tent with git.
-    #[serde(default = "usual_git_commands")]
+    #[serde(default)]
     pub git_commands: Vec<Text>,
     /// The commands that the agent can have run outside. No two have the same name.
     #[serde(default, deserialize_with = "objects")]
@@ -394,6 +396,12 @@ impl List {
         self.holds_git() && self.version < FIRST_THAT_CALLS_DOORMAN
     }
 
+    /// Reports whether the list is of a version that says which commands of git the tent takes.
+    /// In an older one, an empty `git_commands` says nothing about them.
+    pub fn knows_git_commands(&self) -> bool {
+        self.version >= FIRST_WITH_GIT_COMMANDS
+    }
+
     /// Reports whether the git of the tent has the git doorman do what changes a locked repository.
     pub fn calls_git_doorman(&self) -> bool {
         self.holds_git() && !self.has_lost_git_doorman() && !self.has_own_git_doorman()
@@ -533,14 +541,6 @@ impl List {
 fn nearest<'a>(places: &'a [Place], path: &[u8]) -> Option<&'a Place> {
     let around = places.iter().filter(|place| place.path.covers(path));
     around.max_by_key(|place| place.path.as_bytes().len())
-}
-
-/// Returns the words for what the git door takes in a tent whose policy lists nothing.
-fn usual_git_commands() -> Vec<Text> {
-    let words = table::USUAL_WORDS.iter();
-    words
-        .map(|word| Text::new((*word).into()).expect("no word holds a zero byte"))
-        .collect()
 }
 
 /// Reads the version, and refuses any but those that are taken.

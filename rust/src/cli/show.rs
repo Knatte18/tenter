@@ -245,7 +245,12 @@ impl Printed {
         } else {
             "commands of the git door"
         };
-        self.section(git_title, of_texts(&list.git_commands));
+        let git_commands = if list.git_commands.is_empty() {
+            vec![why_no_git_command(list).to_vec()]
+        } else {
+            of_texts(&list.git_commands)
+        };
+        self.section(git_title, git_commands);
         self.section(
             "commands that run outside, with all your rights",
             list.outside
@@ -263,6 +268,15 @@ impl Printed {
         let search_path = search_path.map(|folder| folder.as_bytes().to_vec());
         self.section("folders of PATH", search_path);
         self.section("starts in", [list.start_folder.as_bytes().to_vec()]);
+    }
+}
+
+/// Returns the line for a tent with the list, which has no command of git that changes a locked repository.
+fn why_no_git_command(list: &List) -> &'static [u8] {
+    if list.holds_git() {
+        b"none: git only reads where .git is locked, unless the policy has the pack git and a line such as git: [add, commit]"
+    } else {
+        b"none: the tent has no git"
     }
 }
 

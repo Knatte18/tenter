@@ -43,6 +43,7 @@ write: [.]
 exclude: [.env]
 network: [example.com]
 packs: [claude, git]
+git: [add, commit]
 env: [ANTHROPIC_MODEL=` + model + `, CLAUDE_CODE_SUBAGENT_MODEL=` + model + `]
 `
 

@@ -361,6 +361,12 @@ impl Start<'_> {
         if let Some(words) = &ready.other_proxy {
             warn(words);
         }
+        if ready.found.lacks_git_line {
+            tell(
+                b"the policy lists the pack git and has no line git, so an agent can only read where .git is locked: \
+                  tenter add git lets it commit, and an empty list, git: [], says that it shall not",
+            );
+        }
         self.note_linger();
         note_open_files();
         Ok(())
@@ -624,7 +630,7 @@ fn note_open_files() {
 }
 
 /// Returns the looked-up path of the `_tenter` folder that a camp is to be started from.
-fn named_tenter_folder(argument: Option<&OsStr>) -> Result<PathBuf, Refusal> {
+pub(super) fn named_tenter_folder(argument: Option<&OsStr>) -> Result<PathBuf, Refusal> {
     let named = env::var_os(CONFIG_VARIABLE).filter(|named| !named.is_empty());
     let (None, Some(named)) = (argument, named) else {
         let argument = Path::new(argument.unwrap_or_default());

@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 
 func TestAddAndCommitWorkInEveryKindOfRepository(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = private@example.com\n[core]\n\texcludesFile = ~/ignored\n"+
 		"[includeIf \"gitdir:"+project.Folder+"/main/\"]\n\tpath = work\n")
 	project.WriteHome(t, "work", "[user]\n\temail = work@example.com\n")
@@ -196,6 +196,7 @@ write: [., %q]
 read: [%q, %q, %q]
 exclude: [./closed.conf, ./shut]
 packs: [git]
+git: [add, commit]
 `, filepath.Join(project.Folder, "../beside"), lender, filepath.Join(project.Folder, "../settings"), tenttest.Attacker(t)))
 	project.MustRun(t, "up", "--yes")
 	project.Write(t, ".tenter/settings", settings)
@@ -251,7 +252,7 @@ packs: [git]
 
 func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [./open, ./other, ./piped]\npacks: [git]", "./shown")
+	project := tenttest.NewCamp(t, "write: [./open, ./other, ./piped]\npacks: [git]\ngit: [add, commit]", "./shown")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	open := project.MakeRepository(t, "open")
 	project.MakeRepository(t, "other")
@@ -398,6 +399,7 @@ write: [., ./main/part/open]
 exclude: ['./**/closed.txt', ./main/part, ./main/shut, ./main/hidden.env, ./main/hidden]
 files: {./main/put: ready}
 packs: [git]
+git: [add, commit]
 `)
 	project.MustRun(t, "up", "--yes")
 
@@ -720,7 +722,7 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 
 func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\nexclude: ['./**/closed.txt', ./tree/file]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\nexclude: ['./**/closed.txt', ./tree/file]\npacks: [git]\ngit: [add, commit]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	secret := rand.Text()
 	main := project.MakeRepository(t, "main")

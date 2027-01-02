@@ -130,7 +130,7 @@ func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 	for _, path := range read {
 		quoted = append(quoted, strconv.Quote(path))
 	}
-	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nexclude: [closed.txt, ./near/shut]\npacks: [git]\ncommands: ["+listedLink+"]\nread: ["+
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\nexclude: [closed.txt, ./near/shut]\npacks: [git]\ngit: [add, commit]\ncommands: ["+listedLink+"]\nread: ["+
 		strings.Join(quoted, ", ")+"]\n")
 	project.MustRun(t, "up", "--yes")
 
@@ -274,7 +274,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf("path: ..\nwrite: [.]\npacks: [git]\nread: [%q, %q, %q]\n",
+	project.Write(t, "_tenter/policy.yaml", fmt.Sprintf("path: ..\nwrite: [.]\npacks: [git]\ngit: [add, commit]\nread: [%q, %q, %q]\n",
 		tenttest.Attacker(t), read[0], read[1]))
 	const limit = 20 * time.Second
 	project.StopGitAfter(t, limit)

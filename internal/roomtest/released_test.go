@@ -61,7 +61,7 @@ func startReleasedDaemon(t *testing.T, project *tenttest.Project, path, campFold
 
 func TestReleasedFilesMakeACommitTogether(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	main := project.MakeRepository(t, "main")
 	folder := t.TempDir()

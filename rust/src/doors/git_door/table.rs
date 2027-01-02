@@ -3,8 +3,9 @@
 //!
 //! A further command is a row here, and what is new in its work.
 
-/// The words of the policy that a tent has when its policy does not list any.
-pub const USUAL_WORDS: [&str; 2] = ["add", "commit"];
+/// The words that are proposed for a policy that lists none, since a commit mostly needs both.
+/// No tent has them before its policy lists them.
+pub const FIRST_WORDS: [&str; 2] = ["add", "commit"];
 
 /// The commands that no policy can let in, each of which can change what runs outside the tent.
 const NEVER_TAKEN: [&str; 14] = [

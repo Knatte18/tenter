@@ -81,31 +81,69 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	packsFolder := filepath.Join(project.Folder, "_tenter", "packs")
 
 	mustRefuse(t, project, "there is no "+filepath.Join(project.Folder, "_tenter")+": run tenter init", "up")
-	if said := project.MustRun(t, "init"); !strings.Contains(said, policyFile) || !strings.Contains(said, "tenter up") {
-		t.Errorf("tenter init said %q; want the policy and tenter up named", said)
+	if said := project.MustRun(t, "init"); !strings.Contains(said, policyFile) || !strings.Contains(said, "tenter add") ||
+		!strings.Contains(said, "tenter up") {
+		t.Errorf("tenter init said %q; want the policy, tenter add and tenter up named", said)
 	}
-	first, err := os.ReadFile(policyFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = "# There are more keys, such as commands for programs and network for addresses. This page explains them all:\n" +
+	const first = "# There are more keys, such as commands for programs and network for addresses. This page explains them all:\n" +
 		"# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md\n" +
-		"path:    ..\nwrite:   [.]\nexclude: [.env]\npacks:   []      # none. You can add: claude, dotnet, git, go, rust\n"
-	if string(first) != want {
-		t.Errorf("the first policy is %q; want %q", first, want)
+		"path:    ..\nwrite:   [.]\nexclude: [.env]\n" +
+		"# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, rust\npacks:   []\n" +
+		"# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:\n" +
+		"# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge\n" +
+		"# git: [add, commit]\n"
+	mustHold := func(when, want string) {
+		t.Helper()
+		if got := readFile(t, policyFile); got != want {
+			t.Errorf("after %s, the policy is %q; want %q", when, got, want)
+		}
 	}
+	mustHold("tenter init", first)
 	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter")+" is already there", "init")
 
+	project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
+	mustRefuse(t, project, "nothing was changed: there is no pack nope, only claude, dotnet, git, go, own and rust", "add", "git", "nope")
+	mustHold("a pack that is not there", first)
+	said, code := project.Tenter(t, "add", "git", "own")
+	for _, want := range []string{"+ packs: [git]\n+ packs: [own]\n+ git: [add, commit]\n", "read it before tenter up"} {
+		if code != 0 || !strings.Contains(said, want) {
+			t.Errorf("tenter add ended with %d and said %q; want 0 and %q", code, said, want)
+		}
+	}
+	added := strings.Replace(first, "packs:   []", "packs:   [git, own]", 1) + "git: [add, commit]\n"
+	mustHold("tenter add", added)
+
+	const remark = "has no line git"
 	isStarted := fmt.Sprintf("tenter: the camp of %s is started, and covers %s\n", filepath.Dir(policyFile), project.Folder)
-	if said := project.MustRun(t, "up"); !strings.Contains(said, isStarted) || !strings.Contains(said, "enable-linger") {
-		t.Errorf("tenter up said %q; want %q and enable-linger named", said, isStarted)
+	if said := project.MustRun(t, "up"); !strings.Contains(said, isStarted) || !strings.Contains(said, "enable-linger") ||
+		strings.Contains(said, remark) {
+		t.Errorf("tenter up said %q; want %q and enable-linger named, and not that the policy %s", said, isStarted, remark)
 	}
 	if _, err := os.Stat(filepath.Join(packsFolder, "go.yaml")); err == nil {
 		t.Error("tenter up copied a pack the policy does not name")
 	}
-	project.Write(t, "_tenter/policy.yaml", "path: ..\npacks: [dotnet, git, go, own]")
-	project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
-	project.MustRun(t, "up", "_tenter")
+	// The camp leads to the policy from every folder that it covers.
+	project.Write(t, "deep/file", "")
+	again := project.Command("add", "git")
+	again.Dir = filepath.Join(project.Folder, "deep")
+	if got := tenttest.Run(t, again); got.Code != 0 || got.Output != "" || !strings.Contains(got.Errors, "lists the pack git already") ||
+		!strings.Contains(got.Errors, "has a line git already") {
+		t.Errorf("a second tenter add ended with %d, printed %q and said %q; want no line, and what was there", got.Code, got.Output, got.Errors)
+	}
+	mustHold("a second tenter add", added)
+	for _, tt := range []struct {
+		policy  string
+		remarks bool
+	}{
+		{strings.NewReplacer("packs:   []", "packs:   [git]", "# git:", "git:").Replace(first), false},
+		{"path: ..\npacks: [git]\ngit: []", false},
+		{"path: ..\npacks: [dotnet, git, go, own]", true},
+	} {
+		project.Write(t, "_tenter/policy.yaml", tt.policy)
+		if said := project.MustRun(t, "up", "_tenter"); strings.Contains(said, remark) != tt.remarks {
+			t.Errorf("with the policy %q, tenter up said %q; want it to say that it %s: %v", tt.policy, said, remark, tt.remarks)
+		}
+	}
 	for _, name := range []string{"default", "dotnet", "git", "go"} {
 		if _, err := os.Stat(filepath.Join(packsFolder, name+".yaml")); err != nil {
 			t.Error(err)
@@ -439,7 +477,7 @@ func TestCommandsAreRefusedWithTheReason(t *testing.T) {
 		},
 		{
 			name:   "no command",
-			reason: "'tenter' requires a subcommand but one was not provided; [subcommands: init, up, ",
+			reason: "'tenter' requires a subcommand but one was not provided; [subcommands: init, add, up, ",
 		},
 		{
 			name:      "unknown command",

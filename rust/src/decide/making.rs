@@ -232,16 +232,11 @@ impl Gathered<'_> {
         }
     }
 
-    /// Returns the words for what the git door takes: those that the policy lists, or the usual ones.
+    /// Returns the words for what the git door takes, which are those that the policy lists and no others.
     fn git_commands(&self) -> Vec<Text> {
-        let words = match &self.input.sources.policy.git {
-            Some(listed) => {
-                let listed: Vec<&str> = listed.iter().map(|name| name.text.as_str()).collect();
-                table::in_order(&listed)
-            }
-            None => table::USUAL_WORDS.to_vec(),
-        };
-        words
+        let listed = self.input.sources.policy.git.iter().flatten();
+        let listed: Vec<&str> = listed.map(|name| name.text.as_str()).collect();
+        table::in_order(&listed)
             .iter()
             .map(|word| super::lines::text(word.as_bytes()))
             .collect()

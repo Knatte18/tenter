@@ -122,7 +122,8 @@ pub fn ask_to_settle(changed: &Agreement) -> Result<(), Refusal> {
 }
 
 /// Names each live tent of the camp of the `_tenter` folder that has a login which `agreement` does not hold as it is.
-/// It does the same for a command for outside, and for a tent whose git the git doorman no longer answers.
+/// It does the same for a command for outside,
+/// and for a tent that has lost commands of git because the git doorman no longer answers it.
 /// It also names each live tent of any camp that does not say where its agent can write.
 pub fn note_old_tents(
     camps: &Camps,
@@ -140,7 +141,9 @@ pub fn note_old_tents(
         if tent.camp_folder != own {
             continue;
         }
-        if list.has_lost_git_doorman() && !list.git_commands.is_empty() {
+        if list.has_lost_git_doorman()
+            && (!list.knows_git_commands() || !list.git_commands.is_empty())
+        {
             let reason = b", was made by an older version of tenter, \
                 so the commands of its git door fail until you start it again";
             warn(&[tent.name.as_slice(), reason].concat());

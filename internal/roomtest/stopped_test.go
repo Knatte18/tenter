@@ -117,7 +117,7 @@ func locksIn(t *testing.T, gitFolder string) []string {
 
 func TestNothingIsLeftOfAStoppedCommand(t *testing.T) {
 	t.Parallel()
-	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
+	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]\ngit: [add, commit]")
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	main := project.MakeRepository(t, "main")
 	gitFolder, campFolder := filepath.Join(main, ".git"), project.CampFolder(t)

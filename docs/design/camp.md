@@ -7,6 +7,7 @@ Part of [the design](README.md).
 | Command | What it does |
 | --- | --- |
 | `tenter init <folder>` | Makes [a first policy](packs.md#the-first-policy) in the folder |
+| `tenter add <pack>...` | Puts [packs into the policy](packs.md#adding-a-pack) that is there, and for `git` the line that lets the agent commit |
 | `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) or [a command that runs outside](packs.md#commands-that-run-outside) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
 | `tenter list` | Shows the tents: the program, the folder, when it started, the process id of its `tenter run`, and the packs it was [started without](#fewer-packs-for-one-run) |
@@ -83,7 +84,8 @@ The camp runs the proxy and the git doorman, one of each, however many tents the
   and the `tenter up` that starts that camp.
   When there is none above either, it names the `tenter init` that makes a policy in the folder.
 - Every command but `init`, `up` and `camps` finds the camp from the folder you stand in: the camp whose `path` covers it.
-  None of them reads `TENTER_CONFIG_DIR`.
+  None of them reads `TENTER_CONFIG_DIR`, but for `tenter add`, which needs no camp:
+  where none covers the folder, it finds the policy as `tenter up` does.
   A folder has at most one camp:
   `tenter up` refuses when its `path` lies inside that of another camp that runs, is stopping or has crashed, or around it.
 - `tenter up` needs the record of another camp only to compare the paths, and only for a new camp:
@@ -251,7 +253,8 @@ When a live tent was made by a version that does not fit together with the new o
 A tent of `v1.1.0` or an older version is such a tent.
 `tenter up` names it, says that it has neither, and says to start it again.
 A tent of a later version up to `v1.6.0` keeps its network, but the commands of its git door fail.
-`tenter up` names each of these that holds `git`, and says to start it again.
+`tenter up` names each of these that holds `git`, and says to start it again,
+except one that was started with an empty line `git`, such as `git: []`.
 In a tent of `v1.6.0` the commands that run outside still work.
 
 **`tenter down` with live tents** names them, and asks. `--yes` skips the question.
@@ -334,7 +337,7 @@ An agent in a tent can change none of it, whatever it runs:
 
 - `_tenter` is [locked](paths.md#tenters-own-folders) in its tent, and `.tenter` is closed.
 - The camp takes only `tenter ask` and `tenter outside` from a tent, and the latter runs only what the policy lists.
-  `up`, `down`, `approve` and `learn` are refused there.
+  `add`, `up`, `down`, `approve` and `learn` are refused there.
 
 Tenter does not ask whether a person or a program runs it outside.
 So [an agent that shall not change the policy must run in a tent](limits.md#other).
@@ -555,7 +558,7 @@ as [folders that are missing](paths.md#folders-that-are-missing) says.
 
 | Folder | What it holds | In git |
 | --- | --- | --- |
-| `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack or you approve a change | Yes |
+| `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack, when you approve a change, or when you run `tenter add` | Yes |
 | `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the logins and commands you said yes to](network.md#settling-a-login). Always closed to the agents | No |
 | `~/.tenter` | A checksum of what you said yes to for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
 | `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon and door process, a checksum of what the daemon was started from, their sockets, what is settled, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a mark for each command that runs outside, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
@@ -579,6 +582,7 @@ write:   [.]
 read:    [./_bolt]
 exclude: [.env]
 packs:   [claude, dotnet, git]
+git:     [add, commit]
 scripts: [./_bolt/scripts]
 ```
 

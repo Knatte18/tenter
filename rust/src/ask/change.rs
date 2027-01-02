@@ -1,4 +1,4 @@
-//! Changes the file of a policy by one line that was approved, or leaves it as it is.
+//! Changes the file of a policy, or leaves it as it is.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -9,7 +9,7 @@ use std::process;
 use super::Line;
 use crate::policy::{add_value, lists_value};
 
-/// The change of a policy by one line, which is not made yet.
+/// A change of a policy, which is not made yet.
 pub struct Change {
     /// The file itself, which the path of the policy can lead to through links.
     file: PathBuf,
@@ -44,6 +44,12 @@ impl Change {
             return Err(NotChanged::Listed);
         }
         let new = add_value(&old, line.key(), line.value()).ok_or(NotChanged::Unclear)?;
+        Ok(Self { file, old, new })
+    }
+
+    /// Returns the change of the policy at the path from the content `old`, which was read there, to `new`.
+    pub fn between(policy: &Path, old: Vec<u8>, new: Vec<u8>) -> Result<Self, NotChanged> {
+        let file = fs::canonicalize(policy)?;
         Ok(Self { file, old, new })
     }
 

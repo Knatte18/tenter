@@ -29,6 +29,8 @@ pub(crate) struct Settled {
     pub position: WrittenPosition,
     /// The names of the packs in use, the default pack first and each once.
     pub packs: Vec<String>,
+    /// Whether the policy lists the pack for git and has no line for its commands.
+    pub lacks_git_line: bool,
     /// The content of the policy that the rest was read from.
     pub policy: Vec<u8>,
 }
@@ -105,6 +107,7 @@ pub(crate) fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
     let file = [tenter_folder.as_bytes(), POLICY_NAME].join(&b'/');
     let content = read_ordinary_file(&file)?;
     let policy = policy::read_policy(&file, &content)?;
+    let lacks_git_line = policy.lacks_git_line();
     let line = policy.path;
     let home = env::var_os("HOME").unwrap_or_default().into_vec();
     if !home.starts_with(b"/") {
@@ -118,6 +121,7 @@ pub(crate) fn settle(tenter_folder: &FullPath) -> Result<Settled, Reason> {
         path,
         position: line.position.into(),
         packs: packs_in_use(&policy.packs),
+        lacks_git_line,
         policy: content,
     })
 }

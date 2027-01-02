@@ -45,6 +45,7 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
   - Tents of `v1.1.0` or older have no network and no commits after the update.
   - Tents of `v1.2.0` to `v1.6.0` keep their network, but the commands of the git door fail in them, such as `git commit`.
     One without `git` loses nothing, and is not named for this.
+    Nor is one that was started with an empty line `git`, such as `git: []`.
 - `tenter outside` works in tents of `v1.6.0` or newer, and `tenter ask` in those of `v1.3.0` or newer.
 - `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
 - An entry under `outside` with `run` or `arguments`, as `v1.6.0` had it, is refused in a policy and in a pack.
@@ -60,6 +61,8 @@ Once `tenter up` has been run for each of them, you can delete the file `tenter-
   and `tenter up` asks for a new yes to it. Give it another name to keep the git door.
 - In a tent from before the update, a command under `outside` is called only with `tenter outside`, and not by its name alone.
 - An entry under `outside` with the name `tenter` is refused. Give it another name.
+- **A policy with the pack `git` and no line `git` no longer lets the agent commit.**
+  Run `tenter add git` in the project, which adds `git: [add, commit]`. `tenter up` names a policy that lacks the line.
 
 The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
 Build both from a clone of the release you want, here `v1.2.0`:
@@ -108,6 +111,7 @@ path:     ..
 write:    [.]
 exclude:  [.env]
 packs:    [git]
+git:      [add, commit]
 commands: [curl]
 network:  [example.com]
 ```
@@ -117,16 +121,13 @@ network:  [example.com]
 | `path` | Where the project lies, seen from the folder `_tenter`. In the other keys, a path such as `.` starts in the project |
 | `write` | What the agent can read and change. Here it is the whole project |
 | `exclude` | What is closed, though it lies in an open folder. Here it is every file named `.env` |
-| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git`, `go` and `rust` |
+| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git`, `go` and `rust`, and `tenter add <pack>` puts one in |
+| `git` | What the agent may change with git, beside the pack `git`. Without it, git can only read. `git: [add, commit, restore, switch]` also lets the agent restore files and change branches. [Git](docs/design/git.md#the-commands-of-the-door) lists all the commands |
 | `commands` | More programs. Ordinary ones, such as `bash`, `ls` and `grep`, are always there |
 | `network` | The addresses that are open, with those below them, such as `www.example.com` |
 
-Two more keys you will soon want:
-
-- `read`, for folders the agent can read but not change, as in `read: [~/Code/shared-lib]`.
-- `git`, beside the pack `git`, for the git commands that the agent has.
-  Without the key, they are `add` and `commit`. `git: [add, commit, restore, switch]` also lets it restore files
-  and change branches. [Git](docs/design/git.md#the-commands-of-the-door) lists them all.
+One more key you will soon want is `read`, for folders the agent can read but not change,
+as in `read: [~/Code/shared-lib]`.
 
 [Policy and packs](docs/design/packs.md) explains every key.
 
@@ -179,6 +180,7 @@ path:    ..
 write:   [.]
 exclude: [.env]
 packs:   [claude, git]
+git:     [add, commit]
 ```
 
 Start the camp, and then Claude, from inside the project:
@@ -212,13 +214,13 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 - **Logins stay outside.** When a pack handles a login, as `claude` does, the agent has only a false one.
   The proxy puts the real one in the requests that the pack allows.
 - **Commits go through the git door.** Its part outside the tent, the git doorman, checks each command and carries it out.
-  `git add` and `git commit -m` work as usual, but skip git hooks.
+  The agent has only the commands that the policy lists under `git`.
+  `git add` and `git commit -m` then work as usual, but skip git hooks.
   `git add` leaves out closed files, other repositories, links that lead out of what the tent opens,
   and files that need a filter, as with Git LFS.
-  Others, such as `git restore`, `git switch` and `git cherry-pick`, work when the policy lists them under `git`,
-  and change nothing at all when one of the files is closed or locked,
+  Others, such as `git restore`, `git switch` and `git cherry-pick`, change nothing at all when one of the files is closed or locked,
   or when a link that they would make leads out of what the tent opens.
-  Commands that only look, such as `git status` and `git log`, work too.
+  Commands that only look, such as `git status` and `git log`, always work.
   The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
   [Git](docs/design/git.md) says more.
 - **A few commands can run outside**, when the policy lists them under `outside` and you say yes in `tenter up`.
@@ -231,6 +233,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | Command | What it does |
 | --- | --- |
 | `tenter init [folder]` | Makes a first policy in the folder |
+| `tenter add <pack>...` | Puts packs into the policy, as in `tenter add git`, which also lets the agent commit |
 | `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins and commands it shows |
 | `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, `--without <pack>` leaves a pack of the policy out of the tent, and `--label <text>` tells the commands that run outside what the tent is for |
 | `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |

@@ -70,12 +70,7 @@ fn takes_the_finished_list_in_its_one_form() {
     let older: List = serde_json::from_value(older).unwrap();
     assert!(older.outside.is_empty() && older.files_to_make.is_empty());
     assert!(older.links_out.is_empty() && !older.knows_links_out());
-    let words: Vec<&[u8]> = older
-        .git_commands
-        .iter()
-        .map(|one| one.as_bytes())
-        .collect();
-    assert_eq!(words, [b"add".as_slice(), b"commit"]);
+    assert!(older.git_commands.is_empty());
 
     let mut missing = right.clone();
     missing.as_object_mut().unwrap().remove("false_key");

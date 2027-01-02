@@ -78,11 +78,37 @@ and look at the whole with `tenter show` before you start an agent.
 path:    ..
 write:   [.]
 exclude: [.env]
-packs:   []      # none. You can add: claude, dotnet, git, go, rust
+# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, rust
+packs:   []
+# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:
+# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge
+# git: [add, commit]
 ```
 
 It asks nothing, and guesses nothing about the project, since you know which tools it needs.
 It never changes a file that is there. Read the policy, change it, and run `tenter up`.
+
+### Adding a pack
+
+`tenter add` puts packs into the policy that is there:
+
+```text
+$ tenter add git
++ packs: [git]
++ git: [add, commit]
+tenter: the lines above are now in /home/me/Code/webshop/_tenter/policy.yaml: read it before tenter up or the next tent, since a change holds from the next tent
+```
+
+- It takes the packs that tenter ships and your own in `packs/`.
+  It refuses any other name, names those it knows, and then changes nothing.
+- `git` also gets the line [`git: [add, commit]`](git.md#the-commands-of-the-door) when the policy has no line `git`.
+  Every other pack only goes into `packs`.
+- It changes the policy of the camp that covers the folder you stand in.
+  Without such a camp, it finds the policy as [`tenter up` without an argument](camp.md#the-camp) does.
+- **It overwrites nothing.** A pack or a line `git` that is there stays as it is, also `git: []`, and tenter says so.
+  Comments and every other line stay too, [as with `tenter approve`](#when-an-agent-needs-more).
+  When tenter cannot be sure of that, it changes nothing and prints the lines for you to write.
+- No agent can use it, since a tent cannot change the policy.
 
 ### Packs shipped with tenter
 
@@ -255,8 +281,8 @@ Network tools such as `curl` are left out.
 When a worktree belongs to a repository outside the open folders,
 it also opens [that repository's git folder](git.md#worktrees) for reading.
 
-With the pack, the agent has `git add` and `git commit`.
-The line `git` in the policy lists the commands instead, as in `git: [add, commit, restore, switch]`.
+With the pack alone, the agent can only read where `.git` is locked.
+The line `git` in the policy lists the commands that change it, as in `git: [add, commit, restore, switch]`.
 [git.md](git.md#the-commands-of-the-door) says what each word lets in.
 
 ## Scripts
