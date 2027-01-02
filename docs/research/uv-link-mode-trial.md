@@ -218,6 +218,10 @@ Tenter also warns of a new `.git` that `uv` makes in such a cache.
 
 ## How a user chooses `symlink`
 
+This section tells how it was at the time of the trial.
+A value under `env` in the policy has since come to win over that of a pack,
+so [one line in the policy](../design/packs.md#links-in-place-of-copies-for-uv) is now enough.
+
 - **Change `UV_LINK_MODE=copy` to `UV_LINK_MODE=symlink` in `_tenter/packs/python.yaml`.**
   The pack with this value was not itself tried.
   The trial took `UV_LINK_MODE` out of its copy of the pack and set `UV_LINK_MODE=symlink` under `env` in the policy,

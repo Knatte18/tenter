@@ -307,6 +307,7 @@ The camp daemon starts it, from [its own file](rust.md#the-renewal-of-a-login).
 - It runs in an empty folder in `/run/user/<your number>/tenter`,
   so that it finds no file an agent wrote in the folders above it.
 - It gets `HOME`, `PATH` and the variables under `env` of the file its entry stands in, and nothing else.
+  For an entry in a pack, the values are those of the pack, also when the policy gives the tent others.
   When equal entries stand in several files, the first counts:
   the policy, and then the packs in the order the policy has them.
 - All of this comes from the newest live tent of the camp that uses the file and has [the settled login](#settling-a-login).

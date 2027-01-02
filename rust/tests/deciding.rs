@@ -901,13 +901,13 @@ fn settles_programs_and_variables() {
         policy: "read: [BASE/bin2]\n\
                  scripts: [BASE/scripts]\n\
                  commands: [tool, gone, only]\n\
-                 env: [EDITOR, NOT_SET, \"A=~/x\", \"NAME=${folder-as-name}\"]\n\
+                 env: [EDITOR, NOT_SET, \"A=~/x\", \"NAME=${folder-as-name}\", BOTH=policy]\n\
                  network: [NRK.no]\n\
                  exclude: [shut]\n\
                  outside: {use: tool -x, any: {doorman: BASE/opt/tool}}",
-        pack: b"commands: [shared]\nenv: ['A=~/x']\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]\noutside: {none: gone}",
+        pack: b"commands: [shared]\nenv: ['A=~/x', BOTH=pack, NOT_SET=pack]\nnetwork: [nrk.no, 'nrk.no:80']\nexclude: [BASE/guard]\noutside: {none: gone}",
         packs: "pack, second",
-        files: &[("packs/second.yaml", "commands: [shared]")],
+        files: &[("packs/second.yaml", "commands: [shared]\nenv: [BOTH=second, NOT_SET=pack]")],
         ..ASKED
     });
     let list = &answer.list;
@@ -959,6 +959,7 @@ fn settles_programs_and_variables() {
         ("HTTPS_PROXY", proxy), ("HTTP_PROXY", proxy), ("NO_PROXY", direct),
         ("https_proxy", proxy), ("http_proxy", proxy), ("no_proxy", direct),
         ("EDITOR", "vi"), ("A", under_home.as_str()), ("NAME", "-home-me-S-k-1"),
+        ("BOTH", "policy"), ("NOT_SET", "pack"),
     ];
     let variables = variables.map(|(name, value)| (name.to_owned(), value.to_owned()));
     assert_eq!(pairs(&list["environment"], "name", "value"), variables);
@@ -1393,7 +1394,9 @@ fn refuses_lines_with_file_and_line() {
             "policy", 2, "to renew a login"),
         ("program of renew behind a link", &[],
             asked(with_login("write: [BASE/bin2]", "~/a, expires: b, renew: bwrap")), "policy", 2, "to renew a login"),
-        ("two values", &[], packed("env: [A=1]\nread: [.]", "env: [A=2]"), "pack", 1, "line 2 of policy"),
+        ("two values in two packs", &[],
+            Asked { packs: "other, pack", ..packed("read: [.]", "commands: []\nenv: [A=2]") }, "pack", 2,
+            "line 1 of camp/_tenter/packs/other.yaml"),
         ("two commands for outside", &[], packed("outside: {a: b}", "read: [/usr]\noutside: {a: b}"), "pack", 2,
             "listed twice"),
         ("link under commands", &[], asked("write: [BASE/bin2]\ncommands: [bwrap]"), "policy", 3, MADE_BY_AGENT),
@@ -1474,6 +1477,7 @@ fn refuses_lines_with_file_and_line() {
     ];
     let files = [
         ("files/a", ""), ("files/key", "${false-key}"), ("files/url", "${via:GONE_URL}"), ("packs/pack/b", "b"),
+        ("packs/other.yaml", "env: [A=1]"),
     ];
     let always = [
         "bin1/bwrap", "bin2/bwrap -> ../bin1/bwrap", "project/_tenter/packs/", "project/linked -> _tenter",

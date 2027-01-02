@@ -12,6 +12,7 @@ use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
 use super::looser::Looser;
 use super::outside::outside_commands;
+use super::programs::ReplacedValue;
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
 use crate::doors::git_door::table;
@@ -92,12 +93,18 @@ impl From<LineError> for Refused {
     }
 }
 
-/// Returns the finished list of a tent, and what its lines close and hold to reading. It adds the path in the `_tenter` folder and the
-/// content of each ready-made file that it read to `read_files`, also when the lines give no list.
-pub fn make(
-    input: &Input,
-    read_files: &mut Vec<(Vec<u8>, Vec<u8>)>,
-) -> Result<(List, Closing), Refused> {
+/// A finished list, and what the lines say that the list does not hold.
+pub struct Finished {
+    pub list: List,
+    /// What the lines close and hold to reading.
+    pub closing: Closing,
+    pub replaced_values: Vec<ReplacedValue>,
+}
+
+/// Returns the finished list of a tent, with what its lines say beside it.
+/// It adds the path in the `_tenter` folder and the content of each ready-made file that it read to `read_files`,
+/// also when the lines give no list.
+pub fn make(input: &Input, read_files: &mut Vec<(Vec<u8>, Vec<u8>)>) -> Result<Finished, Refused> {
     if !input.home.starts_with(b"/") {
         let reason = [b"HOME must hold a full path, and holds ", input.home].concat();
         return Err(Refused::without_line(&reason));
@@ -105,7 +112,11 @@ pub fn make(
     let mut gathered = Gathered::new(input);
     let list = gathered.finished_list();
     read_files.append(&mut gathered.read_files);
-    list.map(|list| (list, gathered.closing()))
+    list.map(|list| Finished {
+        list,
+        closing: gathered.closing(),
+        replaced_values: gathered.replaced_values,
+    })
 }
 
 /// Returns a list that holds nothing but what the input gives as it is.

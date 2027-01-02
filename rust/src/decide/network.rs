@@ -281,7 +281,7 @@ fn clashing_variable<'a>(earlier: &'a EntryRules, added: &EntryRules) -> Option<
 }
 
 /// Returns the position as a finished list holds it.
-fn finished_position(position: &policy::Position) -> Position {
+pub fn finished_position(position: &policy::Position) -> Position {
     Position {
         file: text(&position.file),
         line: position.line as u64,

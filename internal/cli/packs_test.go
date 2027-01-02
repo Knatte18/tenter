@@ -3,6 +3,7 @@
 package cli_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"fmt"
@@ -392,6 +393,33 @@ func TestPacksForLanguagesOpenOnlyWhatTheirToolsFetched(t *testing.T) {
 		[]string{".cache/uv-tents/archive-v0/package/module.py", ".npm/_cacache/index-v5/entry"})
 }
 
+// wheelWith returns version 1.0.0 of a Python package, as an index has it, with one module of the package's name.
+func wheelWith(t *testing.T, name, module string) string {
+	t.Helper()
+	about := name + "-1.0.0.dist-info/"
+	files := [][2]string{
+		{name + ".py", module},
+		{about + "METADATA", "Metadata-Version: 2.1\nName: " + name + "\nVersion: 1.0.0\n"},
+		{about + "WHEEL", "Wheel-Version: 1.0\nGenerator: tenter\nRoot-Is-Purelib: true\nTag: py3-none-any\n"},
+		{about + "RECORD", name + ".py,,\n" + about + "METADATA,,\n" + about + "WHEEL,,\n" + about + "RECORD,,\n"},
+	}
+	var wheel bytes.Buffer
+	archive := zip.NewWriter(&wheel)
+	for _, file := range files {
+		to, err := archive.Create(file[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(to, file[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return wheel.String()
+}
+
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
 	t.Parallel()
 	const goProgram = "package main\n\nfunc main() { println(\"built\") }\n"
@@ -427,6 +455,17 @@ fn is_seven() {
 	// The first environment has the system's Python, and the project gets the one that uv prefers.
 	const usePython = `uv venv --offline --no-managed-python own && uv run --offline --no-project --python own own.py &&
 uv init --offline --no-package made && cd made && uv lock --offline && uv sync --offline && uv run --offline main.py && uv cache dir`
+	const installShared = `uv sync --offline && uv run --offline use.py &&
+cd .venv/lib/python3*/site-packages && { readlink shared.py || echo copied; }`
+	const sharedProject = `[project]
+name = "user"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = ["shared"]
+
+[tool.uv.sources]
+shared = { path = "shared-1.0.0-py3-none-any.whl" }
+`
 	// The package is a folder of the project, since a test fetches nothing.
 	const useNode = `npm init -y > made && npm pkg set scripts.test="node --test" scripts.say=tool && npm install --offline ./tool &&
 npm ci --offline && npm test && npm run say && npx tool again`
@@ -439,25 +478,29 @@ npm ci --offline && npm test && npm run say && npx tool again`
 	}
 	tests := []struct {
 		name, pack string
+		// env is what the policy has under that key.
+		env string
 		// folder is where the tent starts, seen from the project.
 		folder, script string
 		// want holds what the script must write, in order.
 		want []string
 	}{
-		{"git", "git", "repository", useGit, []string{" M file", "+after", "first"}},
-		{"git in a worktree of a repository outside", "git", "worktree", useGit, []string{" M file", "+after", "first"}},
-		{"go", "go", "go", "go build -o program . && ./program 2>&1", []string{"built"}},
-		{"dotnet", "dotnet", "dotnet", "dotnet run", []string{"ran"}},
-		{"rust", "rust", "rust", "cargo run && cargo test && cargo clippy && cargo fmt && cargo fmt --check && cargo new other && echo made",
+		{"git", "git", "", "repository", useGit, []string{" M file", "+after", "first"}},
+		{"git in a worktree of a repository outside", "git", "", "worktree", useGit, []string{" M file", "+after", "first"}},
+		{"go", "go", "", "go", "go build -o program . && ./program 2>&1", []string{"built"}},
+		{"dotnet", "dotnet", "", "dotnet", "dotnet run", []string{"ran"}},
+		{"rust", "rust", "", "rust", "cargo run && cargo test && cargo clippy && cargo fmt && cargo fmt --check && cargo new other && echo made",
 			[]string{"ran 7", "1 passed", "made"}},
-		{"python", "python", "python", usePython, []string{"own\n", "Hello from made!\n", "/home/.cache/uv-tents\n"}},
-		{"node", "node", "node", useNode, []string{"pass 1\n", "ran\n", "ran again\n"}},
+		{"python", "python", "", "python", usePython, []string{"own\n", "Hello from made!\n", "/home/.cache/uv-tents\n"}},
+		{"python with copies", "python", "", "shared", installShared, []string{"imported\n", "copied\n"}},
+		{"python with links", "python", "UV_LINK_MODE=symlink", "shared", installShared, []string{"imported\n", "/home/.cache/uv-tents/", "/shared.py\n"}},
+		{"node", "node", "", "node", useNode, []string{"pass 1\n", "ran\n", "ran again\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			project := tenttest.NewProject(t)
-			project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: ["+tt.pack+"]")
+			project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: ["+tt.pack+"]\nenv: ["+tt.env+"]")
 			project.Write(t, "go/go.mod", "module example.com/program\n")
 			project.Write(t, "go/main.go", goProgram)
 			project.Write(t, "dotnet/program.csproj", csharpProject)
@@ -467,6 +510,9 @@ npm ci --offline && npm test && npm run say && npx tool again`
 			project.Write(t, "rust/seven.c", "#include <stdio.h>\nint seven(void) { return 7; }\n")
 			project.Write(t, "rust/src/main.rs", rustProgram)
 			project.Write(t, "python/own.py", "import sqlite3, ssl\nprint('own')\n")
+			project.Write(t, "shared/pyproject.toml", sharedProject)
+			project.Write(t, "shared/use.py", "import shared\n")
+			project.Write(t, "shared/shared-1.0.0-py3-none-any.whl", wheelWith(t, "shared", "print('imported')\n"))
 			project.Write(t, "node/tool/package.json", `{"name": "tool", "version": "1.0.0", "bin": "cli.js"}`)
 			project.Write(t, "node/tool/cli.js", "#!/usr/bin/env node\nconsole.log(['ran', ...process.argv.slice(2)].join(' '));\n")
 			project.Write(t, "node/first.test.js", "require('node:test')('first', () => {});\n")

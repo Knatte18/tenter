@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use super::closing::Closing;
 use super::logins::written_logins;
 use super::looser::Looser;
-use super::making::{self, Input, Refused};
+use super::making::{self, Finished, Input, Refused};
 use super::outside::outside_commands;
+use super::programs::ReplacedValue;
 use super::sources::{self, Sources, State, Unread};
 use crate::finished::{Agreement, List};
 use crate::list::{FullPath, Text};
@@ -48,6 +49,8 @@ pub struct Read {
     pub list: Result<List, Refused>,
     /// What the lines close, and nothing when they give no list.
     pub closing: Closing,
+    /// The values of packs that the policy gives others in place of. There are none when the lines give no list.
+    pub replaced_values: Vec<ReplacedValue>,
 }
 
 /// A pack in use.
@@ -65,9 +68,9 @@ pub fn read_list(
     let folder = question.tenter_folder.as_path();
     let sources = sources::read(folder, &question.without, question.with_uncopied)?;
     let (made, read_files) = made(question, &sources, variable);
-    let (list, closing) = match made {
-        Ok((list, closing)) => (Ok(list), closing),
-        Err(refused) => (Err(refused), Closing::default()),
+    let (list, closing, replaced_values) = match made {
+        Ok(made) => (Ok(made.list), made.closing, made.replaced_values),
+        Err(refused) => (Err(refused), Closing::default(), Vec::new()),
     };
     let agreement = Agreement {
         logins: written_logins(&sources),
@@ -89,19 +92,20 @@ pub fn read_list(
         agreement,
         list,
         closing,
+        replaced_values,
     })
 }
 
 /// A path in the `_tenter` folder, and what the file there holds.
 type ReadFile = (Vec<u8>, Vec<u8>);
 
-/// Makes the list from what was read, and returns it with what the lines close,
+/// Makes the list from what was read, and returns it with what the lines say beside it,
 /// and with the ready-made files that were read for it.
 fn made(
     question: &Question,
     sources: &Sources,
     variable: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> (Result<(List, Closing), Refused>, Vec<ReadFile>) {
+) -> (Result<Finished, Refused>, Vec<ReadFile>) {
     let home = variable("HOME").unwrap_or_default();
     let outside_path = variable("PATH").unwrap_or_default();
     let input = Input {

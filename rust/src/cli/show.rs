@@ -11,9 +11,9 @@ use super::output::{Output, readable};
 use super::starting::{Outside, check_own_places, decider_text, list_for, list_question};
 use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten};
 use crate::camp::{Camp, Camps};
-use crate::decide::{PackState, ReadList, Refused, Unread};
+use crate::decide::{PackState, ReadList, Refused, ReplacedValue, Unread};
 use crate::finished::{Entry, Kind, List, OutsideCommand, Position, Repository, size_text};
-use crate::list::{FullPath, Text};
+use crate::list::{FullPath, Text, Variable};
 use crate::look_up::{clean, explain, parent};
 use crate::places::sockets_outside;
 use crate::refusal::Refusal;
@@ -52,7 +52,7 @@ pub fn show(
             printed.add_packs(&read);
             printed.add_addresses(list);
             printed.add_places(list, &covered);
-            printed.add_facts(list);
+            printed.add_facts(list, &read.replaced_values);
         }
     }
     Output::open()
@@ -220,8 +220,8 @@ impl Printed {
         self.section("empty files to make before the tent", files);
     }
 
-    /// Adds what the list tells beside what it opens.
-    fn add_facts(&mut self, list: &List) {
+    /// Adds what the list tells beside what it opens, and which variables have a value in place of one in `replaced`.
+    fn add_facts(&mut self, list: &List, replaced: &[ReplacedValue]) {
         let of_texts = |texts: &[Text]| -> Vec<Vec<u8>> {
             texts.iter().map(|text| text.as_bytes().to_vec()).collect()
         };
@@ -267,11 +267,11 @@ impl Printed {
         );
         self.section("warnings", of_texts(&list.warnings));
         self.section("notes", of_texts(&list.notes));
-        let variables = list.environment.iter().map(|variable| {
-            let parts = [variable.name.as_bytes(), b"=", variable.value.as_bytes()];
-            parts.concat()
-        });
-        self.section("variables", variables);
+        let variables = list.environment.iter();
+        self.section(
+            "variables",
+            variables.map(|variable| variable_line(variable, replaced)),
+        );
         let search_path = list.search_path.iter();
         let search_path = search_path.map(|folder| folder.as_bytes().to_vec());
         self.section("folders of PATH", search_path);
@@ -312,6 +312,25 @@ fn outside_line(command: &OutsideCommand, list: &List) -> Vec<u8> {
     if let Some(hidden) = list.program_hidden_by(command) {
         line.extend(b", in the place of the tent's own ");
         line.extend(hidden.as_os_str().as_bytes());
+    }
+    line
+}
+
+/// Returns the line about a variable. When its value takes the place of some in `replaced`,
+/// it names the line of the policy that gives it, and those of the packs.
+fn variable_line(variable: &Variable, replaced: &[ReplacedValue]) -> Vec<u8> {
+    let mut line = [variable.name.as_bytes(), b"=", variable.value.as_bytes()].concat();
+    let mut replaced = replaced.iter().filter(|one| one.name == variable.name);
+    if let Some(first) = replaced.next() {
+        line.extend(b"  (");
+        line.extend(decider_text(Some(&first.by)));
+        line.extend(b", in place of ");
+        line.extend(decider_text(Some(&first.of_pack)));
+        for other in replaced {
+            line.extend(b" and ");
+            line.extend(decider_text(Some(&other.of_pack)));
+        }
+        line.push(b')');
     }
     line
 }

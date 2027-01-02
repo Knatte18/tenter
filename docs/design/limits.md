@@ -158,7 +158,10 @@ These hold with the limits listed under [Not promised](#not-promised).
   - An npm outside shares `~/.npm/_cacache` with the tents.
     It compares a package with its checksum, but that can come from the same cache, where the agent can change it too.
     One in `package-lock.json` holds as long as the agent cannot change that file.
+  - With [links in place of copies](packs.md#links-in-place-of-copies-for-uv), a changed package in `~/.cache/uv-tents`,
+    or in the `.venv` of one project, is changed at once in every `.venv` that links there, also outside the tents.
   - Remove either folder when you doubt it, and its packages are fetched anew.
+    With such links, every `.venv` is then broken until you run `uv sync --reinstall` in a tent in its project.
 - **`.venv` and `node_modules` in the project hold programs that the agent can change**,
   and you start them outside with `uv run`, `npm test` or `npx`, or when an editor does it for you.
   Remove both folders and install anew outside before you trust them, after a look at what the agent has changed in the project.
@@ -173,7 +176,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   that path can count as the file's other name, and then no warning comes.
   A name in or below a folder of another user's, such as `/usr/share`, that a pack opens and the policy does not,
   is not looked for, and counts as outside.
-  Set `UV_LINK_MODE=copy` outside, and make each `.venv` from before that anew. One made in a tent has files of its own.
+  Set `UV_LINK_MODE=copy` outside, and make each `.venv` from before that anew.
+  One made in a tent has files of its own, unless the policy chooses [links](packs.md#links-in-place-of-copies-for-uv).
 - **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as `~/.cargo/registry` or `~/.npm/_cacache`, is open to the agent.**
   It can change one that lies there, and tenter does not name one that it makes.
   Nobody should work in such a folder,

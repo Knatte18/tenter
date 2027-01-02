@@ -9,8 +9,9 @@ use super::levels::{Decisions, Level, full_path};
 use super::lines::{Gathered, Hit, Rule, Source, text};
 use super::look_up::{Found, as_path, explain, find_program, look_up, name_of, parent};
 use super::making::{Refused, position_text, refuse_at};
+use super::network::finished_position;
 use super::refused::refused_reason;
-use crate::finished::{Kind, List, Program};
+use crate::finished::{Kind, List, Position, Program};
 use crate::list::{CERTIFICATES_FILE, GROUPS, Text, Variable, is_covered};
 use crate::policy::{self, FOLDER_AS_NAME};
 
@@ -27,6 +28,16 @@ pub struct FoundProgram {
     path: PathBuf,
     /// The looked-up path.
     file: Vec<u8>,
+}
+
+/// A value that a pack gives a variable, and that another one in the policy takes the place of.
+pub struct ReplacedValue {
+    /// The name of the variable.
+    pub name: Text,
+    /// The line of the policy with the value that holds.
+    pub by: Position,
+    /// The line of the pack.
+    pub of_pack: Position,
 }
 
 impl Gathered<'_> {
@@ -225,7 +236,8 @@ impl Gathered<'_> {
 
     /// Returns the variables of the tent but `PATH`.
     /// Those that the lines let in come after tenter's own, and those of the addresses with rules come last.
-    pub fn environment(&self) -> Result<Vec<Variable>, Refused> {
+    /// It notes each value of a pack that one in the policy takes the place of.
+    pub fn environment(&mut self) -> Result<Vec<Variable>, Refused> {
         let proxy = format!("http://127.0.0.1:{PROXY_PORT}").into_bytes();
         let direct: &[u8] = b"localhost,127.0.0.1,::1";
         let own: [(&str, &[u8]); 9] = [
@@ -266,14 +278,14 @@ impl Gathered<'_> {
     }
 
     /// Adds the variables that the lines under `env` let in, each once.
-    fn add_line_variables(&self, variables: &mut Vec<Variable>) -> Result<(), Refused> {
+    /// A value in the policy wins over those in the packs, which must otherwise agree.
+    fn add_line_variables(&mut self, variables: &mut Vec<Variable>) -> Result<(), Refused> {
         let sources = self.input.sources;
-        let lines = [&sources.policy.lines]
-            .into_iter()
-            .chain(sources.packs.iter().map(|pack| &pack.lines))
-            .flat_map(|lines| &lines.env);
-        let mut given: Vec<(&policy::Variable, Vec<u8>)> = Vec::new();
-        for line in lines {
+        let of_policy = sources.policy.lines.env.iter().map(|line| (line, true));
+        let of_packs = sources.packs.iter().flat_map(|pack| &pack.lines.env);
+        let lines = of_policy.chain(of_packs.map(|line| (line, false)));
+        let mut given: Vec<(&policy::Variable, bool, Vec<u8>)> = Vec::new();
+        for (line, in_policy) in lines {
             let name = Some(line.name.as_str());
             let is_taken = |entry: &&super::network::GatheredEntry| {
                 entry.rules.variable.as_deref() == name || entry.rules.trust.as_deref() == name
@@ -289,21 +301,34 @@ impl Gathered<'_> {
             let Some(value) = self.value_of(line) else {
                 continue;
             };
-            match given.iter().find(|(earlier, _)| earlier.name == line.name) {
-                None => {
-                    variables.push(variable(line.name.as_bytes(), &value));
-                    given.push((line, value));
-                }
-                Some((earlier, other)) if *other != value => {
-                    let start = format!(
-                        "{} has another value on line {} of ",
-                        line.name, earlier.position.line
-                    );
-                    let reason = [start.as_bytes(), &earlier.position.file].concat();
-                    return Err(line.position.refuse(reason).into());
-                }
-                Some(_) => {}
+            let earlier = given.iter().find(|(one, ..)| one.name == line.name);
+            let Some((earlier, is_earlier_in_policy, other)) = earlier else {
+                variables.push(variable(line.name.as_bytes(), &value));
+                given.push((line, in_policy, value));
+                continue;
+            };
+            if *other == value {
+                continue;
             }
+            if *is_earlier_in_policy && !in_policy {
+                self.replaced_values.push(ReplacedValue {
+                    name: text(line.name.as_bytes()),
+                    by: finished_position(&earlier.position),
+                    of_pack: finished_position(&line.position),
+                });
+                continue;
+            }
+            let start = format!(
+                "{} has another value on line {} of ",
+                line.name, earlier.position.line
+            );
+            let way_out: &[u8] = if in_policy {
+                b""
+            } else {
+                b": give it one under env in the policy, which wins over both"
+            };
+            let reason = [start.as_bytes(), &earlier.position.file, way_out].concat();
+            return Err(line.position.refuse(reason).into());
         }
         Ok(())
     }

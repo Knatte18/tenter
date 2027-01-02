@@ -37,6 +37,7 @@ pub use looser::Looser;
 pub use made::{Made, describe_made_names, find_made_names};
 pub use making::Refused;
 pub(crate) use programs::PROXY_PORT;
+pub use programs::ReplacedValue;
 pub(crate) use refused::{is_name_of_tenter, place_of_tenter};
 pub(crate) use search::is_unmatched_exclude;
 pub use sources::{State as PackState, Unread};

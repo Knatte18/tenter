@@ -26,6 +26,7 @@ and has four more: `path`, `packs`, `git` and `memory`.
 - A line with nothing to list may be left out.
 - The policy names its packs, and nothing more. To add something, write the line in the policy.
   To close a file or folder a pack opens, list it under `exclude` in the policy.
+  To give a variable another value than a pack does, write it [under `env` in the policy](#environment-variables).
   To change or remove anything else, edit the pack.
   To leave a pack out of one tent, start it with [`--without`](camp.md#fewer-packs-for-one-run).
 - A pack cannot name another pack.
@@ -34,7 +35,9 @@ and has four more: `path`, `packs`, `git` and `memory`.
   `tenter up` refuses [signs that readers of YAML take in different ways](rust.md#what-yaml-may-hold),
   and names the line and the sign, since an editor may not show it.
 - Addresses and programs from all the files are added together, so several packs may name the same program, such as `jq`.
-  Two different values for one variable, or two different sets of rules for one address, stop the start.
+  A value under `env` in the policy wins over those of the packs.
+  Two packs that give one variable different values stop the start, unless the policy gives it one.
+  So do two different sets of rules for one address.
   So does a plain line for an address that has rules.
   So does a line that sets a variable tenter sets itself, and a name under `outside` that two files list.
 
@@ -196,6 +199,7 @@ env:      [UV_CACHE_DIR=~/.cache/uv-tents, UV_LINK_MODE=copy, UV_PYTHON_DOWNLOAD
 - Install Pythons outside, with `uv python install`, since their folder is read-only.
 - A `.venv` holds full paths, and works both in the tent and outside.
   [limits.md](limits.md#what-runs-outside-later) says what an agent can do through one that uv made outside.
+- **Many worktrees can share one copy of each package**, with [links in place of copies](#links-in-place-of-copies-for-uv).
 - `uv.toml` and `.pypirc` in your home folder are not in the tent. What the project needs can stand in its `pyproject.toml`.
 - A package that is built from C needs a compiler too, such as `commands: [cc, as, ld]`, and the headers under `read`.
 
@@ -238,6 +242,28 @@ the tents have one of their own, so a package is fetched once for them and once 
 [limits.md](limits.md) names the cost.
 A shipped pack never opens a folder your shell finds programs in, such as `~/.dotnet/tools`, for writing.
 The agent could otherwise replace a program you run yourself.
+
+### Links in place of copies for uv
+
+The pack `python` has uv copy each package into every `.venv`.
+With this line in the policy, each `.venv` holds links to the files in `~/.cache/uv-tents` instead:
+
+```yaml
+env: [UV_LINK_MODE=symlink]
+```
+
+Remove each `.venv` from before, and run `uv sync` in a tent to make it anew.
+A `uv sync` outside does not get the line of the policy, so it gives no such links.
+
+- A large `.venv` then takes about a twentieth of the space.
+- **What an agent changes in a package in its own `.venv` changes at once in every project that shares the cache**,
+  also in those you run outside a tent.
+  Choose links only where you trust all the agents alike.
+- **`uv cache clean` breaks every such `.venv`**, and so does removing the cache.
+  `uv sync` does not notice, and `uv sync --reinstall` in a tent, in each project, mends it.
+- A tent can take longer to start when the project holds many links.
+
+[The trial](../research/uv-link-mode-trial.md) has the measurements.
 
 ## A limit on memory
 
@@ -400,6 +426,10 @@ env: [EDITOR, DOTNET_CLI_TELEMETRY_OPTOUT=1]
 
 - `EDITOR` gets the value it has where `tenter run` is started. When it is not set there, it is not set in the tent.
 - A `~` at the start of a value stands for your home folder.
+- **A value in the policy wins over the one a pack gives the same variable.**
+  `tenter show` prints the value that holds, with the line of the policy and the line of the pack that it takes the place of.
+  A name without a value wins only when the variable is set where `tenter run` is started.
+- Neither the policy nor a pack can set a variable that tenter sets itself.
 - The agent can read every variable that comes in, so never list one that holds a login.
 
 ## Files a pack puts in the tent

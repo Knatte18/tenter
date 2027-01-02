@@ -16,7 +16,7 @@ use super::look_up::{
 };
 use super::making::{Input, Refused};
 use super::network::GatheredEntry;
-use super::programs::FoundProgram;
+use super::programs::{FoundProgram, ReplacedValue};
 use super::search::{BareName, Search};
 use crate::finished::{self, Folder, Skipped};
 use crate::list::Text;
@@ -234,6 +234,7 @@ pub struct Gathered<'a> {
     /// The looked-up paths that lines under `scripts` cover.
     pub scripts: Vec<Vec<u8>>,
     pub programs: BTreeMap<String, FoundProgram>,
+    pub replaced_values: Vec<ReplacedValue>,
     /// The open addresses, each once.
     pub network: Vec<&'a Address>,
     pub entries: Vec<GatheredEntry>,
@@ -271,6 +272,7 @@ impl<'a> Gathered<'a> {
             outside_path: full_folders(input.outside_path),
             scripts: Vec::new(),
             programs: BTreeMap::new(),
+            replaced_values: Vec::new(),
             network: Vec::new(),
             entries: Vec::new(),
             logins: Vec::new(),
