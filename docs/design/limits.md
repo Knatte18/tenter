@@ -188,6 +188,13 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An `includeIf` line with `hasconfig` in your settings does not count**, so a commit can get another address than outside.
 - **An ignore file or an attributes file that the repository names itself does not count** when the tent does not open it.
   The answer of `git add` and `git commit` names such an attributes file, but no answer names the ignore file.
+- **`git status` in a tent can still warn that it cannot open `.tenter`**:
+  with `--ignored`, in a repository that names an ignore file of its own,
+  in one whose `.gitignore` or `.git/info/exclude` takes the folder back in, as the line `!*/` does,
+  where the tent opens a settings file of yours, such as `~/.gitconfig`, that names an ignore file,
+  and in a tent without [the ignore file](git.md#new-repositories) that hides the folder.
+  The list of files is right all the same, except where the tent does not open the file that your settings file names:
+  the list then also has the files that you ignore.
 - **Your other git settings do not count behind the git door**, only your name, your address and your ignore file.
   A commit can therefore differ from one that you make outside when you have set one of these for yourself:
   `core.autocrlf`, `core.attributesFile` or a `~/.config/git/attributes`, `core.fileMode`, `i18n.commitEncoding`

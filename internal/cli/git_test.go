@@ -75,6 +75,25 @@ done`
 		}
 	}
 
+	if got := project.InTent(t, ".", "git status --short"); got.Output != " M file\n?? _tenter/\n" || got.Errors != "" || got.Code != 0 {
+		t.Errorf("with no ignore file of your own, git status ended with %d and wrote %q and %q; want the changes alone", got.Code, got.Output, got.Errors)
+	}
+
+	// Git is quiet about tenter's own closed folder alone. Your ignore file counts too, also when its last line has no end.
+	project.WriteHome(t, ".gitconfig", "[core]\n\texcludesFile = ~/ignored\n")
+	project.WriteHome(t, "ignored", "*.noise")
+	project.Write(t, "a.noise", "")
+	project.Write(t, "shut/file", "")
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\nexclude: [./shut]\n")
+	const closed = "warning: could not open directory 'shut/': Permission denied\n"
+	// This is the first tent since the policy changed, so tenter tells of the changed lines here and not beside git's.
+	if got := project.InTent(t, ".", "test -d .tenter && ! ls .tenter"); got.Code != 0 {
+		t.Errorf("listing .tenter wrote %q and %q; want the folder there and closed", got.Output, got.Errors)
+	}
+	if got := project.InTent(t, ".", "git status --short"); got.Output != " M file\n?? _tenter/\n" || got.Errors != closed || got.Code != 0 {
+		t.Errorf("git status ended with %d and wrote %q and %q; want the changes, and %q alone", got.Code, got.Output, got.Errors, closed)
+	}
+
 	// The text and the line name what the tent has, and no way round it.
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [git]\ngit: [mv, rm, restore]\n")
 	told := project.InTent(t, ".", "cat /etc/tenter; git branch new")

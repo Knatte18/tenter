@@ -46,7 +46,7 @@ pub(crate) struct GitOfTent {
     pub path: FullPath,
     /// The settings that hold for the whole tent, as the content of a file of settings. It can be empty.
     pub settings: Vec<u8>,
-    /// The content of the user's own ignore file, when one counts.
+    /// The content of the ignore file that the settings name, when they name one.
     pub ignored: Option<Vec<u8>>,
 }
 

@@ -166,9 +166,11 @@ fn git_of(makers: &Makers, finished: &List, home: &Text) -> Result<Option<GitOfT
 }
 
 /// Returns the content of a file of settings with the user's own name and address for commits,
-/// which also names the user's own ignore file, and the content of that ignore file.
-/// Both are as they count in the folder that the list starts in. The first is empty when there are none.
+/// which also names the tent's ignore file, and the content of that ignore file.
+/// The ignore file holds the lines of the user's own, and hides tenter's closed folders.
+/// Both are as they count in the folder that the list starts in.
 /// When not all can be read, the user is told, and what can be read is returned.
+/// The first is empty, and there is no ignore file, when git could not look for the settings at all.
 fn your_settings(git: &Path, home: &Text, finished: &List) -> (Vec<u8>, Option<Vec<u8>>) {
     let variables: Vec<(Vec<u8>, Vec<u8>)> = env::vars_os()
         .map(|(name, value)| (name.into_vec(), value.into_vec()))
@@ -180,27 +182,46 @@ fn your_settings(git: &Path, home: &Text, finished: &List) -> (Vec<u8>, Option<V
         limit: LONGEST_READING,
     };
     let folder = finished.start_folder.as_path();
-    let (mut content, unread) = match reader.read(folder) {
-        Ok(yours) => (yours.as_file(), yours.unread),
-        Err(reason) => (Vec::new(), Some(reason)),
-    };
-    if let Some(reason) = unread {
+    let warn_of_lacking = |reason: &[u8]| {
         let start =
             b"the tent's /etc/gitconfig may lack your name and address, and lacks your ignore file: ";
-        warn(&[start.as_slice(), &reason].concat());
-        return (content, None);
+        warn(&[start.as_slice(), reason].concat());
+    };
+    let yours = match reader.read(folder) {
+        Ok(yours) => yours,
+        Err(reason) => {
+            warn_of_lacking(&reason);
+            return (Vec::new(), None);
+        }
+    };
+    let ignored = if let Some(reason) = &yours.unread {
+        warn_of_lacking(reason);
+        None
+    } else {
+        reader
+            .read_ignore_file(folder, finished)
+            .unwrap_or_else(|reason| {
+                let start = b"git in the tent does not use your ignore file: ";
+                warn(&[start.as_slice(), &reason].concat());
+                None
+            })
+    };
+    let mut content = yours.as_file();
+    content.extend(format!("[core]\n\texcludesFile = {IGNORE_FILE}\n").into_bytes());
+    (
+        content,
+        Some(with_records_ignored(ignored.unwrap_or_default())),
+    )
+}
+
+/// Returns the content of an ignore file with a last line that hides every folder where tenter keeps its records.
+fn with_records_ignored(mut ignored: Vec<u8>) -> Vec<u8> {
+    if !ignored.is_empty() && !ignored.ends_with(b"\n") {
+        ignored.push(b'\n');
     }
-    let ignored = reader
-        .read_ignore_file(folder, finished)
-        .unwrap_or_else(|reason| {
-            let start = b"git in the tent does not use your ignore file: ";
-            warn(&[start.as_slice(), &reason].concat());
-            None
-        });
-    if ignored.is_some() {
-        content.extend(format!("[core]\n\texcludesFile = {IGNORE_FILE}\n").into_bytes());
-    }
-    (content, ignored)
+    // Git warns about a folder that it cannot open, unless it need not look there.
+    ignored.extend_from_slice(b".tenter/\n");
+    ignored
 }
 
 /// Returns the bytes as a path from the top folder, and refuses others.

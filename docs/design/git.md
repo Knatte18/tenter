@@ -533,8 +533,11 @@ outside:
 `git init` works in the tent's `/tmp`, and in a new folder in the project, and the agent can commit there.
 Tests that make repositories therefore work.
 Tenter gives a tent that holds `git` an `/etc/gitconfig` with your name and address, so that these commits have a name.
-The file also names a copy of your own ignore file, so that `git status` in the tent leaves out what it does outside.
-It holds nothing else, and these rules hold for both:
+The file also names an ignore file with the lines of your own,
+so that `git status` in the tent leaves out what it does outside.
+A last line there hides every `.tenter`, so that git does not [warn that it cannot open that folder](limits.md#commits).
+Git still warns about a folder that the policy closes.
+The settings hold nothing else, and these rules hold for both files:
 
 - The names and addresses are those of `user.name`, `user.email`, `author.name`, `author.email`,
   `committer.name` and `committer.email` that you have, as they count in the folder the program starts in.
@@ -542,15 +545,15 @@ It holds nothing else, and these rules hold for both:
   Where `.git` is a link, or a file that tenter does not follow, such as one from `git init --separate-git-dir`,
   these lines count as if the repository were not there.
 - Your ignore file is the one that `core.excludesFile` names, as it counts in that folder, or else `~/.config/git/ignore`.
-  The copy lies at `/run/tenter/ignore`, and is as your file was when the tent started.
+  Its lines lie at `/run/tenter/ignore`, as they were when the tent started.
   Tenter takes no file that is reached through a link which an agent can change, and `tenter run` says so.
 - `tenter run` has git read them outside the tent, from `~/.gitconfig` and `~/.config/git/config`,
   or from the file that `GIT_CONFIG_GLOBAL` names. What the repository sets itself is not among them.
   A file of yours that may not be read is left out, and `tenter run` says so.
-  The tent then gets no copy of your ignore file.
+  The tent's ignore file then has no lines of yours.
 - An agent may have made the git folder that git then looks in.
   `tenter run` therefore first checks that the files git reads there are ordinary ones, and ends git after five seconds.
-  When either stops it, the tent is started without `/etc/gitconfig`, and `tenter run` says why.
+  When either stops it, the tent is started without both files, and `tenter run` says why.
 
 The next tent finds the new `.git` in the project and locks it, and commits there then go through the git door.
 

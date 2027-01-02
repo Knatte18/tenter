@@ -65,7 +65,7 @@ pub struct List {
     /// The settings of git that hold for the whole tent.
     #[serde(deserialize_with = "nullable")]
     git_settings: Option<Bytes>,
-    /// The user's own ignore file for git.
+    /// The ignore file for git that holds for the whole tent.
     #[serde(deserialize_with = "nullable")]
     git_ignored: Option<Bytes>,
     /// What the tent is made for. A tent without it is made, checked and ended.

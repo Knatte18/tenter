@@ -16,7 +16,7 @@ pub const OWN_GIT_DOORMAN_FILE: &str = "/run/tenter/own-git-filter";
 /// Where a tent has an empty file when it has commands that run outside.
 pub const HAS_OUTSIDE_COMMANDS_FILE: &str = "/run/tenter/has-outside-commands";
 
-/// Where a tent or a git room has the user's own ignore file for git, when there is one.
+/// Where a tent or a git room has an ignore file for git with the lines of the user's own, when there is one.
 pub const IGNORE_FILE: &str = "/run/tenter/ignore";
 
 /// The names that a tent knows without asking anyone.

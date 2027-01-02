@@ -149,7 +149,7 @@ The list is one object in JSON, in one exact version:
 | `certificates` | The content of `/run/tenter/certificates.pem` | Yes: the tent has no such file |
 | `git` | The file that gets the git shim. The real one is mounted at `/run/tenter/git` | Yes |
 | `git_settings` | The text of `/etc/gitconfig` | Yes: the tent has no such file |
-| `git_ignored` | The content of `/run/tenter/ignore`, your own ignore file for git | Yes: the tent has no such file |
+| `git_ignored` | The content of `/run/tenter/ignore`, [the tent's ignore file for git](git.md#new-repositories) | Yes: the tent has no such file |
 | `program` | `name`, `path` and `arguments` without the name. Its `path` is full or seen from the start folder, and is `null` when the name is looked up in `PATH` | Yes: the tent is made, checked and ended, or takes orders |
 | `socket_folder` | The folder with the sockets that lead out | Yes |
 | `relays` | `port` in the tent and `socket`, the name of a socket in that folder | |
