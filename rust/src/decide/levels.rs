@@ -127,6 +127,9 @@ impl Gathered<'_> {
                 Level::Read => (Kind::Read, is_readable && !is_writable),
                 Level::Sockets => (Kind::Sockets, around == Some(Kind::Sockets)),
                 Level::Locked => (Kind::Locked, is_readable && !is_writable),
+                Level::Closed if self.files_to_make.contains_key(path) => {
+                    (Kind::ClosedFile, !is_readable)
+                }
                 Level::Closed => (closed_kind(path)?, !is_readable),
                 Level::PutIn => (Kind::PutIn, false),
             };

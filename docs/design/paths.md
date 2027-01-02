@@ -5,15 +5,17 @@ Part of [the design](README.md).
 A file or folder that no line opens does not exist in the tent. Four lists say what is opened:
 
 - `write`: the agent can read it and change it.
-- `read`: the agent can read it, but not change it.
+- `read`: the agent can read it, but not change it,
+  unless [the file has a second name](limits.md#other) in a folder under `write`.
 - `sockets`: a folder that the agent can read, and where it can use [the sockets](packs.md#a-program-outside-the-tent)
   of programs outside. The other lists open no socket.
 - `exclude`: closed, though it lies in an opened folder.
   The agent sees the name, and gets "Permission denied" when it opens it.
 
 A pack can also have [`cache`](packs.md#caches), for folders with what a tool fetched or built,
-and for the lock files beside them.
-What is said of `write` here holds for `cache` too, but for the search for [protected names](#names-tenter-protects).
+and [`lock-files`](packs.md#lock-files), for the lock files beside them.
+What is said of `write` here holds for both too, but for the search for [protected names](#names-tenter-protects)
+and for [what is made when it is missing](#folders-that-are-missing).
 
 ## How a line is written
 
@@ -108,8 +110,11 @@ since tenter looks for [a second name](camp.md#the-check-before-the-start) by wh
 
 ## Folders that are missing
 
-- A missing folder under `write` is made. A bare name there, such as `.vscode`, is skipped.
-- A missing path under `read`, `sockets` or `exclude` is skipped, unless a `write` line makes a folder there or below it.
+- A missing folder under `write` or `cache` is made. A bare name there, such as `.vscode`, is skipped.
+- A missing file under [`lock-files`](packs.md#lock-files) is made as an empty file, and never as a folder.
+  A file that is there is left as it is.
+- A missing path under `read`, `sockets` or `exclude` is skipped,
+  unless a `write` or `cache` line makes a folder there or below it, or a `lock-files` line makes a file there.
   The line then holds for it.
   A line under `exclude` that covers a [held folder](#protected-folders-that-are-missing) closes it and is not skipped.
 - A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,

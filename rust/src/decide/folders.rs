@@ -1,10 +1,12 @@
-//! Settles which missing folders are made, and which lines are skipped and for what reason.
+//! Settles which missing folders and files are made, and which lines are skipped and for what reason.
 
 use std::{mem, ptr};
 
 use super::levels::{Decisions, Level, full_path, strongest};
 use super::lines::{CoveringLine, Gathered, MissingFolder, Source, text};
-use crate::finished::{Folder, Kind, List, Skipped};
+use super::making::{Refused, refuse_at};
+use super::put_in::made_by;
+use crate::finished::{FileToMake, Folder, Kind, List, Skipped};
 use crate::list::is_covered;
 use crate::policy::{Key, PathLine};
 
@@ -37,7 +39,7 @@ impl<'a> Gathered<'a> {
         });
     }
 
-    /// Adds the rules for the missing paths that come into being when the folders to make are made.
+    /// Adds the rules for the missing paths that come into being when the folders and files to make are made.
     /// It skips the lines that are left without a use.
     pub fn settle_held_lines(&mut self) {
         // The lines stay held, since a missing path of one can lead to a login file.
@@ -45,7 +47,7 @@ impl<'a> Gathered<'a> {
         for held in &all_held {
             let mut is_used = held.is_used;
             for hit in &held.missing {
-                if !self.is_to_be_made(&hit.path) {
+                if !self.is_to_be_made(&hit.path) && !self.files_to_make.contains_key(&hit.path) {
                     continue;
                 }
                 let rule = self.rule_for(held.line, &held.from, hit);
@@ -94,7 +96,31 @@ impl<'a> Gathered<'a> {
         }
     }
 
-    /// Reports whether the path comes into being when the folders to make are made.
+    /// Returns the files that must be made before the tent is, sorted by path.
+    /// It refuses one where a folder is made, or in whose place a folder would lie. Every folder to make must be known.
+    pub fn settled_files_to_make(&self) -> Result<Vec<FileToMake>, Refused> {
+        let files = self.files_to_make.iter().map(|(path, from)| {
+            let mut folders = self.folders_to_make.iter();
+            if let Some(made) = folders.find(|made| is_covered(made.path.as_bytes(), path)) {
+                let opener = made_by(made.decider.as_ref());
+                let reason: [&[u8]; 5] = [
+                    &opener,
+                    b" makes a folder at ",
+                    made.path.as_bytes(),
+                    b", so no file can be made at ",
+                    path,
+                ];
+                return Err(refuse_at(from, reason.concat()));
+            }
+            Ok(FileToMake {
+                path: full_path(path),
+                decider: from.written_position(),
+            })
+        });
+        files.collect()
+    }
+
+    /// Reports whether the path comes into being as a folder when the folders to make are made.
     pub fn is_to_be_made(&self, path: &[u8]) -> bool {
         self.folders_to_make
             .iter()

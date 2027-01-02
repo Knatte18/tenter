@@ -306,7 +306,7 @@ fn replace_words(content: &[u8], words: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// Returns the line that a folder is made for as `file:line`.
-fn made_by(position: Option<&finished::Position>) -> Vec<u8> {
+pub fn made_by(position: Option<&finished::Position>) -> Vec<u8> {
     match position {
         Some(position) => {
             let line = format!(":{}", position.line);

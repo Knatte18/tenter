@@ -9,7 +9,7 @@ Part of [the design](README.md).
 | **Tent** | The closed area one agent runs in | [camp.md](camp.md#a-tent) |
 | **Policy** | The file that says what the tents of a project open | [packs.md](packs.md) |
 | **Pack** | A file that opens what one tool or purpose needs | [packs.md](packs.md) |
-| **Cache** | A folder with what a tool fetched or built, or a lock file beside it, which a pack opens for writing and tenter does not search | [packs.md](packs.md#caches) |
+| **Cache** | A folder with what a tool fetched or built, which a pack opens for writing and tenter does not search | [packs.md](packs.md#caches) |
 | **Protected name** | A name in tenter's own list, such as `.git` or `.vscode`, that is locked by itself | [paths.md](paths.md#names-tenter-protects) |
 | **Camp daemon** | The program that runs outside the tents for as long as the camp, starts the proxy and holds the git doorman | [camp.md](camp.md#the-camp-daemon) |
 | **Proxy** | The program `tenter-proxy`, which the camp daemon starts, and which lets network traffic through or stops it | [network.md](network.md) |

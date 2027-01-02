@@ -14,7 +14,7 @@ mod explaining;
 mod help;
 mod init;
 mod list;
-mod missing_folders;
+mod missing_places;
 mod mistake;
 mod one_path;
 mod output;

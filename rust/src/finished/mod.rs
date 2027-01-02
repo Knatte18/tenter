@@ -31,7 +31,7 @@ pub use unread::UnreadForm;
 use unread::why_unread;
 
 /// The version of the form that is written.
-pub(crate) const VERSION: u64 = 12;
+pub(crate) const VERSION: u64 = 13;
 
 /// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
@@ -59,6 +59,9 @@ pub struct List {
     pub skipped: Vec<Skipped>,
     #[serde(deserialize_with = "objects")]
     pub folders_to_make: Vec<Folder>,
+    /// No two have the same path, and none lies where a folder is made.
+    #[serde(default, deserialize_with = "objects")]
+    pub files_to_make: Vec<FileToMake>,
     #[serde(deserialize_with = "objects")]
     pub repositories: Vec<Repository>,
     /// What the user should look at, each as one line.
@@ -87,7 +90,8 @@ pub struct List {
     /// Everything that the policy itself opens, and not only a pack.
     /// What lies in such a folder is not named by itself.
     pub policy_folders: Vec<FullPath>,
-    /// The folders that a pack opens as caches, and that are not searched for protected names.
+    /// The folders that a pack opens as caches, and the lock files beside them,
+    /// that are not searched for protected names.
     /// One that the policy itself opens is not among them.
     pub caches: Vec<FullPath>,
     /// What another line opens for writing in `caches`, and that is searched though it is no place of its own.
@@ -166,6 +170,16 @@ pub struct Skipped {
 pub struct Folder {
     pub path: FullPath,
     /// The line that has the folder made. One that holds the place of a missing protected folder has none.
+    #[serde(deserialize_with = "nullable_object")]
+    pub decider: Option<Position>,
+}
+
+/// A file that is made, empty, before the tent is.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileToMake {
+    pub path: FullPath,
+    /// The line that has the file made.
     #[serde(deserialize_with = "nullable_object")]
     pub decider: Option<Position>,
 }
@@ -335,6 +349,7 @@ impl List {
             places: Vec::new(),
             skipped: Vec::new(),
             folders_to_make: Vec::new(),
+            files_to_make: Vec::new(),
             repositories: Vec::new(),
             warnings: Vec::new(),
             notes: Vec::new(),

@@ -39,6 +39,7 @@ fn path_lines(lines: &Lines) -> Vec<&PathLine> {
     let listed = [
         &lines.write,
         &lines.cache,
+        &lines.lock_files,
         &lines.read,
         &lines.exclude,
         &lines.scripts,
@@ -183,6 +184,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("git command that is unknown", Policy, "path: ..\npacks: [git]\ngit:\n  - add\n  - rebase", 5, "add, commit, rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean and merge"),
         ("git command that reaches out", Policy, "path: ..\npacks: [git]\ngit: [config]", 3, "outside the tent"),
         ("cache in a policy", Policy, "path: ..\nwrite: [.]\ncache: [~/a]", 3, "only a pack"),
+        ("lock file in a policy", Policy, "path: ..\nwrite: [.]\nlock-files: [~/a]", 3, "only a pack"),
 
         ("login without via", Policy, "path: ..\nnetwork:\n  - nrk.no\n  - address: a.example.com\n    allow: [GET /]\n    login: {file: ~/a, key: a}", 6, "one of via and trust"),
         ("login without allow", Policy, "path: ..\nnetwork:\n  - address: a.example.com\n    via: A\n    login: {file: ~/a, key: a}", 5, "needs allow"),
@@ -244,6 +246,11 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("protected name in a pack", Pack, "write: [.vscode]", 1, "protects"),
         ("protected name as a cache", Pack, "cache: [.vscode]", 1, "protects"),
         ("cache in a .git", Pack, "read: [/a]\ncache: [/a/.git/b]", 2, ".git"),
+        ("lock files with a star", Pack, "cache: [~/a/b]\nlock-files: [~/a/c*]", 2, "must name one file"),
+        ("lock file as a folder", Pack, "cache: [~/a/b]\nlock-files: [~/a/c/]", 2, "must name one file"),
+        ("lock file beside no cache", Pack, "cache: [~/a/b]\nlock-files:\n  - ~/a/c\n  - ~/c", 4, "beside a folder"),
+        ("lock file beside a cache with a star", Pack, "lock-files: [~/a/c]\ncache: [~/a/b*]", 1, "beside a folder"),
+        ("lock file that is only a variable", Pack, "cache: ['${env:A}']\nlock-files: ['${env:B}']", 2, "beside a folder"),
         ("every address in a pack", Pack, "network: all", 1, "every address"),
     ];
     for (name, sort, content, line, reason) in cases {

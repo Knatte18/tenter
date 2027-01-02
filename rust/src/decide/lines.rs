@@ -1,4 +1,5 @@
-//! Turns the lines under `write`, `cache`, `read`, `sockets`, `exclude` and `scripts` into rules for looked-up paths.
+//! Turns the lines under `write`, `cache`, `lock-files`, `read`, `sockets`, `exclude` and `scripts`
+//! into rules for looked-up paths.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -114,7 +115,7 @@ pub struct ExcludedLink<'a> {
     pub fate: TargetFate,
 }
 
-/// Where the names that a line under `write` or `cache` writes out lead.
+/// Where the names that a line under `write`, `cache` or `lock-files` writes out lead.
 pub struct WrittenPath<'a> {
     pub line: &'a PathLine,
     /// Looked up. For a line with a `*` it is the folder that the names before the first `*` lead to.
@@ -224,6 +225,8 @@ pub struct Gathered<'a> {
     pub covering: Vec<CoveringLine<'a>>,
     pub missing_folders: Vec<MissingFolder<'a>>,
     pub folders_to_make: Vec<Folder>,
+    /// The looked-up path of each missing file that is made, empty, and the first line that asks for it.
+    pub files_to_make: BTreeMap<Vec<u8>, Source>,
     pub skipped: Vec<Skipped>,
     /// The folders of `PATH` outside. Once the listed programs are added, those that a line under `exclude` covers
     /// stand after the others, and those with scripts last.
@@ -263,6 +266,7 @@ impl<'a> Gathered<'a> {
             covering: Vec::new(),
             missing_folders: Vec::new(),
             folders_to_make: Vec::new(),
+            files_to_make: BTreeMap::new(),
             skipped: Vec::new(),
             outside_path: full_folders(input.outside_path),
             scripts: Vec::new(),
@@ -332,6 +336,7 @@ impl<'a> Gathered<'a> {
         let listed = [
             &lines.write,
             &lines.cache,
+            &lines.lock_files,
             &lines.read,
             &lines.sockets,
             &lines.exclude,
@@ -577,6 +582,11 @@ impl<'a> Gathered<'a> {
             let reason = [hit.path.as_slice(), reason].concat();
             return Err(line.position.refuse(reason).into());
         }
+        if line.key == Key::LockFiles && holds_other_than_a_file(&hit.named) {
+            let reason = b" is no ordinary file, and lock-files takes nothing else: remove it";
+            let reason = [hit.named.as_slice(), reason].concat();
+            return Err(line.position.refuse(reason).into());
+        }
         if opens_only_folders(line.key) && !is_folder(&hit.path) || is_socket_for(line, &hit) {
             return Ok(false);
         }
@@ -603,7 +613,10 @@ impl<'a> Gathered<'a> {
                 path: hit.path.clone(),
             });
         }
-        if !hit.exists {
+        if !hit.exists && line.key == Key::LockFiles {
+            let asked = self.files_to_make.entry(hit.path.clone());
+            asked.or_insert_with(|| from.clone());
+        } else if !hit.exists {
             self.make_folder(&hit.path, from);
         }
         self.add_rule(hit.path, rule);
@@ -856,7 +869,7 @@ pub fn replace(mut text: &[u8], word: &[u8], with: &[u8]) -> Vec<u8> {
 fn level_of(key: Key) -> Level {
     match key {
         Key::Write => Level::Write,
-        Key::Cache => Level::Cache,
+        Key::Cache | Key::LockFiles => Level::Cache,
         Key::Read => Level::Read,
         Key::Sockets => Level::Sockets,
         Key::Scripts => Level::ReadUnlessOpen,
@@ -875,6 +888,11 @@ fn is_socket_for(line: &PathLine, hit: &Hit) -> bool {
     matches!(line.key, Key::Write | Key::Cache | Key::Read)
         && hit.exists
         && fs::symlink_metadata(as_path(&hit.path)).is_ok_and(|about| about.file_type().is_socket())
+}
+
+/// Reports whether something that is no ordinary file lies at the path, such as a link, also one to a file.
+fn holds_other_than_a_file(path: &[u8]) -> bool {
+    fs::symlink_metadata(as_path(path)).is_ok_and(|about| !about.is_file())
 }
 
 /// Reports whether the name is one that no line opens for writing.

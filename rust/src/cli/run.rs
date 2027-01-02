@@ -16,7 +16,7 @@ use rustix::process::Signal;
 use super::certificates::certificates_for;
 use super::changes::note_changes;
 use super::init::current_folder;
-use super::missing_folders::make_folder;
+use super::missing_places::{make_file, make_folder};
 use super::output::{readable, tell, warn};
 use super::outside_programs::{check_outside_programs, take_settled_programs};
 use super::sources::open_sources;
@@ -289,7 +289,7 @@ impl Start<'_> {
         }
     }
 
-    /// Has the tent served, tells what has changed since the last one, makes the folders that are missing,
+    /// Has the tent served, tells what has changed since the last one, makes the folders and files that are missing,
     /// and turns this process into the program that makes the tent.
     fn make_tent(&self, ready: Ready, own: &OwnTent) -> Result<Infallible, Refusal> {
         self.have_served(own)?;
@@ -301,6 +301,12 @@ impl Start<'_> {
         let list = ready.list;
         for missing in &list.folders_to_make {
             make_missing_folder(missing)?;
+        }
+        for missing in &list.files_to_make {
+            make_file(&missing.path).map_err(|error| {
+                let reason = format!("the file cannot be made: {error}");
+                refuse_at(missing.decider.as_ref(), reason.as_bytes())
+            })?;
         }
         check_own_places(&list).map_err(|words| Refusal::new(readable(&words)))?;
         let program = self.for_program(&list, own)?;

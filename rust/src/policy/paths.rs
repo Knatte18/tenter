@@ -1,5 +1,5 @@
 //! Reads lines that name files and folders: their forms, the variables in them,
-//! and the names that a line under `write` or `cache` can never open.
+//! and the names that a line under `write`, `cache` or `lock-files` can never open.
 
 use super::values::is_variable_name;
 use super::yaml::{Content, Node};
@@ -44,6 +44,8 @@ pub enum Key {
     Write,
     /// Only a pack has it.
     Cache,
+    /// Only a pack has it. It names one file, which is made when it is missing.
+    LockFiles,
     Read,
     Sockets,
     Exclude,
@@ -61,6 +63,7 @@ impl Key {
             Self::Path => "path",
             Self::Write => "write",
             Self::Cache => "cache",
+            Self::LockFiles => "lock-files",
             Self::Read => "read",
             Self::Sockets => "sockets",
             Self::Exclude => "exclude",
@@ -72,7 +75,12 @@ impl Key {
 
     /// Reports whether a line under the key opens its path for writing.
     pub(crate) fn opens_for_writing(self) -> bool {
-        matches!(self, Self::Write | Self::Cache)
+        matches!(self, Self::Write | Self::Cache | Self::LockFiles)
+    }
+
+    /// Reports whether a line under the key names one file, and never a folder or several files.
+    fn names_one_file(self) -> bool {
+        matches!(self, Self::LockFiles | Self::Files | Self::File)
     }
 }
 
@@ -255,12 +263,11 @@ impl PathLine {
             let reason = b" is relative, and a pack takes only full paths";
             return Err(self.refuse(&[shown, reason]));
         }
-        match self.key {
-            key if key.opens_for_writing() => self.check_write(form, &parts, shown)?,
-            Key::Files | Key::File if is_folder || text.contains(&b'*') => {
-                return Err(self.refuse(&[shown, b" must name one file"]));
-            }
-            _ => {}
+        if self.key.names_one_file() && (is_folder || text.contains(&b'*')) {
+            return Err(self.refuse(&[shown, b" must name one file"]));
+        }
+        if self.key.opens_for_writing() {
+            self.check_write(form, &parts, shown)?;
         }
         if form == PathForm::Bare {
             self.check_own_folders(&parts, shown)?;

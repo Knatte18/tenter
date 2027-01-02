@@ -72,6 +72,8 @@ pub struct Lines {
     pub write: Vec<PathLine>,
     /// Always empty in a policy.
     pub cache: Vec<PathLine>,
+    /// Always empty in a policy. Each has the same folder around it, as written, as a line under `cache` without a `*`.
+    pub lock_files: Vec<PathLine>,
     pub read: Vec<PathLine>,
     pub sockets: Vec<PathLine>,
     pub exclude: Vec<PathLine>,
@@ -111,6 +113,10 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
                 let reason = "only a pack can have a cache line: a policy opens a folder for writing under write";
                 return Err(reader.refuse(key, reason));
             }
+            "lock-files" => {
+                let reason = "only a pack can have a lock-files line: a policy opens a file that is there under write";
+                return Err(reader.refuse(key, reason));
+            }
             _ => reader.add_line(&mut lines, key, value)?,
         }
     }
@@ -146,7 +152,31 @@ pub fn read_pack(file: &[u8], content: &[u8]) -> Result<Lines, LineError> {
         }
         reader.add_line(&mut lines, key, value)?;
     }
+    check_lock_files(&lines)?;
     Ok(lines)
+}
+
+/// Refuses a lock file that does not lie beside a folder under `cache` in the same pack.
+fn check_lock_files(lines: &Lines) -> Result<(), LineError> {
+    let caches = lines.cache.iter().filter(|line| !line.text.contains('*'));
+    let folders: Vec<_> = caches.map(|line| written_folder(&line.text)).collect();
+    for line in &lines.lock_files {
+        let folder = written_folder(&line.text);
+        if folder.is_none() || !folders.contains(&folder) {
+            let reason = format!(
+                "{} must lie beside a folder that this pack lists under cache without a *, and be written the same way",
+                line.text
+            );
+            return Err(line.position.refuse(reason));
+        }
+    }
+    Ok(())
+}
+
+/// Returns what stands before the last name in the text of a path line.
+fn written_folder(text: &str) -> Option<&str> {
+    let (folder, _) = text.trim_end_matches('/').rsplit_once('/')?;
+    Some(folder)
 }
 
 /// Makes typed lines of one file.
@@ -187,6 +217,7 @@ impl Reader {
         match key.text() {
             "write" => lines.write = self.path_lines(Key::Write, value)?,
             "cache" => lines.cache = self.path_lines(Key::Cache, value)?,
+            "lock-files" => lines.lock_files = self.path_lines(Key::LockFiles, value)?,
             "read" => lines.read = self.path_lines(Key::Read, value)?,
             "sockets" => lines.sockets = self.path_lines(Key::Sockets, value)?,
             "exclude" => lines.exclude = self.path_lines(Key::Exclude, value)?,

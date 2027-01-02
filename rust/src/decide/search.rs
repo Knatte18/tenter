@@ -281,18 +281,27 @@ impl Gathered<'_> {
                 continue;
             }
             let is_folder = is_folder(&path) || self.is_to_be_made(&path);
-            self.search_below(path, is_folder)?;
+            // No listing of a folder shows a file that is yet to be made.
+            let is_in_policy_folder =
+                self.files_to_make.contains_key(&path) && self.is_opened_by_policy(parent(&path));
+            self.search_below(path, is_folder, is_in_policy_folder)?;
         }
         Ok(())
     }
 
     /// Adds the rules for the path and for all that lies in it.
-    fn search_below(&mut self, top: Vec<u8>, is_folder: bool) -> Result<(), Refused> {
+    /// `is_in_policy_folder` says whether the path counts as lying in a folder that the policy itself opens.
+    fn search_below(
+        &mut self,
+        top: Vec<u8>,
+        is_folder: bool,
+        is_in_policy_folder: bool,
+    ) -> Result<(), Refused> {
         // A program in a tent can make folders so deep that a call for each level would use up the stack.
         let mut waiting = vec![Step::Path {
             path: top,
             is_folder,
-            is_in_policy_folder: false,
+            is_in_policy_folder,
         }];
         while let Some(step) = waiting.pop() {
             match step {

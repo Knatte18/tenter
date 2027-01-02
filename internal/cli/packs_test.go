@@ -320,6 +320,20 @@ func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
 		}
 		project.WriteHome(t, name, secret)
 	}
+	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [rust]\n")
+	project.MustRun(t, "up")
+	lockFile, missing := filepath.Join(project.Home, shared[1]), filepath.Join(project.Home, ".cargo", ".package-cache-mutate")
+	lockBefore := tenttest.StateOf(t, lockFile)
+	if got := project.InTent(t, ".", "echo held >> ~/.cargo/.package-cache-mutate"); got.Code != 0 {
+		t.Errorf("writing in the lock file that was missing ended with %d\n%s", got.Code, got.Errors)
+	}
+	// The word alone shows that the file outside was made empty, and that the tent shares it.
+	if state := tenttest.StateOf(t, missing); !strings.HasPrefix(state, `"held\n" -`) {
+		t.Errorf("the missing lock file is %s; want an ordinary file with what the tent wrote", state)
+	}
+	if after := tenttest.StateOf(t, lockFile); after != lockBefore {
+		t.Errorf("the lock file that was there went from %s to %s; want it unchanged", lockBefore, after)
+	}
 	attack := "cd; cat .cargo/credentials.toml .cargo/credentials; for file in " + strings.Join(files, " ") +
 		"; do echo planted > $file; done; echo tried"
 	// The second policy has no lock, and shows that the attack works.
@@ -346,10 +360,6 @@ func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
 			if want := tt.isOpen || isShared; strings.Contains(after, "planted") != want || !want && after != before[name] {
 				t.Errorf("with %s, %s went from %s to %s; want it changed: %v", tt.name, name, before[name], after, want)
 			}
-		}
-		// A folder in the place of cargo's second lock file would stop every cargo outside.
-		if state := tenttest.StateOf(t, filepath.Join(project.Home, ".cargo", ".package-cache-mutate")); state != "gone" {
-			t.Errorf("with %s, the missing lock file is %s; want nothing made there", tt.name, state)
 		}
 	}
 }

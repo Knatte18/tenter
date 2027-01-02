@@ -1,5 +1,6 @@
 # rust.yaml
 commands: [cargo, cargo-clippy, cargo-fmt, clippy-driver, rustc, rustdoc, rustfmt, cc, c++, as, ld, ar]
 read:     [~/.rustup, /usr/lib/rust-*, /usr/lib/rustlib, /usr/include, /usr/lib/gcc, /usr/libexec/gcc]
-cache:    [~/.cargo/registry, ~/.cargo/.package-cache*]   # the files are cargo's locks
+cache:    [~/.cargo/registry]
+lock-files: [~/.cargo/.package-cache, ~/.cargo/.package-cache-mutate]   # made, empty, when they are missing
 network:  [index.crates.io, static.crates.io]

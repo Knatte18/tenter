@@ -27,7 +27,7 @@ pub fn right_list() -> Value {
         "version": 4,
         "kind": "tent",
         "finished": {
-            "version": 12,
+            "version": 13,
             "places": [
                 link("/bin", "usr/bin"),
                 place("/p", "write"),
@@ -36,6 +36,7 @@ pub fn right_list() -> Value {
             ],
             "skipped": [],
             "folders_to_make": [],
+            "files_to_make": [],
             "repositories": [],
             "warnings": [],
             "notes": [],

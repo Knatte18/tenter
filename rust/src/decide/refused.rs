@@ -1,5 +1,5 @@
 //! Holds the paths and trees that no line can open or close,
-//! and refuses the lines under `write` or `cache` that lead to a protected name.
+//! and refuses the lines under `write`, `cache` or `lock-files` that lead to a protected name.
 
 use super::levels::{Level, strongest};
 use super::lines::{Gathered, RECORDS_NAME, is_always_locked};
@@ -69,7 +69,7 @@ impl Gathered<'_> {
         place_of_tenter(path)
     }
 
-    /// Refuses a line under `write` or `cache` that leads into a `.git`, wherever that lies.
+    /// Refuses a line under `write`, `cache` or `lock-files` that leads into a `.git`, wherever that lies.
     /// It also refuses one that leads to a protected name in a folder the policy opens.
     pub fn check_protected_writes(&self) -> Result<(), Refused> {
         for written in &self.written {

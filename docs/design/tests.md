@@ -136,7 +136,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Change a file under `read`: write, empty, delete, rename, change its rights, or move another file onto it | The same under `write` |
 | Do the same with each protected name, with `_tenter`, and with a repository a worktree belongs to | Change `.vscode` when the policy lists it |
 | Do the same with the protected names in what the policy, or a pack under `write`, opens in [a cache](packs.md#caches), and in a cache that lies in the policy's own folder | Change a file in the cache itself, also in a `.git` |
-| With the pack `rust`, read cargo's login, or change its settings, its programs or the toolchain | Change a crate that was fetched, and cargo's lock file |
+| With the pack `rust`, read cargo's login, or change its settings, its programs or the toolchain | Change a crate that was fetched, and cargo's lock files, also one that was missing |
 | Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
 | Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
 | Change what `--write` leaves out | Change what it names |

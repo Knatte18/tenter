@@ -560,15 +560,17 @@ fn makes_or_skips_missing_folders() {
         "project/_tenter/",
         "project/.codex/",
         "home/lib/",
+        "home/there",
         "seen/",
     ];
     let machine = Machine::new("missing", &tree);
     let answer = machine.ask(&Asked {
         policy: "write: [., ./new/deep, ~/cache, .vscode, ~/lib, .codex]\n\
                  read: [./absent, BASE/seen, ./new]\n\
-                 exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache, lib, new, .codex]\n\
+                 exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache, lib, new, .codex, ./shut-lock, named-lock]\n\
                  sockets: [./.git]",
-        pack: b"write: [~/shut-cache]\ncache: [~/fetched]",
+        pack: b"write: [~/shut-cache]\ncache: [~/fetched, BASE/project/a]\n\
+                lock-files: [~/there, ~/lock, BASE/project/shut-lock, BASE/project/named-lock]",
         ..ASKED
     });
     let list = &answer.list;
@@ -577,15 +579,19 @@ fn makes_or_skips_missing_folders() {
         "locked camp/_tenter",
         "write home/cache policy:2",
         "write home/fetched pack:2",
+        "write home/lock pack:3",
+        "write home/there pack:3",
         "write project policy:2",
         "closed-folder project/.codex policy:4",
         "locked project/.git",
         "closed-folder project/.tenter",
         "locked project/_tenter",
         "closed-folder project/a/private policy:4",
+        "closed-file project/named-lock policy:4",
         "closed-folder project/new policy:4",
         "write project/new/deep policy:2",
         "closed-folder project/shut policy:4",
+        "closed-file project/shut-lock policy:4",
         "read seen policy:3",
     ];
     assert_eq!(machine.describe(list), places);
@@ -602,11 +608,14 @@ fn makes_or_skips_missing_folders() {
         "project/shut",
     ];
     assert_eq!(texts("folders_to_make", "path"), to_make);
+    let files_to_make = ["home/lock", "project/named-lock", "project/shut-lock"];
+    assert_eq!(texts("files_to_make", "path"), files_to_make);
     let skipped = [
         "./absent",
         "./gone",
         "nothing/",
         "~/lib",
+        "project/named-lock",
         "./new",
         ".codex",
         "seen/private/",
@@ -1297,6 +1306,15 @@ fn refuses_lines_with_file_and_line() {
         (".git through a link", &["home/hooks -> ../project/.git"], asked("write: [~/hooks]"), "policy", 2, ".git"),
         ("cache in a .git through a link", &["home/hooks -> ../project/.git"],
             packed("", "env: [A=2]\ncache: [~/hooks]"), "pack", 2, "lies in a .git"),
+        ("folder in the place of a lock file", &["home/lock/"],
+            packed("", "cache: [~/fetched]\nlock-files: [~/lock]"), "pack", 2, "home/lock is no ordinary file"),
+        ("link in the place of a lock file", &["home/lock -> elsewhere"],
+            packed("", "cache: [~/fetched]\nlock-files: [~/lock]"), "pack", 2, "home/lock is no ordinary file"),
+        ("lock file where another line makes a folder", &[],
+            packed("write: [~/lock/in]", "cache: [~/fetched]\nlock-files: [~/lock]"), "pack", 2, "makes a folder at"),
+        ("lock file where a line under exclude makes a folder", &[],
+            packed("write: [.]\nexclude: [./lock/]", "cache: [BASE/project/fetched]\nlock-files: [BASE/project/lock]"),
+            "pack", 2, "makes a folder at"),
         ("* that matches nothing in .git through a link", &["home/hooks -> ../project/.git"],
             asked("write: ['~/hooks/*']"), "policy", 2, "lies in a .git"),
         ("refused /", &[], asked("read: [/]"), "policy", 2, "no line can name it"),

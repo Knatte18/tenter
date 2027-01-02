@@ -13,9 +13,19 @@ pub(super) const POLICY_KEYS: [&str; 13] = [
 ];
 
 /// The keys of a pack.
-pub(super) const PACK_KEYS: [&str; 11] = [
-    "write", "read", "exclude", "cache", "sockets", "outside", "commands", "scripts", "network",
-    "env", "files",
+pub(super) const PACK_KEYS: [&str; 12] = [
+    "write",
+    "read",
+    "exclude",
+    "cache",
+    "lock-files",
+    "sockets",
+    "outside",
+    "commands",
+    "scripts",
+    "network",
+    "env",
+    "files",
 ];
 
 /// The keys of an address with rules.

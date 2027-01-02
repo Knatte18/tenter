@@ -111,6 +111,7 @@ fn empty_list(input: &Input) -> List {
         places: Vec::new(),
         skipped: Vec::new(),
         folders_to_make: Vec::new(),
+        files_to_make: Vec::new(),
         repositories: Vec::new(),
         warnings: Vec::new(),
         notes: Vec::new(),
@@ -213,6 +214,7 @@ impl Gathered<'_> {
             .map(|path| super::levels::full_path(path))
             .collect();
         list.links_out = links_out(&list, &self.search.links);
+        list.files_to_make = self.settled_files_to_make()?;
         list.skipped = mem::take(&mut self.skipped);
         list.folders_to_make = mem::take(&mut self.folders_to_make);
         Ok(list)

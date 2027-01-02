@@ -3,7 +3,7 @@
 Part of [the design](README.md).
 
 A **pack** is a file that opens what one tool, or one purpose, needs.
-The **policy** is written with the same lines but `cache`, for what only this project needs,
+The **policy** is written with the same lines but `cache` and `lock-files`, for what only this project needs,
 and has three more: `path`, `packs` and `git`.
 
 | Line | What it opens | In a policy | In a pack |
@@ -12,7 +12,8 @@ and has three more: `path`, `packs` and `git`.
 | `packs` | What the packs named there open | Yes | |
 | `git` | [Commands of git](git.md#the-commands-of-the-door) that change a locked `.git` through the git door | Yes, with the pack `git` | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
-| `cache` | [Folders with what a tool fetched or built](#caches), and lock files beside them, for writing | | Yes, as full paths |
+| `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
+| `lock-files` | [Lock files beside those folders](#lock-files), for writing. Makes those that are missing | | Yes, as full paths |
 | `sockets` | [Folders with the sockets of programs outside](#a-program-outside-the-tent) | Yes | Yes, as full paths |
 | `outside` | Nothing in the tent but the names. [Lists commands that the agent can have run outside it](#commands-that-run-outside) | Yes | Yes |
 | `commands` | [Programs](#programs) | Yes | Yes |
@@ -133,15 +134,12 @@ Two tents that fetch the same package at once could then break it.
 # rust.yaml
 commands: [cargo, cargo-clippy, cargo-fmt, clippy-driver, rustc, rustdoc, rustfmt, cc, c++, as, ld, ar]
 read:     [~/.rustup, /usr/lib/rust-*, /usr/lib/rustlib, /usr/include, /usr/lib/gcc, /usr/libexec/gcc]
-cache:    [~/.cargo/registry, ~/.cargo/.package-cache*]   # the files are cargo's locks
+cache:    [~/.cargo/registry]
+lock-files: [~/.cargo/.package-cache, ~/.cargo/.package-cache-mutate]   # made, empty, when they are missing
 network:  [index.crates.io, static.crates.io]
 ```
 
-- **Run `cargo fetch` once outside the tents**, in a project with a dependency, before two tents fetch at once.
-  It makes cargo's two lock files, `.package-cache` and `.package-cache-mutate`, and the tents that start after that share them.
-  Without them each tent has locks of its own, and a fetch beside another one can fail.
-  The line has a `*` since it then opens the files only when they are there.
-  Without it, tenter would make folders of those names, and no cargo could use them.
+- All tents and the cargos outside share cargo's two lock files, so they wait for each other when they fetch at once.
 - Nothing else in `~/.cargo` is in the tent but the listed programs.
   Cargo there reads neither your `config.toml` nor your login.
   What the project needs can stand in a `.cargo/config.toml` of its own.
@@ -164,7 +162,7 @@ The agent could otherwise replace a program you run yourself.
 
 ## Caches
 
-A `cache` line in a pack opens a folder or a lock file beside it for writing, by the same rules as `write`,
+A `cache` line in a pack opens a folder for writing, by the same rules as `write`,
 and tenter does not search the folder for [the names it protects](paths.md#names-tenter-protects).
 Full Go caches hold over a million names,
 and [searching them](../research/tent-start-time-rust.md) took nearly all the time of a start.
@@ -173,9 +171,7 @@ and [searching them](../research/tent-start-time-rust.md) took nearly all the ti
   [limits.md](limits.md#what-runs-outside-later) says what that means.
   Only the camp's own `_tenter` and `.tenter` stay locked and closed there,
   and those in what the policy, or a pack under `write` or `read`, opens there.
-- **List only two kinds of places:** a folder that holds nothing but what a tool fetched or built,
-  and a lock file that the tool keeps beside such a folder.
-  Never list a folder where you keep code.
+- **List only a folder that holds nothing but what a tool fetched or built**, and never one where you keep code.
 - **The policy wins.** What a line of the policy opens is searched,
   also when it lies in a cache, when a cache lies in it, and when it is the same folder.
 - What a pack opens under `write` or `read` inside a cache is searched too.
@@ -185,6 +181,24 @@ and [searching them](../research/tent-start-time-rust.md) took nearly all the ti
 
 `tenter up` keeps a shipped pack that you have changed, so such a copy gets no `cache` line by itself.
 Move its folders from `write` to `cache` to make its tents start faster.
+
+### Lock files
+
+Some tools keep a lock file beside a cache, and two that fetch at once wait for each other by it.
+A tent shares such a file only when it is there at the start, so a `lock-files` line in a pack has it made:
+
+- **A missing file is made, empty, before the tent starts.** It stays when the tent ends.
+- **A file that is there is left as it is**, and is open for writing.
+- **No folder is ever made in its place.**
+  When something other than an ordinary file lies there, such as a link,
+  or another line makes a folder there, the start is refused.
+- Each line names one file, without a `*`.
+  It must lie directly beside a folder that the same pack lists under `cache` without a `*`,
+  and the part before the last name must be written the same way in both.
+- A policy can close the file with `exclude`, as anything else a pack opens. A missing one is still made.
+- A policy with a `lock-files` line is refused.
+
+[limits.md](limits.md#other) says what this lets a pack make outside.
 
 ## Programs
 

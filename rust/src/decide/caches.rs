@@ -9,7 +9,7 @@ use super::look_up::{is_folder, join, parent};
 use crate::finished::{Kind, List};
 
 impl Gathered<'_> {
-    /// Reports whether a line under `cache` decides what the path is.
+    /// Reports whether a line under `cache` or `lock-files` decides what the path is.
     pub fn is_cache(&self, path: &[u8]) -> bool {
         let wins = self.rules.get(path).and_then(|rules| strongest(rules));
         wins.is_some_and(|rule| rule.level == Level::Cache)

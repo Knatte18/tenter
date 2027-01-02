@@ -215,6 +215,9 @@ impl Printed {
         let folders = list.folders_to_make.iter();
         let folders = folders.map(|made| with_decider(made.path.as_bytes(), made.decider.as_ref()));
         self.section("folders to make before the tent", folders);
+        let files = list.files_to_make.iter();
+        let files = files.map(|made| with_decider(made.path.as_bytes(), made.decider.as_ref()));
+        self.section("empty files to make before the tent", files);
     }
 
     /// Adds what the list tells beside what it opens.

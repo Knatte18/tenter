@@ -299,9 +299,21 @@ These hold with the limits listed under [Not promised](#not-promised).
   This holds also when `--write` or another account gives them different rights.
 - **`dotnet restore` outside the tents can collide with one inside** that fetches the same new package.
   Set `NUGET_SCRATCH` outside too, as [the pack](packs.md#examples) does, and they wait for each other.
-- **Cargos that fetch at once can break each other's fetch** when a tent started before
-  [cargo's lock files](packs.md#examples) were there, or when they were removed while it runs. Running the fetch again helps.
+- **A pack can have empty files made outside**, by [`lock-files`](packs.md#lock-files).
+  They lie only beside a folder that the pack lists under `cache`, and they stay when the tent ends.
+  A program that reads a file of that name then finds an empty one, so read the line in a pack from somebody else.
+  A file that is there is never emptied, but the line opens it for writing, so the agent can change it.
+- **Cargos that fetch at once can break each other's fetch**
+  when [cargo's lock files](packs.md#examples) are removed while a tent runs,
+  or when your own changed copy of the pack has no `lock-files` line and the files were missing at the start.
+  Running the fetch again helps.
 - **An agent can make every cargo outside wait**, by holding cargo's lock for as long as its tent lives.
+- **A file under `read` can be changed when it has a second name in a folder under `write`**, a hard link.
+  The agent cannot make such a link, but one that is there at the start, or that a program outside makes later, counts.
+  Tenter does not refuse the start, since folders of packages often share files this way.
+  For a file that must not change, do one of these:
+  - Close it under `exclude`. Tenter then refuses the start while another name of it is open.
+  - Put a copy in its place, as with `cp file copy && mv copy file`. The name under `read` then has a file of its own.
 - **`read` stops changes to files, not talk through a pipe.**
   The agent can use a named pipe that lies in any folder the tent opens, and so reach the program at its other end.
 - **An older Linux leaves some sockets outside open** in the folders under `write` and `read`.

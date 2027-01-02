@@ -468,7 +468,7 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader takes the versions 8 to 12 and refuses any other.
+The reader takes the versions 8 to 13 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
 So a live tent from before an update keeps its network.
 The git shim of a tent with version 8, 9 or 10 asks the git doorman in an older form.
@@ -477,6 +477,7 @@ A list without `git_commands`, as every one of version 8, counts as one with `ad
 One without `outside`, as every one of version 8 or 9, has no commands that run outside.
 One without `links_out`, as every one before version 12, does not tell which links led out at the start,
 so the end of its tent names none.
+One without `files_to_make`, as every one before version 13, has none to make.
 Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where `null` is written, it also takes an empty list, or an empty text that is no path.
@@ -486,10 +487,11 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 12 |
+| `version` | The number 13 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent. One with `null` as its `decider` holds [a missing protected folder](paths.md#protected-folders-that-are-missing), also when a line closes it, and is removed at the end |
+| `files_to_make` | `path` and `decider` of each missing [lock file](packs.md#lock-files) that is made, empty, before the tent, sorted by path |
 | `repositories` | `folder`, `git_folder`, `common_folder` and `narrowed_by_write` of each git repository. `folder` is `null` when no files are checked out |
 | `warnings`, `notes` | What the user is told at the start |
 | `environment` | `name` and `value` of each variable but `PATH` |
@@ -499,7 +501,7 @@ The kinds are [the same words](#places).
 | `outside` | [The commands that run outside](packs.md#commands-that-run-outside) as they are written: `file`, `name`, `words` and `takes_arguments`, and `program`, the full path of the program, or `null` when it was not found |
 | `start_folder`, `project_folder` | Where the program starts, and what the camp covers |
 | `protected_names`, `policy_folders` | What the search for new protected names goes by |
-| `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
+| `caches`, `opened_in_caches` | The folders under [`cache`](packs.md#caches) and the files under [`lock-files`](packs.md#lock-files) that are not searched, and what another line opens for writing in them without a place of its own, which is searched |
 | `links_out` | `path` and `leads_to` of each [link that leads out](paths.md#links-that-lead-out), sorted. `leads_to` is where it leads with every link followed |
 | `network` | `host`, `port` and `decider` of each open address |
 | `every_address` | Whether every address on the internet is open |
