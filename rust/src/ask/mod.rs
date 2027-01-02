@@ -69,6 +69,11 @@ impl Line {
                 "the value is empty: say what the line under {key} is to open"
             ));
         }
+        if key == "network" && value == "all" {
+            return Err(
+                "no agent can ask for every address: ask for one, such as nrk.no".to_owned(),
+            );
+        }
         check_text("the line", &line_with(key, value))?;
         if matches!(key, "read" | "write") {
             check_path(value)?;

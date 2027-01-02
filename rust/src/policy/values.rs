@@ -6,6 +6,9 @@ use super::paths::{FOLDER_AS_NAME, VARIABLE_START};
 use super::yaml::{Content, Node};
 use super::{LineError, Lines, Position, Reader, has_only};
 
+/// The key that addresses without rules stand under.
+const NETWORK: &str = "network";
+
 /// The port of a line under `network` that names none, which is that of encrypted web pages.
 const DEFAULT_PORT: NonZeroU16 = NonZeroU16::new(443).unwrap();
 
@@ -55,14 +58,20 @@ impl Reader {
             return Ok(());
         }
         let Content::List(nodes) = &value.content else {
+            self.check_not_empty(NETWORK, value)?;
             let reason = "network takes a list of addresses, or the word all";
             return Err(self.refuse(value, reason));
         };
         for node in nodes {
+            if node.text() == "all" {
+                let reason = "all stands in a list: only the policy can open every address, \
+                    and it does so without a list, as network: all";
+                return Err(self.refuse(node, reason));
+            }
             if let Content::Map(pairs) = &node.content {
                 lines.entries.push(self.entry(node, pairs)?);
             } else {
-                lines.network.push(self.address("network", node)?);
+                lines.network.push(self.address(NETWORK, node)?);
             }
         }
         Ok(())
@@ -71,32 +80,8 @@ impl Reader {
     /// Returns the address that the node holds under `key`, on the default port when it names none.
     pub(super) fn address(&self, key: &str, node: &Node) -> Result<Address, LineError> {
         let text = self.checked(key, node)?;
-        let (host, port) = match text.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (text, None),
-        };
-        let host = host.to_lowercase();
-        let labels: Vec<&str> = host.split('.').collect();
-        if labels.len() < 2 || !labels.iter().all(|label| is_label(label)) {
-            let reason = format!(
-                "{text} is not an address with a dot in it, such as nrk.no or example.com:8443"
-            );
-            return Err(self.refuse(node, reason));
-        }
-        if labels.last().is_some_and(|last| is_number(last)) {
-            let reason =
-                format!("{text} ends in a number, and network takes only names, such as nrk.no");
-            return Err(self.refuse(node, reason));
-        }
-        let port = match port {
-            None => Some(DEFAULT_PORT),
-            Some(port) if is_number(port) => port.parse().ok(),
-            Some(_) => None,
-        };
-        let port = port.ok_or_else(|| {
-            let reason = format!("{text} has a port that is not a number from 1 to 65535");
-            self.refuse(node, reason)
-        })?;
+        let (host, port) = host_and_port(text)
+            .ok_or_else(|| self.refuse(node, address_fault(text, key == NETWORK)))?;
         Ok(Address {
             position: self.at(node),
             host,
@@ -111,6 +96,10 @@ impl Reader {
                 Some((name, value)) => (name, Some(value)),
                 None => (entry.text(), None),
             };
+            if name.is_empty() {
+                let reason = "the name before the = is empty: write one, as in NAME=value";
+                return Err(self.refuse(entry, reason));
+            }
             self.check_variable_name(entry, name)?;
             let text = value.unwrap_or_default();
             if text.contains(VARIABLE_START) {
@@ -140,6 +129,105 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+/// Returns the name in small letters and the port of an address in the form that a policy takes,
+/// and nothing for a text in another form.
+fn host_and_port(text: &str) -> Option<(String, NonZeroU16)> {
+    let (host, port) = match text.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (text, None),
+    };
+    let host = host.to_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let is_name = labels.len() > 1
+        && labels.iter().all(|label| is_label(label))
+        && !labels.last().is_some_and(|last| is_number(last));
+    let port = match port {
+        None => DEFAULT_PORT,
+        Some(port) if is_number(port) => port.parse().ok()?,
+        Some(_) => return None,
+    };
+    is_name.then_some((host, port))
+}
+
+/// Returns why the text is refused as an address, and what to write in its place.
+/// `covers_below` says whether an address opens the names below it too where the text stands.
+fn address_fault(text: &str, covers_below: bool) -> String {
+    let host = text.split_once(':').map_or(text, |(host, _)| host);
+    let fault = if let Some((scheme, _)) = split_scheme(text) {
+        format!("{text} holds {scheme}://, which is no part of an address")
+    } else if text.contains('/') {
+        format!("{text} holds a /, and an address has no path")
+    } else if host.contains('*') && covers_below {
+        format!("{text} holds a *, and an address covers all names below it without one")
+    } else if host.contains('*') {
+        format!("{text} holds a *, and rules hold for one address alone")
+    } else if host.ends_with('.') {
+        format!("{text} has a dot at the end of the name")
+    } else if let Some(sign) = host.chars().find(|sign| !sign.is_ascii()) {
+        return format!(
+            "{text} holds {sign}, which is not ASCII: write the name in its form with xn--"
+        );
+    } else if !host.contains('.')
+        && text
+            .split_once(':')
+            .is_some_and(|(_, rest)| rest.contains('.'))
+    {
+        return format!(
+            "{text} holds {host}: before the name, and only a port can stand after a :, as in example.com:8443"
+        );
+    } else if !host.contains('.') {
+        return format!(
+            "{text} is not an address with a dot in it, such as nrk.no or example.com:8443"
+        );
+    } else if !host.to_lowercase().split('.').all(is_label) {
+        return format!(
+            "{text} is not a name such as nrk.no: each part between the dots takes letters, digits, - and _, \
+             with no - first or last"
+        );
+    } else if host.rsplit('.').next().is_some_and(is_number) {
+        return format!("{text} ends in a number, and network takes only names, such as nrk.no");
+    } else {
+        return format!("{text} has a port that is not a number from 1 to 65535");
+    };
+    match mended_address(text, covers_below) {
+        Some(address) => format!("{fault}: write {address}"),
+        None => format!("{fault}: write a name such as nrk.no or example.com:8443"),
+    }
+}
+
+/// Returns the scheme of a link and what follows its `://`, and nothing for a text that is no link.
+/// A `://` after a `/` belongs to a path.
+fn split_scheme(text: &str) -> Option<(&str, &str)> {
+    text.split_once("://")
+        .filter(|(scheme, _)| !scheme.contains('/'))
+}
+
+/// Returns the address that is meant by a link, by a name with a star before it or a dot after it,
+/// or by several of these in one, when that is clear.
+/// A star stands for the names below an address, so it is clear only where an address covers those.
+fn mended_address(text: &str, covers_below: bool) -> Option<String> {
+    let (link, default_port) = match split_scheme(text) {
+        None => (text, None),
+        Some((scheme, link)) => match scheme.to_lowercase().as_str() {
+            "https" => (link, None),
+            "http" => (link, Some("80")),
+            _ => return None,
+        },
+    };
+    let place = link.split('/').next()?;
+    let (host, port) = match place.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (place, default_port),
+    };
+    let host = match host.strip_prefix("*.") {
+        Some(rest) if covers_below => rest,
+        _ => host,
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let mended = port.map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
+    host_and_port(&mended).map(|_| mended)
 }
 
 /// Reports whether a variable can have the name.

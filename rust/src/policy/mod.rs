@@ -5,6 +5,8 @@
 
 mod adding;
 mod entries;
+mod keys;
+mod misspaced;
 mod outside;
 mod paths;
 mod spacing;
@@ -15,6 +17,7 @@ use std::sync::Arc;
 
 pub use adding::{add_value, line_with, lists_value};
 pub use entries::{AddedHeader, Entry, Login, Request};
+use keys::{PACK_KEYS, POLICY_KEYS};
 pub use outside::OutsideLine;
 pub(crate) use paths::is_protected;
 pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};
@@ -193,7 +196,8 @@ impl Reader {
             "env" => lines.env = self.variables(value)?,
             "files" => lines.files = self.put_in_files(value)?,
             "outside" => lines.outside = self.outside_lines(value)?,
-            unknown => return Err(self.refuse(key, format!("unknown key {unknown}"))),
+            _ if self.is_pack => return Err(self.unknown_key(key, "", &PACK_KEYS)),
+            _ => return Err(self.unknown_key(key, "", &POLICY_KEYS)),
         }
         Ok(())
     }

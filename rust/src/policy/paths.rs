@@ -187,6 +187,9 @@ impl PathLine {
             Some((name, fallback)) => (name, Some(fallback)),
             None => (inside, None),
         };
+        if name.is_empty() {
+            return refuse("the name after ${env: is empty: write one, as in ${env:NAME}");
+        }
         if !is_variable_name(name) {
             return refuse(&format!("{name} cannot be the name of a variable"));
         }
@@ -340,6 +343,11 @@ impl PathLine {
 impl Reader {
     /// Returns the line that the node holds under `key`.
     pub(super) fn path_line(&self, key: Key, node: &Node) -> Result<PathLine, LineError> {
+        if matches!(&node.content, Content::Text { text, is_plain: true } if text == "~") {
+            let reason =
+                "a ~ alone means nothing in YAML: write \"~\" in quotes for your home folder";
+            return Err(self.refuse(node, reason));
+        }
         let line = PathLine {
             position: self.at(node),
             key,
@@ -352,13 +360,15 @@ impl Reader {
 
     /// Returns the lines listed under `key`.
     pub(super) fn path_lines(&self, key: Key, value: &Node) -> Result<Vec<PathLine>, LineError> {
-        let entries = self.entries(key.word(), value)?.iter();
+        let entries = self.list(key.word(), value)?.iter();
         entries.map(|entry| self.path_line(key, entry)).collect()
     }
 
     /// Returns the files that a map puts in the tent.
     pub(super) fn put_in_files(&self, value: &Node) -> Result<Vec<PutInFile>, LineError> {
         let Content::Map(pairs) = &value.content else {
+            self.check_not_empty("files", value)?;
+            self.check_space_after_colon(value)?;
             let reason = "files takes a map, such as ~/.example/login.json: login.json";
             return Err(self.refuse(value, reason));
         };

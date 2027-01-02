@@ -5,6 +5,7 @@ use std::str;
 
 use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, Span, StrInput, Tag};
 
+use super::misspaced::mistake_behind;
 use super::spacing::read_with_spaces;
 use super::{LineError, Reader};
 
@@ -48,6 +49,11 @@ impl Node {
             Content::List(_) | Content::Map(_) => "",
         }
     }
+
+    /// Reports whether nothing stands where the node is.
+    pub(super) fn is_missing(&self) -> bool {
+        matches!(&self.content, Content::Text { text, is_plain: true } if text.is_empty())
+    }
 }
 
 impl Reader {
@@ -81,10 +87,11 @@ impl Reader {
         self.check_form(&spaced, &root)?;
         match root.content {
             Content::Map(pairs) => Ok((spaced, pairs)),
-            _ => Err(self.refuse(
-                &root,
-                "the file must hold lines such as read: [/usr/share/dict]",
-            )),
+            _ => {
+                self.check_space_after_colon(&root)?;
+                let reason = "the file must hold lines such as read: [/usr/share/dict]";
+                Err(self.refuse(&root, reason))
+            }
         }
     }
 
@@ -93,7 +100,7 @@ impl Reader {
     fn checked_text<'a>(&self, content: &'a [u8]) -> Result<&'a str, LineError> {
         let text = str::from_utf8(content).map_err(|error| {
             let before = &content[..error.valid_up_to()];
-            let line = before.iter().filter(|&&byte| byte == b'\n').count() + 1;
+            let line = line_after(&String::from_utf8_lossy(before));
             let reason = "this line is not UTF-8: save the file as UTF-8";
             self.position(line).refuse(reason)
         })?;
@@ -101,7 +108,7 @@ impl Reader {
         let Some((at, sign)) = text.char_indices().find(|&(_, sign)| is_refused(sign)) else {
             return Ok(text);
         };
-        let line = text[..at].matches('\n').count() + 1;
+        let line = line_after(&text[..at]);
         let number = u32::from(sign);
         Err(self.position(line).refuse(format!(
             "the sign U+{number:04X} is not allowed, and an editor may not show it: remove it"
@@ -112,11 +119,15 @@ impl Reader {
     fn parser_error(&self, source: &str, error: &ScanError) -> LineError {
         let marker = error.marker();
         // The end of the file counts as a line of its own in the parser.
-        let last_line = source.trim_end_matches('\n').matches('\n').count() + 1;
+        let last_line = line_after(source.trim_end_matches(['\n', '\r']));
         let position = self.position(marker.line().min(last_line));
         let word = word_at(source, marker.index());
         if word.starts_with('*') {
             return position.refuse(mark_refusal(&word));
+        }
+        let is_open = |start: &str| Documents(Parser::new_from_str(start)).read().is_err();
+        if let Some((line, reason)) = mistake_behind(source, error, is_open) {
+            return self.position(line).refuse(reason);
         }
         position.refuse(format!("not valid YAML: {}", error.info()))
     }
@@ -133,12 +144,49 @@ impl Reader {
                 .try_for_each(|entry| self.check_form(source, entry)),
             Content::Map(pairs) => {
                 self.check_keys(pairs)?;
+                let mut end_before = node.start;
                 pairs.iter().try_for_each(|(key, value)| {
                     self.check_form(source, key)?;
-                    self.check_form(source, value)
+                    self.check_key(source, end_before, key)?;
+                    self.check_form(source, value)?;
+                    end_before = value.end;
+                    self.check_value_of(key, value)
                 })
             }
         }
+    }
+
+    /// Refuses a key that is empty, a list or a map.
+    /// `end_before` is where in `source` ends what stands before the key, counted in characters.
+    fn check_key(&self, source: &str, end_before: usize, key: &Node) -> Result<(), LineError> {
+        const FORM: &str = "write a text before the :, as in read: [/usr/share/dict]";
+        let kind = match &key.content {
+            Content::Text { text, .. } if text.is_empty() => {
+                let line = question_mark_line(source, end_before, key.start).unwrap_or(key.line);
+                let reason = format!("the key is empty: {FORM}");
+                return Err(self.position(line).refuse(reason));
+            }
+            Content::Text { .. } => return Ok(()),
+            Content::List(_) => "list",
+            Content::Map(_) => "map",
+        };
+        let written: String = source
+            .chars()
+            .skip(key.start)
+            .take(key.end - key.start)
+            .collect();
+        let first_line = written.split(['\n', '\r']).next().unwrap_or_default();
+        let reason = format!("{first_line} is a {kind}, which cannot be a key: {FORM}");
+        Err(self.refuse(key, reason))
+    }
+
+    /// Refuses a key after a `?` that no value follows.
+    fn check_value_of(&self, key: &Node, value: &Node) -> Result<(), LineError> {
+        // The parser gives such a value the line of what comes next, which can lie past the end of the file.
+        if value.is_missing() && value.line > key.line {
+            return Err(self.refuse(key, format!("{} has an empty value", key.text())));
+        }
+        Ok(())
     }
 
     /// Refuses a text that holds a zero byte, or a word that works only in ready-made files.
@@ -159,9 +207,10 @@ impl Reader {
     fn check_keys(&self, pairs: &[Pair]) -> Result<(), LineError> {
         let mut first_lines = HashMap::new();
         for (key, _) in pairs {
-            let Content::Text { text, .. } = &key.content else {
+            let text = key.text();
+            if text.is_empty() {
                 continue;
-            };
+            }
             if let Some(first) = first_lines.insert(text, key.line) {
                 let reason = format!("{text} is given twice, first on line {first}");
                 return Err(self.refuse(key, reason));
@@ -170,16 +219,31 @@ impl Reader {
         Ok(())
     }
 
-    /// Returns the texts listed under `key`.
-    pub(super) fn entries<'a>(&self, key: &str, value: &'a Node) -> Result<&'a [Node], LineError> {
+    /// Returns what is listed under `key`, of any kind.
+    pub(super) fn list<'a>(&self, key: &str, value: &'a Node) -> Result<&'a [Node], LineError> {
         let Content::List(entries) = &value.content else {
+            self.check_not_empty(key, value)?;
             let reason = format!("{key} takes a list, such as {key}: [a, b]");
             return Err(self.refuse(value, reason));
         };
+        Ok(entries)
+    }
+
+    /// Returns the texts listed under `key`.
+    pub(super) fn entries<'a>(&self, key: &str, value: &'a Node) -> Result<&'a [Node], LineError> {
+        let entries = self.list(key, value)?;
         for entry in entries {
             self.checked(key, entry)?;
         }
         Ok(entries)
+    }
+
+    /// Refuses a text under `key` that is empty. A list and a map pass.
+    pub(super) fn check_not_empty(&self, key: &str, node: &Node) -> Result<(), LineError> {
+        if matches!(node.content, Content::Text { .. }) {
+            self.checked(key, node)?;
+        }
+        Ok(())
     }
 
     /// Returns the text of a node under `key`, and refuses a node that is not a text or that is empty.
@@ -189,8 +253,7 @@ impl Reader {
             return Err(self.refuse(node, reason));
         };
         if *is_plain && text == "~" {
-            let reason =
-                "a ~ alone means nothing in YAML: write \"~\" in quotes for your home folder";
+            let reason = format!("{key} has an empty value, since a ~ alone means nothing in YAML");
             return Err(self.refuse(node, reason));
         }
         if text.is_empty() || *is_plain && matches!(text.as_str(), "null" | "Null" | "NULL") {
@@ -313,6 +376,31 @@ fn is_refused(sign: char) -> bool {
         '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}' => true,
         _ => sign.is_control(),
     }
+}
+
+/// Returns the line of the `?` that stands between two characters of the source, when one does.
+/// Nothing else than blanks, comments and signs of YAML may stand there.
+fn question_mark_line(source: &str, from: usize, to: usize) -> Option<usize> {
+    let mut is_comment = false;
+    let mut between = source
+        .char_indices()
+        .skip(from)
+        .take(to.saturating_sub(from));
+    let (at, _) = between.find(|&(_, sign)| {
+        match sign {
+            '#' => is_comment = true,
+            '\n' | '\r' => is_comment = false,
+            _ => {}
+        }
+        sign == '?' && !is_comment
+    })?;
+    Some(line_after(&source[..at]))
+}
+
+/// Returns the line, counted from 1, on which what follows `before` stands.
+/// A line ends in a line feed, a carriage return, or the two together.
+fn line_after(before: &str) -> usize {
+    before.matches(['\n', '\r']).count() - before.matches("\r\n").count() + 1
 }
 
 /// Returns the word that begins at a character of the source.

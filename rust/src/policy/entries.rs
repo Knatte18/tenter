@@ -1,5 +1,6 @@
 //! Reads the addresses with rules: which requests each lets through, and which login goes with them.
 
+use super::keys::{ENTRY_KEYS, LOGIN_KEYS};
 use super::paths::{Key, PathLine};
 use super::values::Address;
 use super::yaml::{Content, Node, Pair};
@@ -86,10 +87,7 @@ impl Reader {
                 "trust" => trust = Some(self.entry_variable("trust", value)?),
                 "allow" => allow = self.requests(value)?,
                 "login" => login = Some(self.login(value)?),
-                unknown => {
-                    let reason = format!("unknown key {unknown} in an address with rules");
-                    return Err(self.refuse(key, reason));
-                }
+                _ => return Err(self.unknown_key(key, " in an address with rules", &ENTRY_KEYS)),
             }
         }
         let address = address.ok_or_else(|| {
@@ -190,6 +188,8 @@ impl Reader {
     /// Returns the login that a map under `login` describes.
     fn login(&self, value: &Node) -> Result<Login, LineError> {
         let Content::Map(pairs) = &value.content else {
+            self.check_not_empty("login", value)?;
+            self.check_space_after_colon(value)?;
             let reason = "login takes a map, such as {file: ~/.example/login.json, key: token}";
             return Err(self.refuse(value, reason));
         };
@@ -208,9 +208,7 @@ impl Reader {
                 }
                 "expires" => expires = Some(self.field("expires", node)?),
                 "renew" => renew = Some(self.command_words("renew", node)?),
-                unknown => {
-                    return Err(self.refuse(word, format!("unknown key {unknown} under login")));
-                }
+                _ => return Err(self.unknown_key(word, " under login", &LOGIN_KEYS)),
             }
         }
         let (Some(file), Some(key)) = (file, key) else {
@@ -262,11 +260,14 @@ impl Reader {
     /// Returns the headers that a map under `adds` names.
     fn added_headers(&self, value: &Node) -> Result<Vec<AddedHeader>, LineError> {
         let Content::Map(pairs) = &value.content else {
+            self.check_not_empty("adds", value)?;
+            self.check_space_after_colon(value)?;
             let reason = "adds takes a map, such as {X-Account: tokens.account}";
             return Err(self.refuse(value, reason));
         };
         let mut added: Vec<AddedHeader> = Vec::new();
         for (key, node) in pairs {
+            self.check_space_in_name(key, node)?;
             let name = self.header_name("adds", key)?;
             if added.iter().any(|earlier| earlier.name == name) {
                 return Err(self.refuse(key, format!("the header {name} is given twice")));

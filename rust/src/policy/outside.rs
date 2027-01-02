@@ -45,12 +45,16 @@ impl Reader {
     /// Returns the commands that a map under `outside` names.
     pub(super) fn outside_lines(&self, value: &Node) -> Result<Vec<OutsideLine>, LineError> {
         let Content::Map(pairs) = &value.content else {
+            self.check_not_empty("outside", value)?;
+            self.check_space_after_colon(value)?;
             let reason =
                 "outside takes names with a command each, such as {start-db: docker start testdb}";
             return Err(self.refuse(value, reason));
         };
         let lines = pairs.iter().map(|(key, value)| {
             let name = key.text();
+            // In braces, a name and its command with no space between are one name with no command.
+            self.check_space_in_name(key, value)?;
             if let Some(reason) = why_no_name(name) {
                 return Err(self.refuse(key, reason));
             }
@@ -94,9 +98,9 @@ impl Reader {
                     );
                     return Err(self.refuse(key, reason));
                 }
-                unknown => {
-                    let reason = format!("unknown key {unknown} in the command {name}");
-                    return Err(self.refuse(key, reason));
+                _ => {
+                    let place = format!(" in the command {name}");
+                    return Err(self.unknown_key(key, &place, &[DOORMAN]));
                 }
             }
         }

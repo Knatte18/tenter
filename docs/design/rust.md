@@ -442,6 +442,7 @@ The reader takes these forms, although the library for YAML refuses them:
 - A lone `!` tag says nothing about what follows it.
 
 An empty value in braces, as in `{via:` with `}` on the next line, is refused on the line of its colon.
+An empty key after a `?` is refused on the line of the `?`, and a key after a `?` without a value on its own line.
 
 ## The finished list in its file
 
@@ -996,11 +997,12 @@ These do the commands:
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
 
-Five pieces serve more than one other:
+These pieces serve more than one other:
 `list` holds the list that a tent is made from and the small files that follow from it,
 `held_folders.rs` names the protected folders, and makes, knows and removes the empty ones that hold a missing one,
 `doors/git_door/table.rs` holds [the table of the git door's commands](#the-git-shim),
 `look_up.rs` follows a path link by link, for the finished list and for the home folder,
+`misspelling.rs` finds the command or the key of a policy that a misspelt word is meant for,
 and `messages.rs` writes what tenter says to the user, for the commands and the end of a tent.
 
 The making of a tent, in `rust/src/tent`, calls these at fixed places:
