@@ -109,8 +109,10 @@ These hold with the limits listed under [Not promised](#not-promised).
   - A Claude outside writes in the agent's transcript when it resumes the conversation, and you are only warned.
     Whether it follows a link there has not been tried.
   - A link in [a cache of a pack](packs.md#caches) is not named.
-- **Tenter does not look for a second name on git's object files**, the ones that hold the history,
-  since a `git clone` on the same machine makes such names itself. An agent could damage the history that way.
+- **A second name on git's object files**, the ones that hold the history, **does not stop the start**,
+  since a `git clone` on the same machine makes such names itself.
+  By one in a folder it can write in, an agent could damage the history, and tenter only [warns of it](camp.md#files-that-tools-share).
+  By one of a closed object file, it could read the history, and tenter does not look for that.
 - **A command under [`outside`](packs.md#commands-that-run-outside) runs with all your rights.**
   When it runs a file that the agent can change, such as a test script in the project,
   the agent can in practice do anything outside.
@@ -324,12 +326,15 @@ These hold with the limits listed under [Not promised](#not-promised).
   or when your own changed copy of the pack has no `lock-files` line and the files were missing at the start.
   Running the fetch again helps.
 - **An agent can make every cargo outside wait**, by holding cargo's lock for as long as its tent lives.
-- **A file under `read` can be changed when it has a second name in a folder under `write`**, a hard link.
-  The agent cannot make such a link, but one that is there at the start, or that a program outside makes later, counts.
-  Tenter does not refuse the start, since folders of packages often share files this way.
-  For a file that must not change, do one of these:
-  - Close it under `exclude`. Tenter then refuses the start while another name of it is open.
-  - Put a copy in its place, as with `cp file copy && mv copy file`. The name under `read` then has a file of its own.
+- **Some files under `read` can be changed by a second name, a hard link, in a folder under `write`.**
+  Tenter [refuses the start](camp.md#the-check-before-the-start) for most such files, but not for these:
+  - One that [a tool or git seems to share](camp.md#files-that-tools-share). Tenter warns of it.
+    A file that you linked by hand can look the same, such as one in two folders named `docs`,
+    one with a third name elsewhere, or one linked into a cache.
+  - One whose second name a program outside makes while the tent runs. The agent cannot make such a name itself.
+  - One whose second name lies in or below a folder of another user's, such as `/usr/share`,
+    that a pack opens and the policy does not. Tenter does not look there, to keep the start short.
+  - One that a mount of that single file shows in a folder under `read`. Tenter does not look for such a mount.
 - **`read` stops changes to files, not talk through a pipe.**
   The agent can use a named pipe that lies in any folder the tent opens, and so reach the program at its other end.
 - **An older Linux leaves some sockets outside open** in the folders under `write` and `read`.

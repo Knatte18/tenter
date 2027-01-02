@@ -15,11 +15,14 @@ use crate::mount_list;
 use crate::repositories::is_git_folder;
 
 /// How a refusal over a path that cannot be looked at begins.
-const UNREAD_FAULT: &[u8] =
-    b"tenter cannot look whether a closed or locked file has a second name that is open: ";
+pub const UNREAD_FAULT: &[u8] =
+    b"tenter cannot look whether a file that is closed or must not be changed has a second name that is open: ";
 
 /// What one file is told from every other on the machine by, whatever names it has: its device and its number.
-type FileNumber = (u64, u64);
+pub type FileNumber = (u64, u64);
+
+/// What one name of a file is told from every other by: the folder that holds it, and the name there.
+pub type Name = (FileNumber, Vec<u8>);
 
 /// A file that has more than one name.
 #[derive(Default)]
@@ -32,9 +35,8 @@ struct NamedFile {
     is_open: bool,
     /// The paths seen so far.
     paths: BTreeSet<Vec<u8>>,
-    /// The names seen so far, each with the folder that holds it.
-    /// A folder that is mounted in two places gives two paths for one name.
-    names: HashSet<(FileNumber, Vec<u8>)>,
+    /// The names seen so far. A folder that is mounted in two places gives two paths for one name.
+    names: HashSet<Name>,
     /// How many names the file has.
     count: u64,
 }
@@ -75,11 +77,7 @@ impl NamedFiles {
             Reach::Closed(from) => file.closed = Some((path.clone(), (*from).clone())),
             Reach::Harmless => {}
         }
-        // A folder that is gone holds no name, and the file then counts as one with a name that was not seen.
-        if let Ok(holder) = fs::symlink_metadata(as_path(parent(&path))) {
-            let name = name_of(&path).to_vec();
-            file.names.insert((number_of(&holder), name));
-        }
+        file.names.extend(name_at(&path));
         file.paths.insert(path);
     }
 
@@ -107,7 +105,7 @@ impl NamedFiles {
 }
 
 /// A way through folders that can be gone one path at a time.
-struct Walk {
+pub struct Walk {
     /// The paths that are left. The last one is taken first.
     waiting: Vec<Vec<u8>>,
     /// Whether git's object files are left out.
@@ -119,7 +117,8 @@ struct Walk {
 }
 
 impl Walk {
-    fn new(waiting: Vec<Vec<u8>>, without_objects: bool) -> Self {
+    /// Returns a walk through the paths and all that lies in them.
+    pub fn new(waiting: Vec<Vec<u8>>, without_objects: bool) -> Self {
         Self {
             waiting,
             without_objects,
@@ -141,7 +140,7 @@ impl Walk {
     }
 
     /// Reports whether nothing is left to look at, also when a fault ended the walk.
-    fn is_over(&self) -> bool {
+    pub fn is_over(&self) -> bool {
         self.waiting.is_empty()
     }
 
@@ -151,7 +150,7 @@ impl Walk {
     }
 
     /// Returns the fault that ended the walk, when one did.
-    fn check(self) -> Result<(), Refused> {
+    pub fn check(self) -> Result<(), Refused> {
         self.fault.map_or(Ok(()), Err)
     }
 }
@@ -293,7 +292,7 @@ impl Gathered<'_> {
     }
 
     /// Looks at the next path of the walk, and returns it when it is a file with more than one name.
-    fn step(&self, decided: &Decisions, walk: &mut Walk) -> Option<(Vec<u8>, Metadata)> {
+    pub fn step(&self, decided: &Decisions, walk: &mut Walk) -> Option<(Vec<u8>, Metadata)> {
         let path = walk.waiting.pop()?;
         match self.look_into(decided, &path) {
             Ok(Seen::Folder(inside)) => {
@@ -332,7 +331,7 @@ impl Gathered<'_> {
 
     /// Returns what the system says about the path itself,
     /// and nothing when it is gone or a folder of another user's closes it.
-    fn metadata_of(&self, path: &[u8]) -> Result<Option<Metadata>, Refused> {
+    pub fn metadata_of(&self, path: &[u8]) -> Result<Option<Metadata>, Refused> {
         match fs::symlink_metadata(as_path(path)) {
             Ok(about) => Ok(Some(about)),
             Err(error) => {
@@ -372,7 +371,7 @@ impl Gathered<'_> {
 
 /// Reports whether the mounts may show one file or folder of the machine at two paths,
 /// also when they cannot be read.
-fn may_be_at_two_paths() -> bool {
+pub fn may_be_at_two_paths() -> bool {
     fs::read("/proc/self/mountinfo").map_or(true, |list| mount_list::may_show_twice(&list))
 }
 
@@ -459,14 +458,20 @@ fn refuse_second_names(decided: &Decisions, files: &NamedFiles) -> Result<(), Re
 }
 
 /// Returns what the file or folder is told from every other by.
-fn number_of(about: &Metadata) -> FileNumber {
+pub fn number_of(about: &Metadata) -> FileNumber {
     (about.dev(), about.ino())
+}
+
+/// Returns the name at the path, and nothing when the folder that held it is gone.
+pub fn name_at(path: &[u8]) -> Option<Name> {
+    let holder = fs::symlink_metadata(as_path(parent(path))).ok()?;
+    Some((number_of(&holder), name_of(path).to_vec()))
 }
 
 /// Reports whether the path is a file of a git folder's objects, under a name that git gives such a file
 /// in an objects folder, which a local clone shares. Those of files that git was stopped from finishing
 /// count too. The name `info/alternates` is none of them.
-fn is_git_object_file(path: &[u8]) -> bool {
+pub fn is_git_object_file(path: &[u8]) -> bool {
     const OBJECTS: &[u8] = b"/objects/";
     let holder = (0..path.len())
         .rev()

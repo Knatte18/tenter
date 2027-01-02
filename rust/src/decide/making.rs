@@ -183,11 +183,14 @@ impl Gathered<'_> {
             .map(|path| super::levels::full_path(path))
             .collect();
         self.list_caches(&mut list, &widest);
+        // Narrowing turns a line under write into one for reading, so the names are taken before it.
+        let named_for_reading = self.paths_named_for_reading();
         self.narrow(&widest)?;
         let mut narrowed = self.decide()?;
         if self.hold_missing_folders(&narrowed)? {
             narrowed = self.decide()?;
         }
+        self.check_read_only_files(&narrowed, &named_for_reading)?;
         list.places = self.places(&narrowed);
         self.warn_of_many_places(list.places.len());
         self.skip_sockets_of_locked_folders(&list);

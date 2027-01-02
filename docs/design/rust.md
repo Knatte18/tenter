@@ -321,8 +321,10 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
   When the folder is your own, it says to give the right back:
   with `chmod u+rx`, or in words alone when the folder's name is printed escaped.
   It passes over a folder that is gone, and one that a folder of another user's closes.
-  A folder of yours that can be listed and not searched stops the list too, at the first folder in it,
+  A folder of yours that can be listed and not searched stops the list too,
   since you can give back the right, and so can an agent where the folder around it is open for writing.
+  It stops the list at the first folder in it, and in a folder open for writing, a cache included,
+  at the first file or folder in it, since the search for second names looks at each there.
 - A refusal about a path in such a folder names the path and the folder, and gives the `chmod u+x` that opens it.
   A folder whose name is printed escaped gets no command, since the command would name another path.
   To close the folder under `exclude` is not enough,
@@ -338,6 +340,13 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
   the closed folders are searched in full.
   What is open is then also searched in full when a file with several names is closed or locked.
   A mount over the very path it shows is no second path.
+- The search for files that are only read and that [another name lets an agent change](camp.md#files-that-tools-share)
+  goes through what is open for writing first.
+  What is open only for reading holds the large folders of the system, and is gone through only
+  when a file that can be changed has a name that was not seen, or a mount may show one twice.
+  A folder of another user's that only packs open, as the pack `default` opens folders of the system,
+  is not gone through at all, and neither is what lies in it without a line of its own.
+  The number of each file comes with its name there, so no file but those looked for is looked at itself.
 
 ## The end of a tent
 

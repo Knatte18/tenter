@@ -530,6 +530,10 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
   since the agent could read it by that name;
 - a file in `_tenter` or under a protected name has a second name in a folder the agent can write in,
   and that name is not locked, since the agent could change the file by it;
+- a file that the tent can only read has a second name in a folder the agent can write in,
+  unless [a tool or git shares it](#files-that-tools-share),
+  or it is one of [the few that tenter does not find](limits.md);
+  tenter names both, and you remove the second name or put a copy in its place;
 - you have no right to read a folder of your own that the policy opens or closes,
   since a file in it can have a second name, or a name that must be locked or closed;
   one deeper in a closed folder counts only when tenter [must look there](paths.md#what-a-closed-folder-costs);
@@ -553,6 +557,27 @@ the line is no mistake, and a warning at every start would teach you to overlook
 A path under `exclude` that does not exist is more likely a typing error, and `tenter run` warns about it.
 A place that a `*` led to is the exception when the line covers something else,
 as [folders that are missing](paths.md#folders-that-are-missing) says.
+
+### Files that tools share
+
+A package manager such as `uv` gives the files of its store a second name in every `.venv`,
+and a local `git clone` does the same with the files that hold the history.
+Two worktrees, one under `write` and one under `read`, can then share thousands of files.
+To refuse them would stop an ordinary setup, so the tent starts when a file has one of these signs:
+
+- It has a name that tenter does not find in what the tent opens, such as the one in the store.
+- It has the same name in a folder of the same name on both sides, as `lib/six.py` has in two `.venv`.
+  This holds also after the store was emptied.
+- It is one of git's object files.
+- It can be changed in a folder that a `cache` line opens, as a file of the store can when a pack opens the store.
+
+**The agent can change these files.**
+`tenter run` says so in one line, with how many they are and both names of one of them.
+A file that a line under `read` names itself, and not only a folder around it, is refused whatever signs it has.
+A name that a `*` or a bare name matches does not count.
+So to keep one file, name it there, or put a copy in its place: `cp file copy && mv copy file`.
+
+What [`--write`](#fewer-folders-for-one-run) leaves only for reading is checked in the same way.
 
 ## Where things lie
 

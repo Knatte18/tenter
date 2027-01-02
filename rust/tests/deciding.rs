@@ -464,7 +464,20 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
                 "closed-file project/.env policy:4", "locked project/.git", "locked project/.githooks",
                 "locked project/.husky", "locked project/.idea", "locked project/.vscode",
                 "closed-file project/a/.env policy:4", "locked project/b/.git", "closed-folder project/shut policy:4",
-                "read seen policy:3"], &[]),
+                "read seen policy:3"],
+            &["can change 4 files open only for reading, such as project/.git/objects/ab/"]),
+        // One file also has a name in a store that the tent lacks, another has the same place in both folders,
+        // and a third has its other name in a store that is a cache.
+        ("files that a package manager shares",
+            &["store/six", "kept/.venv/lib/six.py = store/six", "project/.venv/bin/six = store/six",
+                "kept/.venv/lib/one.py", "project/.venv/lib/one.py = kept/.venv/lib/one.py",
+                "project/build/a", "project/build/deps/b = project/build/a",
+                "home/.cache/uv/archive-v0/Ab1/six.py",
+                "kept/.venv/lib/python3.12/site-packages/six.py = home/.cache/uv/archive-v0/Ab1/six.py"],
+            "write: [.]\nread: [BASE/kept]", "cache: [~/.cache/uv]",
+            &["write home/.cache/uv pack:1", "read kept policy:3", "write project policy:2"],
+            &["can change 3 files open only for reading, \
+               such as kept/.venv/lib/one.py by its second name project/.venv/lib/one.py: "]),
         ("files put in", &["home/.example -> dots", "home/dots/", "project/login.json", "project/shut/login.json",
                 "camp/_tenter/files/a", "camp/_tenter/packs/pack/b"],
             "write: [.]\nexclude: [./shut, login.json]\nfiles: {./login.json: a, ~/.example/new: a}",
@@ -512,6 +525,7 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
             "camp in a cache" => [&["camp"], &[]],
             "--write beside a cache" => [&["home/cache"], &["home/cache/sub"]],
             "links that lead out" => [&["home/cache"], &[]],
+            "files that a package manager shares" => [&["home/.cache/uv"], &[]],
             _ => [&[], &[]],
         }
     };
@@ -1272,6 +1286,15 @@ fn refuses_lines_with_file_and_line() {
             "policy", 3, "has a second name that is open: project/shut/in: Permission denied"),
         ("locked file open by another name", &["project/.git/config", "project/copy = project/.git/config"],
             asked("write: [.]"), "policy", 2, "project/copy"),
+        ("file for reading that another name lets an agent change", &["kept/a", "project/a = kept/a"],
+            asked("write: [.]\nread: [BASE/kept]"), "policy", 2,
+            "kept/a is open only for reading, but the same file can be changed as project/a"),
+        ("file for reading by --write that another name lets an agent change",
+            &["project/seen/a", "project/fix/b = project/seen/a"],
+            narrowed("write: [.]", "project/fix"), "policy", 2, "can be changed as project/fix/b"),
+        ("file with a name in a store that a line under read names itself",
+            &["store/a", "kept/lib/a = store/a", "project/lib/a = store/a"],
+            asked("write: [.]\nread: [BASE/kept/lib/a]"), "policy", 2, "can be changed as project/lib/a"),
         ("closed file under a file put in open by another name",
             &["project/login.json", "project/copy = project/login.json"],
             asked("write: [.]\nexclude: [login.json]\nfiles: {./login.json: a}"), "policy", 3, "project/copy"),
@@ -1520,6 +1543,17 @@ fn looks_through_closed_folders_when_a_mount_shows_a_file_twice() {
                 ..ASKED
             },
             Some("can be changed as project/zz"),
+        ),
+        // The mounted file counts as the second of the two names.
+        (
+            "read-only-file",
+            &["kept/a", "project/x = kept/a", "project/m"],
+            ["project/x", "project/m"],
+            Asked {
+                policy: "write: [.]\nread: [BASE/kept]",
+                ..ASKED
+            },
+            Some("kept/a is open only for reading"),
         ),
     ];
     if let Some(base) = env::var_os(MOUNTED_BASE) {
@@ -1793,6 +1827,21 @@ fn locks_or_opens_the_repositories_of_worktrees() {
         let list = list_of(asked(policy, "pack"));
         let warnings: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
         assert_eq!(warnings.iter().any(|one| one.contains(&lender)), is_closed, "{policy}: {warnings:?}");
+    }
+
+    // The object files of a local clone are those of the repository it was made from, and only a cache leaves them unlocked.
+    fs::create_dir(at("cache")).unwrap();
+    for folder in ["cache/clone", "project/clone"] {
+        git(&at("."), &["clone", "-q", &full("far/main"), folder]);
+    }
+    for (policy, pack, is_told) in [
+        ("write: [./clone]\nread: [BASE/far/main]", "", false),
+        ("read: [BASE/far/main]", "cache: [BASE/cache]", true),
+    ] {
+        let list = list_of(Asked { pack: pack.as_bytes(), ..asked(policy, "pack") });
+        let warnings: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
+        let told = |one: &String| one.contains("open only for reading, such as far/main/.git/objects/");
+        assert_eq!(warnings.iter().any(told), is_told, "{policy}: {warnings:?}");
     }
 
     // The login file lies in a repository that only the pack git opens.

@@ -19,6 +19,7 @@ mod network;
 mod outside;
 mod programs;
 mod put_in;
+mod read_only_files;
 mod refused;
 pub mod renewal;
 mod repositories;

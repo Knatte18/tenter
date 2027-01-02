@@ -5,8 +5,7 @@ Part of [the design](README.md).
 A file or folder that no line opens does not exist in the tent. Four lists say what is opened:
 
 - `write`: the agent can read it and change it.
-- `read`: the agent can read it, but not change it,
-  unless [the file has a second name](limits.md#other) in a folder under `write`.
+- `read`: the agent can read it, but not change it.
 - `sockets`: a folder that the agent can read, and where it can use [the sockets](packs.md#a-program-outside-the-tent)
   of programs outside. The other lists open no socket.
 - `exclude`: closed, though it lies in an opened folder.

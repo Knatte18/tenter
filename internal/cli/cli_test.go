@@ -369,8 +369,14 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 		t.Errorf("tenter show left\n%q; want\n%q", after, before)
 	}
 
-	project.Write(t, "listed/file", "")
-	listed := filepath.Join(project.Folder, "listed")
+	// The folder lies outside what the policy opens, since a tent does not start with such a folder open for writing.
+	listed := filepath.Join(project.Machine, "listed")
+	if err := os.Mkdir(listed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(listed, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(listed, 0o444); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +386,7 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 		}
 	})
 	mustRefuse(t, project, listed+"/file: Permission denied (os error 13): the folder "+listed+
-		" cannot be entered: give the right back with chmod u+x "+listed, "show", "listed/file")
+		" cannot be entered: give the right back with chmod u+x "+listed, "show", listed+"/file")
 }
 
 func TestEveryCommandHasAHelpThatIsPrintedAnywhere(t *testing.T) {

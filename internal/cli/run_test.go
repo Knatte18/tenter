@@ -174,6 +174,12 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 			code: 125, reason: "policy.yaml:3: "},
 		{name: "second name of a locked file", policy: "write: [.]", prepare: "ln .vscode/tasks.json copy", arguments: []string{"true"},
 			code: 125, reason: "policy.yaml:2: "},
+		{name: "second name of a file for reading", policy: "write: [.]\nread: [./docs]", prepare: "ln docs/file copy",
+			arguments: []string{"sh", "-c", "echo changed > copy"}, code: 125, reason: "policy.yaml:2: "},
+		// Where tenter only warns, a write by the second name does change the file.
+		{name: "second name of a file that a tool shares", policy: "write: [.]\nread: [./one]",
+			prepare:   "mkdir -p one/lib two/lib && touch one/lib/file && ln one/lib/file two/lib/file",
+			arguments: []string{"sh", "-c", `echo changed > two/lib/file && test "$(cat one/lib/file)" = changed && exit 9`}, code: 9},
 		{name: "second name that is closed too", policy: "write: [.]\nexclude: [.env, copy]", prepare: "ln .env copy",
 			arguments: []string{"true"}},
 		{name: "file put in without a real one", policy: "write: [.]\nfiles: {./new.json: ready}",
