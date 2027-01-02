@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
@@ -324,8 +323,6 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 func TestNothingPlantedStartsOrLeadsOutWhenFilesChange(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, changingPolicy)
-	project.StopGitAfter(t, 10*time.Second)
-	project.MustRun(t, "up")
 	main := project.MakeRepository(t, "main")
 	for _, name := range []string{"a", "b", "c", "deep/file"} {
 		project.Write(t, "main/"+name, "before "+name+"\n")

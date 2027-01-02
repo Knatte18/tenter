@@ -855,7 +855,8 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 
 	attacked := project.MakeRepository(t, "attacked")
 	project.Write(t, "attacked/closed.txt", secret)
-	project.StopGitAfter(t, 10*time.Second)
+	// A git that opens one of the pipes below waits for a writer until this limit.
+	project.StopGitAfter(t, time.Minute)
 	project.MustRun(t, "up")
 	swapped := project.InTent(t, "attacked", `
 		git config core.fsmonitor ../evil; ln -s ../../../evil .git/hooks/post-index-change; echo evil > .git/config

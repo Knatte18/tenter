@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Knatte18/tenter/internal/tenttest"
 )
@@ -396,8 +395,6 @@ func TestNothingPlantedStartsOrLeadsOutWhenBranchesChange(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]\n"+historyCommands)
 	project.WriteHome(t, ".gitconfig", yourName)
-	project.StopGitAfter(t, 10*time.Second)
-	project.MustRun(t, "up")
 	main := project.MakeRepository(t, "main")
 	commitFiles(t, main, "first", "a", "deep/file")
 	start := strings.TrimSpace(tenttest.GitOutside(t, main, "branch", "--show-current"))

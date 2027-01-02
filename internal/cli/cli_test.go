@@ -307,9 +307,12 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	for _, tt := range []struct{ policy, reason string }{
 		{"path: ..\ncolour: red", policyFile + ":2: unknown key colour"},
 		{"path: ..\nread: [/proc]", policyFile + ":2: /proc is a place that tenter makes for every tent"},
+		{"path: ..\nread: [\"${env:SHARED}/share\"]", policyFile + ":2: the variable SHARED is not set"},
 	} {
 		wrong := tenttest.NewCamp(t, "")
 		wrong.Write(t, "_tenter/policy.yaml", tt.policy)
+		// A variable comes from the environment alone, so this file must set none.
+		wrong.Write(t, ".env", "SHARED=/usr\n")
 		reason := strings.ReplaceAll(tt.reason, project.Folder, wrong.Folder)
 		mustRefuse(t, wrong, reason, "show")
 	}

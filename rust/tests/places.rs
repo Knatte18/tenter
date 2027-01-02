@@ -106,9 +106,10 @@ echo spare >spare && mv spare conf 2>/dev/null || printf 'replace=ok\n'
 }
 
 /// The folders of the project with a socket in each, and whether a tent opens that.
-/// The kernel's list of sockets shows the name of the third one as the start of an entry.
-const SOCKETS: [(&str, bool); 6] = [
+/// The kernel's list of sockets shows the name with a line break as the start of an entry.
+const SOCKETS: [(&str, bool); 7] = [
     ("", false),
+    ("locked", false),
     ("readable", false),
     (
         "readable/a\n0: 00000000 00000000 00000000 0000 00 1 ",
@@ -146,6 +147,7 @@ fn a_socket_outside_answers_only_in_a_sockets_place() {
     });
     let mut list = project.list("");
     list["finished"]["places"] = project.places_with([
+        at(project.folder.join("locked"), "locked"),
         at(project.folder.join("readable"), "read"),
         at(project.folder.join("opened"), "sockets"),
         at(project.folder.join("opened/writable"), "write"),
@@ -231,7 +233,11 @@ fn a_mount_of_tenters_own_that_lands_wrong_stops_the_start() {
     fs::create_dir(&sockets).unwrap();
     let git = fs::canonicalize("/usr/bin/git").expect("the machine has git");
     let git = git.to_str().unwrap();
+    let readable = project.around.join("readable");
+    fs::create_dir(&readable).unwrap();
     let mut list = project.list("echo started");
+    list["finished"]["places"] = project.places(&[&readable]);
+    let readable = readable.to_str().unwrap();
     list["socket_folder"] = raw(sockets.as_os_str().as_bytes());
     list["git"] = raw(git);
     let plain = project.tent(&list, USUAL_LIMITS).output().unwrap();
@@ -241,6 +247,8 @@ fn a_mount_of_tenters_own_that_lands_wrong_stops_the_start() {
         ("/run/tenter/sockets", "--tmpfs".to_owned()),
         ("/run/tenter/git", "--ro-bind /usr/bin/env".to_owned()),
         (git, "--ro-bind /usr/bin/env".to_owned()),
+        // The right folder, but open for writing.
+        (readable, format!("--bind '{readable}'")),
     ];
     for (number, (path, over)) in cases.into_iter().enumerate() {
         // The stand-in has bwrap mount something else over the right mount.

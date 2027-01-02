@@ -484,6 +484,9 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
                 "locked project/cache/.git"], &[]),
         ("camp in a cache", &["camp/.tenter/log", "camp/sub/.tenter/"], "", "cache: [BASE/camp]",
             &["write camp pack:1", "closed-folder camp/.tenter", "locked camp/_tenter"], &[]),
+        ("_tenter under exclude", &["camp/sub/_tenter/"], "write: [BASE/camp]\nexclude: [_tenter]", "",
+            &["write camp policy:2", "closed-folder camp/_tenter policy:3",
+                "closed-folder camp/sub/_tenter policy:3"], &[]),
         ("--write beside a cache", &["project/fix/", "home/cache/sub/.git/"],
             "write: [., ~/cache/sub]", "cache: [~/cache]",
             &["write home/cache pack:1", "locked home/cache/sub/.git", "read project policy:2",
@@ -514,7 +517,8 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
         let list = &answer.list;
         assert!(!list.is_null(), "{name}: {answer:?}");
         let own = "locked camp/_tenter";
-        let want = if places.contains(&own) { places.to_vec() } else { [&[own], places].concat() };
+        let names_own = places.iter().any(|place| place.contains(" camp/_tenter"));
+        let want = if names_own { places.to_vec() } else { [&[own], places].concat() };
         assert_eq!(machine.describe(list), want, "{name}");
         for (field, want) in ["caches", "opened_in_caches"].into_iter().zip(unsearched(name)) {
             let got: Vec<String> = list[field].as_array().unwrap().iter().map(|path| machine.short(path)).collect();
@@ -1210,6 +1214,9 @@ fn refuses_lines_with_file_and_line() {
         ("closed file under a file put in open by another name",
             &["project/login.json", "project/copy = project/login.json"],
             asked("write: [.]\nexclude: [login.json]\nfiles: {./login.json: a}"), "policy", 3, "project/copy"),
+        ("locked file under a file put in open by another name",
+            &["project/.mcp.json", "project/copy = project/.mcp.json"],
+            asked("write: [.]\nfiles: {./.mcp.json: a}"), "policy", 2, "project/copy"),
         ("file in a closed folder that only looks like git's objects",
             &["project/HEAD", "project/refs/", "project/objects/s", "project/copy = project/objects/s"],
             asked("write: [.]\nexclude: [./objects]"), "policy", 3, "project/copy"),
@@ -1242,6 +1249,7 @@ fn refuses_lines_with_file_and_line() {
             asked("write: ['~/hooks/*']"), "policy", 2, "lies in a .git"),
         ("refused /", &[], asked("read: [/]"), "policy", 2, "no line can name it"),
         ("refused /etc", &[], asked("write: [/etc]"), "policy", 2, "no line can name it"),
+        ("refused /etc/group", &[], asked("read: [/etc/group]"), "policy", 2, "no line can name it"),
         ("refused /etc/hosts", &[], asked("read: [/etc/hosts]"), "policy", 2, "no line can name it"),
         ("refused /etc/gitconfig", &[], asked("read: [/etc/gitconfig]"), "policy", 2, "no line can name it"),
         ("refused /etc/tenter", &[], asked("read: [/etc/tenter]"), "policy", 2, "no line can name it"),
