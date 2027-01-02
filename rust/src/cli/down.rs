@@ -1,5 +1,5 @@
 //! Does `tenter down`, which stops the tents and the camp of the current folder,
-//! and takes back the yes to its logins and commands, also when the camp is gone after a reboot.
+//! and takes back every yes that the user gave for it, also when the camp is gone after a reboot.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -18,7 +18,7 @@ use crate::doors::outside_door::process::stop_left_commands;
 use crate::refusal::Refusal;
 
 /// Stops the camp that covers the current folder, with its live tents and its processes.
-/// Every login and every command for outside of the camp counts as new after that.
+/// Everything of the camp that needs a yes counts as new after that.
 /// It asks before it stops a tent, unless `is_sure` is true.
 /// Without such a camp, it takes back what is kept for the nearest project around the current folder that has something.
 pub fn down(camps: &Camps, waits: StopWaits, is_sure: bool) -> Result<(), Refusal> {
@@ -92,14 +92,14 @@ fn take_back_kept(camps: &Camps, folder: &Path) -> Result<(), Refusal> {
         take_back(&kept).map_err(|failure| {
             let reason = readable(&failure.text());
             Refusal::new(format!(
-                "{reason}, so the next tenter up may not ask about the logins and commands again: \
+                "{reason}, so the next tenter up may not ask again about what you said yes to: \
                  put that right, and run tenter down again"
             ))
         })?;
         let words: [&[u8]; 5] = [
             b"no camp covers ",
             folder.as_os_str().as_bytes(),
-            b", and the yes that was kept for the logins and commands of ",
+            b", and every yes that was kept for ",
             tenter_folder.as_os_str().as_bytes(),
             b" is taken back",
         ];
@@ -109,7 +109,7 @@ fn take_back_kept(camps: &Camps, folder: &Path) -> Result<(), Refusal> {
     if let Some(tenter_folder) = with_camp {
         let tenter_folder = readable(tenter_folder.as_os_str().as_bytes());
         return Err(Refusal::new(format!(
-            "{tenter_folder} has a camp: to take back the yes to its logins and commands, \
+            "{tenter_folder} has a camp: to take back every yes you gave for it, \
              run tenter down in the folder that tenter camps shows for it"
         )));
     }
@@ -127,7 +127,7 @@ fn forget_logins(camp: &Camp) {
         .map_err(|refusal| refusal.to_string().into_bytes())
         .and_then(|kept| take_back(&kept).map_err(|failure| failure.text()));
     if let Err(reason) = forgotten {
-        let end = b", so the next tenter up may not ask about the logins and commands again: \
+        let end = b", so the next tenter up may not ask again about what you said yes to: \
             put that right, and run tenter up and then tenter down";
         warn(&[&reason, end.as_slice()].concat());
     }

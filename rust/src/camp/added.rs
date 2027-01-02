@@ -96,6 +96,8 @@ fn check_settled(camp_folder: &Path, list: &List) -> Result<(), NotAdded> {
     let needed = Agreement {
         logins: list.logins.clone(),
         outside: list.outside.clone(),
+        // The address of a repository can change while the tent lives, so each push asks for its yes.
+        pushes: Vec::new(),
     };
     if needed.is_empty() {
         return Ok(());

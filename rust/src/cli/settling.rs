@@ -1,4 +1,5 @@
-//! Shows the logins and the commands for outside that are new or changed, asks whether the tents may use them,
+//! Shows the logins, the commands for outside and the addresses to push to that are new or changed,
+//! asks whether the tents may use them,
 //! and names the live tents that keep a login from being renewed or whose git the git doorman no longer answers.
 
 use std::path::Path;
@@ -7,7 +8,8 @@ use super::ask::ask;
 use super::output::{tell, warn};
 use super::unread;
 use crate::camp::Camps;
-use crate::finished::{Agreement, OutsideCommand, WrittenLogin};
+use crate::doors::git_door::table::joined;
+use crate::finished::{Agreement, OutsideCommand, PushAddress, WrittenLogin};
 use crate::list::FullPath;
 use crate::refusal::Refusal;
 
@@ -41,6 +43,19 @@ pub fn show(changed: &Agreement, settled: &Agreement) {
         ];
         let before = before.map(lines_of_command);
         show_one(&title.concat(), &lines_of_command(command), before);
+    }
+    for push in &changed.pushes {
+        let before = settled
+            .pushes
+            .iter()
+            .find(|before| before.repository == push.repository);
+        let title: [&[u8]; 3] = [
+            b"the address that an agent can push to from ",
+            push.repository.as_bytes(),
+            b", with your login, is ",
+        ];
+        let line_of = |push: &PushAddress| vec![[b"address: ", push.address.as_bytes()].concat()];
+        show_one(&title.concat(), &line_of(push), before.map(line_of));
     }
 }
 
@@ -92,13 +107,16 @@ fn lines_of_command(command: &OutsideCommand) -> Vec<Vec<u8>> {
     lines
 }
 
-/// Returns the word for what the agreement holds.
-fn word_for(agreement: &Agreement) -> &'static str {
-    match (agreement.logins.is_empty(), agreement.outside.is_empty()) {
-        (_, true) => "logins",
-        (true, false) => "commands",
-        (false, false) => "logins and commands",
-    }
+/// Returns the words for what the agreement holds.
+fn word_for(agreement: &Agreement) -> String {
+    let kinds = [
+        (agreement.logins.is_empty(), "logins"),
+        (agreement.outside.is_empty(), "commands"),
+        (agreement.pushes.is_empty(), "addresses"),
+    ];
+    let held = kinds.iter().filter(|(is_empty, _)| !is_empty);
+    let held: Vec<&str> = held.map(|(_, word)| *word).collect();
+    joined(&held, "and")
 }
 
 /// Returns the refusal for what was shown and needs a yes, when there is no terminal to ask in.
@@ -172,7 +190,7 @@ pub fn note_old_tents(
     }
     for tent in silent {
         let reason = b", does not say where its agent can write, \
-            so no login is renewed while it lives: start it again";
+            so no login is renewed and nothing is pushed while it lives: start it again";
         warn(&[tent.description.as_slice(), reason].concat());
     }
     Ok(())

@@ -34,7 +34,8 @@ const CHANGING_FILES: [&str; 10] = [
 pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
     let words: Vec<&[u8]> = list.git_commands.iter().map(|one| one.as_bytes()).collect();
     let words = table::in_order(&words);
-    let about = if list.holds_git() && list.has_own_git_doorman() && !words.is_empty() {
+    let has_commands = !table::commands_among(&words).is_empty();
+    let about = if list.holds_git() && list.has_own_git_doorman() && has_commands {
         about_own_doorman(&words)
     } else {
         about_git(&words, list.holds_git())
@@ -120,7 +121,10 @@ fn about_outside(list: &List) -> String {
 /// Returns the lines about git for a tent where a program of the user's own takes what the words stand for.
 /// There is at least one word.
 fn about_own_doorman(words: &[&str]) -> String {
-    let names: Vec<String> = words.iter().map(|word| format!("git {word}")).collect();
+    let names: Vec<String> = table::commands_among(words)
+        .iter()
+        .map(|word| format!("git {word}"))
+        .collect();
     format!(
         "- A .git that was here at the start is locked. A program of the user's outside the tent gets {},\n\
          \x20 and does it or says why not. A command that goes to it reads your input:\n\
@@ -139,7 +143,7 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
         let names: Vec<String> = names.map(|word| format!("git {word}")).collect();
         names.is_empty().not().then(|| table::joined(&names, "and"))
     };
-    let works = match named(words) {
+    let works = match named(&table::commands_among(words)) {
         Some(works) => format!("but {works} work there"),
         None => "and no git command can change it".to_owned(),
     };
@@ -176,6 +180,17 @@ fn about_git(words: &[&str], holds_git: bool) -> String {
         lines.push(
             "  git merge takes only --ff-only. Ask for any other merge to be done outside.".into(),
         );
+    }
+    if words.contains(&"push") {
+        lines.push(
+            "  git push, git push origin <branch> and git push -u origin <branch> send the branch that is checked out, \
+             and nothing else. It is out of the machine at once.\n\
+             \x20 The name origin/<branch> here moves only when someone fetches outside."
+                .into(),
+        );
+        if !words.contains(&table::PUSH_MAIN) {
+            lines.push("  A main branch, such as main, cannot be pushed to.".into());
+        }
     }
     let mut failing = vec!["switch", "stash", "rebase"];
     failing.retain(|word| !words.contains(word));

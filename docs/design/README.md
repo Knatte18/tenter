@@ -13,7 +13,7 @@ It should notice as little of the tent as possible, while the tent keeps the res
 | [paths.md](paths.md) | Which files the agent can read and change, and the names tenter protects |
 | [packs.md](packs.md) | The policy, the packs, programs, scripts and variables, and how an agent asks for more |
 | [doors.md](doors.md) | How to write a program that judges what an agent has run outside, with a whole one to begin with |
-| [git.md](git.md) | How the agent commits |
+| [git.md](git.md) | How the agent commits and pushes |
 | [network.md](network.md) | Which addresses the agent reaches, the log, and logins the agent never sees |
 | [claude.md](claude.md) | The pack `claude`, which holds all that is special for Claude |
 | [limits.md](limits.md) | What tenter promises, and what it does not |

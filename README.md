@@ -222,7 +222,10 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
   Others, such as `git restore`, `git switch` and `git cherry-pick`, change nothing at all when one of the files is closed or locked,
   or when a link that they would make leads out of what the tent opens.
   Commands that only look, such as `git status` and `git log`, always work.
-  The agent cannot push, or make a merge that needs a commit. You do that outside the tent.
+  The agent cannot make a merge that needs a commit. You do that outside the tent.
+- **The agent can push only when the policy lists `push`**, as in `git: [add, commit, push]`, and you say yes to the address in `tenter up`.
+  `git push` then sends the branch that is checked out, never with force, and never to the main branch unless `push-main` is listed too.
+  The agent never sees your login. What it pushes is out before you have seen it.
   [Git](docs/design/git.md) says more.
 - **A few commands can run outside**, when the policy lists them under `outside` and you say yes in `tenter up`.
   With `start-db: docker start testdb` listed, the agent runs `start-db`. `tenter outside start-db` does the same.
@@ -235,7 +238,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | --- | --- |
 | `tenter init [folder]` | Makes a first policy in the folder |
 | `tenter add <pack>...` | Puts packs into the policy, as in `tenter add git`, which also lets the agent commit |
-| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins and commands it shows |
+| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins, commands and addresses to push to that it shows |
 | `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, `--without <pack>` leaves a pack of the policy out of the tent, and `--label <text>` tells the commands that run outside what the tent is for |
 | `tenter learn <program>` | Runs the program once in a looser tent, which can read all of `/usr` and reach every address on the internet, and [proposes a pack for it](docs/design/packs.md#making-a-pack-with-tenter-learn) |
 | `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
@@ -245,7 +248,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
 | `tenter outside <name>` | Run by the agent in its tent. Has a command that the policy lists under `outside` run outside the tent, [with all your rights](docs/design/packs.md#commands-that-run-outside) |
 | `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
-| `tenter down` | Stops the camp and its tents, and takes back the yes to its logins and commands. `--yes` skips the question about running tents |
+| `tenter down` | Stops the camp and its tents, and takes back every yes you gave in `tenter up`. `--yes` skips the question about running tents |
 | `tenter help index` | Lists every command with its arguments and options, as a markdown list |
 | `tenter --version` | Prints the version of tenter |
 

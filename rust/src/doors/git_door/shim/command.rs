@@ -162,12 +162,13 @@ impl<'a> Asked<'a> {
     /// Returns the line about why the command failed and what to do instead, in a tent whose door takes
     /// what the words `taken` stand for.
     pub fn advice(&self, taken: &[&str]) -> String {
-        let works = match taken {
+        let commands = table::commands_among(taken);
+        let works = match commands.as_slice() {
             [] => "nothing that changes it works there".to_owned(),
             [one] => format!("of what changes it only git {one} works there"),
             _ => format!(
                 "of what changes it only git {} work there",
-                table::joined(taken, "and")
+                table::joined(&commands, "and")
             ),
         };
         let ways = table::ways_round(taken).join(", ");
@@ -190,12 +191,12 @@ impl<'a> Asked<'a> {
                 command.name,
                 listed.join(", ")
             )
-        } else if is_known || taken.is_empty() {
+        } else if is_known || commands.is_empty() {
             String::new()
         } else {
             format!(
                 " Git has no command of this name: if it is an alias, write {} out.",
-                table::joined(taken, "or")
+                table::joined(&commands, "or")
             )
         };
         format!(

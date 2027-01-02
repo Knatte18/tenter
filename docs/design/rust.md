@@ -546,11 +546,14 @@ The kinds are [the same words](#places).
 
 **What is settled** for a camp is JSON under the same rules, in the file `logins` in the camp's folder.
 It has `version`, which is the number 2, and `logins` and `outside`, as in the finished list.
-`outside` is left out when it is empty, and a file without it has none.
+`pushes` has an object for each repository that an agent [can push from](git.md#pushing):
+`repository`, the full path of the git folder that its worktrees share, and `address`, both as bytes.
+`outside` and `pushes` are left out when they are empty, and a file without one of them has none.
 `own_git_doorman` is `true` when `outside` has an entry named `git`, and is otherwise left out.
 Without it, an entry named `git` counts as not settled:
 `v1.6.0` ran such an entry only by `tenter outside git`, so a yes from then is none to [a doorman for git](git.md#a-doorman-of-your-own).
-`tenter up` writes the file, and `rust/src/finished` reads it for it, for `tenter run` and for the renewal of a login.
+`tenter up` writes the file, and `rust/src/finished` reads it for it, for `tenter run`, for the renewal of a login
+and for each push.
 `tenter run` takes the program of each command from there, so another `PATH` than that of `tenter up` changes nothing.
 A camp with nothing settled has no such file, or an empty one.
 
@@ -864,6 +867,7 @@ so a link that is put in its place later leads nowhere.
 A mark in `outside-commands` in the camp's folder names each command that runs,
 by its process id, its start time and the session of the door process.
 The next door process and `tenter down` end what is marked, when the one that made the marks was killed.
+The git doorman starts the git of [a push](git.md#pushing) with the same code, and marks it in `pushes`.
 
 What a door gets from the general one lies in `rust/src/doors/door`, which knows neither the policy nor the list,
 and names no single door:
@@ -890,7 +894,9 @@ The git door keeps what is special to git, in `rust/src/doors/git_door`:
 - **The git rooms**, since they go by the list of the asking tent.
   The making of a small tent is general, in `rust/src/tent` and `rust/src/rooms`.
 - **The notes and the clearing up**, since a note tells which git folders a command worked in, for the locks that git leaves.
-  For a program that runs outside, the marks of `doorway` do this work.
+  For a program that runs outside, and for a push, the marks of `doorway` do this work.
+- **The push**, in `push.rs`, with the address of a repository in `push_address.rs`
+  and the git that reaches another machine in `far_git.rs`.
 - **The serving of tents**, since the git doorman forgets one tent at a time, knows what every tent holds in place,
   and stops with a deadline. The door process does none of these.
 
@@ -1000,7 +1006,7 @@ Each block has its reason beside it.
 The crate is a library and a main file.
 `rust/src/main.rs` only hands the library's function `run` what differs between a release and a test,
 beside the arguments of the process: how long the command that renews a login may take,
-how long the git doorman waits for a command and for your settings, what makes its rooms,
+how long the git doorman waits for a command, for a push and for your settings, what makes its rooms,
 how long a command that runs outside gets to end,
 what `tenter up` and the camp daemon start as the proxy and how long they wait for that,
 the user, the folder of the camps, the mark of a tent, the folder that says whose programs outlive the last login,
@@ -1048,7 +1054,7 @@ These are the camp daemon, and renew a login:
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
-| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon or door process, notes what the daemon was started from, settles its logins and commands, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it, together with the empty folders that held missing protected ones and that no other live tent has a use for |
+| `camp` | Reads the records of the camps and their live tents, takes their locks, those of the daemon and the door process and that of a login file, and knows a process by its number and start time. The commands use it too: it finds the camp that covers a folder, lists the camps with their state, starts a camp or marks it while it gets a new daemon or door process, notes what the daemon was started from, settles what needs a yes, records a new tent, and stops a camp with its tents, its daemon and its door process. It takes the lock on `.tenter`, and keeps the copy of the last policy and what is settled there. At the end of a tent it takes over the tent's record and removes it, together with the empty folders that held missing protected ones and that no other live tent has a use for |
 
 These carry the calls out of the tents, and run commands outside for them:
 
@@ -1083,7 +1089,7 @@ These do the commands:
 
 | Piece | What it does |
 | --- | --- |
-| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap`, git and `systemd-run` lie. `explaining.rs` writes the text in `/etc/tenter` |
+| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap`, git and `systemd-run` lie. `explaining.rs` writes the text in `/etc/tenter`. `push_addresses.rs` finds the addresses that `tenter up` asks about |
 | `learn` | Reads what `strace` writes about a program, and makes [a pack](packs.md#making-a-pack-with-tenter-learn) of what an ordinary tent does not open. `login_places.rs` has the one list of places where logins often lie, and `gathering.rs` knows the folders that many programs share |
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
@@ -1199,7 +1205,8 @@ These tests run the program that Cargo builds for them, and make real tents with
 The program has no setting, feature or variable for tests, since the one that is used would then be the untested one.
 The commands in the tests in Go are therefore done by a second small program, `rust/tester`, which is in no release.
 That one hands the same library other times, which it reads in the folder of the test's project.
-For the git doorman, it reads the milliseconds in `git-wait`, or takes ten minutes, gives one minute for your settings,
+For the git doorman, it reads the milliseconds in `git-wait`, and for a push those in `push-wait`, or takes ten minutes,
+gives one minute for your settings,
 and takes the program that makes the rooms from the path in `tent-maker`.
 A command that runs outside gets one second to end there.
 It has the camp daemon start the program in `proxy` as its proxy, which is [the test program](tests.md#the-proxy-in-a-test),

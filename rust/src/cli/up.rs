@@ -1,5 +1,5 @@
 //! Does `tenter up`, which checks the policy, brings its packs up to date, tries a tent and the proxy,
-//! settles the logins and the commands for outside, and gives the camp a new daemon,
+//! settles the logins, the commands for outside and the addresses to push to, and gives the camp a new daemon,
 //! or only a new door process when nothing else is wrong with it.
 
 use std::env;
@@ -17,6 +17,7 @@ use super::ask::can_ask;
 use super::init::{command_for, current_folder, no_folder};
 use super::output::{readable, tell, warn};
 use super::outside_programs::check_outside_programs;
+use super::push_addresses::{Pushes, find_pushes};
 use super::sources::{pack_folders, tell_copied};
 use super::starting::{
     Makers, Outside, check_own_places, full_path, list_for, list_question, tent_from,
@@ -52,7 +53,8 @@ const NEEDS_YES: u8 = 3;
 /// Without either, the variable for it names the folder, and else the current one holds it.
 /// A camp that is already started gets a new daemon, and an error in a check leaves the old one running.
 /// When only its door process has ended, and the daemon was started from the same as now, it gets only that anew.
-/// It asks before it lets the tents use a login or a command for outside that is new or changed,
+/// It asks before it lets the tents use a login, a command for outside or an address to push to
+/// that is new or changed,
 /// unless `is_sure` is true.
 /// The exit code tells whether the camp is started, or waits for a yes that nobody could be asked for.
 pub fn up(
@@ -119,8 +121,10 @@ struct Ready {
     lock: Lock,
     found: camp_path::Settled,
     basis: Basis,
-    /// Everything in the policy and the packs that needs a yes.
+    /// Everything that the policy and the packs open and that needs a yes.
     agreement: Agreement,
+    /// The words that tell the user about each repository that no agent can push from.
+    unpushable: Vec<Vec<u8>>,
     /// What was settled before.
     settled: Agreement,
     /// The words that tell the user why nothing counts as settled, when what was settled cannot be read
@@ -142,7 +146,7 @@ impl Start<'_> {
             camp_path::settle(&folder).map_err(|reason| Refusal::new(readable(&reason.words())))?;
         self.update_packs(&found)?;
         let outside = Outside::find();
-        let read = self.read_list(&outside, &found)?;
+        let mut read = self.read_list(&outside, &found)?;
         // The lock binds only tenter, so an editor can have saved the policy since the path was settled from it.
         if read.files.get(POLICY_NAME) != Some(&found.policy) {
             let reason = "the policy was changed while tenter up read it, so run tenter up again";
@@ -153,6 +157,11 @@ impl Start<'_> {
         }
         let makers = outside.check(self.machine)?;
         self.try_tent(&read, &makers, &found)?;
+        let pushes = match (&read.list, &makers.git) {
+            (Ok(list), Some(git)) => find_pushes(list, git),
+            _ => Pushes::default(),
+        };
+        read.agreement.pushes = pushes.addresses;
         // A program that is replaced after this look counts as another one the next time.
         let programs = &self.machine.programs;
         let programs = [&programs.tenter, &programs.maker, &programs.proxy].map(PathBuf::as_path);
@@ -163,7 +172,8 @@ impl Start<'_> {
             Ok(settled) => (settled, None),
             Err(failure) => {
                 let end =
-                    b", so each login and each command under outside needs your yes once more";
+                    b", so each login, each command under outside and each address to push to \
+                    needs your yes once more";
                 let words = [&failure.text(), end.as_slice()].concat();
                 let needs_yes = !read.agreement.is_empty();
                 (Agreement::default(), needs_yes.then_some(words))
@@ -174,6 +184,7 @@ impl Start<'_> {
             unread_settled,
             changed: read.agreement.without_known(&settled),
             agreement: read.agreement,
+            unpushable: pushes.refused,
             settled,
             basis,
             found,
@@ -361,7 +372,7 @@ impl Start<'_> {
                 so it has no network and no commits until you start it again";
             warn(&[tent.as_slice(), reason].concat());
         }
-        if let Some(words) = &ready.other_proxy {
+        for words in ready.unpushable.iter().chain(&ready.other_proxy) {
             warn(words);
         }
         if ready.found.lacks_git_line {

@@ -193,7 +193,7 @@ pub struct Done {
 /// What the rooms for one command have in common. Its parts are ended and removed when it is dropped.
 /// It stays on one thread.
 pub struct Room {
-    maker: Maker,
+    pub(super) maker: Maker,
     noting: Noting,
     bwrap: FullPath,
     /// The looked-up path of git.

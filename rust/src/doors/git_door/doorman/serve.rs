@@ -24,6 +24,7 @@ use crate::doors::door::doorway::serve::{Doorman, Ended, Streams, Work, take_cal
 use crate::doors::door::turns::Turns;
 use crate::doors::door::waiting::{Ends, Input, wait};
 use crate::doors::git_door::shim::request::SOCKET_NAME;
+use crate::doors::git_door::table;
 use crate::escape;
 use crate::faults::{Faults, failure};
 use crate::finished::List;
@@ -45,6 +46,8 @@ const LONGEST_CLEARING: Duration = Duration::from_secs(15);
 pub struct Settings {
     /// The longest that one command may run before it is asked to end. The time it waits for others does not count.
     pub command_limit: Duration,
+    /// The longest that a push may take, which waits for another machine.
+    pub push_limit: Duration,
     /// The longest that git may take to read the user's settings.
     pub settings_limit: Duration,
     /// The full path of the program that makes the git rooms. Without it, that is the path this process was started by.
@@ -57,12 +60,15 @@ pub(crate) struct GitDoorman {
     camp_folder: PathBuf,
     variables: Variables,
     command_limit: Duration,
+    push_limit: Duration,
     settings_limit: Duration,
     faults: Arc<Faults>,
     report: Report,
     tents: Mutex<Tents>,
     /// One turn at a time for each git folder.
     folders: Turns<PathBuf>,
+    /// One push at a time for each repository, by the git folder that its worktrees share.
+    pushes: Turns<PathBuf>,
     /// The places among the commands that run.
     running: Turns<()>,
     /// Whether a command or a tent is over since `has_let_go` was called last.
@@ -145,11 +151,13 @@ impl GitDoorman {
             camp_folder: camp_folder.to_path_buf(),
             variables,
             command_limit: settings.command_limit,
+            push_limit: settings.push_limit,
             settings_limit: settings.settings_limit,
             faults: Arc::clone(faults),
             report: Arc::new(move |words: &[u8]| told.write(words)),
             tents: Mutex::default(),
             folders: Turns::new(1),
+            pushes: Turns::new(1),
             running: Turns::new(MOST_RUNNING),
             has_let_go: AtomicBool::new(false),
         }))
@@ -271,6 +279,8 @@ impl GitDoorman {
     }
 
     /// Runs the command once no other works in the same git folder and there is a place for it.
+    /// A push changes nothing in the folder, so it waits only for another push from the same repository,
+    /// and no other command waits for it.
     fn carry_out_in_turn(
         &self,
         tent: &Tent,
@@ -278,9 +288,15 @@ impl GitDoorman {
         asked: &Ends,
     ) -> Result<Done, Vec<u8>> {
         let checkout = find_checkout(&tent.list, request.request().folder.as_bytes())?;
-        let _turn = self.folders.take(checkout.git_folder, asked)?;
+        let is_push = request.command().work == table::Work::Push;
+        let (turns, folder, limit) = if is_push {
+            (&self.pushes, checkout.common_folder, self.push_limit)
+        } else {
+            (&self.folders, checkout.git_folder, self.command_limit)
+        };
+        let _turn = turns.take(folder, asked)?;
         let _place = self.running.take((), asked)?;
-        let deadline = Instant::now() + self.command_limit;
+        let deadline = Instant::now() + limit;
         let limited = Ends {
             deadline: Some(deadline),
             ..*asked
@@ -300,15 +316,20 @@ impl GitDoorman {
             camp_folder: &self.camp_folder,
             variables: &self.variables,
             settings_limit: self.settings_limit,
-            command_limit: self.command_limit,
+            command_limit: limit,
             report: Arc::clone(&self.report),
         };
         let done = carry_out(&with, request, &limited);
         let is_stopped = Instant::now() >= deadline || asked.is_abandoned();
         if is_stopped && !done.as_ref().is_ok_and(|done| done.code == 0) {
+            let what_now = if is_push {
+                "the branch may have arrived all the same, which git push tells when it is run again"
+            } else {
+                "look with git status and git log at what it did"
+            };
             let words = format!(
-                "git had not ended after {} and was stopped: look with git status and git log at what it did",
-                written_duration(self.command_limit)
+                "git had not ended after {} and was stopped: {what_now}",
+                written_duration(limit)
             );
             return Err(words.into_bytes());
         }

@@ -1,10 +1,11 @@
 //! Keeps what an agent could have written away from the commands that tenter starts outside the tents.
-//! It checks the program of a command, and takes folders out of the `PATH` of one that renews a login.
+//! It checks the program of a command, takes folders out of the `PATH` of one that renews a login or pushes,
+//! and tells whether an agent could have written a file that such a command reads.
 
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::lines::{Gathered, text};
@@ -173,6 +174,17 @@ fn interpreter_of(file: &[u8]) -> Result<Option<Vec<u8>>, Unfit> {
             Err(Unfit::Unstartable(reason.concat()))
         }
     }
+}
+
+/// Says why an agent of one of the writers could have written what is read at the full path,
+/// and nothing when none could.
+pub fn why_file_writable(path: &Path, writers: &[Writer]) -> Option<Vec<u8>> {
+    let found = match look_up(path) {
+        Ok(found) => found,
+        Err(error) => return Some(format!("it cannot be looked up: {error}").into_bytes()),
+    };
+    let opening = opening_of(path.as_os_str().as_bytes(), &found, writers)?;
+    Some([b"it leads to or through ".as_slice(), &opening.text()].concat())
 }
 
 /// Returns the value of `PATH` without the folders in which an agent could have put a program.

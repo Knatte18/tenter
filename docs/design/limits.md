@@ -8,7 +8,9 @@ These hold with the limits listed under [Not promised](#not-promised).
 
 - The agent reads and changes only the files the policy and its packs open.
 - It connects only to the addresses they open.
-- It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's.
+  With `push` in the policy, its commits also go to [the addresses that you said yes to](git.md#pushing).
+- It never sees a real login that a pack leaves to [the proxy](network.md#logins-the-agent-never-sees), such as Claude's,
+  nor the one that a push is made with.
 - It cannot change a `.git` that lay in an opened folder when its tent started, but for one in
   [a cache of a pack](packs.md#caches).
   Nor can it change [the git folder that a `.git` file or link there leads to](git.md#worktrees).
@@ -21,7 +23,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   In a cache this holds only for the camp's own,
   and for those in what the policy, or a pack under `write` or `read`, opens there.
 - It cannot see or stop what runs outside its tent.
-- It starts nothing outside but the commands that the policy and its packs list under `outside` and that you said yes to.
+- It starts nothing outside but the commands that the policy and its packs list under `outside` and that you said yes to,
+  and the git of a push, with the programs that your own settings name for it.
 - When the policy has [the line `memory`](packs.md#a-limit-on-memory),
   the programs in a tent use no more memory together than the line says.
 
@@ -132,12 +135,14 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An agent can have another tent ask for a command that its own lacks**, when they share files.
 - **A process that such a command puts in a session of its own lives on** when the call, the tent and the camp have ended.
 - **A command whose door process is killed in the moment between its start and its mark is not found again.**
+  The same holds for a [push](git.md#pushing) whose camp daemon is killed at that moment.
 - **What [renews a login](network.md#renewing-a-login) can start what an agent wrote** in these cases:
   - It lies in a folder of the `PATH` that only a tent which has ended could write in,
     or one that starts while the command runs.
   - It is a second name, a hard link, in such a folder for a file that an agent can write in.
   - The command starts it by a full path of its own, or a file that the command reads in your home folder names it.
-- **An agent that can write in `~/.tenter` can give itself [a yes to a login or a command](network.md#settling-a-login)**
+- **An agent that can write in `~/.tenter` can give itself
+  [a yes to a login, a command or an address to push to](network.md#settling-a-login)**
   when it can also write in the project's `.tenter`, and `tenter up` after a reboot then does not ask.
   This takes a line that opens your home folder for writing, and a `~/.tenter` that was made or replaced while the tent ran,
   or your home folder in [a cache](packs.md#caches).
@@ -184,7 +189,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   and an agent that can write in it can already leave false packages and build files there.
   Never run git or start a camp in one.
 - **A commit can hold something the git doorman would have left out**, such as a new repository,
-  when the agent changes files while git works. You see it in the commit before you push.
+  when the agent changes files while git works. You see it in the commit before you push,
+  but not when the agent [pushes itself](#pushes).
   A new link that leads out is not among this, since the doorman judges links by what git has stored.
   It can also hold a file with a closed name that was made while the tent ran,
   and what an agent staged itself in a repository that it made in an earlier tent.
@@ -275,6 +281,41 @@ These hold with the limits listed under [Not promised](#not-promised).
   - use a socket that a program outside makes in an opened folder while the doorman asks its questions.
     The doorman looks for sockets to cover once, before the first question.
     A Linux with version 9 or later of [Landlock](plan.md#landlock-for-sockets) refuses this one too.
+
+### Pushes
+
+These hold when the policy lists [`push`](git.md#pushing):
+
+- **What the agent pushes is out before you have seen it**, and a push cannot be taken back.
+  It can hold whatever the agent can read.
+- **Others can read it in a public repository**, also once the branch is deleted there.
+- **A build server can run what the agent wrote**, such as a file in `.github/workflows`, with the rights and secrets that it has.
+  Have the other end ask for a yes before it runs a branch, where it can.
+- **Your own commits on the same branch go along**, and so do all those that the branch builds on and the other end lacks.
+- **Your login can do more than the door lets through.** The lock is the door alone, so protect the main branch at the other end too.
+- **The other end is asked which its main branch is.** One that lies, or that was changed a moment ago, gets the push.
+- **A push over `ssh` uses your `~/.ssh/config`**, with what it starts.
+  A connection that it keeps open for later lives on when the tent has ended.
+- **What gives the login can start what an agent wrote** when your own settings name it by a full path in a folder
+  that an agent can write in, or in the other cases that hold for [what renews a login](#what-runs-outside-later).
+- **A file of your settings that only a tent which has ended could write in counts**, as such a folder of your `PATH` does.
+  A push is refused only for a file that an agent of a live tent could have written.
+
+These pushes do not work, and someone outside must do them:
+
+- **To a path on this machine**, a `file://` address, or through a helper for another kind of address.
+- **With a login that is set in the repository itself**, such as its own `credential.helper` or `core.sshCommand`.
+  Set it in your own settings, for one folder with `includeIf "gitdir:…"`. An `includeIf` with `hasconfig` does not count.
+- **With a login that needs a question or a window**, such as a passphrase that no `ssh-agent` holds, or a host that `ssh` does not know yet.
+- **Of more than 256 MiB at once**, or from a shallow clone.
+  When the branch forks from a commit at which no known branch of the other end stands,
+  the files of that commit count too.
+- **Of files in Git LFS.** The commits are sent, but not the files behind them, since the hook that sends those is skipped.
+
+A push sets no tracked branch, also with `-u`, and does not move `origin/<branch>` in the repository.
+`git status` therefore goes on comparing with what someone last fetched outside.
+
+The answer never shows what the other end said, such as why it refused a branch or the address of a new pull request.
 
 ### Other
 
@@ -386,7 +427,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   With `_tenter`, the agent could then change the policy for the next tent,
   which prints the changed lines when it starts.
   When `.tenter` has lost its lock too, the agent can hide even that.
-  It still cannot say yes to a login or a command for you, since [that takes a checksum in `~/.tenter`](network.md#settling-a-login),
+  It still cannot say yes for you, since [that takes a checksum in `~/.tenter`](network.md#settling-a-login),
   except for a camp whose `_tenter` lies directly in your home folder, since its `.tenter` is `~/.tenter` and holds the checksum too.
   Stop the tents before you switch branches or run `git clean`.
 - **Claude cannot save a permission you give it in a tent**, since `.claude` is locked.

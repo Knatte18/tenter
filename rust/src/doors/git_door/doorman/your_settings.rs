@@ -1,5 +1,5 @@
 //! Reads the names and addresses that your own git settings give to commits in a repository, your ignore file,
-//! and which filters are described outside the repository. It runs the real git for that, outside the tents, and in a git folder that an agent may have made.
+//! how your git reaches another machine, and which filters are described outside the repository. It runs the real git for that, outside the tents, and in a git folder that an agent may have made.
 //! That git starts no program and writes nothing, and it is stopped when it takes too long.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,8 +42,18 @@ const INCLUDE_BY_CONFIG: &[u8] = b"includeif.hasconfig:";
 /// The variable that names the settings of the whole machine.
 const SYSTEM_SETTINGS: &str = "GIT_CONFIG_SYSTEM";
 
+/// The variable that turns the settings of the whole machine off.
+const NO_SYSTEM_SETTINGS: &[u8] = b"GIT_CONFIG_NOSYSTEM";
+
+/// Matches the settings that say how git reaches another machine, and where it finds the login there,
+/// and the lines that include a file, which can bring in any of them.
+const REACHING_PATTERN: &str = concat!(
+    r"^(credential\..*|http\..*|url\..*\.(insteadof|pushinsteadof)",
+    r"|core\.(sshcommand|gitproxy)|ssh\.variant|include\.path|includeif\..*\.path)$"
+);
+
 /// The exit code of a git that found no setting.
-const NONE_FOUND: i32 = 1;
+pub(super) const NONE_FOUND: i32 = 1;
 
 /// Reads the settings of one user.
 pub struct Reader<'a> {
@@ -55,6 +65,15 @@ pub struct Reader<'a> {
     pub variables: &'a [(Vec<u8>, Vec<u8>)],
     /// The longest that git may take. It must be above zero.
     pub limit: Duration,
+}
+
+/// One setting of how git reaches another machine, or one that includes a file of settings.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reaching {
+    /// The full path of the file, of yours or of the machine, that it stands in.
+    pub file: PathBuf,
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
 }
 
 /// The settings that could be read, by their names, such as `user.email`.
@@ -172,26 +191,9 @@ impl Reader<'_> {
             return Err(unread);
         }
         let mut described = yours.settings;
-        let mut git = Command::new(self.git);
-        git.args(["config", "--system", "--includes", "--null"])
-            .args(["--get-regexp", FILTER_PATTERN])
-            .current_dir("/")
-            .env_clear()
-            .env("HOME", self.home);
-        if let Some(file) = self.variable(SYSTEM_SETTINGS.as_bytes()) {
-            git.env(SYSTEM_SETTINGS, OsStr::from_bytes(file));
-        }
-        let failed = |why: String| format!("git could not read the settings of the machine: {why}");
-        let ended = run_until(git, Instant::now() + self.limit);
-        let Some((status, printed)) = ended.map_err(|error| failed(error.to_string()))? else {
-            return Err(failed(format!("it had not ended after {:?}", self.limit)).into_bytes());
-        };
-        if status.code() != Some(NONE_FOUND)
-            && let Some(why) = how_it_ended(status)
-        {
-            return Err(failed(why.to_string()).into_bytes());
-        }
-        add(&mut described, &printed);
+        let mut git = self.machine_config(folder);
+        git.args(["--get-regexp", FILTER_PATTERN]);
+        described.extend(with_values(settings_in(&self.run_machine_config(git)?)));
         if described
             .keys()
             .any(|name| name.starts_with(INCLUDE_BY_CONFIG))
@@ -204,8 +206,92 @@ impl Reader<'_> {
         Ok(names.map(|(filter, _)| filter.to_vec()).collect())
     }
 
+    /// Returns the settings of the machine and of yours about how git reaches another machine and finds the login
+    /// there, and those that include a file, as they count in `folder`, which must be looked up.
+    /// They stand in the order that git reads them, and one name can have several values.
+    /// What the repository there sets itself is not among them.
+    /// The words of a refusal are not safe to print.
+    pub fn for_reaching_others(&self, folder: &Path) -> Result<Vec<Reaching>, Vec<u8>> {
+        let (yours, unread) = self.read_in_order(folder, REACHING_PATTERN)?;
+        if let Some(unread) = unread {
+            return Err(unread);
+        }
+        // Read after yours, which refuses a git folder whose files git must not open.
+        let machine = self.reaching_of_machine(folder)?;
+        // A setting without a value is one that is turned on.
+        let settings = machine.into_iter().chain(yours);
+        Ok(settings
+            .map(|(file, (name, value))| Reaching {
+                file,
+                name,
+                value: value.unwrap_or_else(|| b"true".to_vec()),
+            })
+            .collect())
+    }
+
+    /// Returns the settings of the machine about reaching another one, as they count in the folder,
+    /// each with its file. There are none when you have turned them off.
+    fn reaching_of_machine(&self, folder: &Path) -> Result<Vec<(PathBuf, Setting)>, Vec<u8>> {
+        // Git reads them when asked for by name, also where the variable turns them off.
+        if self.variable(NO_SYSTEM_SETTINGS).is_some_and(is_true) {
+            return Ok(Vec::new());
+        }
+        let mut git = self.machine_config(folder);
+        git.args(["--show-origin", "--get-regexp", REACHING_PATTERN]);
+        if let Some(checkout) = around(folder) {
+            git.env("GIT_DIR", checkout.git_folder);
+        }
+        Ok(settings_with_files(&self.run_machine_config(git)?).collect())
+    }
+
+    /// Returns a git that reads the settings of the machine, with what they include.
+    /// It still needs to be told what to look for. A relative path in the variable for them starts in the folder.
+    fn machine_config(&self, folder: &Path) -> Command {
+        let mut git = Command::new(self.git);
+        git.args(["config", "--system", "--includes", "--null"])
+            .current_dir("/")
+            .env_clear()
+            .env("HOME", self.home);
+        match self.variable(SYSTEM_SETTINGS.as_bytes()) {
+            Some(file) if !file.is_empty() && !file.starts_with(b"/") => {
+                git.env(SYSTEM_SETTINGS, under(folder.as_os_str().as_bytes(), file));
+            }
+            Some(file) => {
+                git.env(SYSTEM_SETTINGS, OsStr::from_bytes(file));
+            }
+            None => {}
+        }
+        git
+    }
+
+    /// Returns what such a git printed, which is nothing when it found no setting.
+    fn run_machine_config(&self, git: Command) -> Result<Vec<u8>, Vec<u8>> {
+        let failed = |why: String| format!("git could not read the settings of the machine: {why}");
+        let ended = run_until(git, Instant::now() + self.limit);
+        let Some((status, printed)) = ended.map_err(|error| failed(error.to_string()))? else {
+            return Err(failed(format!("it had not ended after {:?}", self.limit)).into_bytes());
+        };
+        if status.code() != Some(NONE_FOUND)
+            && let Some(why) = how_it_ended(status)
+        {
+            return Err(failed(why.to_string()).into_bytes());
+        }
+        Ok(printed)
+    }
+
     /// Returns your settings whose names match the pattern, as they count in the folder, empty ones too.
     fn read_matching(&self, folder: &Path, pattern: &str) -> Result<Yours, Vec<u8>> {
+        let (settings, unread) = self.read_in_order(folder, pattern)?;
+        let settings = settings.into_iter().map(|(_, setting)| setting);
+        Ok(Yours {
+            settings: with_values(settings).collect(),
+            unread,
+        })
+    }
+
+    /// Returns your settings whose names match the pattern, as they count in the folder, with the one that wins last.
+    /// Beside them it says which files may not be read, when there are any.
+    fn read_in_order(&self, folder: &Path, pattern: &str) -> Result<InOrder, Vec<u8>> {
         let mut environment: Vec<(&str, &[u8])> = vec![
             ("HOME", self.home.as_os_str().as_bytes()),
             ("GIT_CONFIG_NOSYSTEM", b"1"),
@@ -224,7 +310,8 @@ impl Reader<'_> {
             environment.push(("GIT_DIR", checkout.git_folder.as_os_str().as_bytes()));
         }
         let deadline = Instant::now() + self.limit;
-        let mut yours = Yours::default();
+        let mut settings = Vec::new();
+        let mut unread: Option<Vec<u8>> = None;
         for file in self.files(folder) {
             match access(&file, Access::READ_OK) {
                 Err(Errno::NOENT) => continue,
@@ -235,8 +322,7 @@ impl Reader<'_> {
                         format!(" cannot be read: {}", io::Error::from(error)).as_bytes(),
                     ]
                     .concat();
-                    let unread = yours.unread.take();
-                    yours.unread = Some(match unread {
+                    unread = Some(match unread {
                         Some(before) => [before, words].join(&b'\n'),
                         None => words,
                     });
@@ -257,7 +343,8 @@ impl Reader<'_> {
             let mut git = Command::new(self.git);
             git.args(["config", "--file"])
                 .arg(&file)
-                .args(["--includes", "--null", "--get-regexp", pattern])
+                .args(["--includes", "--null", "--show-origin"])
+                .args(["--get-regexp", pattern])
                 // Outside a repository, git would look for one from the folder it starts in.
                 .current_dir("/")
                 .env_clear();
@@ -279,9 +366,9 @@ impl Reader<'_> {
             {
                 return Err(look_at(b"git could not read ", format!(": {why}")));
             }
-            add(&mut yours.settings, &printed);
+            settings.extend(settings_with_files(&printed));
         }
-        Ok(yours)
+        Ok((settings, unread))
     }
 
     /// Returns the paths of the files that hold your own settings, with the one that wins last.
@@ -308,12 +395,18 @@ impl Reader<'_> {
     }
 
     /// Returns the value that the variable has, when it is set.
-    fn variable(&self, name: &[u8]) -> Option<&[u8]> {
+    pub(super) fn variable(&self, name: &[u8]) -> Option<&[u8]> {
         let mut variables = self.variables.iter();
         variables
             .find(|(one, _)| one == name)
             .map(|(_, value)| value.as_slice())
     }
+}
+
+/// Reports whether git takes the value of a variable as a yes. A value that git refuses counts as one.
+fn is_true(value: &[u8]) -> bool {
+    let value = value.to_ascii_lowercase();
+    !matches!(value.as_slice(), b"" | b"false" | b"no" | b"off" | b"0")
 }
 
 /// Returns the clean path of what lies under the folder by the name.
@@ -323,7 +416,10 @@ fn under(folder: &[u8], name: &[u8]) -> PathBuf {
 
 /// Runs the command and returns how it ended and what it wrote, and nothing when it had not ended at the deadline.
 /// It is then killed.
-fn run_until(mut command: Command, deadline: Instant) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+pub(super) fn run_until(
+    mut command: Command,
+    deadline: Instant,
+) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -350,11 +446,39 @@ fn run_until(mut command: Command, deadline: Instant) -> io::Result<Option<(Exit
     Ok(Some((running.wait()?, output.kept)))
 }
 
-/// Takes in what git printed: each setting ends with a zero byte, and has a line break between name and value.
-fn add(settings: &mut BTreeMap<Vec<u8>, Vec<u8>>, printed: &[u8]) {
-    for one in printed.split(|&byte| byte == 0) {
-        if let Some(at) = one.iter().position(|&byte| byte == b'\n') {
-            settings.insert(one[..at].to_vec(), one[at + 1..].to_vec());
-        }
-    }
+/// The name of a setting, and its value when it has one.
+type Setting = (Vec<u8>, Option<Vec<u8>>);
+
+/// Settings in the order that git reads them, each with the file that it stands in,
+/// and which files may not be read, when there are any.
+type InOrder = (Vec<(PathBuf, Setting)>, Option<Vec<u8>>);
+
+/// Returns the settings that git printed: each ends with a zero byte, and has a line break between name and value.
+pub(super) fn settings_in(printed: &[u8]) -> impl Iterator<Item = Setting> {
+    let settings = printed.split(|&byte| byte == 0);
+    settings.filter(|one| !one.is_empty()).map(setting_of)
+}
+
+/// Returns the settings that git printed with the file of each: the file and the setting each end with a zero byte.
+fn settings_with_files(printed: &[u8]) -> impl Iterator<Item = (PathBuf, Setting)> {
+    let parts: Vec<&[u8]> = printed.split(|&byte| byte == 0).collect();
+    let pairs = parts.as_chunks::<2>().0.to_vec().into_iter();
+    pairs.map(|[origin, setting]| {
+        let file = origin.strip_prefix(b"file:").unwrap_or(origin);
+        (as_path(file).to_path_buf(), setting_of(setting))
+    })
+}
+
+/// Returns the name and the value of one setting, as git prints it.
+fn setting_of(printed: &[u8]) -> Setting {
+    let mut parts = printed.splitn(2, |&byte| byte == b'\n').map(<[u8]>::to_vec);
+    (parts.next().unwrap_or_default(), parts.next())
+}
+
+/// Returns those of the settings that have a value.
+fn with_values(
+    settings: impl IntoIterator<Item = Setting>,
+) -> impl Iterator<Item = (Vec<u8>, Vec<u8>)> {
+    let settings = settings.into_iter();
+    settings.filter_map(|(name, value)| Some((name, value?)))
 }

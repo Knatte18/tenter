@@ -331,7 +331,8 @@ also when `--write` leaves it out.
   A link to a name that is only missing does not take its folder out.
 - A live tent of another version of tenter, or one whose record is damaged, may not tell where its agent can write.
   A tent that `v1.1.0` or an older version made counts as one that does not.
-  While one lives, no login is renewed. `tenter up` names it, and says to start it again.
+  While one lives, no login is renewed and nothing is [pushed](git.md#pushing).
+  `tenter up` names it, and says to start it again.
   When it is a tent of the camp of that `up` and its `tent.json` is damaged,
   `up` fails and names the folder of the tent instead.
 - A program that is not on the machine stops no tent. Tenter names it, and the login is not renewed.
@@ -366,6 +367,10 @@ Where there is no terminal to ask in, it ends with [an exit code of its own](cam
   An entry that is gone stops nothing.
 - [A command that runs outside](packs.md#commands-that-run-outside) is settled in the same question and kept in the same place:
   its line, and the full path of its program.
+- So is [the address that a repository pushes to](git.md#pushing), when the policy lists `push`.
+  `tenter up` shows the git folder of the repository and the address. Each push asks whether that address is settled,
+  so a changed one stops only the pushes from that repository.
+  A repository without an address is passed over, and `tenter up` warns about one whose address the door does not send to.
 - When the files change while `tenter up` waits for the answer, it shows what is new and asks again.
 - `tenter up` writes down anew what is settled each time.
   When what was written before cannot be read, nothing counts as settled, and it asks about every entry again.

@@ -15,7 +15,7 @@ use crate::doors::git_door::table::Work;
 use crate::escape;
 
 /// What the full names of branches and tags begin with.
-const BRANCHES: &str = "refs/heads/";
+pub(super) const BRANCHES: &str = "refs/heads/";
 const TAGS: &str = "refs/tags/";
 const REMOTE_BRANCHES: &str = "refs/remotes/";
 

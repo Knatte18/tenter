@@ -182,7 +182,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("bare .tenter", Policy, "path: ..\nwrite: [., .tenter]", 2, "always closed"),
         ("path into a protected name", Policy, "path: ..\nwrite: [./.vscode/tasks.json]", 2, "bare name"),
         ("git commands without the pack", Policy, "path: ..\ngit: [add]\npacks: [go]", 2, "add git to the line packs"),
-        ("git command that is unknown", Policy, "path: ..\npacks: [git]\ngit:\n  - add\n  - rebase", 5, "add, commit, rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean and merge"),
+        ("git command that is unknown", Policy, "path: ..\npacks: [git]\ngit:\n  - add\n  - rebase", 5, "add, commit, rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge, push and push-main"),
         ("git command that reaches out", Policy, "path: ..\npacks: [git]\ngit: [config]", 3, "outside the tent"),
         ("cache in a policy", Policy, "path: ..\nwrite: [.]\ncache: [~/a]", 3, "only a pack"),
         ("lock file in a policy", Policy, "path: ..\nwrite: [.]\nlock-files: [~/a]", 3, "only a pack"),

@@ -427,6 +427,16 @@ const SENT_ON_HISTORY: &[SentOnHistory] = &[
         None,
         &[],
     ),
+    ("push", "push", &[], None, None, None, &[]),
+    (
+        "push -u origin topic",
+        "push",
+        &["--set-upstream"],
+        Some("topic"),
+        None,
+        None,
+        &[],
+    ),
 ];
 
 /// The command lines that the shim refuses in such a tent, each with a part of the reason.
@@ -450,6 +460,13 @@ const REFUSED_ON_HISTORY: &[(&str, &str)] = &[
     ("merge --no-ff topic", "more than --ff-only"),
     ("merge --continue", "git commit -m"),
     ("merge --abort", "git reset --hard"),
+    ("push --force", "never pushes with force"),
+    ("push --delete origin topic", "outside the tent"),
+    ("push --tags", "only the branch that is checked out"),
+    ("push origin", "takes only git push"),
+    ("push -u", "takes only git push"),
+    ("push https://example.com/a topic", "takes only git push"),
+    ("push origin topic v1", "takes only git push"),
 ];
 
 /// The command lines that the shim refuses in a tent that has only merge, each with a part of the reason.
@@ -652,6 +669,7 @@ fn the_commands_of_the_door_reach_the_doorman_as_requests() {
         "cherry-pick",
         "clean",
         "merge",
+        "push",
     ];
     for words in [on_files, &on_history, &["merge"]] {
         let mut list = list_with_git(&project, "");

@@ -26,6 +26,7 @@ const POST_CHECKOUT: &str = "post-checkout";
 const POST_MERGE: &str = "post-merge";
 const POST_INDEX_CHANGE: &str = "post-index-change";
 const REFERENCE_TRANSACTION: &str = "reference-transaction";
+const PRE_PUSH: &str = "pre-push";
 
 /// A hook that the repository's settings hold under a name of its own.
 #[derive(Default)]
@@ -66,6 +67,7 @@ fn events_of(command: &Command, request: &Request) -> Vec<&'static str> {
         Work::Reset => return vec![POST_INDEX_CHANGE, REFERENCE_TRANSACTION],
         Work::Merge => return vec![POST_INDEX_CHANGE, POST_MERGE, REFERENCE_TRANSACTION],
         Work::Branch | Work::Tag => return vec![REFERENCE_TRANSACTION],
+        Work::Push => return vec![PRE_PUSH],
         Work::Pick | Work::Revert if !request.has("--no-commit") && !request.has("--quit") => {
             return vec![
                 PREPARE_MESSAGE,

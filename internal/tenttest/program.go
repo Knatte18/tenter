@@ -25,6 +25,7 @@ import (
 const (
 	renewWaitFile = "renew-wait"
 	gitWaitFile   = "git-wait"
+	pushWaitFile  = "push-wait"
 	// answerWaitFile is for each answer of the proxy, to tenter up and to its daemon.
 	// Without it, the wait is that of a released tenter.
 	answerWaitFile = "answer-wait"
@@ -77,6 +78,12 @@ func (project *Project) PlayRenewal(t *testing.T, script string) {
 func (project *Project) StopGitAfter(t *testing.T, wait time.Duration) {
 	t.Helper()
 	project.writeWait(t, gitWaitFile, wait)
+}
+
+// StopPushAfter does for git push what StopGitAfter does for every other command.
+func (project *Project) StopPushAfter(t *testing.T, wait time.Duration) {
+	t.Helper()
+	project.writeWait(t, pushWaitFile, wait)
 }
 
 // writeWait puts the time wait in the file name of the folder Machine.

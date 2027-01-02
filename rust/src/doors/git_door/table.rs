@@ -7,6 +7,12 @@
 /// No tent has them before its policy lists them.
 pub const FIRST_WORDS: [&str; 2] = ["add", "commit"];
 
+/// The word of the policy that lets `git push` send to a main branch too. It lets in no command by itself.
+pub const PUSH_MAIN: &str = "push-main";
+
+/// The one remote that the door pushes to.
+pub const REMOTE: &str = "origin";
+
 /// The commands that no policy can let in, each of which can change what runs outside the tent.
 const NEVER_TAKEN: [&str; 14] = [
     "bisect",
@@ -74,6 +80,8 @@ pub enum Work {
     Clean,
     /// Moves the checked-out branch forward to another commit.
     Merge,
+    /// Sends the checked-out branch to the address that the repository has.
+    Push,
 }
 
 /// What stands after the options of a command.
@@ -92,6 +100,11 @@ pub enum Operands {
     Commit,
     /// A new name, and the commit that gets it when one is named.
     NameAndCommit,
+    /// Nothing, or the remote and the branch that is checked out.
+    RemoteAndBranch {
+        /// All that the door takes of the command, as it is written.
+        form: &'static str,
+    },
 }
 
 /// What an option is for.
@@ -204,7 +217,7 @@ const NOT_WHEN_PICKING: [Instead; 5] = [
 ];
 
 /// The commands that the door takes.
-pub const COMMANDS: [Command; 16] = [
+pub const COMMANDS: [Command; 17] = [
     Command {
         name: "add",
         other_name: Some("stage"),
@@ -537,6 +550,32 @@ pub const COMMANDS: [Command; 16] = [
             ),
         ],
     },
+    Command {
+        name: "push",
+        other_name: None,
+        words: &["push"],
+        work: Work::Push,
+        options: &[flag('u', "--set-upstream")],
+        operands: Operands::RemoteAndBranch {
+            form: "git push, git push origin <branch> and git push -u origin <branch>",
+        },
+        instead: &[
+            (
+                &["-f", "--force", "--force-with-lease", "--force-if-includes"],
+                "make a new commit on top, since the door never pushes with force",
+            ),
+            (&["-d", "--delete", "--prune", "--mirror"], DONE_OUTSIDE),
+            (
+                &["--all", "--branches", "--tags", "--follow-tags"],
+                "the door sends only the branch that is checked out, so have the rest pushed outside the tent",
+            ),
+            (&["--signed"], NEVER_SIGNED),
+            (
+                &["--no-verify", "-q", "--quiet", "-v", "--verbose"],
+                LEAVE_OUT,
+            ),
+        ],
+    },
 ];
 
 impl Command {
@@ -645,7 +684,15 @@ fn policy_words() -> Vec<&'static str> {
             words.push(*word);
         }
     }
+    words.push(PUSH_MAIN);
     words
+}
+
+/// Returns those of the words of a policy that each stand for a command, in the order that they have.
+pub fn commands_among<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut commands = words.to_vec();
+    commands.retain(|word| *word != PUSH_MAIN);
+    commands
 }
 
 /// Returns those of the words that a policy can list, each once and in the order of the table.

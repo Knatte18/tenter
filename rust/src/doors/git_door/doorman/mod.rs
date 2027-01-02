@@ -9,6 +9,7 @@ mod branches;
 mod changes;
 pub mod commands;
 mod covers;
+mod far_git;
 pub mod git_names;
 mod history;
 mod hooks;
@@ -22,6 +23,8 @@ pub mod maker;
 mod notes;
 mod objects;
 pub mod pathspecs;
+mod push;
+pub mod push_address;
 mod questions;
 pub mod reach;
 pub mod request;
@@ -37,6 +40,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
 
+use crate::doors::door::doorway::stop_left;
 use crate::faults::failure;
 use crate::finished::List;
 
@@ -46,10 +50,13 @@ const NOTES_FOLDER: &str = "commands";
 /// The name of the folder in the camp's that holds the folders of the git rooms.
 const ROOMS_FOLDER: &str = "rooms";
 
+/// The name of the folder in the camp's that marks each git which reaches another machine.
+const PUSHES_FOLDER: &str = "pushes";
+
 /// What the name of a note ends with while it is written.
 const UNFINISHED: &[u8] = b".new";
 
-/// Ends the commands that are noted in the camp's folder, and removes their locks, their notes
+/// Ends the pushes and the other commands that are noted in the camp's folder, and removes their locks, their notes
 /// and the folder of every room. The camp must have no daemon meanwhile.
 /// It clears up all it can, and the error says in one line each what is left for the user to look at.
 /// While one of the commands cannot be ended, it removes no lock, no note and no folder.
@@ -64,6 +71,10 @@ fn clear_killed_by(camp_folder: &Path, by: Option<Instant>) -> Result<(), Vec<u8
     let mut errors = Vec::new();
     let mut left = Vec::new();
     let mut may_live = false;
+    if let Err(error) = stop_left(&camp_folder.join(PUSHES_FOLDER), far_git::GRACE) {
+        errors.push(format!("a push may still run: {error}").into_bytes());
+        may_live = true;
+    }
     for path in notes::paths(&folder)? {
         // Git is started only after a note is finished.
         if path.as_os_str().as_bytes().ends_with(UNFINISHED) {

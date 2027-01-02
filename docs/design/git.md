@@ -6,8 +6,8 @@ The agent uses `git` as usual.
 It can look at the history and the changes.
 When [the policy lists the commands for it](#the-commands-of-the-door), it can also commit in the repositories it can write in,
 remove, move and restore files with git, make and check out branches, make tags,
-and take over, take back and drop commits.
-It cannot push, and it cannot change the project's `.git` in any other way. No policy can open it for writing.
+take over, take back and drop commits, and [push the branch that is checked out](#pushing).
+It cannot change the project's `.git` in any other way. No policy can open it for writing.
 The policy must list the pack `git`.
 
 ## What happens to a command
@@ -55,7 +55,7 @@ Without `switch`, `checkout` or `branch`, you make the branch before the agent s
 
 ## The commands of the door
 
-The line `git` of the policy lists the commands that change the locked `.git` through the git door:
+The line `git` of the policy lists the commands that go through the git door where `.git` is locked:
 
 ```yaml
 packs: [git]
@@ -78,6 +78,8 @@ git:   [add, commit, restore, switch, cherry-pick]
 | `cherry-pick` | `git cherry-pick`, of one commit |
 | `clean` | `git clean`. **It deletes files that are in no commit** |
 | `merge` | `git merge --ff-only`, which moves the branch forward and makes no commit |
+| `push` | `git push` of the branch that is checked out, but for [a main branch](#pushing). **What is pushed is out before you have seen it** |
+| `push-main` | No command of its own. Beside `push`, it opens the main branch too |
 
 - **A tent has the commands that the line lists, and no others.**
   Without the line, or with `git: []`, git can only read where `.git` is locked.
@@ -111,7 +113,7 @@ The git door is the whole way out of the tent for [these commands](#the-commands
 - **A git room** is a small tent that the doorman runs git in.
   The [`tenter`](rust.md#the-git-rooms) that the daemon was started from makes it.
 
-**The doorman makes two rooms for each command**, and both are gone when the command is over:
+**The doorman makes two rooms for each command but [a push](#pushing)**, and both are gone when the command is over:
 
 - **In the room for questions**, git answers all that the doorman asks about the repository, one question after the other.
   Nothing can be written there, not even in `/tmp`.
@@ -240,20 +242,26 @@ The rest of its rules:
 - **It never signs a commit or a tag** with your key.
 - **It takes at most 16 commands of one tent at once**, those that wait included, and refuses one more.
 - **It takes one command at a time in each worktree**, and the next one waits. Different worktrees do not wait for each other.
+  A push changes nothing in the repository, so it waits only for another push from the same repository,
+  and no other command waits for it.
   Your own git and other camps do not wait with them: when one of those holds a lock, the agent gets git's own message.
-- **It stops a command after 60 seconds**, and [leaves no lock behind](#a-command-that-is-stopped).
+- **It stops a command after 60 seconds**, a push after ten minutes, and [leaves no lock behind](#a-command-that-is-stopped).
 - **It looks at whether a commit was made**, and not only at how git ended.
   Git can make the commit and then fail, as in a repository that lacks an object.
   The answer then has the exit code 0, git's errors and a line that says the commit was made.
 - **Its answer says which line of the policy refused**, when one did.
 
-You push from an ordinary terminal, after looking at what was committed.
+Without `push` in the policy, you push from an ordinary terminal, after looking at what was committed.
 
 ### A command that is stopped
 
 Git makes lock files while it works, such as `index.lock`, and a lock that is left makes every later commit fail.
 The doorman stops a command when its 60 seconds are over, when nobody waits for the answer any longer,
 and when the tent or the camp daemon ends. The time that a command waits for its turn does not count.
+
+A [push](#pushing) has ten minutes instead.
+Its git outside is asked to end, is killed when it has not after one second, and leaves no lock in the repository.
+Any other command is stopped like this:
 
 1. It asks git to end, with the signal `TERM`. Git then removes its own locks.
 2. A git that is left after two seconds is killed, with its room.
@@ -484,6 +492,75 @@ That of `--abort` names `git reset --hard` when the tent has `reset`, and says t
 
 `git rebase`, `git stash` and `git commit --amend` do not go through the door.
 
+### Pushing
+
+With `push` in the policy, `git push`, `git push origin <branch>` and `git push -u origin <branch>` send
+the branch that is checked out to the same name at the address of `origin`. Every other form is refused.
+
+- **It sends no other branch, no tag and no submodule.**
+- **It never pushes with force and never deletes.**
+  When the branch there has commits that the one here lacks, the push is refused, and someone must fetch them outside.
+- **It does not push to a main branch**, unless the policy lists `push-main` too.
+  That is the branch which the other end names as its own, and always `main` and `master`.
+  When the other end names none, as an empty repository does, every branch is refused without `push-main`.
+- **It sends the commit that was judged**, by its full name, also when the branch moves meanwhile. The answer then says so.
+- **It writes nothing in the repository.** `-u` is taken, since agents write it, and the answer says that no tracked branch was set:
+  the door writes nothing in `.git/config`, which can name programs to start. `git push` does the same without it.
+  `origin/<branch>` in the repository moves only when someone fetches outside.
+- **The user says yes to the address once.** `tenter up` shows the repository and its address, and asks,
+  [as for a login](network.md#settling-a-login). All worktrees of the repository share that yes.
+  A push to an address that is new or changed is refused, and the answer says to run `tenter up`.
+- **The address is the one in the repository's own `config`**: `remote.origin.pushurl`, or else `remote.origin.url`.
+  It must begin with `https://`, `http://` or `ssh://`, or have the form `host:path`.
+  A path on this machine is refused, since git would run the hooks that lie there, and an agent may have made them.
+  So are an address that starts a program of its own, such as `ext::`, one that holds a password, and two addresses.
+- **The agent never sees the login, and no word that the other end said, or git while it talked to it**,
+  since those can repeat it.
+  The answer says in the doorman's own words what went wrong, and that someone outside sees the rest with `git push`.
+
+**A push runs in two parts**, so that the repository has as little to say as possible:
+
+1. In a room for questions, git tells which branch is checked out and packs the commits that the other end lacks.
+   The room has no network, and its git starts no program.
+2. Outside, a git of the doorman's sends the pack.
+   It works in an empty repository that the doorman makes in the camp's folder and removes afterwards.
+   It never opens the agent's repository. That gives only objects, which git checks, the name of the branch,
+   and the address, which must be the settled one.
+
+No setting of the repository therefore counts, such as `core.sshCommand`, `credential.helper`, `core.hooksPath`,
+`url.<base>.insteadOf` or `http.proxy`. The answer names those that it has, and [the hook](#the-git-door) `pre-push`.
+These settings of your own, and of the machine, do count:
+`credential.*`, `http.*`, `url.*.insteadOf`, `url.*.pushInsteadOf`, `core.sshCommand`, `core.gitProxy` and `ssh.variant`.
+So do your `~/.ssh`, your `ssh-agent` and the variables that `tenter up` was run with, such as `HTTPS_PROXY`.
+A push is refused when an agent of a live tent could have written a file of yours or of the machine
+that gives one of these settings or includes another file, such as a file in the project that your `~/.gitconfig` includes.
+Where a `pushInsteadOf` of yours or of the machine turns the repository's `url` into another address,
+the main branch is asked for there too, and no `insteadOf` then counts.
+An address that an `insteadOf` of yours or of the machine turns into another is shown in `tenter up`
+as the repository has it.
+
+The git outside also follows these rules:
+
+- It never asks for a password: it has no terminal, and every variable and setting that names a program to ask with is taken out.
+- The `PATH` leaves out [each folder that a live tent can write in](network.md#renewing-a-login).
+  While a live tent does not say where its agent can write, nothing is pushed.
+- It ends with its tent, with the camp daemon and after ten minutes, with all that it has started.
+  A mark in `pushes` in the camp's folder names it, and the next `tenter up` or `tenter down` ends one that a killed daemon left.
+
+The repository that it works in holds only the new commits and the ones they build on, as a shallow clone does.
+So git itself can still tell that the push is no forced one.
+At most 256 MiB are sent at once, since the camp's folder lies in memory.
+When the branch forks from a commit at which no known branch of the other end stands,
+the files of that commit are sent too, and count.
+
+**Two other ways were weighed, and not chosen:**
+
+- **A git room with network.** Git there would read the agent's settings and start programs beside them.
+  The room would also need your login, or the sockets and programs that give it, and git could tell the agent of it.
+- **The camp's proxy putting in the login**, as it does for Claude. It covers only `https`, and not `ssh`.
+  The proxy would also have to know how each host takes a login and where you keep it, which git's own helpers know.
+  And an open address with a login takes every push that an agent can write, so the proxy would have to read what is pushed.
+
 ### Options the door takes
 
 | Command | Options |
@@ -504,6 +581,7 @@ That of `--abort` names `git reset --hard` when the tent has `reset`, and says t
 | `git cherry-pick` | `-x`, `-n` `--no-commit`, `--quit`, and one commit |
 | `git clean` | `-f` `--force`, `-n` `--dry-run`, `-q` `--quiet` |
 | `git merge` | `--ff-only`, which must be there, `-q` `--quiet`, and one branch or commit |
+| `git push` | `-u` `--set-upstream`, and `origin` with the branch that is checked out |
 | Those that take paths | Paths, `--` |
 | `add`, `commit`, `rm` and `restore` | `--pathspec-from-file`, `--pathspec-file-nul` |
 | Before the command | `-C <folder>`, `--no-pager`, `-P`, `-c commit.gpgsign=false` |

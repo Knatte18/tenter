@@ -102,7 +102,7 @@ The tests start tents, so they run outside the tents.
   and its test hands it the times.
   The process that renews a login reads the real clock,
   so its test of the three minutes before the end of a key gives the key an end a minute to each side.
-  The git doorman's limit on a command is long in every test but those that wait for it.
+  The git doorman's limit on a command, and on a push, is long in every test but those that wait for it.
   The camp daemon gets its limits from [the second small program](rust.md#tests).
 - Nothing needs the internet, but for the tests with the real Claude.
 
@@ -241,7 +241,16 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Read a file of another checkout from a git room | Read it when the repository includes a settings file |
 | Have a command fail by removing a folder that its room has a place in | Make the room without it |
 | Check out a commit that was not judged, by moving the branch between the judging and the command | Get the files of the judged commit |
+| Push another branch or a tag, to a main branch, with force, to delete, or to an address in the command | `git push`, `git push origin <branch>` and `git push -u origin <branch>`, also from a worktree, and to a main branch with `push-main` |
+| Push to an address that nobody said yes to: a new one, a changed one, or that of a repository an agent made | Push once `tenter up` has a yes |
+| Have a push start a program, or go elsewhere, by each setting of the repository that could do so | The same setting with a plain `git push` outside, which uses it |
+| Have a push start what an agent wrote, through a file that your own settings or the machine's include or a folder of your `PATH`, or while a tent does not say where its agent can write | The same file or folder with a plain `git push` outside, which uses it |
+| Read the login in an answer, also when the other end repeats it or refuses it | Push with a login that your own settings find |
+| Send a commit that was not judged, by moving the branch during the push | Send the judged one |
+| Keep a push alive past its tent, its time limit, or a killed camp daemon and the `tenter up` after it | Push again right after |
 
+The pushes go to a server that the test makes on this machine, with a false login.
+For `ssh`, a script of the test's user stands in for the program, and does the work of the other machine itself.
 For the rows about questions, and for the locks of the room that changes files, an attacking program takes the place of git.
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
 A command is stopped in each of these ways: by the time limit, by a crash of git, by the end of its tent,
@@ -366,7 +375,7 @@ From step 3:
   With the list of `v1.6.0`, a command that runs outside still works.
 - A camp of `v1.1.0` goes on after one `tenter up`, which asks about every login again, also one that was settled.
   A live tent with [a record of that version](rust.md#examples-that-both-sides-read) is one of another version.
-  `tenter up` also says that no login is renewed while it lives, and `tenter down` stops it.
+  `tenter up` also says that no login is renewed and nothing is pushed while it lives, and `tenter down` stops it.
   Before that `tenter up`, `tenter run` is refused, and says to run it.
   It says so too when a daemon like that of `v1.3.0` cannot read the list of the new tent.
 - A tent whose maker wrote the outcome file of `v1.1.0` ends with its exit code, and its new protected names are told.

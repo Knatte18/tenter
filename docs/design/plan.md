@@ -99,7 +99,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
 3. **The camp daemon**: the proxy, logins and the log, with `list` and `log`, and the pack `claude`.
    Done, and [tried with the real Claude](tests.md#with-the-real-claude). [To try](#to-try) says what is left.
 4. **The git door**: the git shim in the tent and the git doorman outside, with `/etc/gitconfig`.
-   Done.
+   Done, with [`git push`](git.md#pushing).
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
    Done.
 6. **Commands that run outside**, which the policy lists under `outside`, through [the door process](doors.md#the-door-process).
@@ -107,7 +107,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
 
 There are packs for Go, C#, Rust, Python, and JavaScript and TypeScript with Node.
 
-Left for later: `push` and `fetch` through the git door, a tent without a camp,
+Left for later: `fetch` through the git door, a tent without a camp,
 and a command that lets you open a web page served in a tent.
 
 ### Tests
@@ -149,6 +149,10 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 - `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
 - The pack `rust` with Rust from the system's packages, and on another system than Ubuntu.
 - The packs `python` and `node` on another system than Ubuntu.
+
+**Git:**
+
+- `git push` through the door to a real host, over `https` with a credential helper and over `ssh` with an `ssh-agent`.
 
 **Camp:**
 

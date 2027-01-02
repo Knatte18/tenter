@@ -189,6 +189,9 @@ fn fault_of(request: &Request, command: &Command) -> Option<&'static str> {
             Some("needs --ff-only: have any other merge done outside the tent")
         }
         Work::Merge if !has_source => Some("needs the branch or commit to merge"),
+        Work::Push if request.has("--set-upstream") && !has_source => {
+            Some("takes -u only together with origin and the branch")
+        }
         _ => None,
     }
 }

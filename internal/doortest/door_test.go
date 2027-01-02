@@ -304,7 +304,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		{name: "an option that is not listed", folder: "open",
 			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Options = []string{"--amend"} }), 0), want: "--amend"},
 		{name: "another command", folder: "open",
-			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Command = "push" }), 0), want: "no command push"},
+			script: send(request(func(asked *tenttest.DoormanRequest) { asked.Command = "fetch" }), 0), want: "no command fetch"},
 		{name: "a command that the policy does not list", folder: "open",
 			script: send(request(func(asked *tenttest.DoormanRequest) {
 				asked.Command, asked.Options, asked.Message, asked.Paths = "rm", nil, nil, [][]byte{[]byte("kept")}

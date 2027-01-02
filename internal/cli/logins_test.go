@@ -101,7 +101,7 @@ func TestOnlySettledLoginsAreUsed(t *testing.T) {
 	terminal = tenttest.NewTerminal(t, 40, 400)
 	terminal.Start(t, project.Command("up"))
 	terminal.WaitFor(t, settledFile+" was written by another version of tenter, "+
-		"so each login and each command under outside needs your yes once more")
+		"so each login, each command under outside and each address to push to needs your yes once more")
 	terminal.WaitFor(t, "[y/N]")
 	terminal.Type(t, "y\r")
 	if said := terminal.WaitFor(t, "has a new camp daemon"); strings.Contains(said, settledFile) {

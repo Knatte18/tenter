@@ -125,6 +125,11 @@ impl Room {
         others: &[TentPlaces],
         ends: &Ends,
     ) -> Result<Done, Vec<u8>> {
+        if taken.command().work == Work::Push {
+            self.open_questions(None)?;
+            self.take_settings(ends)?;
+            return self.push(yours, taken, ends);
+        }
         // The room for questions holds this file from the start,
         // and only an answer from there tells whether it counts.
         let ignored = self.read_ignore_file(yours);
@@ -158,6 +163,7 @@ impl Room {
             | Work::Pick
             | Work::Revert
             | Work::Merge => self.change_history(yours, taken, others, ends),
+            Work::Push => unreachable!("a push is done before the files are looked at"),
         }
     }
 

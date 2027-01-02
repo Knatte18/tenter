@@ -99,7 +99,7 @@ done`
 	told := project.InTent(t, ".", "cat /etc/tenter; git branch new")
 	for _, want := range []string{
 		"but git rm, git mv and git restore work there", "of what changes it only git rm, mv and restore work there",
-		"add, commit, reset, checkout, switch, branch, tag, revert, cherry-pick, clean and merge.\n",
+		"add, commit, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge, push and push-main.\n",
 	} {
 		if !strings.Contains(told.Output+told.Errors, want) {
 			t.Errorf("with rm, mv and restore, the tent was told\n%s\n%s; want %q", told.Output, told.Errors, want)

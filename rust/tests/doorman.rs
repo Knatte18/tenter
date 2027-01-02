@@ -88,8 +88,23 @@ fn takes_only_the_requests_that_it_knows() {
         ),
         (
             "another command",
+            request(json!({"command": "fetch"})),
+            Err("the git doorman takes no command fetch"),
+        ),
+        (
+            "a push of the checked-out branch",
             request(json!({"command": "push"})),
-            Err("the git doorman takes no command push"),
+            Ok(false),
+        ),
+        (
+            "a push with force",
+            request(json!({"command": "push", "options": ["--force"]})),
+            Err("does not take git push --force"),
+        ),
+        (
+            "a push to an address",
+            request(json!({"command": "push", "paths": [raw("https://example.com/a")]})),
+            Err("git push takes no paths"),
         ),
         (
             "an option of the other command",

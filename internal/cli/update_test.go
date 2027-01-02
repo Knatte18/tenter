@@ -199,10 +199,10 @@ network:
 	mustEndWith(t, project, 3, "the logins and commands above are not settled, and there is no terminal to ask in", "up")
 	said := project.MustRun(t, "up", "--yes")
 	for _, want := range []string{
-		settledFile + ofOtherVersion + ", so each login and each command under outside needs your yes once more",
+		settledFile + ofOtherVersion + ", so each login, each command under outside and each address to push to needs your yes once more",
 		"the login for api.example.com:443 in " + filepath.Join(project.Folder, "_tenter", "policy.yaml") + " is new",
 		"was made by another version of tenter, so it has no network and no commits until you start it again",
-		"does not say where its agent can write, so no login is renewed while it lives",
+		"does not say where its agent can write, so no login is renewed and nothing is pushed while it lives",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("tenter up said %q; want %q about the old tents", said, want)

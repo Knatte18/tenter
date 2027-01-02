@@ -85,7 +85,7 @@ exclude: [.env]
 # tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust
 packs:   []
 # What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:
-# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge
+# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge, push, push-main
 # git: [add, commit]
 ```
 
@@ -395,6 +395,9 @@ it also opens [that repository's git folder](git.md#worktrees) for reading.
 With the pack alone, the agent can only read where `.git` is locked.
 The line `git` in the policy lists the commands that change it, as in `git: [add, commit, restore, switch]`.
 [git.md](git.md#the-commands-of-the-door) says what each word lets in.
+
+`push` lets the agent [push the branch that is checked out](git.md#pushing). No pack and no `tenter add` writes it.
+The pack does not hold `gh`, since `gh` has a login that an agent could use for anything on GitHub.
 
 ## Scripts
 

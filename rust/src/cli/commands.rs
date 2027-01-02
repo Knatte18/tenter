@@ -89,7 +89,8 @@ Without a folder, it is the one that the variable TENTER_CONFIG_DIR names, or el
 A camp that is already started gets a new camp daemon, and its tents live on.
 When nothing has changed and only its door process has ended, it keeps the daemon and gets a new door process.
 It also copies the shipped packs in use to _tenter/packs, and replaces an older copy that nobody has changed.
-tenter up asks before it lets the tents use a login, or have a command run outside, that is new or changed.
+tenter up asks before it lets the tents use a login, have a command run outside or push to an address,
+when that is new or changed.
 A yes lasts until tenter down.
 The exit code is 3 when it must ask and there is no terminal to ask in, and 125 when it fails for another reason.",
         after_help = "Examples:
@@ -106,7 +107,7 @@ The exit code is 3 when it must ask and there is no terminal to ask in, and 125 
         folder: Option<PathBuf>,
         #[arg(
             long,
-            help = "agree to the logins and commands it shows, without asking"
+            help = "agree to the logins, commands and addresses it shows, without asking"
         )]
         yes: bool,
     },
@@ -298,7 +299,7 @@ Without a terminal to ask in, it prints the proposals and changes nothing.",
         long_about = "Stops the camp and its tents.
 The camp is the one that covers the folder you stand in.
 tenter down asks before it stops running tents.
-It takes back every yes to the camp's logins and commands, so the next tenter up asks about them again.
+It takes back every yes you gave in tenter up, so the next one asks again.
 After a reboot there is no camp, and it then takes back the yes kept for the project around the folder you stand in.",
         after_help = "Examples:
   tenter down

@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
 use super::command::{names_commit, taken_words};
-use crate::doors::git_door::table::{Choice, Command, Operands, Purpose};
+use crate::doors::git_door::table::{Choice, Command, Operands, Purpose, REMOTE};
 use crate::escape;
 use crate::refusal::Refusal;
 
@@ -236,6 +236,7 @@ impl<'a> Words<'a> {
         let most = match self.command.operands {
             Operands::Paths => return Ok(()),
             Operands::CommitAndPaths { .. } => return self.take_leading_commit(before),
+            Operands::RemoteAndBranch { form } => return self.take_branch(form),
             _ if self.has_listing => return Ok(()),
             Operands::Commit => 1,
             Operands::NameAndCommit => 2,
@@ -266,6 +267,20 @@ impl<'a> Words<'a> {
         }
         self.source = words.next();
         Ok(())
+    }
+
+    /// Takes the branch to send out of the paths, and refuses any other remote than the one that the door knows.
+    /// `form` is all that the door takes of the command.
+    fn take_branch(&mut self, form: &str) -> Result<(), Refusal> {
+        let has_options = !self.options.is_empty();
+        match std::mem::take(&mut self.paths).as_slice() {
+            [] if !has_options => Ok(()),
+            [remote, branch] if *remote == REMOTE.as_bytes() => {
+                self.source = Some(*branch);
+                Ok(())
+            }
+            _ => Err(Refusal::new(format!("the git door takes only {form}"))),
+        }
     }
 
     /// Takes the commit that stands first out of the paths, for a command that has it there.

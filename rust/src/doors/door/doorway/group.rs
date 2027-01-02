@@ -24,7 +24,7 @@ const LOOK_PAUSE: Duration = Duration::from_millis(20);
 const ENDED_BY_SIGNAL: i32 = 128;
 
 /// A program that leads a process group of its own. The group is ended when this is dropped.
-pub(super) struct Group {
+pub(crate) struct Group {
     leader: Child,
     held: HeldProcess,
     grace: Duration,
@@ -34,7 +34,7 @@ pub(super) struct Group {
 }
 
 /// Why there is no group.
-pub(super) enum NotStarted {
+pub(crate) enum NotStarted {
     /// The program did not begin.
     Spawn(io::Error),
     /// The program had begun, could not be watched, and was stopped.

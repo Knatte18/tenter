@@ -41,7 +41,10 @@ const RENEWAL_SCRIPT_FILE: &str = "renewal-script";
 /// The file that holds how many milliseconds a command of git may run.
 const GIT_WAIT_FILE: &str = "git-wait";
 
-/// What a command of git gets when the test has set nothing.
+/// The file that holds how many milliseconds a push may take.
+const PUSH_WAIT_FILE: &str = "push-wait";
+
+/// What a command of git gets when the test has set nothing, and a push too.
 const USUAL_GIT_WAIT: Duration = Duration::from_mins(10);
 
 /// The file that holds the path of the program that makes the tents and the git rooms.
@@ -145,6 +148,7 @@ fn daemon_settings(arguments: &[OsString]) -> daemon::Settings {
     daemon::Settings {
         doorman: serve::Settings {
             command_limit: wait_set(machine, GIT_WAIT_FILE, USUAL_GIT_WAIT),
+            push_limit: wait_set(machine, PUSH_WAIT_FILE, USUAL_GIT_WAIT),
             settings_limit: Duration::from_mins(1),
             maker: set(MAKER_FILE).map(PathBuf::from),
         },

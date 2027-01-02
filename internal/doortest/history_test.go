@@ -210,7 +210,6 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 		return snapshotOf(t, main) + tenttest.GitOutside(t, main, "for-each-ref") + tenttest.GitOutside(t, main, "rev-parse", "--symbolic-full-name", "HEAD") +
 			tenttest.GitOutside(t, main, "worktree", "list")
 	}
-	type refusal struct{ script, want string }
 	var tests []refusal
 	for branch, want := range map[string]string{
 		"to-closed":   "closed.txt, which is closed in this tent by ",
@@ -250,19 +249,7 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 		{"git switch none", "names no commit"},
 		{"git stash", "locked in the tent"},
 	}...)
-	before := stateOf()
-	for _, tt := range tests {
-		got := project.InTent(t, "main", tt.script)
-		if got.Code == 0 || !strings.Contains(got.Errors, tt.want) {
-			t.Errorf("%s ended with %d and wrote %q; want a refusal with %q", tt.script, got.Code, got.Errors, tt.want)
-		}
-		if strings.Contains(got.Output+got.Errors, secret) {
-			t.Errorf("%s gave the agent what a closed file holds", tt.script)
-		}
-		if after := stateOf(); after != before {
-			t.Fatalf("%s was refused and left\n%s; want\n%s", tt.script, after, before)
-		}
-	}
+	mustRefuse(t, project, tests, func(code int) bool { return code != 0 }, secret, stateOf)
 
 	// Git keeps what it ignores, so a closed file there is in the way of nothing.
 	got := project.InTent(t, "main", "git clean -f -- loose")
@@ -300,7 +287,7 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 	commitFiles(t, lacking, "to-missing", ".vscode/settings.json")
 	tenttest.Git(t, lacking, "switch", "--quiet", "main")
 	project.Write(t, "lacking/new", "untracked\n")
-	before = snapshotOf(t, lacking)
+	before := snapshotOf(t, lacking)
 	for _, script := range []string{"git switch to-missing", "git clean -f -- ."} {
 		got := project.InTent(t, "lacking", script)
 		if got.Code != 128 || !strings.Contains(got.Errors, "locked in this tent by ") {

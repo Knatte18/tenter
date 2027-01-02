@@ -90,7 +90,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 		"path:    ..\nwrite:   [.]\nexclude: [.env]\n" +
 		"# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust\npacks:   []\n" +
 		"# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:\n" +
-		"# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge\n" +
+		"# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge, push, push-main\n" +
 		"# git: [add, commit]\n"
 	mustHold := func(when, want string) {
 		t.Helper()

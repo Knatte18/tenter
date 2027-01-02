@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         daemon: daemon::Settings {
             doorman: serve::Settings {
                 command_limit: Duration::from_mins(1),
+                push_limit: Duration::from_mins(10),
                 settings_limit: Duration::from_secs(5),
                 maker: None,
             },

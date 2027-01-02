@@ -75,6 +75,8 @@ pub fn read_list(
     let agreement = Agreement {
         logins: written_logins(&sources),
         outside: outside_commands(&sources, &variable("PATH").unwrap_or_default()),
+        // These stand in the settings of the repositories.
+        pushes: Vec::new(),
     };
     let packs = sources.packs.into_iter().map(|pack| Pack {
         name: pack.name,

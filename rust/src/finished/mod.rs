@@ -332,6 +332,16 @@ pub struct WrittenLogin {
     pub environment: Vec<Text>,
 }
 
+/// A repository that an agent can push from, and the address that its branch goes to.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PushAddress {
+    /// The git folder that holds the history, which all worktrees of the repository share.
+    pub repository: FullPath,
+    /// The address as the settings of the repository have it.
+    pub address: Text,
+}
+
 /// A command that an agent can have run outside its tent, as one file writes it, with the program it starts.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

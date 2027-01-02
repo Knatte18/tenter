@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,6 +141,47 @@ func TestCommandsThatChangeFilesDoWhatGitDoes(t *testing.T) {
 	}
 }
 
+// refusal is a command that the door refuses, and what it says then.
+type refusal struct{ script, want string }
+
+// mustRefuse runs each command in the repository main.
+// It fails the test when one is not refused with its words and a code that isRefusal takes,
+// when the agent is given the secret, or when a command changes what stateOf returns.
+// Several commands share a tent, since starting one takes longer than a refusal does.
+func mustRefuse(t *testing.T, project *tenttest.Project, tests []refusal, isRefusal func(code int) bool, secret string, stateOf func() string) {
+	t.Helper()
+	const perTent = 7
+	before := stateOf()
+	for group := range slices.Chunk(tests, perTent) {
+		// After each command, a line with this mark and the exit code ends what it wrote.
+		mark := rand.Text()
+		var script strings.Builder
+		for _, tt := range group {
+			fmt.Fprintf(&script, "%s\necho \"%s $?\" >&2\n", tt.script, mark)
+		}
+		got := project.InTent(t, "main", script.String())
+		if strings.Contains(got.Output+got.Errors, secret) {
+			t.Errorf("one of these gave the agent what a closed file holds:\n%s", script.String())
+		}
+		rest := got.Errors
+		for _, tt := range group {
+			said, after, isEnded := strings.Cut(rest, mark+" ")
+			ended, after, _ := strings.Cut(after, "\n")
+			rest = after
+			code, err := strconv.Atoi(ended)
+			if !isEnded || err != nil {
+				t.Fatalf("%s did not run to its end: %q", tt.script, got.Errors)
+			}
+			if !isRefusal(code) || !strings.Contains(said, tt.want) {
+				t.Errorf("%s ended with %d and wrote %q; want a refusal with %q", tt.script, code, said, tt.want)
+			}
+		}
+		if after := stateOf(); after != before {
+			t.Fatalf("these were refused and left\n%s; want\n%s\n%s", after, before, script.String())
+		}
+	}
+}
+
 func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	t.Parallel()
 	// The folder apart/open and the file apart/alone.txt are open for writing inside a closed folder.
@@ -222,10 +265,9 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	project.Write(t, "_tenter/policy.yaml", "path: ..\n"+written+", .idea]\n"+changingCommands+
 		"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart]\nread: [./main/only-read.txt]\n")
 
-	before := snapshotOf(t, main)
 	const closed, elsewhere, other = "closed in this tent by ", "closed in another running tent by ", "in another repository"
 	const leadsOut = ", which leads out of this tent to "
-	tests := []struct{ script, want string }{
+	tests := []refusal{
 		{"git rm -f closed.txt", closed},
 		{"git rm --cached a closed.txt library", other},
 		{"git rm -rf a shut", "shut/known, which is " + closed},
@@ -265,18 +307,7 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 		{"git mv loose/er moved", "git mv would make the link moved/up" + leadsOut + filepath.Join(project.Folder, "..", "beside")},
 		{"git restore -s turned turn through", "git restore would make the link through" + leadsOut + beyond},
 	}
-	for _, tt := range tests {
-		got := project.InTent(t, "main", tt.script)
-		if got.Code != 128 || !strings.Contains(got.Errors, tt.want) {
-			t.Errorf("%s ended with %d and wrote %q; want 128 and %q", tt.script, got.Code, got.Errors, tt.want)
-		}
-		if strings.Contains(got.Output+got.Errors, secret) {
-			t.Errorf("%s gave the agent what a closed file holds", tt.script)
-		}
-		if after := snapshotOf(t, main); after != before {
-			t.Fatalf("%s was refused and left\n%s; want\n%s", tt.script, after, before)
-		}
-	}
+	mustRefuse(t, project, tests, func(code int) bool { return code == 128 }, secret, func() string { return snapshotOf(t, main) })
 	if seen := readAfterTheAttack(); strings.Contains(seen, secret) {
 		t.Error("after the refused commands, the other tent can read what was closed to it")
 	}
