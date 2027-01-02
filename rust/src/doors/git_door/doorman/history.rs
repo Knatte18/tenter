@@ -1,16 +1,18 @@
 //! Carries out the commands that work with branches, tags and commits.
 //! One that would change files is refused whole when it cannot change them all, so that it never stops halfway.
 
-use super::changes::{Planned, names_no_commit};
+use super::changes::{NO_COMMIT_YET, Planned, names_no_commit};
+use super::commands::MOST_PASSED_ON;
 use super::left_out::LeftOut;
 use super::reach::TentPlaces;
 use super::request::Taken;
-use super::rooms::{Done, MESSAGE_FILE, MOST_ANSWERED, Room, Unanswered};
+use super::rooms::{Done, Judged, MESSAGE_FILE, MOST_ANSWERED, Room, Unanswered};
 use super::settings::Purpose;
 use super::your_settings::Reader;
 use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::shim::request::Request;
 use crate::doors::git_door::table::Work;
+use crate::escape;
 
 /// What the full names of branches and tags begin with.
 const BRANCHES: &str = "refs/heads/";
@@ -23,7 +25,7 @@ const NO: u8 = 1;
 /// The exit code of git when it gives up.
 const GIVEN_UP: u8 = 128;
 
-/// The one git that does a command, and what that changes.
+/// The git that does a command, what it changes, and what has to follow it.
 struct Step {
     /// The arguments without the name of git.
     arguments: Vec<Vec<u8>>,
@@ -33,6 +35,10 @@ struct Step {
     tree: Option<String>,
     /// The full names of the branches and tags that it makes.
     new_names: Vec<Vec<u8>>,
+    /// The branch that git reads again by its name.
+    judged: Option<Judged>,
+    /// Whether another git then has to end a pick that is under way.
+    ends_pick: bool,
 }
 
 impl Step {
@@ -44,6 +50,8 @@ impl Step {
             planned: Planned::default(),
             tree: None,
             new_names: Vec::new(),
+            judged: None,
+            ends_pick: false,
         }
     }
 
@@ -113,6 +121,7 @@ impl Room {
             Err(_) => {}
         }
         run.new_names = step.new_names;
+        run.judged.clone_from(&step.judged);
         run.message = request
             .message
             .as_ref()
@@ -122,7 +131,46 @@ impl Room {
         if matches!(command.work, Work::Pick | Work::Revert) && done.code == NO {
             done.errors.extend(self.ways_on());
         }
+        if step.ends_pick && done.code == 0 {
+            self.end_pick(&mut done, ends)?;
+        }
+        if let Some(judged) = step.judged.filter(|_| done.code == 0) {
+            done.errors.extend(self.moved_line(&judged, ends));
+        }
         Ok(done)
+    }
+
+    /// Ends a pick that is under way, also when there is none.
+    /// When git fails at that, `done` gets what it said and its exit code.
+    fn end_pick(&mut self, done: &mut Done, ends: &Ends) -> Result<(), Vec<u8>> {
+        let mut quit = self.git(Purpose::TheCommand, ["cherry-pick", "--quit"]);
+        quit.most = MOST_PASSED_ON;
+        let ended = self.run(&quit, ends)?;
+        if ended.code != 0 {
+            let said = self.without_closed_folders(&ended.errors);
+            done.errors.extend(said);
+            done.code = ended.code;
+        }
+        Ok(())
+    }
+
+    /// Returns the line that says that the branch was moved while git went to it, and nothing when it was not.
+    /// The line is safe to print.
+    fn moved_line(&mut self, judged: &Judged, ends: &Ends) -> Vec<u8> {
+        // The command is done, so a question without an answer changes nothing of it.
+        let Ok(now) = self.find_id(&judged.name, ends) else {
+            return Vec::new();
+        };
+        if now.as_ref() == Some(&judged.id) {
+            return Vec::new();
+        }
+        format!(
+            "tenter: {} was moved while git worked, and the files are those of {}, where it was before: \
+             git status shows what differs\n",
+            escape::text(&judged.name),
+            judged.id
+        )
+        .into_bytes()
     }
 
     /// Returns the line that says how to go on after a commit whose change did not fit.
@@ -145,10 +193,17 @@ impl Room {
         arguments.extend(target.clone().map(String::into_bytes));
         arguments.push(b"--".to_vec());
         if target.is_none() && request.has("--hard") {
-            // Before the first commit, git removes what is staged.
+            // Before the first commit, git removes what is staged. A git reset would take the files of a commit
+            // that another git has made on the branch meanwhile.
             let tree = self.empty_tree(ends)?;
             let planned = self.plan_change_to(&tree, true, ends)?;
-            return Ok(Step::on_files(arguments, planned, Some(tree)));
+            let arguments =
+                ["read-tree", "--reset", "-u", &tree].map(|word| word.as_bytes().to_vec());
+            // Unlike a git reset, this leaves a pick under way.
+            return Ok(Step {
+                ends_pick: true,
+                ..Step::on_files(arguments.into(), planned, Some(tree))
+            });
         }
         let Some(target) = target.filter(|_| !request.has("--soft")) else {
             return Ok(Step::in_git_folder(arguments));
@@ -185,10 +240,27 @@ impl Room {
         if matches!(target, Some(Target::OfRemote(_))) && !is_detached && new_name.is_none() {
             new_name = written;
         }
+        let judged = match &id {
+            Some(id) if new_name.is_none() && !is_detached => {
+                let name = self.name_read_again(target.as_ref(), written, ends)?;
+                name.map(|name| Judged {
+                    name,
+                    id: id.clone(),
+                })
+            }
+            _ => None,
+        };
         let mut arguments = start_of(taken);
+        // Before the first commit, a new branch only renames the one without commits. A forced git would write
+        // the files of a commit that another git has made on that one meanwhile.
+        if !is_switch && new_name.is_some() && id.is_none() {
+            arguments.retain(|one| one != b"--force");
+        }
         let mut new_names = Vec::new();
-        // With a start point or a "--", git refuses to make a branch during a conflict.
-        let is_from_here = new_name.is_some() && target.is_none();
+        // With a start point or a "--", git refuses to make a branch during a conflict, but for a forced git checkout.
+        // That one writes the files of the commit, which must then be the one that is judged.
+        let writes_files = !is_switch && request.has("--force") && id.is_some();
+        let is_from_here = new_name.is_some() && target.is_none() && !writes_files;
         if let Some(name) = new_name {
             new_names.push(self.full_new_name(BRANCHES, name, ends)?);
             let option = if is_switch { "-c" } else { "-b" };
@@ -198,8 +270,8 @@ impl Room {
         } else {
             arguments.push(match (target, &id) {
                 (Some(Target::Branch(branch)), _) if !is_detached => branch,
-                // This leaves the branch checked out, and its commit would not.
-                _ if written == Some(b"HEAD") && !is_switch && !is_detached => b"HEAD".to_vec(),
+                // This leaves the checked-out branch checked out, and its commit would not.
+                _ if written == Some(b"HEAD") && !is_switch && judged.is_some() => b"HEAD".to_vec(),
                 (Some(_), _) if is_switch && !is_detached => {
                     return Err(b"git switch goes to a commit only with --detach: \
                         add it, or make a branch there with -c"
@@ -207,7 +279,8 @@ impl Room {
                         .into());
                 }
                 (_, Some(id)) => id.clone().into_bytes(),
-                (_, None) => b"HEAD".to_vec(),
+                // Git would read HEAD itself, and a commit can have come there by then.
+                (_, None) => return Err(NO_COMMIT_YET.to_vec().into()),
             });
         }
         if !is_switch && !is_from_here {
@@ -221,8 +294,29 @@ impl Room {
         };
         Ok(Step {
             new_names,
+            judged,
             ..Step::on_files(arguments, planned, id)
         })
+    }
+
+    /// Returns the full name of the branch that git itself reads when it goes to the target without making a branch.
+    /// There is none when git gets the name of a commit, or when no branch is checked out.
+    fn name_read_again(
+        &mut self,
+        target: Option<&Target>,
+        written: Option<&[u8]>,
+        ends: &Ends,
+    ) -> Result<Option<Vec<u8>>, Unanswered> {
+        if let Some(Target::Branch(branch)) = target {
+            return Ok(Some([BRANCHES.as_bytes(), branch].concat()));
+        }
+        if written != Some(b"HEAD") {
+            return Ok(None);
+        }
+        let question = self.git(Purpose::Question, ["symbolic-ref", "--quiet", "HEAD"]);
+        let done = self.question(question, &[NO], ends)?;
+        let name = done.output.trim_ascii();
+        Ok(name.starts_with(BRANCHES.as_bytes()).then(|| name.to_vec()))
     }
 
     /// Returns the git that makes a branch or a tag.
@@ -387,7 +481,7 @@ impl Room {
     }
 
     /// Returns the full name of the commit that is checked out, and nothing before the first one.
-    fn head_id(&mut self, ends: &Ends) -> Result<Option<String>, Unanswered> {
+    pub(super) fn head_id(&mut self, ends: &Ends) -> Result<Option<String>, Unanswered> {
         let head = self.head(ends)?;
         Ok((!head.is_empty()).then(|| String::from_utf8_lossy(&head).into_owned()))
     }

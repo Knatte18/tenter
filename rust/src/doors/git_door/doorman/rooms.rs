@@ -18,6 +18,7 @@ use rustix::io::Errno;
 use rustix::process::{getgid, getuid};
 
 use super::attributes::take_attributes;
+use super::branches::OwnBranches;
 use super::index::OwnIndex;
 use super::judge::NEW_TENT_ADVICE;
 use super::links::StoredLink;
@@ -112,6 +113,15 @@ pub enum Stores {
     Commit,
 }
 
+/// A branch that git reads by its name, and the commit that the doorman judged it by.
+#[derive(Clone)]
+pub struct Judged {
+    /// The full name, which begins with `refs/heads/`.
+    pub name: Vec<u8>,
+    /// The full name of the commit.
+    pub id: String,
+}
+
 /// One git to run.
 #[derive(Default)]
 pub struct Run {
@@ -131,6 +141,9 @@ pub struct Run {
     pub stores: Stores,
     /// The full names of the branches and tags that git makes, beside what it does with the checked-out branch.
     pub new_names: Vec<Vec<u8>>,
+    /// Names the judged commit for this git, whatever another git makes of the branch meanwhile.
+    /// Only a git that can write in the project's files and the git folder can have it, and it may make no branch.
+    pub judged: Option<Judged>,
     /// The most bytes that are kept of each output.
     pub most: usize,
 }
@@ -390,11 +403,17 @@ impl Room {
             &self.noting,
         )?;
         let done = noted.follow(|folder| {
+            if let Some(judged) = &run.judged {
+                let branches = self.take_branches(judged, folder, ends)?;
+                let done = self.start(folder, run, None, Some(&branches), &mut refused, ends)?;
+                branches.put_back().map_err(Broken::AfterStart)?;
+                return Ok(done);
+            }
             if run.changes != Changes::ProjectFiles && run.stores != Stores::Index {
-                return self.start(folder, run, None, &mut refused, ends);
+                return self.start(folder, run, None, None, &mut refused, ends);
             }
             let mut index = OwnIndex::take(&self.checkout.git_folder, folder)?;
-            let done = self.start(folder, run, Some(&index), &mut refused, ends)?;
+            let done = self.start(folder, run, Some(&index), None, &mut refused, ends)?;
             let filled = index.fill_lock().map_err(Broken::AfterStart)?;
             if let Some(lock) = filled.filter(|_| run.stores == Stores::Index) {
                 refused = self.refuse_added_links(&lock, ends).err();
@@ -407,13 +426,38 @@ impl Room {
         refused.map_or(Ok(done), |words| Err(Broken::AfterStart(words)))
     }
 
-    /// Runs git in the room for the command, which has the folder given, with the index when it gets one of its own.
+    /// Returns a copy of the branches, in which the judged one names the commit that it was judged by.
+    /// It refuses when the repository keeps them in tables and the branch has moved by now.
+    fn take_branches(
+        &mut self,
+        judged: &Judged,
+        folder: &Folder,
+        ends: &Ends,
+    ) -> Result<OwnBranches, Vec<u8>> {
+        let mut branches = OwnBranches::take(&self.checkout.common_folder, folder, judged)?;
+        if branches.is_locked() {
+            if self.find_id(&judged.name, ends)?.as_ref() != Some(&judged.id) {
+                let why: &[u8] = b" was moved while the command was judged: \
+                    nothing was changed, so run the command again";
+                return Err([&judged.name, why].concat());
+            }
+            // A worktree has tables of its own for what it has checked out, so git changes none of these.
+            if self.checkout.git_folder != self.checkout.common_folder {
+                branches.unlock();
+            }
+        }
+        Ok(branches)
+    }
+
+    /// Runs git in the room for the command, which has the folder given,
+    /// with the index and the branches when it gets those of its own.
     /// `refused` gets the reason when git is kept from making its commit.
     fn start(
         &mut self,
         folder: &Folder,
         run: &Run,
         index: Option<&OwnIndex>,
+        branches: Option<&OwnBranches>,
         refused: &mut Option<Vec<u8>>,
         ends: &Ends,
     ) -> Result<Done, Broken> {
@@ -438,6 +482,15 @@ impl Room {
             environment.push(Variable {
                 name: text(b"GIT_INDEX_FILE"),
                 value: text(index.path().as_os_str().as_bytes()),
+            });
+        }
+        if let Some(branches) = branches {
+            let inside = self.moved(branches.real().as_os_str().as_bytes());
+            let inside = inside.expect("the branches lie in a git folder of the checkout");
+            holds.moved.push(Moved {
+                source: full(branches.folder().as_os_str().as_bytes()),
+                path: full(&inside),
+                can_be_changed: branches.is_locked(),
             });
         }
         let start_folder = self.start_folder(run);

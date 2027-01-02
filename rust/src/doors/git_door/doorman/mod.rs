@@ -5,6 +5,7 @@
 //! which `docs/design/git.md` tells about, ends what is left of them, and removes the locks that git left.
 
 mod attributes;
+mod branches;
 mod changes;
 pub mod commands;
 mod covers;

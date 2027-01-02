@@ -278,6 +278,22 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 	if got.Code == 0 || !strings.Contains(got.Errors, "closed.txt, which is closed in this tent by ") || staged != "A  closed.txt\n" {
 		t.Errorf("a hard reset over a closed staged file ended with %d, wrote %q and left %q", got.Code, got.Errors, staged)
 	}
+	// It also gives up a pick that did not fit. The file of the picked commit is not in the branch without commits.
+	tenttest.Git(t, unborn, "rm", "--quiet", "--cached", "closed.txt")
+	commitFiles(t, unborn, "old", "x")
+	commitFiles(t, unborn, "new", "x")
+	tenttest.Git(t, unborn, "tag", "picked")
+	tenttest.Git(t, unborn, "checkout", "--quiet", "--orphan", "bare")
+	tenttest.Git(t, unborn, "rm", "--quiet", "--force", "x")
+	under := filepath.Join(unborn, ".git", "CHERRY_PICK_HEAD")
+	got = project.InTent(t, "unborn", "git cherry-pick picked")
+	if _, err := os.Lstat(under); got.Code != 1 || err != nil {
+		t.Fatalf("a pick before the first commit ended with %d and wrote %q; want 1 and a pick under way", got.Code, got.Errors)
+	}
+	got = project.InTent(t, "unborn", "git reset --hard")
+	if _, err := os.Lstat(under); got.Code != 0 || !os.IsNotExist(err) {
+		t.Errorf("a hard reset of a pick ended with %d and wrote %q; want 0 and no pick under way", got.Code, got.Errors)
+	}
 
 	// An empty folder holds the place of a protected one that is missing, and counts as locked.
 	lacking := project.MakeRepository(t, "lacking")

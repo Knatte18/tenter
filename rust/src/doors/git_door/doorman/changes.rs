@@ -25,6 +25,10 @@ use crate::look_up::{as_path, clean, join, name_of, parent};
 /// What git writes for the mode of a submodule.
 const SUBMODULE_MODE: &[u8] = b"160000";
 
+/// The words of a refusal of a command that needs a commit before the first one.
+pub(super) const NO_COMMIT_YET: &[u8] =
+    b"the checked-out branch has no commit yet: nothing was changed";
+
 /// The input of git, and its last arguments.
 type Given = (Vec<u8>, Vec<Vec<u8>>);
 
@@ -159,8 +163,16 @@ impl Room {
         }
         let source = match &request.source {
             Some(written) => Some(self.commit_id(written.as_bytes(), ends)?),
+            // Git would read HEAD itself, and the branch can have moved by then.
+            None if work == Work::Unstage || work == Work::Restore && request.has("--staged") => {
+                self.head_id(ends)?
+            }
             None => None,
         };
+        // Without the name of a commit, git would read HEAD itself, and one can have come there by then.
+        if work == Work::Restore && request.has("--staged") && source.is_none() {
+            return Err(NO_COMMIT_YET.to_vec());
+        }
         let planned = match work {
             Work::Move => self.plan_move(request).map_err(Unanswered::from),
             Work::Remove => self.plan_removal(request, ends),
@@ -464,7 +476,6 @@ impl Room {
         ends: &Ends,
     ) -> Result<Planned, Unanswered> {
         let request = taken.request();
-        let from_index = !request.has("--staged") && source.is_none();
         let restoring = match taken.command().work {
             Work::Unstage => Restoring {
                 tree: source.or(Some("HEAD")),
@@ -477,12 +488,12 @@ impl Room {
                 removes: false,
             },
             _ => Restoring {
-                tree: source.or((!from_index).then_some("HEAD")),
+                tree: source,
                 writes_files: request.has("--worktree") || !request.has("--staged"),
                 removes: true,
             },
         };
-        // Before the first commit, the index can only lose files, and git says itself when it needs a commit.
+        // Before the first commit, the index can only lose files.
         if restoring.tree == Some("HEAD") && self.head(ends)?.is_empty() {
             return Ok(Planned::default());
         }

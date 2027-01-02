@@ -1718,6 +1718,293 @@ fn takes_of_an_add_and_a_commit_only_what_it_can() {
     }
 }
 
+/// One command that reads a branch which another git can move meanwhile: it is carried out or refused.
+struct Moving {
+    name: &'static str,
+    has_tables: bool,
+    /// Whether the other git moves the branch already when the doorman reads your name.
+    is_early: bool,
+    /// A part of the words of the refusal, for a command that is refused.
+    refusal: Option<&'static str>,
+    /// The checkout that the command works in: `project`, or its worktree `tree`.
+    checkout: &'static str,
+    moved: &'static str,
+    /// The command and what else the request holds.
+    fields: Value,
+    /// The branch that is checked out afterwards.
+    branch: &'static str,
+    /// What the file `kept` holds afterwards, when it is there.
+    kept: Option<&'static str>,
+    /// Whether the answer says that the branch was moved.
+    is_told: bool,
+}
+
+/// Makes a repository with a worktree beside it. The branch `target` can be judged,
+/// and the next commit, on `bad`, adds a link that leads out.
+fn repository_with_a_bad_commit(name: &str, has_tables: bool) -> Project {
+    let project = Project::new(name);
+    let folder = &project.folder;
+    let form: &[&str] = if has_tables {
+        &["--ref-format=reftable"]
+    } else {
+        &[]
+    };
+    git(folder, &[&["init", "-q", "-b", "main"], form].concat());
+    for (branch, content) in [
+        ("main", "first\n"),
+        ("target", "judged\n"),
+        ("bad", "bad\n"),
+    ] {
+        if branch != "main" {
+            git(folder, &["checkout", "-q", "-b", branch]);
+        }
+        write(&folder.join("kept"), content);
+        if branch == "bad" {
+            symlink("/etc/passwd", folder.join("evil")).unwrap();
+        }
+        git(folder, &["add", "--all"]);
+        git(folder, &["commit", "-q", "-m", branch]);
+    }
+    git(folder, &["checkout", "-q", "main"]);
+    git(folder, &["worktree", "add", "-q", "-b", "side", "../tree"]);
+    fs::create_dir(project.around.join("camp")).unwrap();
+    project
+}
+
+#[test]
+fn a_branch_that_moves_after_the_judging_brings_no_other_files() {
+    let usual = || Moving {
+        name: "",
+        has_tables: false,
+        is_early: false,
+        refusal: None,
+        checkout: "project",
+        moved: "target",
+        fields: json!({"command": "switch", "source": raw("target")}),
+        branch: "target",
+        kept: Some("judged\n"),
+        is_told: true,
+    };
+    let checkout = || json!({"command": "checkout", "source": raw("target")});
+    let on_main = || Moving {
+        moved: "main",
+        branch: "main",
+        kept: Some("first\n"),
+        ..usual()
+    };
+    let refused_unborn = || Moving {
+        moved: "unborn",
+        branch: "unborn",
+        kept: Some("first\n"),
+        refusal: Some("has no commit yet"),
+        is_told: false,
+        ..usual()
+    };
+    let cases = [
+        Moving {
+            name: "switch",
+            ..usual()
+        },
+        Moving {
+            name: "checkout in a worktree",
+            checkout: "tree",
+            fields: checkout(),
+            ..usual()
+        },
+        Moving {
+            // The branches are locked meanwhile, so the other git cannot move one.
+            name: "switch with tables",
+            has_tables: true,
+            is_told: false,
+            ..usual()
+        },
+        Moving {
+            name: "checkout with tables in a worktree",
+            has_tables: true,
+            checkout: "tree",
+            fields: checkout(),
+            ..usual()
+        },
+        Moving {
+            name: "checkout of HEAD",
+            fields: json!({"command": "checkout", "options": ["--force"], "source": raw("HEAD")}),
+            ..on_main()
+        },
+        Moving {
+            name: "checkout of a new branch",
+            fields: json!({"command": "checkout", "options": ["--force"], "new_name": raw("new")}),
+            branch: "new",
+            is_told: false,
+            ..on_main()
+        },
+        Moving {
+            name: "restore from HEAD",
+            fields: json!({
+                "command": "restore", "options": ["--staged", "--worktree"], "paths": [raw(".")]
+            }),
+            is_told: false,
+            ..on_main()
+        },
+        Moving {
+            name: "reset before the first commit",
+            moved: "unborn",
+            fields: json!({"command": "reset", "options": ["--hard"]}),
+            branch: "unborn",
+            kept: None,
+            is_told: false,
+            ..usual()
+        },
+        Moving {
+            name: "checkout of a new branch before the first commit",
+            moved: "unborn",
+            fields: json!({"command": "checkout", "options": ["--force"], "new_name": raw("new")}),
+            branch: "new",
+            kept: Some("first\n"),
+            is_told: false,
+            ..usual()
+        },
+        Moving {
+            name: "detach before the first commit",
+            fields: json!({"command": "switch", "options": ["--detach"]}),
+            ..refused_unborn()
+        },
+        Moving {
+            name: "restore before the first commit",
+            fields: json!({
+                "command": "restore", "options": ["--staged", "--worktree"], "paths": [raw(".")]
+            }),
+            ..refused_unborn()
+        },
+        Moving {
+            // The lock of the branches is taken after your name is read.
+            name: "switch with tables of a branch that is moved before they are locked",
+            has_tables: true,
+            is_early: true,
+            refusal: Some("was moved while the command was judged"),
+            branch: "main",
+            kept: Some("first\n"),
+            is_told: false,
+            ..usual()
+        },
+    ];
+    for (number, case) in cases.into_iter().enumerate() {
+        let name = case.name;
+        let project =
+            repository_with_a_bad_commit(&format!("doorman-moving-{number}"), case.has_tables);
+        let around = &project.around;
+        let folder = around.join(case.checkout);
+        if case.moved == "unborn" {
+            git(&folder, &["checkout", "-q", "--orphan", "unborn"]);
+        } else if case.moved == "main" {
+            write(&folder.join("kept"), "changed\n");
+        }
+        // The first room is that for questions, and the doorman has judged once it makes the second.
+        let moved = format!("refs/heads/{}", case.moved);
+        let script = format!(
+            "/usr/bin/mkdir '{}' 2>/dev/null || /usr/bin/git -C '{}' update-ref {moved} refs/heads/bad \
+             </dev/null >/dev/null 2>&1\n\
+             exec /usr/bin/bwrap \"$@\"",
+            around.join("asked").display(),
+            project.folder.display()
+        );
+        project.stand_in_for_bwrap("bwrap", &script);
+
+        let mut places = vec![
+            ("/usr", "read"),
+            ("project", "write"),
+            ("project/.git", "locked"),
+            ("tree", "write"),
+            ("tree/.git", "locked"),
+        ];
+        let repositories = [
+            ("project", "project/.git", "project/.git"),
+            ("tree", "project/.git/worktrees/tree", "project/.git"),
+        ];
+        let mut git_program = PathBuf::from("/usr/bin/git");
+        if case.is_early {
+            // The git that reads your name runs outside the rooms, and only when you have settings. Unlike a git
+            // in a room, it is given the file.
+            fs::create_dir(around.join("home")).unwrap();
+            write(&around.join("home/.gitconfig"), "[user]\n\tname = You\n");
+            fs::create_dir(around.join("tools")).unwrap();
+            git_program = around.join("tools/git");
+            let script = format!(
+                "#!/bin/sh\n\
+                 case \"$*\" in *--file*'(user|author|committer)'*)\n\
+                 /usr/bin/git -C '{}' update-ref {moved} refs/heads/bad </dev/null >/dev/null 2>&1 ;;\n\
+                 esac\n\
+                 exec /usr/bin/git \"$@\"\n",
+                project.folder.display()
+            );
+            install_script(&git_program, &script);
+            places.push(("tools", "read"));
+        }
+        let mut list = finished(around, &places, &repositories);
+        list["home"] = raw(around.join("home").as_os_str().as_bytes());
+        list["widest"] = json!([place(around.as_os_str().as_bytes(), "read")]);
+        list["git_commands"] = ["switch", "checkout", "restore", "reset"].map(raw).into();
+        let list = list.to_string();
+        let camp = around.join("camp");
+        let tent = Tent {
+            list: list.as_bytes(),
+            others: &[],
+            git: &git_program,
+            bwrap: &around.join("bwrap"),
+            maker: Path::new(TENTER),
+            camp_folder: &camp,
+            variables: &[],
+            settings_limit: Duration::from_secs(60),
+            command_limit: Duration::from_secs(60),
+            report: Arc::new(|words: &[u8]| panic!("{}", String::from_utf8_lossy(words))),
+        };
+        let mut fields = case.fields;
+        fields["folder"] = raw(folder.as_os_str().as_bytes());
+        let taken = read_request(request(fields).as_slice())
+            .map_err(|words| String::from_utf8(words).unwrap())
+            .unwrap();
+        let done = carry_out(&tent, &taken, &Ends::default())
+            .map(|done| (done.code, done.errors))
+            .map_err(|words| String::from_utf8_lossy(&words).into_owned());
+        let errors = match (done, case.refusal) {
+            (Ok((code, errors)), None) => {
+                let errors = String::from_utf8_lossy(&errors).into_owned();
+                assert_eq!(code, 0, "{name}: {errors}");
+                errors
+            }
+            (Err(words), Some(refusal)) => {
+                assert!(words.contains(refusal), "{name}: {words}");
+                words
+            }
+            (Ok((code, _)), Some(_)) => panic!("{name}: ended with {code} and no refusal"),
+            (Err(words), None) => panic!("{name}: {words}"),
+        };
+        let evil = folder.join("evil");
+        assert!(!evil.is_symlink(), "{name}: {errors}");
+        let kept = fs::read_to_string(folder.join("kept")).ok();
+        assert_eq!(kept.as_deref(), case.kept, "{name}: {errors}");
+        let branch = git_output(&folder, &["symbolic-ref", "HEAD"]);
+        let branch = String::from_utf8_lossy(&branch);
+        assert_eq!(branch, format!("refs/heads/{}\n", case.branch), "{name}");
+        let is_told = errors.contains("was moved while git worked");
+        assert_eq!(is_told, case.is_told, "{name}: {errors}");
+        // A refused command starts no second room, so nothing says where the branch is.
+        if case.refusal.is_none() {
+            let ids = git_output(&folder, &["rev-parse", &moved, "refs/heads/bad"]);
+            let ids = String::from_utf8_lossy(&ids);
+            let (now, bad) = ids.trim().split_once('\n').unwrap();
+            let is_locked = case.has_tables && case.checkout == "project";
+            assert_eq!(now == bad, !is_locked, "{name}: where the branch is");
+        }
+        let lock = project.folder.join(".git/reftable/tables.list.lock");
+        assert!(!lock.exists(), "{name}");
+
+        // A git that reads the moved branch by its name makes the link.
+        git(&folder, &["update-ref", &moved, "refs/heads/bad"]);
+        git(&folder, &["checkout", "-q", "--force", case.moved]);
+        assert!(evil.is_symlink(), "{name}");
+    }
+}
+
 /// Makes a live tent that can write in the project, with these places beside, and with the git given outside it.
 fn add_tent(project: &Project, name: &str, git: &Path, places: &[(&str, &str)]) -> LiveTent {
     let own = [

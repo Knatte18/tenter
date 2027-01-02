@@ -640,6 +640,7 @@ So the two fit together, and a tent goes on when the file that made it is gone.
   - In both, the user is called `tenter`.
   - A room where git writes in the project's files and in the git folder has that folder a second time,
     [at a path made at random](git.md#commands-on-branches-and-commits) below `/run/tenter`, through `moved` in the list.
+    The copy of the branches that a git which goes to a branch gets lies there in the same way.
 - **Each room has a folder of its own**, in `rooms` in the camp's folder.
   It holds the list, the outcome file, the first process file and a lock, which the child holds for as long as it lives.
   The doorman removes the folder when the room is over.

@@ -427,6 +427,22 @@ The doorman looks up each name itself, and gives git the full name of a commit o
 - `git switch` goes to a commit only with `--detach`.
 - A new name is refused when git has no room for it, or could take it for an option.
 
+**The files come only from the commit that the doorman judged**, also when another git moves the branch meanwhile.
+Where git takes the name of a commit, it gets the full one. This holds for `HEAD` too, as in `git restore --staged`.
+Before the first commit there is none to give, so `git restore --staged` and `--detach` without a commit are refused there,
+and `git checkout -f -b <new>` runs without `-f`.
+To go to a branch, git needs its name, and would look up the commit again.
+So for `git switch <branch>` and `git checkout <branch>`, the room has a copy of the branches
+in the place of `refs/heads`, in which the branch names the judged commit.
+When the branch has moved once git is done, `HEAD` is on it all the same, with the files of the judged commit,
+and the answer says so.
+
+- In a repository that keeps its branches in tables (`reftable`), the room has a copy of the tables.
+  The doorman holds their lock while it copies them, and refuses the command when the branch has moved by then.
+- In the main checkout of such a repository, `HEAD` lies in the same tables.
+  The doorman therefore holds the lock until git is done, and then puts the changed tables in the place of the old.
+  Another git that changes a branch of that repository meanwhile fails, and says that the tables are locked.
+
 **The doorman refuses the whole command, as [above](#commands-that-change-files), when it cannot change one of the files.**
 The files that differ between the checked-out commit and the target decide it,
 so a closed file that git ignores and only the target holds counts too.

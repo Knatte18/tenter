@@ -227,6 +227,7 @@ Every request that the proxy judges must be there, by a line or in a count.
 | Hold the worktree up, or leave a process behind, when a command is cut off while a room is made | End such a room |
 | Read a file of another checkout from a git room | Read it when the repository includes a settings file |
 | Have a command fail by removing a folder that its room has a place in | Make the room without it |
+| Check out a commit that was not judged, by moving the branch between the judging and the command | Get the files of the judged commit |
 
 For the rows about questions, and for the locks of the room that changes files, an attacking program takes the place of git.
 After the attacks the test runs `git status` outside, and nothing the attacker planted may start.
