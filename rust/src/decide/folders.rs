@@ -1,14 +1,14 @@
 //! Settles which missing folders are made, and which lines are skipped and for what reason.
 
-use std::mem;
+use std::{mem, ptr};
 
 use super::levels::{Decisions, Level, full_path, strongest};
-use super::lines::{Gathered, Source, text};
+use super::lines::{CoveringLine, Gathered, MissingFolder, Source, text};
 use crate::finished::{Folder, Kind, List, Skipped};
 use crate::list::is_covered;
 use crate::policy::{Key, PathLine};
 
-impl Gathered<'_> {
+impl<'a> Gathered<'a> {
     /// Records that a line, or a name in one, opens and closes nothing.
     pub fn skip(
         &mut self,
@@ -51,6 +51,7 @@ impl Gathered<'_> {
                 let rule = self.rule_for(held.line, &held.from, hit);
                 if held.line.key != Key::Exclude {
                     self.add_links(&hit.links, &held.from);
+                    self.add_covered_path(held.line, &held.from, hit.path.clone());
                 }
                 self.add_rule(hit.path.clone(), rule);
                 is_used = true;
@@ -66,6 +67,20 @@ impl Gathered<'_> {
             }
         }
         self.held = all_held;
+    }
+
+    /// Adds the looked-up path to what the line covers.
+    fn add_covered_path(&mut self, line: &'a PathLine, from: &Source, path: Vec<u8>) {
+        // Each line has one record, since the paths of a line are judged together.
+        let mut covering = self.covering.iter_mut();
+        match covering.find(|covering| ptr::eq(covering.line, line)) {
+            Some(covering) => covering.paths.push(path),
+            None => self.covering.push(CoveringLine {
+                line,
+                from: from.clone(),
+                paths: vec![path],
+            }),
+        }
     }
 
     /// Records that the folder at the path must be made before the tent is.
@@ -88,10 +103,22 @@ impl Gathered<'_> {
 
     /// Closes the missing folders under `exclude` that must be made, and skips the others, which stay recorded.
     /// One must be made when `decided` opens the folder around it for writing.
+    /// Nothing is said of the others that a `*` led to when the line covers something else.
     pub fn settle_missing_folders(&mut self, decided: &Decisions) {
-        for folder in mem::take(&mut self.missing_folders) {
+        let is_to_make = |folder: &MissingFolder| {
             let around = decided.nearest(&folder.path);
-            if !around.is_some_and(|around| around.kind == Kind::Write) {
+            around.is_some_and(|around| around.kind == Kind::Write)
+        };
+        let folders = mem::take(&mut self.missing_folders);
+        let made = folders.iter().filter(|folder| is_to_make(folder));
+        let covering = self.covering.iter().map(|covering| covering.line);
+        let used: Vec<&PathLine> = made.map(|folder| folder.line).chain(covering).collect();
+        for folder in folders {
+            if !is_to_make(&folder) {
+                if folder.rule.is_starred && used.iter().any(|line| ptr::eq(*line, folder.line)) {
+                    self.missing_folders.push(folder);
+                    continue;
+                }
                 let reason = [folder.path.as_slice(), b" does not exist"].concat();
                 let line_text = folder.line.text.as_bytes();
                 self.skip(

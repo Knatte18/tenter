@@ -131,6 +131,14 @@ pub struct HeldLine<'a> {
     pub is_used: bool,
 }
 
+/// A line with what it covers that is there, or that is made.
+pub struct CoveringLine<'a> {
+    pub line: &'a PathLine,
+    pub from: Source,
+    /// The looked-up paths, of which there is at least one.
+    pub paths: Vec<Vec<u8>>,
+}
+
 /// A missing folder under `exclude`, which is made when it lies in a folder the agent can write in.
 pub struct MissingFolder<'a> {
     pub path: Vec<u8>,
@@ -213,6 +221,7 @@ pub struct Gathered<'a> {
     pub excluded_links: Vec<ExcludedLink<'a>>,
     pub written: Vec<WrittenPath<'a>>,
     pub held: Vec<HeldLine<'a>>,
+    pub covering: Vec<CoveringLine<'a>>,
     pub missing_folders: Vec<MissingFolder<'a>>,
     pub folders_to_make: Vec<Folder>,
     pub skipped: Vec<Skipped>,
@@ -251,6 +260,7 @@ impl<'a> Gathered<'a> {
             excluded_links: Vec::new(),
             written: Vec::new(),
             held: Vec::new(),
+            covering: Vec::new(),
             missing_folders: Vec::new(),
             folders_to_make: Vec::new(),
             skipped: Vec::new(),
@@ -295,6 +305,7 @@ impl<'a> Gathered<'a> {
         self.guard_repositories()?;
         self.add_files()?;
         self.skip_unmatched_names();
+        self.skip_lines_closed_by_names();
         Ok(())
     }
 
@@ -473,6 +484,7 @@ impl<'a> Gathered<'a> {
     ) -> Result<(), Refused> {
         let mut is_used = false;
         let mut missing = Vec::new();
+        let mut covered = Vec::new();
         for reached in hits {
             let hit = match reached {
                 Reached::Path(hit) => hit,
@@ -507,7 +519,20 @@ impl<'a> Gathered<'a> {
                 missing.push(hit);
                 continue;
             }
-            is_used |= self.add_hit(line, names_folder, from, hit)?;
+            // Whether a missing folder under exclude is made is settled later.
+            let is_there = hit.exists || line.key != Key::Exclude;
+            let path = hit.path.clone();
+            if self.add_hit(line, names_folder, from, hit)? {
+                is_used = true;
+                covered.extend(is_there.then_some(path));
+            }
+        }
+        if !covered.is_empty() {
+            self.covering.push(CoveringLine {
+                line,
+                from: from.clone(),
+                paths: covered,
+            });
         }
         if !missing.is_empty() {
             self.held.push(HeldLine {

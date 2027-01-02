@@ -2,7 +2,7 @@
 
 use super::held::is_tenters_own;
 use super::levels::{Decisions, Level};
-use super::lines::{ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, TargetFate};
+use super::lines::{ExcludedLink, GIT_NAME, Gathered, RECORDS_NAME, Rule, TargetFate, matches};
 use super::look_up::{
     Link, as_path, explain, is_dead_end, is_folder, is_out_of_reach, look_up, name_of, parent,
     shut_links,
@@ -63,7 +63,7 @@ impl<'a> Gathered<'a> {
     }
 
     /// Closes what the link at the path leads to for each bare name under `exclude` that covers the link.
-    /// It also keeps a link that has the place of a protected name.
+    /// It also keeps a link that has the place of a protected name, and a bare name that opens the link has a use.
     pub fn match_link(&mut self, path: &[u8], is_in_policy_folder: bool) -> Result<(), Refused> {
         let name = name_of(path);
         if name == GIT_NAME {
@@ -80,8 +80,11 @@ impl<'a> Gathered<'a> {
             return Ok(());
         }
         for at in 0..self.search.names.len() {
-            if self.search.names[at].closes(name) {
+            let bare = &mut self.search.names[at];
+            if bare.closes(name) {
                 self.close_through_link(at, path)?;
+            } else if matches(&bare.pattern, name) {
+                bare.is_matched = true;
             }
         }
         Ok(())

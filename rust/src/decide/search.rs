@@ -12,9 +12,11 @@ use super::lines::{
     matches,
 };
 use super::links_out::LinksIn;
-use super::look_up::{as_path, explain, is_folder, join, list_folder, name_of, names, parent};
+use super::look_up::{
+    as_path, explain, is_folder, join, list_folder, name_of, names, parent, way_to_read,
+};
 use super::made::{is_guarded, is_out_of_reach};
-use super::making::Refused;
+use super::making::{Refused, position_text, refuse_at};
 use crate::finished::Skipped;
 use crate::policy::{Key, PathLine, is_protected};
 use crate::repositories::Checkout;
@@ -156,6 +158,91 @@ impl Gathered<'_> {
         }
     }
 
+    /// Records the lines that open nothing, since bare names under `exclude` close all that they cover.
+    pub fn skip_lines_closed_by_names(&mut self) {
+        let opening = self.covering.iter();
+        let of_paths = opening
+            .filter(|covering| covering.line.key != Key::Exclude)
+            .map(|covering| {
+                let closing = self.name_closing_all(covering.paths.iter());
+                (&covering.from, covering.line, closing)
+            });
+        let names = self.search.names.iter();
+        let of_names = names
+            .filter(|bare| bare.level != Level::Closed)
+            .map(|bare| {
+                let closing = self.name_closing_all(self.paths_of(bare));
+                (&bare.from, bare.line, closing)
+            });
+        let closed: Vec<(Source, &PathLine, Vec<u8>)> = of_paths
+            .chain(of_names)
+            .filter_map(|(from, line, closing)| {
+                let name = closing?;
+                let reason: [&[u8]; 5] = [
+                    b"exclude: ",
+                    name.line.text.as_bytes(),
+                    b" (",
+                    &position_text(name.from.position.as_ref()),
+                    b") closes all that the line opens",
+                ];
+                Some((from.clone(), line, reason.concat()))
+            })
+            .collect();
+        for (from, line, reason) in closed {
+            self.skip(&from, line.key.word(), line.text.as_bytes(), &reason);
+        }
+    }
+
+    /// Returns the bare name under `exclude` that closes the first of the looked-up paths,
+    /// when there is a path and such a name closes each of them.
+    fn name_closing_all<'p>(
+        &self,
+        mut paths: impl Iterator<Item = &'p Vec<u8>>,
+    ) -> Option<&BareName<'_>> {
+        let first = self.name_closing(paths.next()?)?;
+        paths
+            .all(|path| self.name_closing(path).is_some())
+            .then_some(first)
+    }
+
+    /// Returns the looked-up paths that the bare name has a rule for.
+    fn paths_of<'b>(&'b self, bare: &'b BareName) -> impl Iterator<Item = &'b Vec<u8>> {
+        // Several names in one list share a position, so the name of the path must fit too.
+        let is_its =
+            |rule: &Rule| rule.level == bare.level && rule.from.position == bare.from.position;
+        let ruled = self.rules.iter().filter(move |(path, rules)| {
+            matches(&bare.pattern, name_of(path)) && rules.iter().any(is_its)
+        });
+        ruled.map(|(path, _)| path)
+    }
+
+    /// Returns the bare name under `exclude` that closes the looked-up path itself, when one does.
+    fn name_closing(&self, path: &[u8]) -> Option<&BareName<'_>> {
+        let wins = strongest(self.rules.get(path)?)?;
+        let mut names = self.search.names.iter();
+        names.find(|bare| {
+            wins.level == Level::Closed
+                && bare.from.position == wins.from.position
+                && bare.closes(name_of(path))
+        })
+    }
+
+    /// Refuses the line that decides for the path, which could not be read, or no line when none does.
+    /// The reason begins with the fault, and says what the user can do when that is known.
+    pub fn refuse_unread(&self, fault: &[u8], path: &[u8], error: &io::Error) -> Refused {
+        let mut reason = [fault, explain(error, path).as_slice()].concat();
+        let way = way_to_read(path);
+        if !way.is_empty() {
+            reason.extend(way);
+            reason
+                .extend_from_slice(b", or move the folder out of what the policy opens and closes");
+        }
+        match self.line_around(path) {
+            Some(from) => refuse_at(from, reason),
+            None => Refused::without_line(&reason),
+        }
+    }
+
     /// Sets the rules to those given and those found, and forgets what the round before filled in.
     fn start_round(&mut self, given: &BTreeMap<Vec<u8>, Vec<Rule>>) {
         self.rules.clone_from(given);
@@ -277,8 +364,8 @@ impl Gathered<'_> {
     /// what a rule or a name may cover. It notes the links there.
     fn steps_in(&mut self, folder: &[u8], by_policy: bool) -> Result<Vec<Step>, Refused> {
         let entries = entries(folder).map_err(|error| {
-            let start = b"tenter cannot look for names to lock and close: ";
-            Refused::without_line(&[start, explain(&error, folder).as_slice()].concat())
+            let fault = b"tenter cannot look for names to lock and close: ";
+            self.refuse_unread(fault, folder, &error)
         })?;
         let ruled = self.search.ruled.get(folder);
         let mut steps = Vec::new();

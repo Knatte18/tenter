@@ -38,7 +38,7 @@ pub(super) fn mistake_behind(
     };
     let colon_in = |line: usize| {
         let key = key_without_space(text_of(line))?;
-        Some((line, colon_reason(key)))
+        can_begin_with_key(&lines, line).then(|| (line, colon_reason(key)))
     };
     match error.info() {
         "while parsing a block mapping, did not find expected key" => tab_outside(at),
@@ -51,12 +51,7 @@ pub(super) fn mistake_behind(
         }
         // This also comes after a line that holds no key, such as an address with a port.
         "mapping values are not allowed in this context" => {
-            // The rest of a long command can look like a key that is glued to its value.
-            tab_in(at).or_else(|| {
-                before
-                    .filter(|&line| !goes_on_with_text(&lines, line))
-                    .and_then(colon_in)
-            })
+            tab_in(at).or_else(|| before.and_then(colon_in))
         }
         "':' may not precede any of `[{` in flow mapping" => {
             let start: String = source.chars().take(error.marker().index()).collect();
@@ -99,37 +94,25 @@ impl Reader {
     }
 }
 
-/// Reports whether the line with this number, counted from 1, goes on with a text that begins above it.
-fn goes_on_with_text(lines: &[&str], line: usize) -> bool {
+/// Reports whether a key surely stands first on the line with this number, counted from 1:
+/// no line above is indented less, or the nearest such line holds a known key at the left edge and nothing else.
+/// Any other line can go on with a text that begins above it, such as a long command.
+fn can_begin_with_key(lines: &[&str], line: usize) -> bool {
     let (above, from) = lines.split_at(line - 1);
     let column = key_column(from[0]);
-    let owner = above
-        .iter()
-        .rposition(|text| has_content(text) && key_column(text) < column);
-    let Some(owner) = owner else {
-        return false;
-    };
-    // The text begins beside the key, or on the first line below it.
-    let begins_below = || {
-        let first = above[owner + 1..].iter().find(|text| has_content(text));
-        first.is_some_and(|first| {
-            !first.contains(':') && !first.trim_start().starts_with(['-', '[', '{', '?'])
-        })
-    };
-    holds_text(above[owner]) || begins_below()
+    let mut above = above.iter().rev();
+    let owner = above.find(|text| has_content(text) && key_column(text) < column);
+    owner.is_none_or(|owner| {
+        let text = owner.split(" #").next().unwrap_or_default().trim();
+        let key = text.trim_start_matches("- ").strip_suffix(':');
+        // A deeper name can be one the user chose, which can be the same word as a key.
+        key_column(owner) == 0 && key.is_some_and(is_key)
+    })
 }
 
 /// Returns the number of bytes before the first word of the line, or before its key in an entry of a list.
 fn key_column(line: &str) -> usize {
     line.len() - line.trim_start().trim_start_matches("- ").len()
-}
-
-/// Reports whether a text stands after the key of the line, and not a list or a map in brackets.
-fn holds_text(line: &str) -> bool {
-    line.split_once(": ").is_some_and(|(_, after)| {
-        let value = after.trim_start();
-        !value.is_empty() && !value.starts_with(['#', '[', '{'])
-    })
 }
 
 /// Reports whether the line holds more than blanks and a comment.

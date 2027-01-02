@@ -253,16 +253,17 @@ impl Machine {
         let variables = variables
             .map(|&(name, value)| (name, self.filled(value)))
             .collect();
-        let set_rights = |rights| {
-            if let Some(folder) = asked.unsearchable {
+        let set_rights = |folder: Option<&str>, rights| {
+            if let Some(folder) = folder {
                 let folder = self.base.join(folder);
                 fs::set_permissions(folder, Permissions::from_mode(rights)).unwrap();
             }
         };
-        set_rights(0o400);
+        set_rights(asked.unsearchable, 0o400);
+        set_rights(asked.unreadable, 0);
         let answer = answer_to(&question, &variables);
         // The folder's removal at the end needs the right again.
-        set_rights(0o755);
+        set_rights(asked.unsearchable.or(asked.unreadable), 0o755);
         answer
     }
 
@@ -314,6 +315,8 @@ struct Asked<'a> {
     start: Option<&'a str>,
     /// A folder in the machine that can be listed, and not searched.
     unsearchable: Option<&'a str>,
+    /// A folder in the machine that gives no right at all. Only one of the two can be given.
+    unreadable: Option<&'a str>,
 }
 
 const ASKED: Asked = Asked {
@@ -328,6 +331,7 @@ const ASKED: Asked = Asked {
     with_uncopied: false,
     start: None,
     unsearchable: None,
+    unreadable: None,
 };
 
 /// Returns each variable or place of an answer as the texts of its two fields.
@@ -550,13 +554,18 @@ fn makes_or_skips_missing_folders() {
         "project/.git/",
         "project/file",
         "project/b -> a",
+        "project/.vscode -> a",
+        "project/.tenter/",
+        "project/_tenter/",
+        "project/.codex/",
+        "home/lib/",
         "seen/",
     ];
     let machine = Machine::new("missing", &tree);
     let answer = machine.ask(&Asked {
-        policy: "write: [., ./new/deep, ~/cache]\n\
-                 read: [./absent, BASE/seen]\n\
-                 exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache]\n\
+        policy: "write: [., ./new/deep, ~/cache, .vscode, ~/lib, .codex]\n\
+                 read: [./absent, BASE/seen, ./new]\n\
+                 exclude: [\"./*/private/\", ./shut/, ./gone, nothing/, BASE/seen/private/, ~/shut-cache, lib, new, .codex]\n\
                  sockets: [./.git]",
         pack: b"write: [~/shut-cache]\ncache: [~/fetched]",
         ..ASKED
@@ -568,8 +577,13 @@ fn makes_or_skips_missing_folders() {
         "write home/cache policy:2",
         "write home/fetched pack:2",
         "write project policy:2",
+        "closed-folder project/.codex policy:4",
         "locked project/.git",
+        "closed-folder project/.tenter",
+        "locked project/_tenter",
         "closed-folder project/a/private policy:4",
+        "closed-folder project/new policy:4",
+        "write project/new/deep policy:2",
         "closed-folder project/shut policy:4",
         "read seen policy:3",
     ];
@@ -591,10 +605,15 @@ fn makes_or_skips_missing_folders() {
         "./absent",
         "./gone",
         "nothing/",
+        "~/lib",
+        "./new",
+        ".codex",
         "seen/private/",
         "project/.git",
     ];
     assert_eq!(texts("skipped", "text"), skipped);
+    let closed = &texts("skipped", "reason")[3];
+    assert!(closed.contains("exclude: lib (policy:4)"), "{closed}");
 }
 
 /// The protected names that are folders, in the order that a list has them in.
@@ -1188,20 +1207,28 @@ fn refuses_lines_with_file_and_line() {
             Asked { unsearchable: Some("project/d"), ..asked("read: [./two, ./one]") },
             "policy", 2, "project/one, which leads to"),
         ("folder that cannot be looked at", &["project/d/e/"],
-            Asked { unsearchable: Some("project/d"), ..asked("write: [.]") }, "", 0,
+            Asked { unsearchable: Some("project/d"), ..asked("write: [.]") }, "policy", 2,
             "project/d/e: Permission denied (os error 13): the folder project/d cannot be entered: \
              give the right back with chmod u+x project/d"),
+        ("open folder that cannot be read", &["project/shut/"],
+            Asked { unreadable: Some("project/shut"), ..asked("write: [.]") }, "policy", 2,
+            "names to lock and close: project/shut: Permission denied (os error 13): the folder project/shut cannot be read: \
+             give the right back with chmod u+rx project/shut, or move the folder out of what the policy opens"),
+        ("closed folder that cannot be read", &["project/shut/"],
+            Asked { unreadable: Some("project/shut"), ..asked("write: [.]\nexclude: [./shut]") }, "policy", 3,
+            "has a second name that is open: project/shut: Permission denied (os error 13): \
+             the folder project/shut cannot be read: give the right back with chmod u+rx project/shut, or move"),
         ("closed file that cannot be looked at", &["project/d/.env"],
             Asked { unsearchable: Some("project/d"), ..asked("write: [.]\nexclude: [.env]") }, "", 0,
             "look at what it is to close: project/d/.env: Permission denied (os error 13): the folder project/d cannot"),
         (".git that cannot be looked at", &["project/d/.git/"],
-            Asked { unsearchable: Some("project/d"), ..asked("write: [.]") }, "", 0,
+            Asked { unsearchable: Some("project/d"), ..asked("write: [.]") }, "policy", 2,
             "project/d/.git: Permission denied (os error 13): the folder project/d cannot be entered"),
         ("closed folder that cannot be searched", &["project/d/e"],
-            Asked { unsearchable: Some("project/d"), ..asked("write: [.]\nexclude: [./d]") }, "", 0,
+            Asked { unsearchable: Some("project/d"), ..asked("write: [.]\nexclude: [./d]") }, "policy", 3,
             "project/d/e: Permission denied (os error 13): the folder project/d cannot be entered"),
         ("folder that cannot be searched, with a name that a shell would run", &["project/a'; b/e/"],
-            Asked { unsearchable: Some("project/a'; b"), ..asked("write: [.]") }, "", 0,
+            Asked { unsearchable: Some("project/a'; b"), ..asked("write: [.]") }, "policy", 2,
             r#"chmod u+x 'project/a'"'"'; b'"#),
         ("closed file open by another name", &["project/.env", "project/copy = project/.env"],
             asked("write: [.]\nexclude: [.env]"), "policy", 3, "project/copy"),

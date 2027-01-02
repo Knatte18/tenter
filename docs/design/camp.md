@@ -499,11 +499,16 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
 - the policy or a pack has a key it does not know, such as `exlude`, or a value of the wrong kind;
 - a protected name, `_tenter` or `.tenter` that is itself a symbolic link lies in a folder open for writing,
   where the agent could replace it; no new tent starts until the link is gone;
+  this does not hold for a name that the policy opens by its [bare name](paths.md#names-tenter-protects),
+  since the agent may change that one anyway;
 - a `.git` file or link leads to [its git folder](git.md#worktrees) through a link that lies in such a folder;
 - a closed file has a second name, a so-called hard link, in a place the agent reaches, and that name is not closed,
   since the agent could read it by that name;
 - a file in `_tenter` or under a protected name has a second name in a folder the agent can write in,
   and that name is not locked, since the agent could change the file by it;
+- you have no right to read a folder of your own that the policy opens or closes,
+  since a file in it can have a second name, or a name that must be locked or closed;
+  give yourself the right with `chmod u+rx`, or move the folder out of what the policy opens and closes;
 - the list has more places than `bwrap` can take, just under 3000; tenter names the folder that holds the most.
   From 1000 places the start takes about a second longer. Tenter then says so, and that `--write` gives fewer.
 
@@ -514,6 +519,8 @@ Tenter names it in one line when the policy itself lists it, and `tenter show` n
 Only `tenter show` names a bare name under `exclude` that matches nothing, such as `.env` in a project without one:
 the line is no mistake, and a warning at every start would teach you to overlook the others.
 A path under `exclude` that does not exist is more likely a typing error, and `tenter run` warns about it.
+A place that a `*` led to is the exception when the line covers something else,
+as [folders that are missing](paths.md#folders-that-are-missing) says.
 
 ## Where things lie
 

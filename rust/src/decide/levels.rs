@@ -95,6 +95,20 @@ pub fn strongest(rules: &[Rule]) -> Option<&Rule> {
 }
 
 impl Gathered<'_> {
+    /// Returns the line whose rule wins for the path, or else for the nearest folder around it that a line decides for.
+    pub fn line_around(&self, mut path: &[u8]) -> Option<&Source> {
+        loop {
+            let wins = self.rules.get(path).and_then(|rules| strongest(rules));
+            if let Some(rule) = wins.filter(|rule| rule.from.position.is_some()) {
+                return Some(&rule.from);
+            }
+            if path == b"/" {
+                return None;
+            }
+            path = parent(path);
+        }
+    }
+
     /// Weighs the rules for every path.
     pub fn decide(&self) -> Result<Decisions, Refused> {
         let mut decided = Decisions(BTreeMap::new());

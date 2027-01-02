@@ -7,15 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::levels::{Level, strongest};
 use super::lines::{Gathered, matches};
 use super::look_up::{name_of, parent};
+use crate::finished::Position;
 use crate::policy::Key;
+
+/// What the rule that wins for a path does with it.
+enum Ruling {
+    Opened,
+    /// A rule of tenter's own has no position.
+    Closed(Option<Position>),
+}
 
 /// What a policy with its packs closes, and what it holds to reading.
 /// A finished list names only what is closed in an open folder.
 #[derive(Default)]
 pub struct Closing {
-    /// Each looked-up path that has a rule, and whether the rule closes it.
+    /// Each looked-up path that has a rule.
     /// A missing path under `exclude` is closed also before something makes it.
-    ruled: BTreeMap<Vec<u8>, bool>,
+    ruled: BTreeMap<Vec<u8>, Ruling>,
     /// The bare names under `exclude`, which can hold a `*`.
     names: Vec<Vec<u8>>,
     /// The looked-up paths whose own rule wins over an equally precise one under write and gives no writing.
@@ -36,13 +44,26 @@ impl Closing {
             if self.names.iter().any(|pattern| matches(pattern, name)) {
                 return true;
             }
-            if let Some(&is_closed) = self.ruled.get(path) {
-                return is_closed;
+            if let Some(ruling) = self.ruled.get(path) {
+                return matches!(ruling, Ruling::Closed(_));
             }
             if path == b"/" {
                 return false;
             }
             path = parent(path);
+        }
+    }
+
+    /// Returns the line that closes the looked-up path, or the folder around it with nothing opened on the way.
+    /// There is none for a path that is not closed, or that a rule of tenter's own closes.
+    pub fn line_closing(&self, mut path: &[u8]) -> Option<&Position> {
+        loop {
+            match self.ruled.get(path) {
+                Some(Ruling::Closed(position)) => return position.as_ref(),
+                Some(Ruling::Opened) => return None,
+                None if path == b"/" => return None,
+                None => path = parent(path),
+            }
         }
     }
 }
@@ -52,7 +73,12 @@ impl Gathered<'_> {
     pub fn closing(&self) -> Closing {
         let ruled = self.rules.iter().filter_map(|(path, rules)| {
             let wins = strongest(rules)?;
-            Some((path.clone(), wins.level == Level::Closed))
+            let ruling = if wins.level == Level::Closed {
+                Ruling::Closed(wins.from.written_position())
+            } else {
+                Ruling::Opened
+            };
+            Some((path.clone(), ruling))
         });
         let names = self.search.names.iter();
         let closed = names.filter(|bare| bare.level == Level::Closed);
@@ -67,9 +93,12 @@ impl Gathered<'_> {
         // Nor has a missing path under exclude, which is closed once it is there.
         let held = self.held.iter();
         let held = held.filter(|held| held.line.key == Key::Exclude);
-        let held = held.flat_map(|held| &held.missing).map(|hit| &hit.path);
-        let folders = self.missing_folders.iter().map(|folder| &folder.path);
-        let closed_later = held.chain(folders).map(|path| (path.clone(), true));
+        let held = held.flat_map(|held| held.missing.iter().map(|hit| (&hit.path, &held.from)));
+        let folders = self.missing_folders.iter();
+        let folders = folders.map(|folder| (&folder.path, &folder.rule.from));
+        let closed_later = held
+            .chain(folders)
+            .map(|(path, from)| (path.clone(), Ruling::Closed(from.written_position())));
         Closing {
             ruled: ruled.chain(closed_later).collect(),
             names: closed.map(|bare| bare.pattern.clone()).collect(),

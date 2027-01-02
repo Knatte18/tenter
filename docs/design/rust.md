@@ -316,7 +316,10 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
   It puts a path together only for a folder and for a name that may get a rule.
 - The same search notes the links in the folders open for writing,
   and those that [lead out](paths.md#links-that-lead-out) go in the list.
-- A folder that it cannot read stops the list, and the refusal names the folder.
+- A folder that it cannot read stops the list.
+  The refusal names the folder and the line that decides for it.
+  When the folder is your own, it says to give the right back:
+  with `chmod u+rx`, or in words alone when the folder's name is printed escaped.
   It passes over a folder that is gone, and one that a folder of another user's closes.
   A folder of yours that can be listed and not searched stops the list too, at the first folder in it,
   since you can give back the right, and so can an agent where the folder around it is open for writing.

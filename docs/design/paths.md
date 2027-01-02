@@ -20,7 +20,7 @@ What is said of `write` here holds for `cache` too, but for the search for [prot
 | --- | --- | --- |
 | Relative | `.`, `./docs` | A place under the policy's `path` |
 | Full | `~/Code/shared-lib`, `/usr/lib/dotnet` | That place |
-| Bare name | `.env` | Every file and folder of that name in the folders the policy itself opens. Only under `exclude` |
+| Bare name | `.env` | Every file and folder of that name in the folders the policy itself opens, and such a folder itself. Only under `exclude` |
 
 In every form a `*` stands for a part of one name, as in `"*.pem"`.
 Unlike in a shell, it also covers names that start with a dot.
@@ -77,6 +77,8 @@ exclude: [./webshop/private]  # closed
 A bare name, or a line with `*`, is as precise as the file it matches,
 so `.env` under `exclude` wins over the folder around it.
 Between two equally precise lines, the strictest wins.
+So `exclude: [lib]` also closes the folder that `write: [~/lib]` opens.
+When bare names close all that a line opens, `tenter run` names that line.
 `sockets` wins over an equally precise `write` or `read`, and `exclude` over all three.
 An equally precise `write` wins over `cache`, so the folder is searched.
 A `read` line inside a folder under `sockets` changes nothing: the sockets there stay open.
@@ -97,7 +99,9 @@ Lines from the policy and from its packs are weighed together.
   A line under `exclude` that covers a [held folder](#protected-folders-that-are-missing) closes it and is not skipped.
 - A line under `exclude` that ends in `/` names a folder. When it is missing in a folder the agent can write in,
   it is made, empty, so that there is something to close.
-  With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches.
+  With a `*`, as in `./*/private/`, it is made in every folder that the part before it matches
+  and that the agent can write in.
+  The others, such as `_tenter`, are passed over without a warning when the line covers something else.
   A bare name, such as `private/`, makes nothing.
 - A bare name under `exclude` that matches nothing is skipped [without a warning](camp.md#the-check-before-the-start).
   One that covers a [held folder](#protected-folders-that-are-missing) closes it and is not skipped.

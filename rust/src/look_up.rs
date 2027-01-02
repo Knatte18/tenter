@@ -286,20 +286,28 @@ pub fn way_in(error: &io::Error, path: &[u8]) -> Vec<u8> {
 /// when that is the user's own and they have no right to write in it: the folder, and how to give the right back.
 /// Otherwise it returns nothing.
 pub fn way_to_write(folder: &[u8]) -> Vec<u8> {
-    let is_shut = access(as_path(folder), Access::WRITE_OK) == Err(Errno::ACCESS);
+    way_to_use(folder, Access::WRITE_OK, b" cannot be written in: ", "w")
+}
+
+/// Returns what to add to a text about the folder at the full path, which could not be listed,
+/// when that is the user's own and they have no right to read it: the folder, and how to give the right back.
+/// Otherwise it returns nothing.
+pub fn way_to_read(folder: &[u8]) -> Vec<u8> {
+    way_to_use(folder, Access::READ_OK, b" cannot be read: ", "rx")
+}
+
+/// Returns the folder at the full path, the fault and how to give the rights back,
+/// when the folder is the user's own and they lack the access. Otherwise it returns nothing.
+fn way_to_use(folder: &[u8], needed: Access, fault: &[u8], rights: &str) -> Vec<u8> {
+    let is_shut = access(as_path(folder), needed) == Err(Errno::ACCESS);
     if !is_shut || !is_own(folder) {
         return Vec::new();
     }
-    let start = [
-        b": the folder ".as_slice(),
-        folder,
-        b" cannot be written in: ",
-    ]
-    .concat();
-    [start, give_back("w", folder)].concat()
+    let start = [b": the folder ".as_slice(), folder, fault].concat();
+    [start, give_back(rights, folder)].concat()
 }
 
-/// Returns how the user gives themselves the right, which is a letter as `chmod` takes it, to the folder of their own.
+/// Returns how the user gives themselves the right, in letters as `chmod` takes them, to the folder of their own.
 fn give_back(right: &str, folder: &[u8]) -> Vec<u8> {
     // The text is escaped where it is printed, which would make the command name another path.
     if readable(folder).as_bytes() != folder {

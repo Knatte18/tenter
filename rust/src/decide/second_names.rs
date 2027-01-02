@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, Metadata};
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 
 use super::levels::{Decisions, Level};
 use super::lines::{Gathered, Source};
-use super::look_up::{as_path, explain, is_out_of_reach, join, parent, read_folder, with_links};
+use super::look_up::{as_path, is_out_of_reach, join, parent, read_folder, with_links};
 use super::making::{Refused, refuse_at};
 use crate::finished::Kind;
 use crate::repositories::is_git_folder;
@@ -60,7 +60,7 @@ impl Gathered<'_> {
             if !is_closed && guard.kind != Kind::Locked && !is_outside {
                 continue;
             }
-            visit_files(decided, root, true, |path, about| {
+            self.visit_files(decided, root, true, |path, about| {
                 if about.nlink() < 2 {
                     return;
                 }
@@ -80,8 +80,75 @@ impl Gathered<'_> {
                 }
             })?;
         }
-        find_missing_names(decided, &mut guarded)?;
+        self.find_missing_names(decided, &mut guarded)?;
         refuse_second_names(decided, &guarded)
+    }
+
+    /// Goes through all that is open when a guarded file has more names than those seen.
+    fn find_missing_names(
+        &self,
+        decided: &Decisions,
+        guarded: &mut GuardedFiles,
+    ) -> Result<(), Refused> {
+        let is_missing = |file: &GuardedFile| (file.names.len() as u64) < file.count;
+        if !guarded.values().any(is_missing) {
+            return Ok(());
+        }
+        for (root, decision) in decided.iter() {
+            if !decision.kind.is_readable() {
+                continue;
+            }
+            self.visit_files(decided, root, false, |path, about| {
+                if let Some(file) = guarded.get_mut(&(about.dev(), about.ino())) {
+                    file.names.insert(path.to_vec());
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Calls `visit` for each file that `root` decides for, which is `root` itself when that is a file.
+    /// It leaves out links, and git's object files when `without_objects` is true.
+    fn visit_files(
+        &self,
+        decided: &Decisions,
+        root: &[u8],
+        without_objects: bool,
+        mut visit: impl FnMut(&[u8], &Metadata),
+    ) -> Result<(), Refused> {
+        const FAULT: &[u8] =
+            b"tenter cannot look whether a closed or locked file has a second name that is open: ";
+        // A program in a tent can make folders so deep that a call for each level would use up the stack.
+        let mut waiting = vec![root.to_vec()];
+        while let Some(path) = waiting.pop() {
+            let about = match fs::symlink_metadata(as_path(&path)) {
+                Ok(about) => about,
+                Err(error) => {
+                    let error = with_links(error, &path, &[]);
+                    if error.kind() == ErrorKind::NotFound || is_out_of_reach(&error) {
+                        continue;
+                    }
+                    return Err(self.refuse_unread(FAULT, &path, &error));
+                }
+            };
+            if !about.is_dir() {
+                let is_left_out = about.is_symlink()
+                    || without_objects && about.nlink() > 1 && is_git_object_file(&path);
+                if !is_left_out {
+                    visit(&path, &about);
+                }
+                continue;
+            }
+            let entries =
+                read_folder(&path).map_err(|error| self.refuse_unread(FAULT, &path, &error))?;
+            // The last path is taken first.
+            let inside = entries
+                .into_iter()
+                .rev()
+                .map(|(name, _)| join(&path, &name));
+            waiting.extend(inside.filter(|inside| decided.of(inside).is_none()));
+        }
+        Ok(())
     }
 
     /// Returns what would be decided about the file outside at the path, where a file is put in.
@@ -107,25 +174,6 @@ impl Gathered<'_> {
             from: &wins.from,
         })
     }
-}
-
-/// Goes through all that is open when a guarded file has more names than those seen.
-fn find_missing_names(decided: &Decisions, guarded: &mut GuardedFiles) -> Result<(), Refused> {
-    let is_missing = |file: &GuardedFile| (file.names.len() as u64) < file.count;
-    if !guarded.values().any(is_missing) {
-        return Ok(());
-    }
-    for (root, decision) in decided.iter() {
-        if !decision.kind.is_readable() {
-            continue;
-        }
-        visit_files(decided, root, false, |path, about| {
-            if let Some(file) = guarded.get_mut(&(about.dev(), about.ino())) {
-                file.names.insert(path.to_vec());
-            }
-        })?;
-    }
-    Ok(())
 }
 
 /// Refuses the names that let an agent past what `decided` closes or locks.
@@ -163,50 +211,6 @@ fn refuse_second_names(decided: &Decisions, guarded: &GuardedFiles) -> Result<()
             ];
             return Err(refuse_at(&around.from, reason.concat()));
         }
-    }
-    Ok(())
-}
-
-/// Calls `visit` for each file that `root` decides for, which is `root` itself when that is a file.
-/// It leaves out links, and git's object files when `without_objects` is true.
-fn visit_files(
-    decided: &Decisions,
-    root: &[u8],
-    without_objects: bool,
-    mut visit: impl FnMut(&[u8], &Metadata),
-) -> Result<(), Refused> {
-    let cannot = |path: &[u8], error: &io::Error| {
-        let start = b"tenter cannot look for second names of files: ";
-        Refused::without_line(&[start, explain(error, path).as_slice()].concat())
-    };
-    // A program in a tent can make folders so deep that a call for each level would use up the stack.
-    let mut waiting = vec![root.to_vec()];
-    while let Some(path) = waiting.pop() {
-        let about = match fs::symlink_metadata(as_path(&path)) {
-            Ok(about) => about,
-            Err(error) => {
-                let error = with_links(error, &path, &[]);
-                if error.kind() == ErrorKind::NotFound || is_out_of_reach(&error) {
-                    continue;
-                }
-                return Err(cannot(&path, &error));
-            }
-        };
-        if !about.is_dir() {
-            let is_left_out = about.is_symlink()
-                || without_objects && about.nlink() > 1 && is_git_object_file(&path);
-            if !is_left_out {
-                visit(&path, &about);
-            }
-            continue;
-        }
-        let entries = read_folder(&path).map_err(|error| cannot(&path, &error))?;
-        // The last path is taken first.
-        let inside = entries
-            .into_iter()
-            .rev()
-            .map(|(name, _)| join(&path, &name));
-        waiting.extend(inside.filter(|inside| decided.of(inside).is_none()));
     }
     Ok(())
 }

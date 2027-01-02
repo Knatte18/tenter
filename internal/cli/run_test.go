@@ -147,6 +147,8 @@ func TestExitCodeAndRefusalsOfRun(t *testing.T) {
 		{name: "unknown", arguments: []string{"no-such-program"}, code: 125, reason: "neither listed"},
 		{name: "path that is not open", arguments: []string{"/usr/bin/bwrap"}, code: 125, reason: "the tent does not open it"},
 		{name: "folder that is not open", arguments: []string{"true"}, folder: "private", code: 125, reason: "the tent does not open"},
+		{name: "start folder that a bare name closes", policy: "write: [.]\nexclude: ['*']", arguments: []string{"true"},
+			code: 125, reason: "where the program would start: PROJECT/_tenter/policy.yaml:3 closes it: go to"},
 		{name: "no camp", arguments: []string{"true"}, folder: "..", code: 125, reason: "run tenter up first"},
 		{name: "no program", arguments: []string{"--write", "docs"}, code: 125, reason: "name a program"},
 		{name: "unknown option", arguments: []string{"--wrte", "docs", "true"}, code: 125, reason: "no option --wrte"},

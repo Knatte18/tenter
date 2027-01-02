@@ -157,8 +157,8 @@ fn address_fault(text: &str, covers_below: bool) -> String {
     let host = text.split_once(':').map_or(text, |(host, _)| host);
     let fault = if let Some((scheme, _)) = split_scheme(text) {
         format!("{text} holds {scheme}://, which is no part of an address")
-    } else if text.contains('/') {
-        format!("{text} holds a /, and an address has no path")
+    } else if let Some(sign) = text.chars().find(|&sign| ends_address(sign)) {
+        format!("{text} holds a {sign}, and what follows the name is no part of an address")
     } else if host.contains('*') && covers_below {
         format!("{text} holds a *, and an address covers all names below it without one")
     } else if host.contains('*') {
@@ -198,10 +198,15 @@ fn address_fault(text: &str, covers_below: bool) -> String {
 }
 
 /// Returns the scheme of a link and what follows its `://`, and nothing for a text that is no link.
-/// A `://` after a `/` belongs to a path.
+/// A `://` after a `/` or a `?` belongs to what follows a name.
 fn split_scheme(text: &str) -> Option<(&str, &str)> {
     text.split_once("://")
-        .filter(|(scheme, _)| !scheme.contains('/'))
+        .filter(|(scheme, _)| !scheme.contains(ends_address))
+}
+
+/// Reports whether the sign ends the name and the port in a link, so that a path or a query follows.
+fn ends_address(sign: char) -> bool {
+    matches!(sign, '/' | '?')
 }
 
 /// Returns the address that is meant by a link, by a name with a star before it or a dot after it,
@@ -216,7 +221,7 @@ fn mended_address(text: &str, covers_below: bool) -> Option<String> {
             _ => return None,
         },
     };
-    let place = link.split('/').next()?;
+    let place = link.split(ends_address).next()?;
     let (host, port) = match place.split_once(':') {
         Some((host, port)) => (host, Some(port)),
         None => (place, default_port),

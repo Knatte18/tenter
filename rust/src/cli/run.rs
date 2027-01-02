@@ -192,9 +192,14 @@ impl Start<'_> {
         let around = list.decide(start_folder);
         if !around.is_some_and(|place| place.kind.is_readable()) {
             let folder = readable(start_folder);
+            let closer = read.closing.line_closing(start_folder).map(|line| {
+                let line = readable(&decider_text(Some(line)));
+                format!("{line} closes it: ")
+            });
+            let closer = closer.unwrap_or_default();
             return Err(Refusal::new(format!(
                 "the tent does not open {folder}, where the program would start: \
-                 go to a folder that the policy opens"
+                 {closer}go to a folder that the policy opens"
             )));
         }
         note_list(&list);
