@@ -168,6 +168,10 @@ const IN_THE_SETTINGS: &str =
     "it changes the settings of the repository, so have it done outside the tent";
 const NEVER_SIGNED: &str = "leave it out, since the door never signs with your key";
 const REAL_MERGE: &str = "have a merge that is more than --ff-only done outside the tent";
+const COMMIT_ONCE_STAGED: &str = "make the commit with git commit -m once the files are staged";
+
+/// What a tent that has `git reset` does instead of giving a merge up with git's own option for that.
+const GIVE_UP_WITH_RESET: &str = "give the merge up with git reset --hard, which also drops every other change that is in no commit";
 
 /// What going to a branch or commit does not take, whatever the command for it is called.
 const NOT_WHEN_GOING: [Instead; 4] = [
@@ -181,26 +185,19 @@ const NOT_WHEN_GOING: [Instead; 4] = [
 ];
 
 /// What taking over or back the change of a commit does not take.
-const NOT_WHEN_PICKING: [Instead; 4] = [
-    (
-        &["--continue"],
-        "make the commit with git commit -m once the files are staged",
-    ),
+const NOT_WHEN_PICKING: [Instead; 5] = [
+    (&["--continue"], COMMIT_ONCE_STAGED),
     (
         &["--abort", "--skip"],
         "forget the commit with --quit, which leaves the files as they are",
     ),
     (&["-S", "--gpg-sign"], NEVER_SIGNED),
     (
-        &[
-            "-e",
-            "--edit",
-            "-m",
-            "--mainline",
-            "-X",
-            "--strategy",
-            "--strategy-option",
-        ],
+        &["-m", "--mainline"],
+        "the door takes only a commit with one parent, so have it done outside the tent",
+    ),
+    (
+        &["-e", "--edit", "-X", "--strategy", "--strategy-option"],
         LEAVE_OUT,
     ),
 ];
@@ -510,33 +507,34 @@ pub const COMMANDS: [Command; 16] = [
         work: Work::Merge,
         options: &[long_flag("--ff-only"), flag('q', "--quiet")],
         operands: Operands::Commit,
-        instead: &[(
-            &[
-                "--ff",
-                "--no-ff",
-                "--squash",
-                "--commit",
-                "--no-commit",
-                "-m",
-                "-F",
-                "--file",
-                "-e",
-                "--edit",
-                "--no-edit",
-                "-s",
-                "--strategy",
-                "-X",
-                "--strategy-option",
-                "-S",
-                "--gpg-sign",
-                "--autostash",
-                "--allow-unrelated-histories",
-                "--abort",
-                "--continue",
-                "--quit",
-            ],
-            REAL_MERGE,
-        )],
+        instead: &[
+            (&["--continue"], COMMIT_ONCE_STAGED),
+            (&["--abort", "--quit"], DONE_OUTSIDE),
+            (
+                &[
+                    "--ff",
+                    "--no-ff",
+                    "--squash",
+                    "--commit",
+                    "--no-commit",
+                    "-m",
+                    "-F",
+                    "--file",
+                    "-e",
+                    "--edit",
+                    "--no-edit",
+                    "-s",
+                    "--strategy",
+                    "-X",
+                    "--strategy-option",
+                    "-S",
+                    "--gpg-sign",
+                    "--autostash",
+                    "--allow-unrelated-histories",
+                ],
+                REAL_MERGE,
+            ),
+        ],
     },
 ];
 
@@ -567,8 +565,12 @@ impl Command {
         own.any(|own| words.iter().any(|word| word.as_ref() == own.as_bytes()))
     }
 
-    /// Returns what to do instead of an option that the door does not take, when that is known.
-    pub fn instead_of(&self, option: &[u8]) -> Option<&'static str> {
+    /// Returns what to do instead of an option that the door does not take, when that is known,
+    /// in a tent that has the words `taken` of the policy.
+    pub fn instead_of(&self, option: &[u8], taken: &[&str]) -> Option<&'static str> {
+        if self.work == Work::Merge && option == b"--abort" && taken.contains(&"reset") {
+            return Some(GIVE_UP_WITH_RESET);
+        }
         let mut groups = self.instead.iter();
         groups
             .find(|(options, _)| options.iter().any(|one| one.as_bytes() == option))

@@ -145,6 +145,7 @@ func TestACommandIsRefusedWholeOverAFileThatItCannotChange(t *testing.T) {
 	// The folder apart/open is open for writing inside a closed one.
 	const policy = "write: [., ./main/apart/open]\n" + changingCommands
 	project := tenttest.NewCamp(t, policy+"\nexclude: ['./**/closed.txt', ./main/shut, ./main/apart, ./main/held.txt]")
+	project.WriteHome(t, ".gitconfig", "[filter \"planted\"]\n\tsmudge = cat\n")
 	main := project.MakeRepository(t, "main")
 	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
 	project.Write(t, "../beyond/file", "outside\n")

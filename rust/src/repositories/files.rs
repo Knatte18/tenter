@@ -32,10 +32,9 @@ impl Checkout {
         Ok(())
     }
 
-    /// Reports whether git may need files that lie neither in the checkout nor in its git folders:
-    /// objects that another repository lends, or a file that the settings of the repository name.
+    /// Reports whether the settings of the repository may name a file that lies elsewhere.
     /// Settings that cannot be read count as naming one.
-    pub fn may_need_files_elsewhere(&self) -> bool {
+    pub fn names_files_elsewhere(&self) -> bool {
         let names_a_file = |settings: PathBuf| {
             exists(&settings)
                 && read_small_file(&settings).is_none_or(|content| {
@@ -44,8 +43,7 @@ impl Checkout {
                     names.any(|name| content.windows(name.len()).any(|part| part == *name))
                 })
         };
-        exists(&self.common_folder.join("objects/info/alternates"))
-            || names_a_file(self.common_folder.join("config"))
+        names_a_file(self.common_folder.join("config"))
             || names_a_file(self.git_folder.join("config.worktree"))
     }
 }

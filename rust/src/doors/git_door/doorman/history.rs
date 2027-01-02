@@ -2,7 +2,6 @@
 //! One that would change files is refused whole when it cannot change them all, so that it never stops halfway.
 
 use super::changes::{Planned, names_no_commit};
-use super::commands::own_answer;
 use super::left_out::LeftOut;
 use super::reach::TentPlaces;
 use super::request::Taken;
@@ -90,10 +89,14 @@ impl Room {
             Work::Merge => self.plan_merge(taken, ends),
             _ => self.plan_pick(taken, ends),
         };
-        let step = match step {
+        let mut step = match step {
             Ok(step) => step,
-            Err(unanswered) => return own_answer(unanswered),
+            Err(unanswered) => return self.answer_unplanned(unanswered),
         };
+        // Only these leave what lies outside a sparse checkout unwritten: a merge and the others can need it.
+        if matches!(command.work, Work::GoTo | Work::Reset) {
+            self.leave_out_sparse(&mut step.planned, ends)?;
+        }
         self.refuse_unchangeable(taken, &step.planned, step.tree.as_deref(), others, ends)?;
         if let (Work::Pick | Work::Revert, Some(tree)) = (command.work, &step.tree) {
             self.refuse_links_in_tree(command.name, tree, ends)?;
@@ -299,12 +302,23 @@ impl Room {
         } else {
             (&parent, &id)
         };
-        let base = format!("--merge-base={base}");
-        let words = ["merge-tree", "--write-tree", "--no-messages", "-z", &base];
+        let name = taken.command().name;
+        let brought = self.plan_between(theirs, base, ends)?;
+        self.refuse_missing_objects(name, &brought.objects, ends)?;
+        let from = format!("--merge-base={base}");
+        let words = ["merge-tree", "--write-tree", "--no-messages", "-z", &from];
         let words = words.into_iter().chain([ours.as_str(), theirs.as_str()]);
         let merge = self.git(Purpose::TheCommand, words);
         // Where the change does not fit, the tree holds the files with both sides in them.
-        let (merged, has_fitted) = self.made_tree(merge, &[NO], ends)?;
+        let (merged, has_fitted) = match self.made_tree(merge, &[NO], ends) {
+            Err(Unanswered::Git { code, said }) => {
+                // Git reads what the files held before only for some changes, so it is no fault until git fails.
+                let before = self.plan_between(base, theirs, ends)?;
+                self.refuse_missing_objects(name, &before.objects, ends)?;
+                return Err(Unanswered::Git { code, said });
+            }
+            made => made?,
+        };
         // Git would start another git to say that there is nothing to commit.
         if has_fitted && !request.has("--no-commit") {
             let ours_tree = match self.head_id(ends)? {

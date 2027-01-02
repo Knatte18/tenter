@@ -468,7 +468,8 @@ No policy can turn these off:
 - **A small fixed system**: its own `/proc` and `/dev`, the folders where Linux shows processes and devices,
   the links `/bin`, `/sbin`, `/lib` and `/lib64` where the machine has them as links,
   and an `/etc/passwd`, an `/etc/group` and an `/etc/hosts` that hold only your user, your group and `localhost`.
-  A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any.
+  A tent that holds `git` has an `/etc/gitconfig` too, with [your name and address](git.md#new-repositories) when you have any,
+  and a copy of your own ignore file for git, wherever that file lies outside.
   It also has a file with the commands that [its git door takes](git.md#the-commands-of-the-door),
   and an empty one that says when [a doorman of your own](git.md#a-doorman-of-your-own) gets them.
   A tent with [commands that run outside](packs.md#commands-that-run-outside) has an empty file that says so,

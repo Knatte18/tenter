@@ -1,14 +1,14 @@
 //! Carries out a command that changes the project's files, once it is known that it can change every file it would.
 //! Such a command is refused whole, so that it never stops halfway.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::Arc;
 
-use super::commands::{on_input, own_answer};
+use super::commands::on_input;
 use super::covers::split_zero;
 use super::left_out::{IN_REPOSITORY, LeftOut, needs_filter};
-use super::links::{FileAndTarget, LINK_MODE, StoredLink, links_on_disk};
+use super::links::{FileAndTarget, LINK_MODE, StoredLink, links_on_disk, read_entry};
 use super::pathspecs::{Pathspec, read_pathspec, written_of};
 use super::reach::{Reach, TentPlaces};
 use super::request::{LONGEST_ARGUMENTS, Taken, argument_size};
@@ -35,6 +35,8 @@ pub(super) struct Planned {
     pub(super) changed: BTreeSet<Vec<u8>>,
     /// Those of them that git would write the content of.
     pub(super) written: BTreeSet<Vec<u8>>,
+    /// The name of the object that git would write to each of these.
+    pub(super) objects: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The links that git would make, at their new places.
     pub(super) links: BTreeSet<StoredLink>,
     /// The links on the disk that git would move, at their new places.
@@ -63,12 +65,23 @@ impl Planned {
                 self.changed.insert(one.file.to_vec());
                 if !is_missing_there {
                     self.written.insert(one.file.to_vec());
-                    self.links.extend(one.link.map(|id| StoredLink {
-                        file: one.file.to_vec(),
-                        id: id.to_vec(),
-                    }));
+                    self.add_object(one.file, one.id, one.is_link);
                 }
             }
+        }
+    }
+
+    /// Adds the object that git would write to the file, which can be a link.
+    fn add_object(&mut self, file: &[u8], id: &[u8], is_link: bool) {
+        // Git writes only zeros where a file has no one object, as during a conflict.
+        if id.iter().any(|&digit| digit != b'0') {
+            self.objects.insert(file.to_vec(), id.to_vec());
+        }
+        if is_link {
+            self.links.insert(StoredLink {
+                file: file.to_vec(),
+                id: id.to_vec(),
+            });
         }
     }
 
@@ -76,6 +89,7 @@ impl Planned {
     pub fn add(&mut self, other: Self) {
         self.changed.extend(other.changed);
         self.written.extend(other.written);
+        self.objects.extend(other.objects);
         self.links.extend(other.links);
         self.disk_links.extend(other.disk_links);
         self.not_on_disk.extend(other.not_on_disk);
@@ -91,8 +105,10 @@ struct Difference<'a> {
     is_submodule: bool,
     /// Whether it is a submodule on both sides of the difference.
     stays_submodule: bool,
-    /// The object of the link that the file is where the content comes from, when it is one there.
-    link: Option<&'a [u8]>,
+    /// The object that the file has where the content comes from.
+    id: &'a [u8],
+    /// Whether the file is a link there.
+    is_link: bool,
     file: &'a [u8],
 }
 
@@ -121,7 +137,8 @@ impl<'a> Restoring<'a> {
 impl Room {
     /// Does what the request asks for with the project's files.
     /// It refuses a command that would change a file which this tent or one of the others holds in place,
-    /// one in another repository, and one that needs a filter. It also refuses one that would make a link that leads out.
+    /// one in another repository, and one that needs a filter. It also refuses one that would make a link that leads out,
+    /// and one that would write a content the repository lacks.
     pub(super) fn change_files(
         &mut self,
         taken: &Taken,
@@ -152,7 +169,7 @@ impl Room {
         };
         let planned = match planned {
             Ok(planned) => planned,
-            Err(unanswered) => return own_answer(unanswered),
+            Err(unanswered) => return self.answer_unplanned(unanswered),
         };
         self.refuse_unchangeable(taken, &planned, source.as_deref(), others, ends)?;
         let given = self.paths_for_git(request, work)?;
@@ -498,17 +515,25 @@ impl Room {
         if unseen.is_empty() {
             return Ok(Planned::default());
         }
-        let mut links = match tree {
-            Some(tree) => self.links_in_tree(tree, ends)?,
-            None => self.links.clone(),
+        let (printed, at) = match tree {
+            Some(tree) => (self.entries_in_tree(tree, ends)?, 2),
+            None => {
+                let mut question = self.git(Purpose::Question, ["ls-files", "-z", "--stage"]);
+                question.folder = Some(as_path(self.top()).to_path_buf());
+                (self.question(question, &[], ends)?.output, 1)
+            }
         };
-        links.retain(|link| unseen.contains(&link.file));
-        Ok(Planned {
-            changed: unseen.clone(),
-            written: unseen,
-            links,
-            ..Planned::default()
-        })
+        let mut planned = Planned::default();
+        for entry in split_zero(&printed) {
+            if let Some(entry) = read_entry(entry, at)
+                && unseen.contains(entry.file)
+            {
+                planned.add_object(entry.file, entry.id, entry.mode == LINK_MODE);
+            }
+        }
+        planned.changed.clone_from(&unseen);
+        planned.written = unseen;
+        Ok(planned)
     }
 
     /// Returns what differs from where the content comes from.
@@ -583,7 +608,7 @@ impl Room {
     }
 
     /// Refuses the command when it would change a file that is held in place, make a link that leads out,
-    /// or write a file that needs a filter.
+    /// or write a file that needs a filter or whose content the repository lacks.
     /// `source` is the commit or tree that the content comes from, when it is not the index.
     pub(super) fn refuse_unchangeable(
         &mut self,
@@ -593,8 +618,10 @@ impl Room {
         others: &[TentPlaces],
         ends: &Ends,
     ) -> Result<(), Vec<u8>> {
+        let name = taken.command().name;
         self.judge(taken, planned, others)?;
-        self.refuse_made_links(taken.command().name, planned, ends)?;
+        self.refuse_missing_objects(name, &planned.objects, ends)?;
+        self.refuse_made_links(name, planned, ends)?;
         self.refuse_filtered(taken, &planned.written, source, ends)
     }
 
@@ -740,7 +767,8 @@ fn differences(output: &[u8]) -> Vec<Difference<'_>> {
                 status: about.last().copied().unwrap_or_default(),
                 is_submodule: was_submodule || is_now_submodule,
                 stays_submodule: was_submodule && is_now_submodule,
-                link: (old_mode == LINK_MODE).then_some(id),
+                id,
+                is_link: old_mode == LINK_MODE,
                 file,
             }
         })

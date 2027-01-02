@@ -24,7 +24,7 @@ pub fn link(path: impl AsRef<[u8]>, target: impl AsRef<[u8]>) -> Value {
 /// Returns a list that breaks no rule and holds nothing but what a fixed tent needs. Its places are on no machine.
 pub fn right_list() -> Value {
     json!({
-        "version": 3,
+        "version": 4,
         "kind": "tent",
         "finished": {
             "version": 12,
@@ -67,6 +67,7 @@ pub fn right_list() -> Value {
         "certificates": null,
         "git": null,
         "git_settings": null,
+        "git_ignored": null,
         "program": {"name": raw("true"), "path": null, "arguments": [raw("")]},
         "socket_folder": null,
         "relays": [],

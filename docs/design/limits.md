@@ -186,7 +186,14 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **An agent can choose the name on its commits** in a repository that it made in an earlier tent,
   since the settings of the repository go before yours.
 - **An `includeIf` line with `hasconfig` in your settings does not count**, so a commit can get another address than outside.
-- **An ignore file that the repository names itself does not count** when the tent does not open it, and git says nothing of it.
+- **An ignore file or an attributes file that the repository names itself does not count** when the tent does not open it.
+  The answer of `git add` and `git commit` names such an attributes file, but no answer names the ignore file.
+- **Your other git settings do not count behind the git door**, only your name, your address and your ignore file.
+  A commit can therefore differ from one that you make outside when you have set one of these for yourself:
+  `core.autocrlf`, `core.attributesFile` or a `~/.config/git/attributes`, `core.fileMode`, `i18n.commitEncoding`
+  or `merge.conflictStyle`.
+  Set what the project needs with `git config` in the repository, or in its `.gitattributes`, where it counts for the door too.
+  `commit.cleanup` never counts, also not from the repository.
 - **A skipped hook that the tent cannot read is not named**, since the answer would tell the agent that it is there.
 - **A fault in git could let an agent take over the git that answers the doorman**, through a file that it has prepared.
   That git can write nothing, start nothing and reach no network, and it is gone when the command is over.

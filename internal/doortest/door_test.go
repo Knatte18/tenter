@@ -152,6 +152,14 @@ func TestGitInARoomReadsWhatTheTentOpensAndNothingClosed(t *testing.T) {
 	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
 	lender := project.MakeRepository(t, "../lender")
 	tenttest.Git(t, project.Folder, "clone", "--quiet", "--shared", lender, "borrower")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--shared", project.MakeRepository(t, "../closed-lender"), "closed-borrower")
+	// A lender that is gone is named as one that is there, so that the answer does not tell them apart.
+	const alternates = "closed-borrower/.git/objects/info/alternates"
+	borrowed, err := os.ReadFile(filepath.Join(project.Folder, alternates))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Write(t, alternates, string(borrowed)+filepath.Join(filepath.Dir(project.Folder), "gone-lender", "objects")+"\n")
 	const settings = "[user]\n\tname = Included\n"
 	project.Write(t, "../settings", settings)
 	project.Write(t, "closed.conf", settings)
@@ -162,16 +170,20 @@ func TestGitInARoomReadsWhatTheTentOpensAndNothingClosed(t *testing.T) {
 		include string
 		// author is who makes the commit, and is empty when the doorman must refuse it.
 		author string
+		// refusals are parts of what the doorman says when it refuses.
+		refusals []string
 	}{
-		{"borrower", "", "You"},
-		{"../beside", "", "You"},
-		{"with-open-settings", "../settings", "Included"},
-		{"with-closed-file", "closed.conf", ""},
-		{"with-closed-folder", "shut/settings", ""},
-		{"with-records", ".tenter/settings", ""},
+		{"borrower", "", "You", nil},
+		{"closed-borrower", "", "", []string{"closed-lender/.git/objects, which this tent does not open",
+			"gone-lender/objects, which this tent does not open"}},
+		{"../beside", "", "You", nil},
+		{"with-open-settings", "../settings", "Included", nil},
+		{"with-closed-file", "closed.conf", "", []string{"Permission denied"}},
+		{"with-closed-folder", "shut/settings", "", []string{"Permission denied"}},
+		{"with-records", ".tenter/settings", "", []string{"Permission denied"}},
 	}
 	for _, tt := range tests {
-		if tt.folder != "borrower" {
+		if !strings.HasSuffix(tt.folder, "borrower") {
 			project.MakeRepository(t, tt.folder)
 		}
 		if tt.include != "" {
@@ -201,8 +213,10 @@ packs: [git]
 		code, want := "0", "me before\n\nkept\n"
 		if tt.author == "" {
 			code = "128"
-			if !strings.Contains(got.Output, "Permission denied") {
-				t.Errorf("%s: the doorman said %q; want that git may not read %s", tt.folder, got.Output, tt.include)
+			for _, refusal := range tt.refusals {
+				if !strings.Contains(got.Output, refusal) {
+					t.Errorf("%s: the doorman said %q; want %q", tt.folder, got.Output, refusal)
+				}
 			}
 		} else {
 			want = tt.author + " x\n\nkept\n" + want
@@ -213,6 +227,25 @@ packs: [git]
 		if seen := tenttest.GitOutside(t, folder, "log", "--name-only", "--format=%an %s"); seen != want {
 			t.Errorf("%s has the commits %q; want %q", tt.folder, seen, want)
 		}
+	}
+
+	named := project.MakeRepository(t, "with-attributes")
+	project.Write(t, "attributes", "*.txt text\n")
+	tenttest.Git(t, named, "config", "core.attributesFile", filepath.Join(project.Folder, "attributes"))
+	project.Write(t, "with-attributes/a.txt", "a\r\n")
+	got := project.InTent(t, "with-attributes", "git add a.txt")
+	if staged := tenttest.GitOutside(t, named, "show", ":a.txt"); got.Code != 0 || staged != "a\n" {
+		t.Errorf("git add ended with %d and staged %q; want 0 and the line ends of the repository's own attributes file\n%s",
+			got.Code, staged, got.Errors)
+	}
+	const unused = "closed.conf that the repository's settings name is not used"
+	if strings.Contains(got.Errors, "is not used") {
+		t.Errorf("git add with an open attributes file wrote %q; want nothing about it", got.Errors)
+	}
+	tenttest.Git(t, named, "config", "core.attributesFile", filepath.Join(project.Folder, "closed.conf"))
+	project.Write(t, "with-attributes/b.txt", "b\n")
+	if got := project.InTent(t, "with-attributes", "git add b.txt"); got.Code != 0 || !strings.Contains(got.Errors, unused) {
+		t.Errorf("git add with a closed attributes file ended with %d and wrote %q; want 0 and %q", got.Code, got.Errors, unused)
 	}
 }
 
@@ -322,10 +355,13 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 	}
 }
 
+// notStarted is what the doorman says of a filter after its name, up to the files that need it.
+const notStarted = "a program that the git doorman does not start, so that someone outside must run the command: "
+
 func TestTheDoormanLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
-	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n[filter \"planted\"]\n\tclean = cat\n")
 	secret := rand.Text()
 	write := func(content string, names ...string) {
 		t.Helper()
@@ -334,7 +370,8 @@ func TestTheDoormanLeavesOutWhatItCannotTakeAndTakesTheRest(t *testing.T) {
 		}
 	}
 	main := project.MakeRepository(t, "main")
-	write("*.filtered filter=planted\n", ".gitattributes")
+	// No settings describe the filter of the files named new, so they are taken as they are.
+	write("*.filtered filter=planted\nnew filter=undescribed\n", ".gitattributes")
 	write("hidden.env\nhidden/\nvendored/\n", ".gitignore")
 	write("before\n", "gone", "closed.txt", "put", "mix/file", "part/known", "part/open/known", "shut/known")
 	tenttest.Git(t, main, "add", "--all")
@@ -367,7 +404,7 @@ packs: [git]
 	policy := "closed in this tent by " + filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	beyond := filepath.Join(filepath.Dir(project.Folder), "beyond")
 	const leadsOut = "a link that leads out of this tent to "
-	const filtered = "in need of the filter planted, a program that the git doorman does not start: b.filtered"
+	const filtered = "in need of the filter planted, " + notStarted + "b.filtered"
 	const known = "D\tgone\nM\tkept\nM\tmix/file\nM\tpart/open/known\n"
 	leftOfKnown := []string{policy + ":3: closed.txt, part/known, shut/known", policy + ":4: put", "in another repository: library"}
 	const all = "D\tgone\nM\tkept\nM\tmix/file\nA\tmix/new\nA\tnew\nM\tpart/open/known\n"
@@ -498,7 +535,7 @@ packs: [git]
 	}
 	tenttest.GitOutside(t, main, "-c", "filter.planted.clean=tr a-z A-Z", "add", "c.filtered")
 	got := project.InTent(t, "main", "git commit -qm x .")
-	if got.Code != 0 || !strings.Contains(got.Errors, "a program that the git doorman does not start: c.filtered\n") {
+	if got.Code != 0 || !strings.Contains(got.Errors, notStarted+"c.filtered\n") {
 		t.Errorf("a commit beside a staged filtered file ended with %d and wrote %q; want 0 and c.filtered named", got.Code, got.Errors)
 	}
 	if committed := tenttest.GitOutside(t, main, "show", "HEAD:c.filtered"); committed != "before\n" {
@@ -723,7 +760,7 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 		code    int
 		want    []string
 	}{
-		{"git add .", 0, []string{"the filter a=b, a program that the git doorman does not start: a.filtered, gone.filtered\n",
+		{"git add .", 0, []string{"the filter a=b, " + notStarted + "a.filtered, gone.filtered\n",
 			"another repository: inner\n"}},
 		{"git add -f closed.txt", 1, []string{"closed in this tent by ", "_tenter/policy.yaml:3: closed.txt\n"}},
 		{"git add -N a.filtered", 1, []string{"a.filtered"}},

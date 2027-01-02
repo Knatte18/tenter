@@ -139,7 +139,7 @@ The list is one object in JSON, in one exact version:
 
 | Field | What it is | May be `null` |
 | --- | --- | --- |
-| `version` | The number 3 | |
+| `version` | The number 4 | |
 | `kind` | [What is made](#kinds) | |
 | `finished` | The finished list, as the object itself. A tent is made from its `places`, `environment`, `search_path` and `start_folder` | |
 | `moved` | What lies at another path than its own: `source` outside, `path` inside, and `can_be_changed` | |
@@ -149,6 +149,7 @@ The list is one object in JSON, in one exact version:
 | `certificates` | The content of `/run/tenter/certificates.pem` | Yes: the tent has no such file |
 | `git` | The file that gets the git shim. The real one is mounted at `/run/tenter/git` | Yes |
 | `git_settings` | The text of `/etc/gitconfig` | Yes: the tent has no such file |
+| `git_ignored` | The content of `/run/tenter/ignore`, your own ignore file for git | Yes: the tent has no such file |
 | `program` | `name`, `path` and `arguments` without the name. Its `path` is full or seen from the start folder, and is `null` when the name is looked up in `PATH` | Yes: the tent is made, checked and ended, or takes orders |
 | `socket_folder` | The folder with the sockets that lead out | Yes |
 | `relays` | `port` in the tent and `socket`, the name of a socket in that folder | |
@@ -940,7 +941,7 @@ These pieces decide what a tent holds, and what git may do:
 | `camp_path.rs` | Settles the camp's path for `tenter up` |
 | `policy` | Holds the rules of a policy and a pack, and adds one value to the text of a policy |
 | `packs` | Copies and replaces the shipped packs |
-| `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them |
+| `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them, and which repositories lend objects to one |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
 | `finished` | Holds the finished list and the look-ups in it, and reads what is settled |
 | `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, the links that lead out of it, and why a program was not found. It also checks the program and the `PATH` of a `renew` |

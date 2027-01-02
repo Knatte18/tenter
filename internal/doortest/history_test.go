@@ -151,7 +151,7 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 	t.Parallel()
 	const policy = "write: [.]\n" + historyCommands + "\nexclude: ['./**/closed.txt', ./main/shelf/shut, ./main/loose/closed.txt"
 	project := tenttest.NewCamp(t, policy+", ./main/held.txt]")
-	project.WriteHome(t, ".gitconfig", yourName)
+	project.WriteHome(t, ".gitconfig", yourName+"[filter \"planted\"]\n\tsmudge = cat\n")
 	main := project.MakeRepository(t, "main")
 	project.Write(t, "main/.gitattributes", "*.filtered filter=planted\n")
 	project.Write(t, "main/.gitignore", "closed.txt\n")
@@ -301,6 +301,57 @@ func TestACommandOnBranchesIsRefusedWholeWhenItCannotDoItAll(t *testing.T) {
 	}
 	if err := held.Wait(); err != nil {
 		t.Error(err)
+	}
+
+	// A partial clone lacks what the other branch holds, and no git in a room can fetch it.
+	whole := project.MakeRepository(t, "whole")
+	tenttest.Git(t, whole, "config", "uploadpack.allowFilter", "true")
+	commitFiles(t, whole, "old", "a")
+	tenttest.Git(t, whole, "switch", "--quiet", "--create", "side")
+	commitFiles(t, whole, "new", "a")
+	tenttest.Git(t, whole, "switch", "--quiet", "main")
+	commitFiles(t, whole, "more", "b")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--filter=blob:none", "file://"+whole, "partial")
+	partial := filepath.Join(project.Folder, "partial")
+	tenttest.Git(t, partial, "branch", "side", "origin/side")
+	stateOfPartial := func() string { return snapshotOf(t, partial) + tenttest.GitOutside(t, partial, "rev-parse", "HEAD") }
+	before = stateOfPartial()
+	for _, script := range []string{
+		"git restore --source=origin/side a", "git checkout side -- a", "git switch side", "git reset --hard side", "git cherry-pick side",
+	} {
+		got := project.InTent(t, "partial", script)
+		const want = " would write a, whose content the repository lacks, since it is a partial clone"
+		if got.Code != 128 || !strings.Contains(got.Errors, want) {
+			t.Errorf("in a partial clone, %s ended with %d and wrote %q; want 128 and %q", script, got.Code, got.Errors, want)
+		}
+		if after := stateOfPartial(); after != before {
+			t.Fatalf("in a partial clone, %s was refused and left\n%s; want\n%s", script, after, before)
+		}
+	}
+	// Outside, git fetches the content, and then the door has it too.
+	tenttest.Git(t, partial, "switch", "--quiet", "side")
+	tenttest.Git(t, partial, "switch", "--quiet", "main")
+	if got := project.InTent(t, "partial", "git switch side"); got.Code != 0 {
+		t.Errorf("once the content is fetched, git switch side ended with %d and wrote %q; want 0", got.Code, got.Errors)
+	}
+
+	// A sparse checkout lacks by design the content of what lies outside it, and git writes none of that.
+	narrow := project.MakeRepository(t, "narrow")
+	tenttest.Git(t, narrow, "config", "uploadpack.allowFilter", "true")
+	commitFiles(t, narrow, "old", "deep/file")
+	tenttest.Git(t, narrow, "switch", "--quiet", "--create", "side")
+	if err := os.Symlink("file", filepath.Join(narrow, "deep", "link")); err != nil {
+		t.Fatal(err)
+	}
+	tenttest.Git(t, narrow, "add", "deep/link")
+	commitFiles(t, narrow, "new", "deep/file")
+	tenttest.Git(t, narrow, "switch", "--quiet", "main")
+	tenttest.Git(t, project.Folder, "clone", "--quiet", "--filter=blob:none", "--sparse", "file://"+narrow, "sparse")
+	tenttest.Git(t, filepath.Join(project.Folder, "sparse"), "branch", "side", "origin/side")
+	for _, script := range []string{"git switch side", "git reset --hard main"} {
+		if got := project.InTent(t, "sparse", script); got.Code != 0 {
+			t.Errorf("in a sparse partial clone, %s ended with %d and wrote %q; want 0", script, got.Code, got.Errors)
+		}
 	}
 }
 

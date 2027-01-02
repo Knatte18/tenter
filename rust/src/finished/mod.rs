@@ -22,7 +22,7 @@ use crate::list::{
     Bytes, FullPath, Object, SYSTEM_LINKS, Text, Variable, kind_word, nullable, nullable_object,
     objects,
 };
-use crate::look_up::{Found, find_program, look_up};
+use crate::look_up::{Found, find_program, follow, look_up, read_target};
 pub use links_out::{HeldLinks, LinkOut};
 pub(crate) use network::Network;
 pub(crate) use settled::settled_form;
@@ -435,6 +435,31 @@ impl List {
         })
     }
 
+    /// Reports whether the tent can read what was found, by the links that lead to it.
+    pub(crate) fn can_read(&self, found: &Found) -> bool {
+        self.decide(&found.path)
+            .is_some_and(|place| place.kind.is_readable())
+            && self.has_links(found)
+    }
+
+    /// Returns where the full path leads by the links that the tent has, and by no others,
+    /// so that the answer tells nothing about what lies outside it. There is nothing for links that lead in a ring.
+    pub(crate) fn followed_in_tent(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let link_at = |at: &[u8]| {
+            let is_there = self.has_link(at) || SYSTEM_LINKS.contains(&at);
+            is_there.then(|| read_target(at)).flatten()
+        };
+        follow(b"/", path, &link_at, &|_| false)
+    }
+
+    /// Returns where the full path leads in the tent, when the tent can read what is there or would be there.
+    /// It tells nothing about what lies outside the tent.
+    pub(crate) fn reached_by(&self, path: &[u8]) -> Option<Vec<u8>> {
+        let reached = self.followed_in_tent(path)?;
+        let place = self.decide(&reached)?;
+        place.kind.is_readable().then_some(reached)
+    }
+
     /// Reports whether every link that leads to what was found is there in the tent.
     pub(crate) fn has_links(&self, found: &Found) -> bool {
         let mut links = found.links.iter().map(|link| link.path.as_slice());
@@ -448,8 +473,7 @@ impl List {
             let folder = [folder.as_path().to_path_buf()];
             let path = find_program(&folder, OsStr::from_bytes(name))?;
             let found = look_up(&path).ok()?;
-            let place = self.decide(&found.path)?;
-            (place.kind.is_readable() && self.has_links(&found)).then_some(path)
+            self.can_read(&found).then_some(path)
         })
     }
 

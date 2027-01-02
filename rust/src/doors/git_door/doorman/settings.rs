@@ -2,28 +2,39 @@
 //! the settings of the repository that start a program.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 
-use super::attributes::read_ordinary_file;
 use super::covers::split_zero;
 use super::rooms::{Changes, IGNORE_FILE, Room, Run};
 use super::your_settings::Reader;
 use crate::doors::door::doorway::Variables;
 use crate::doors::door::waiting::Ends;
-use crate::faults::failure;
-use crate::look_up::{as_path, look_up};
+use crate::escape;
+use crate::look_up::join;
 
 /// The setting that names an ignore file, as git writes it.
 const IGNORE_SETTING: &[u8] = b"core.excludesfile";
 
 /// What the settings of a hook and of a filter begin with.
 const HOOK_PREFIX: &[u8] = b"hook.";
-const FILTER_PREFIX: &[u8] = b"filter.";
+pub(super) const FILTER_PREFIX: &[u8] = b"filter.";
 
 /// Matches the settings that the doorman asks the repository for.
-const ASKED_SETTINGS: &str =
-    r"^((hook|filter)\..*|(user|author|committer)\.(name|email)|core\.(excludesfile|hookspath))$";
+const ASKED_SETTINGS: &str = concat!(
+    r"^((hook|filter)\..*|(user|author|committer)\.(name|email)",
+    r"|core\.(attributesfile|excludesfile|hookspath|sparsecheckout)",
+    r"|extensions\.partialclone|remote\..*\.promisor)$"
+);
+
+/// The setting that says that the checkout holds only a part of the files.
+const SPARSE_SETTING: &[u8] = b"core.sparsecheckout";
+
+/// The setting that names an attributes file, as git writes it.
+const ATTRIBUTES_SETTING: &[u8] = b"core.attributesfile";
+
+/// The setting that names the remote of a partial clone, and what one that a remote has for that ends with.
+const PARTIAL_CLONE_SETTING: &[u8] = b"extensions.partialclone";
+const PROMISOR_SETTING: &[u8] = b".promisor";
 
 /// The settings that win over those of every repository, so that git starts no program.
 const FIXED_SETTINGS: [(&str, &str); 16] = [
@@ -70,7 +81,22 @@ pub(super) struct Own {
     /// Each hook that has a name of its own, by that name.
     pub hooks: BTreeMap<Vec<u8>, HookSettings>,
     /// The name of each filter that is described.
-    filters: BTreeSet<Vec<u8>>,
+    pub filters: BTreeSet<Vec<u8>>,
+}
+
+impl Own {
+    /// Reports whether the repository can lack objects that git would fetch when it needs them.
+    pub fn is_partial_clone(&self) -> bool {
+        self.settings.iter().any(|(name, value)| {
+            name == PARTIAL_CLONE_SETTING || name.ends_with(PROMISOR_SETTING) && value != b"false"
+        })
+    }
+
+    /// Reports whether the checkout is sparse, as git writes it when it makes one so.
+    pub fn is_sparse_checkout(&self) -> bool {
+        let value = self.settings.get(SPARSE_SETTING);
+        value.is_some_and(|value| value == b"true")
+    }
 }
 
 /// What a git in a room is for, which decides its settings.
@@ -78,21 +104,12 @@ pub(super) struct Own {
 pub enum Purpose {
     /// Asks something, and changes nothing.
     Question,
-    /// Asks what the attributes of the repository say, so that the attributes file it names counts.
-    QuestionAboutAttributes,
     /// Does the agent's command, and may change the git folder.
     TheCommand,
     /// Does the agent's command, and may change the project's files.
     TheCommandOnFiles,
     /// Does the agent's command, and may change the project's files and the git folder.
     TheCommandOnBoth,
-}
-
-impl Purpose {
-    /// Reports whether the git only asks something.
-    fn is_question(self) -> bool {
-        matches!(self, Self::Question | Self::QuestionAboutAttributes)
-    }
 }
 
 impl Room {
@@ -106,7 +123,7 @@ impl Room {
             arguments: arguments.into_iter().map(Into::into).collect(),
             environment: self.environment(purpose),
             changes: match purpose {
-                Purpose::Question | Purpose::QuestionAboutAttributes => Changes::Nothing,
+                Purpose::Question => Changes::Nothing,
                 Purpose::TheCommand => Changes::GitFolder,
                 Purpose::TheCommandOnFiles => Changes::ProjectFiles,
                 Purpose::TheCommandOnBoth => Changes::FilesAndGitFolder,
@@ -160,38 +177,34 @@ impl Room {
         self.own.settings.contains_key(IGNORE_SETTING)
     }
 
+    /// Returns the line that says that the attributes file which the repository names is not used,
+    /// since the tent does not open it, and nothing otherwise. The line is safe to print.
+    pub(super) fn unused_attributes_line(&self) -> Vec<u8> {
+        let value = self.own.settings.get(ATTRIBUTES_SETTING);
+        let Some(value) = value.filter(|value| !value.is_empty() && *value != b"/dev/null") else {
+            return Vec::new();
+        };
+        let path = match value.strip_prefix(b"~/") {
+            Some(in_home) => join(self.list.home.as_bytes(), in_home),
+            None if value.starts_with(b"/") => value.clone(),
+            None => join(self.top(), value),
+        };
+        if self.list.reached_by(&path).is_some() {
+            return Vec::new();
+        }
+        format!(
+            "tenter: the attributes file {} that the repository's settings name is not used, \
+             since this tent does not open it\n",
+            escape::text(value)
+        )
+        .into_bytes()
+    }
+
     /// Returns the content of your own ignore file, and nothing when none counts.
     /// It refuses a file that is reached through a link which an agent could have made.
     /// The words of a refusal are not safe to print.
     pub fn read_ignore_file(&self, yours: &Reader) -> Result<Option<Vec<u8>>, Vec<u8>> {
-        let Some(path) = yours.ignore_file(self.folder.as_path())? else {
-            return Ok(None);
-        };
-        let found = look_up(&path).map_err(|error| failure("look up", &path, error))?;
-        if !found.exists {
-            return Ok(None);
-        }
-        for link in &found.links {
-            if self.list.open_for_writing(&link.path).is_some() {
-                return Err([
-                    b"your ignore file ".as_slice(),
-                    path.as_os_str().as_bytes(),
-                    b" is reached through the link ",
-                    &link.path,
-                    b", which an agent can change",
-                ]
-                .concat());
-            }
-        }
-        match read_ordinary_file(&found.path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(failure(
-                "your ignore file cannot be used: read",
-                as_path(&found.path),
-                error,
-            )),
-            Ok(content) => Ok(content),
-        }
+        yours.read_ignore_file(self.folder.as_path(), &self.list)
     }
 
     /// Returns the variables that give a commit or tag its author and committer.
@@ -236,14 +249,15 @@ impl Room {
         }
         let fixed = FIXED_SETTINGS.iter().chain(&MERGE_SETTINGS);
         settings.extend(fixed.map(|&(name, value)| (name.into(), value.into())));
-        if purpose != Purpose::QuestionAboutAttributes {
-            settings.push(("core.attributesFile".into(), "/dev/null".into()));
+        // Git would otherwise look for a file of yours in the home folder that the tent has.
+        if !self.own.settings.contains_key(ATTRIBUTES_SETTING) {
+            settings.push((ATTRIBUTES_SETTING.to_vec(), "/dev/null".into()));
         }
         if purpose == Purpose::TheCommandOnFiles {
             // Git keeps the larger part of a split index in the git folder, where it cannot write.
             settings.push(("core.splitIndex".into(), "false".into()));
         }
-        if purpose.is_question() {
+        if purpose == Purpose::Question {
             // The real info/attributes lies in the room for questions, so the filters are turned off by their names.
             for filter in &self.own.filters {
                 for (key, value) in FILTER_OFF {
@@ -287,7 +301,7 @@ impl Room {
             ("GIT_EDITOR", b":"),
             ("GIT_CONFIG_COUNT", count.as_bytes()),
         ];
-        if purpose.is_question() {
+        if purpose == Purpose::Question {
             variables.push(("GIT_OPTIONAL_LOCKS", b"0"));
         }
         if let Some(objects) = &objects {
@@ -337,7 +351,7 @@ impl Room {
 
 /// Returns the name of the hook or the filter that a setting is about, and what follows that name.
 /// A setting that does not begin with the prefix, or has no such name in it, as `hook.enabled`, has none.
-fn cut_name<'a>(setting: &'a [u8], prefix: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+pub(super) fn cut_name<'a>(setting: &'a [u8], prefix: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
     let rest = setting.strip_prefix(prefix)?;
     let end = rest.iter().rposition(|&byte| byte == b'.')?;
     Some((&rest[..end], &rest[end + 1..]))

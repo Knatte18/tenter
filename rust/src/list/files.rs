@@ -16,6 +16,9 @@ pub const OWN_GIT_DOORMAN_FILE: &str = "/run/tenter/own-git-filter";
 /// Where a tent has an empty file when it has commands that run outside.
 pub const HAS_OUTSIDE_COMMANDS_FILE: &str = "/run/tenter/has-outside-commands";
 
+/// Where a tent or a git room has the user's own ignore file for git, when there is one.
+pub const IGNORE_FILE: &str = "/run/tenter/ignore";
+
 /// The names that a tent knows without asking anyone.
 const HOSTS: &[u8] = b"127.0.0.1 localhost\n::1 localhost\n";
 
@@ -47,6 +50,7 @@ impl List {
         let given = [
             (CERTIFICATES_FILE, &self.certificates),
             ("/etc/gitconfig", &self.git_settings),
+            (IGNORE_FILE, &self.git_ignored),
         ];
         let given = given.into_iter().filter_map(|(path, content)| {
             let content = content.as_ref().map(Bytes::as_bytes)?;

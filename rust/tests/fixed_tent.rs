@@ -104,7 +104,7 @@ fn a_script_works_in_the_project_and_its_end_comes_out() {
 /// It also writes in the home folder.
 const SHOW_OWN: &str = r#"
 cat /etc/passwd /etc/group /etc/hosts /etc/tenter
-for file in /run/tenter/certificates.pem /etc/gitconfig; do test -e $file && cat $file; done
+for file in /run/tenter/certificates.pem /etc/gitconfig /run/tenter/ignore; do test -e $file && cat $file; done
 for link in "$1" /bin /sbin /lib /lib64; do readlink "$link"; done
 echo written >"$1/file"
 "#;
@@ -139,10 +139,12 @@ fn a_tent_has_the_files_and_links_that_its_facts_ask_for() {
     list["explanation"] = raw("a tent\n");
     list["certificates"] = raw("a certificate\n");
     list["git_settings"] = raw("[user]\n");
+    list["git_ignored"] = raw("*.log\n");
     list["finished"]["places"] = project.places_with([link("/sbin", "elsewhere")]);
     let ended = project.tent(&list, USUAL_LIMITS).output().unwrap();
     let said = String::from_utf8(ended.stdout).unwrap();
-    let want = format!("{users}a tent\na certificate\n[user]\nreal\n{bin}elsewhere\n{lib}{lib64}");
+    let want =
+        format!("{users}a tent\na certificate\n[user]\n*.log\nreal\n{bin}elsewhere\n{lib}{lib64}");
     assert_eq!(said, want, "a link of the list wins");
     let is_empty = fs::read_dir(&real_home).unwrap().next().is_none();
     assert!(is_empty, "the tent wrote in the real home folder");

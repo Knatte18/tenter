@@ -221,7 +221,7 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewProject(t)
 	read := project.PutFalseGit(t)
-	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n")
+	project.WriteHome(t, ".gitconfig", "[user]\n\tname = You\n\temail = you@example.com\n[filter \"planted\"]\n\tclean = cat\n")
 	main := project.MakeRepository(t, "main")
 	project.Write(t, "main/.gitattributes", "kept filter=planted\n")
 	tenttest.Git(t, main, "add", ".gitattributes")

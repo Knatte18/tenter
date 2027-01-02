@@ -4,6 +4,7 @@
 //! What cannot be read is not known as anything.
 
 mod files;
+mod lenders;
 
 use std::ffi::OsStr;
 use std::fs;

@@ -24,6 +24,7 @@ use super::your_settings::Reader;
 use crate::doors::door::doorway::Variables;
 use crate::doors::door::waiting::Ends;
 use crate::doors::git_door::table::{Command, Work, joined};
+use crate::escape;
 use crate::faults::failure;
 use crate::finished::List;
 
@@ -93,31 +94,8 @@ pub fn carry_out(tent: &Tent, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8
         variables: tent.variables,
         limit: tent.settings_limit,
     };
-    // The room for questions holds this file from the start, and only an answer from there tells whether it counts.
-    let ignored = room.read_ignore_file(&yours);
-    room.open_questions(ignored.as_ref().ok().and_then(Option::as_deref))?;
-    room.take_settings(ends)?;
-    if !room.sets_ignore_file() {
-        room.ignored = ignored?;
-    }
-    room.take_covers(ends)?;
-    match taken.command().work {
-        Work::Add => room.add(taken, ends),
-        Work::Commit => room.commit(&yours, taken, ends),
-        Work::Remove
-        | Work::Move
-        | Work::Restore
-        | Work::Unstage
-        | Work::CheckOut
-        | Work::Clean => room.change_files(taken, tent.others, ends),
-        Work::Reset
-        | Work::GoTo
-        | Work::Branch
-        | Work::Tag
-        | Work::Pick
-        | Work::Revert
-        | Work::Merge => room.change_history(&yours, taken, tent.others, ends),
-    }
+    let done = room.do_command(&yours, taken, tent.others, ends);
+    room.name_closed_lenders(done)
 }
 
 /// Refuses a command that the list of the tent does not let in.
@@ -136,6 +114,78 @@ fn check_let_in(list: &List, command: &Command) -> Result<(), Vec<u8>> {
 }
 
 impl Room {
+    /// Opens the room for questions, learns from it what the command needs to know, and does the command.
+    fn do_command(
+        &mut self,
+        yours: &Reader,
+        taken: &Taken,
+        others: &[TentPlaces],
+        ends: &Ends,
+    ) -> Result<Done, Vec<u8>> {
+        // The room for questions holds this file from the start,
+        // and only an answer from there tells whether it counts.
+        let ignored = self.read_ignore_file(yours);
+        self.open_questions(ignored.as_ref().ok().and_then(Option::as_deref))?;
+        self.take_settings(ends)?;
+        if !self.sets_ignore_file() {
+            self.ignored = ignored?;
+        }
+        // Without an answer, each filter that a file asks for counts as described.
+        self.filters_outside = yours.filters(self.folder.as_path()).ok();
+        self.take_covers(ends)?;
+        match taken.command().work {
+            Work::Add => {
+                let done = self.add(taken, ends);
+                self.name_unused_attributes(done)
+            }
+            Work::Commit => {
+                let done = self.commit(yours, taken, ends);
+                self.name_unused_attributes(done)
+            }
+            Work::Remove
+            | Work::Move
+            | Work::Restore
+            | Work::Unstage
+            | Work::CheckOut
+            | Work::Clean => self.change_files(taken, others, ends),
+            Work::Reset
+            | Work::GoTo
+            | Work::Branch
+            | Work::Tag
+            | Work::Pick
+            | Work::Revert
+            | Work::Merge => self.change_history(yours, taken, others, ends),
+        }
+    }
+
+    /// Returns what came of a command, and adds to what git wrote that the attributes file
+    /// which the repository names is not used, when the asking tent does not open it.
+    fn name_unused_attributes(&self, done: Result<Done, Vec<u8>>) -> Result<Done, Vec<u8>> {
+        done.map(|mut done| {
+            done.errors.extend(self.unused_attributes_line());
+            done
+        })
+    }
+
+    /// Returns what came of a command. When that failed, it also says
+    /// which lenders of the repository the asking tent does not open.
+    fn name_closed_lenders(&self, done: Result<Done, Vec<u8>>) -> Result<Done, Vec<u8>> {
+        if done.as_ref().is_ok_and(|done| done.code == 0) {
+            return done;
+        }
+        let closed = self.checkout.closed_lenders_seen_in(&self.list);
+        match done {
+            Ok(mut done) => {
+                for text in closed {
+                    let line = format!("tenter: {}\n", escape::text(&text));
+                    done.errors.extend_from_slice(line.as_bytes());
+                }
+                Ok(done)
+            }
+            Err(words) => Err([vec![words], closed].concat().join(&b". "[..])),
+        }
+    }
+
     /// Refuses a command that ends a merge when that merge has set changes aside.
     pub(super) fn refuse_set_aside_changes(&self) -> Result<(), Vec<u8>> {
         let autostash = self.checkout.git_folder.join(AUTOSTASH);

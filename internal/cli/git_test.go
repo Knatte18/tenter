@@ -179,14 +179,14 @@ exec git -c user.name=Doorman -c user.email=doorman@example.com "$@"`)
 func TestCommitsInATentHaveYourName(t *testing.T) {
 	t.Parallel()
 	project := tenttest.NewCamp(t, "write: [.]\npacks: [git]")
-	settings := "[user]\n\tname = \"a \\\"b\\\" \\\\ c\"\n\temail = me@example.com\n[core]\n\teditor = hidden\n"
-	if err := os.WriteFile(filepath.Join(project.Home, ".gitconfig"), []byte(settings), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	settings := "[user]\n\tname = \"a \\\"b\\\" \\\\ c\"\n\temail = me@example.com\n[core]\n\teditor = hidden\n\texcludesFile = ~/ignored\n"
+	project.WriteHome(t, ".gitconfig", settings)
+	project.WriteHome(t, "ignored", "*.noise\n")
 	commit := project.Command("run", "sh", "-c", `git init -q /tmp/new && cd /tmp/new && git commit -q --allow-empty -m x &&
-		git log -1 --format='%an, %ae, %cn' && ! grep hidden /etc/gitconfig`)
-	if got := tenttest.Run(t, commit); got.Output != "a \"b\" \\ c, me@example.com, a \"b\" \\ c\n" || got.Code != 0 {
-		t.Errorf("the commit in a new repository gave %q and %d; want your name and address\n%s", got.Output, got.Code, got.Errors)
+		git log -1 --format='%an, %ae, %cn' && ! grep hidden /etc/gitconfig && touch a.noise file && git status --short`)
+	if got := tenttest.Run(t, commit); got.Output != "a \"b\" \\ c, me@example.com, a \"b\" \\ c\n?? file\n" || got.Code != 0 {
+		t.Errorf("the commit in a new repository gave %q and %d; want your name and address, and the file that you do not ignore\n%s",
+			got.Output, got.Code, got.Errors)
 	}
 
 	project.Write(t, "made/.git/HEAD", "ref: refs/heads/main\n")

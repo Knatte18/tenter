@@ -1,5 +1,6 @@
 //! Finds the repositories in the open folders, and locks or opens those that worktrees belong to.
 
+use std::collections::HashSet;
 use std::mem;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -167,7 +168,8 @@ impl Gathered<'_> {
         Ok(())
     }
 
-    /// Fills in the repositories of the list, sorted by folder.
+    /// Fills in the repositories of the list, sorted by folder, and warns about each that borrows objects
+    /// from a place that the list does not open. The places must be in the list already.
     /// `decided` holds what the list opens, and `widest` what it would open when `--write` narrowed nothing.
     pub fn list_repositories(&mut self, list: &mut List, decided: &Decisions, widest: &Decisions) {
         let mut checkouts = mem::take(&mut self.search.checkouts);
@@ -185,6 +187,14 @@ impl Gathered<'_> {
                     git_folder: folder.clone(),
                     common_folder: folder,
                 });
+            }
+        }
+        let mut seen = HashSet::new();
+        for checkout in &checkouts {
+            if seen.insert(&checkout.common_folder) {
+                for warning in checkout.closed_lenders(list) {
+                    self.warn(warning);
+                }
             }
         }
         checkouts.sort_by_cached_key(|checkout| {

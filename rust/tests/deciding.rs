@@ -1478,6 +1478,23 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     let closed_git = list_of(asked("write: [.]\nexclude: [.git]", "pack"));
     assert!(machine.describe(&closed_git).contains(&"locked project/shop.git".to_owned()));
 
+    git(&at("project"), &["clone", "-q", "--shared", &full("far/main"), "borrower"]);
+    std::os::unix::fs::symlink("main", at("far/alias")).unwrap();
+    // A lender behind a link is named as the repository names it, so that the line also opens the link.
+    for (named, policy, is_closed) in [
+        ("far/main", "write: [.]", true),
+        ("far/main", "write: [.]\nread: [BASE/far/main]", false),
+        ("far/alias", "write: [.]", true),
+        ("far/alias", "write: [.]\nread: [BASE/far/alias/.git/objects]", false),
+    ] {
+        let alternates = format!("{}\n", full(&format!("{named}/.git/objects")));
+        fs::write(at("project/borrower/.git/objects/info/alternates"), alternates).unwrap();
+        let lender = format!("project/borrower/.git borrows objects from {named}/.git/objects, which this tent does not open");
+        let list = list_of(asked(policy, "pack"));
+        let warnings: Vec<String> = list["warnings"].as_array().unwrap().iter().map(|one| machine.short(one)).collect();
+        assert_eq!(warnings.iter().any(|one| one.contains(&lender)), is_closed, "{policy}: {warnings:?}");
+    }
+
     // The login file lies in a repository that only the pack git opens.
     let login = "write: [.]\nnetwork: [{address: api.example.com, via: API_URL, allow: [GET /], \
                  login: {file: BASE/far/bare/login.json, key: token}}]";

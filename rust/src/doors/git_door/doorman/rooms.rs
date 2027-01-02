@@ -33,7 +33,7 @@ use crate::finished::{Kind, List, Place};
 use crate::list::{
     ForRoom, FullPath, Moved, Program, RoomPlaces, Text, User, Variable, is_covered,
 };
-use crate::look_up::{as_path, join, look_up, name_of, parent};
+use crate::look_up::{Found, as_path, join, look_up, name_of, parent};
 use crate::repositories::{Checkout, checkouts};
 use crate::rooms::Order;
 use crate::tent::open::without_links;
@@ -50,7 +50,7 @@ pub(super) const PATHS_FILE: &[u8] = b"/run/tenter/paths";
 const LINES_BEFORE_MESSAGE: usize = 1 << 20;
 
 /// Where the user's own ignore file lies in a room.
-pub(super) const IGNORE_FILE: &[u8] = b"/run/tenter/ignore";
+pub(super) const IGNORE_FILE: &[u8] = crate::list::IGNORE_FILE.as_bytes();
 
 /// The most bytes of an answer that the doorman itself reads.
 pub(super) const MOST_ANSWERED: usize = 32 << 20;
@@ -202,6 +202,8 @@ pub struct Room {
     pub(super) ignored: Option<Vec<u8>>,
     /// What the repository itself sets.
     pub(super) own: Own,
+    /// The names of the filters that are described outside the repository, when that is known.
+    pub(super) filters_outside: Option<BTreeSet<Vec<u8>>>,
     /// The path in a room that the git folder lies below when git can write in the project's files too.
     unguessable: Vec<u8>,
     /// The room that every git which changes nothing runs in.
@@ -247,6 +249,7 @@ impl Room {
             attributes,
             ignored: None,
             own: Own::default(),
+            filters_outside: None,
             unguessable: format!("/run/tenter/{name}").into_bytes(),
             questions: None,
             ignored_in_questions: None,
@@ -755,16 +758,19 @@ fn without_programs(list: &List, git: &[u8], top: &[u8]) -> Vec<Place> {
 
 /// Returns the places with every other checkout that has any of its own closed as one folder, or left out
 /// where nothing around it is open. What lies in `checkout` and in its git folders stays as it is.
-/// So does a checkout that holds the looked-up path `git`, and each one when git may need files from elsewhere.
+/// So do the objects that another repository lends to it, where the tent can read them.
+/// So does a checkout that holds the looked-up path `git`, and each one when the settings may name a file elsewhere.
 fn without_other_checkouts(
     mut places: Vec<Place>,
     list: &List,
     checkout: &Checkout,
     git: &[u8],
 ) -> Vec<Place> {
-    if checkout.may_need_files_elsewhere() {
+    if checkout.names_files_elsewhere() {
         return places;
     }
+    let mut lenders = checkout.lenders();
+    lenders.retain(|lender| list.can_read(lender));
     let top = checkout.folder.as_ref();
     let own: Vec<&[u8]> = [&checkout.git_folder, &checkout.common_folder]
         .into_iter()
@@ -772,12 +778,13 @@ fn without_other_checkouts(
         .map(|folder| folder.as_os_str().as_bytes())
         .collect();
     let is_own = |path: &[u8]| own.iter().any(|folder| is_covered(path, folder));
+    let is_lent = |path: &[u8]| lenders.iter().any(|lender| is_covered(path, &lender.path));
     let others = list.repositories.iter();
     for other in others.filter_map(|one| one.folder.as_ref()) {
         let other = other.as_bytes();
         let is_left_out = |place: &Place| {
             let path = place.path.as_bytes();
-            is_covered(path, other) && !is_own(path)
+            is_covered(path, other) && !is_own(path) && !is_lent(path)
         };
         if is_own(other) || is_covered(git, other) || !places.iter().any(is_left_out) {
             continue;
@@ -793,7 +800,31 @@ fn without_other_checkouts(
     {
         places.push(plain(top, Kind::Read));
     }
+    open_lenders(&mut places, &lenders);
     places
+}
+
+/// Opens the folders of the lenders for reading where the places do not, with the links that lead to them.
+fn open_lenders(places: &mut Vec<Place>, lenders: &[Found]) {
+    let is_shut = |places: &[Place], path: &[u8]| {
+        nearest(places, path).is_none_or(|around| !around.kind.is_readable())
+    };
+    for lender in lenders {
+        for link in &lender.links {
+            let is_there = places
+                .iter()
+                .any(|place| place.path.as_bytes() == link.path);
+            if !is_there && is_shut(places, &link.path) {
+                places.push(Place {
+                    target: Some(text(&link.target)),
+                    ..plain(&link.path, Kind::Link)
+                });
+            }
+        }
+        if is_shut(places, &lender.path) {
+            places.push(plain(&lender.path, Kind::Read));
+        }
+    }
 }
 
 /// Returns those of the places that are still there, with those open for writing open for reading.

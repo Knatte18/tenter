@@ -46,6 +46,8 @@ pub(crate) struct GitOfTent {
     pub path: FullPath,
     /// The settings that hold for the whole tent, as the content of a file of settings. It can be empty.
     pub settings: Vec<u8>,
+    /// The content of the user's own ignore file, when one counts.
+    pub ignored: Option<Vec<u8>>,
 }
 
 /// What a tent has when a program runs in it, and its way out.
@@ -76,6 +78,7 @@ struct Form<'a> {
     certificates: Option<Bytes>,
     git: Option<&'a FullPath>,
     git_settings: Option<Bytes>,
+    git_ignored: Option<Bytes>,
     program: Option<&'a Program>,
     socket_folder: Option<&'a FullPath>,
     relays: &'a [Relay],
@@ -104,6 +107,7 @@ impl ForRoom {
             certificates: None,
             git: None,
             git_settings: None,
+            git_ignored: None,
             program: self.program.as_ref(),
             socket_folder: None,
             relays: &[],
@@ -131,12 +135,14 @@ impl ForTent {
     fn written_with(self, outcome_file: &FullPath, mut run: Option<ForProgram>) -> Vec<u8> {
         let certificates = run.as_mut().and_then(|run| run.certificates.take());
         let run = run.as_ref();
-        let (git, git_settings) = match self.git {
+        let (git, git_settings, git_ignored) = match self.git {
             // Without settings, the tent has no file for them.
-            Some(GitOfTent { path, settings }) => {
-                (Some(path), (!settings.is_empty()).then(|| settings.into()))
-            }
-            None => (None, None),
+            Some(git) => (
+                Some(git.path),
+                (!git.settings.is_empty()).then(|| git.settings.into()),
+                git.ignored.map(Bytes::from),
+            ),
+            None => (None, None, None),
         };
         encode(&Form {
             version: VERSION,
@@ -149,6 +155,7 @@ impl ForTent {
             certificates: certificates.map(Bytes::from),
             git: git.as_ref(),
             git_settings,
+            git_ignored,
             program: run.map(|run| &run.program),
             socket_folder: run.map(|run| &run.socket_folder),
             relays: run.map_or(&[], |run| &run.relays),

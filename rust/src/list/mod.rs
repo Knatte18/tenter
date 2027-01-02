@@ -23,13 +23,14 @@ use crate::refusal::Refusal;
 use crate::{escape, finished};
 pub use check::hides_own_place;
 pub use files::{
-    CERTIFICATES_FILE, GIT_COMMANDS_FILE, HAS_OUTSIDE_COMMANDS_FILE, OWN_GIT_DOORMAN_FILE,
+    CERTIFICATES_FILE, GIT_COMMANDS_FILE, HAS_OUTSIDE_COMMANDS_FILE, IGNORE_FILE,
+    OWN_GIT_DOORMAN_FILE,
 };
 pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent, RoomPlaces};
 pub use text::{Bytes, FullPath, Text, is_covered};
 
 /// The only version of the form that is taken.
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 
 /// The paths that are links in every tent when they are links outside, whatever the policy opens.
 pub const SYSTEM_LINKS: [&[u8]; 4] = [b"/bin", b"/sbin", b"/lib", b"/lib64"];
@@ -64,6 +65,9 @@ pub struct List {
     /// The settings of git that hold for the whole tent.
     #[serde(deserialize_with = "nullable")]
     git_settings: Option<Bytes>,
+    /// The user's own ignore file for git.
+    #[serde(deserialize_with = "nullable")]
+    git_ignored: Option<Bytes>,
     /// What the tent is made for. A tent without it is made, checked and ended.
     #[serde(deserialize_with = "nullable_object")]
     pub program: Option<Program>,

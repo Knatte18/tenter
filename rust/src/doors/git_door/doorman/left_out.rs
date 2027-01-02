@@ -63,7 +63,7 @@ pub(super) fn needs_filter(name: &[u8]) -> Vec<u8> {
     let parts: [&[u8]; 3] = [
         b"in need of the filter ",
         name,
-        b", a program that the git doorman does not start",
+        b", a program that the git doorman does not start, so that someone outside must run the command",
     ];
     parts.concat()
 }

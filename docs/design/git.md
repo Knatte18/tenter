@@ -38,7 +38,8 @@ It passes on the exit code of git, and `Ctrl-C` and `Ctrl-Z` reach both.
 - With `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `--git-dir` or `--work-tree`, the shim always becomes the real git.
 - The doorman gets none of the agent's variables.
   With a variable that changes what a path means, such as `GIT_LITERAL_PATHSPECS`, the shim refuses the command.
-  It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used.
+  It says in one line that a `GIT_AUTHOR_NAME` or another variable for the name or time of a commit or tag is not used,
+  and what the commit or tag has instead.
 - When nothing answers at the doorman, the shim says to try again in a few seconds,
   and that someone outside must run `tenter up` when that does not help.
 - With [a doorman of your own](#a-doorman-of-your-own), the shim sends the command there and not to the doorman.
@@ -139,10 +140,12 @@ There is no network.
 **A room does not have the other checkouts that the tent opens**, only the one that the command works in and its git folders.
 Each of the others would take time to mount, and could be removed meanwhile.
 Where a folder around one of them is open, a closed folder lies over it.
-Three things keep them in the room:
+When the repository borrows objects, through `objects/info/alternates`,
+the room keeps the lender's folder of objects and nothing else of the lender.
+So it does for a repository that lends to the lender. Each stays only where the asking tent can read it.
+Two things keep the other checkouts in the room:
 
-- The repository borrows objects from another one, through `objects/info/alternates`.
-- Its settings include a file, or name an ignore file, an attributes file or an order file for diffs.
+- The settings of the repository include a file, or name an ignore file, an attributes file or an order file for diffs.
   The doorman does not work out which file that is, so the room then keeps every checkout.
 - Git itself lies in the checkout. Then only that one is kept.
 
@@ -171,6 +174,12 @@ The doorman also takes away what would make git try, so that an ordinary commit 
   and the filters that files are sent through, and git's own clean-up, which is left to the git commands you run yourself.
 - It turns off `submodule.recurse`, so that no command reaches into a submodule,
   and `branch.autoSetupMerge`, so that a new branch writes nothing in `.git/config`.
+- It sets `commit.cleanup` to `whitespace`, also where the repository sets another,
+  since it sends git [empty lines before the message](#links-that-lead-out).
+- It turns off your own attributes file. One that the repository names in `core.attributesFile` counts,
+  but for the filters in it.
+  When the tent does not open that file, the answer of `git add` and `git commit` says that it is not used.
+  [limits.md](limits.md#commits) names more of your settings that do not count.
 - The git that does the command sees no repository but the one it works in.
   Each submodule, a repository inside the repository, is covered with an empty folder, and so is every new repository.
   When a folder with a `.git` also holds files of the project, only the `.git` is covered,
@@ -182,6 +191,10 @@ The doorman also takes away what would make git try, so that an ordinary commit 
   Git 2.54 also runs hooks that the settings name, and the doorman turns each of them off by its name.
 - A file that needs a filter, as with Git LFS, is left out, or [stops the command](#commands-that-change-files).
   The doorman asks git which files do before it takes any.
+  Only a filter that some settings describe counts: the repository's, yours or those of the machine.
+  Git itself takes a file as it is when none do, and so does the door.
+  When the doorman cannot read your settings or the machine's, each filter that a file names counts.
+  So does each when they hold an `includeIf` line with `hasconfig`, whose file the doorman does not read.
 
 To turn the filters off for the command,
 the doorman lays a copy of the repository's `info/attributes` over the file in its room.
@@ -269,6 +282,7 @@ The notes stay for a later `tenter up` to try again, but `tenter down` removes t
 [links that lead out](#links-that-lead-out) and other repositories.
 The rest is taken, and the answer names what is left out,
 with the line that closes it, the name of the filter or where the link leads.
+For a filter, it says that someone outside must run the command.
 
 - What tenter closes by a rule of its own, such as `.tenter`, is named only when the command names it.
 - A closed file that git ignores too, such as an `.env` in `.gitignore`, is named only when the command names it or has `-f`.
@@ -337,6 +351,7 @@ The answer names the file, and nothing is changed. It is refused over a file tha
 - is closed, locked or open only for reading in the asking tent, or that a line opens by a path of its own;
 - is closed or locked in another running tent of the camp, since a new file in its place would not be locked there;
 - needs a filter, when git would write its content;
+- would get a content that the repository lacks, as [in a partial clone](#partial-clones);
 - lies in a submodule or another repository;
 - lies behind a link, when the command would remove or move it;
 - would be moved by `mv` between two folders that the policy opens for writing apart,
@@ -360,6 +375,37 @@ In a checkout without a `.vscode`, these are therefore refused, also in the othe
   Without a path it works.
 
 A link to something in such a folder is one that [leads out](#links-that-lead-out).
+
+### Partial clones
+
+A partial clone, as from `git clone --filter=blob:none`, lacks the content of files until git needs it.
+Outside, git then fetches it. A git room has no network, so the door fetches nothing.
+Git would remove a file before it finds that the new content is missing,
+so the doorman asks for each content that a command would write, and refuses the command when one is not there.
+The answer names a file, and says that someone outside must run the command, or fetch what is missing.
+What git has fetched once is there for the door too.
+
+In a sparse checkout, `git switch`, `git checkout` of a branch or commit and `git reset --hard`
+write nothing outside it that is not on the disk, so they need no content there.
+
+A clone made with `--filter=tree:0` lacks the folders of old commits too.
+Git then fails while the doorman works out the files,
+and the answer adds to git's words that the repository is a partial clone, and who can help.
+
+`git add` and `git commit` need no content but that of the files in the checkout, and work as in any other repository.
+
+### Repositories that borrow objects
+
+A repository from `git clone --shared` or `--reference` lacks the objects that its lender has.
+tenter does not open a lender by itself, since it can lie anywhere and hold the history of another project.
+Where the tent does not open it, git fails in the tent and behind the door alike.
+`tenter run` therefore warns about each lender that the tent does not open, with the `read` line that would open it.
+The line names the lender as `alternates` does, so that it also opens the links on the way,
+with each `..` taken out where that names the same place.
+After a command that failed in such a repository, the doorman names lenders in the same words,
+but only by what the tent itself can see:
+it names each one that the tent cannot read, whether or not it is there,
+and does not look at what that one borrows from.
 
 ### Commands on branches and commits
 
@@ -396,8 +442,14 @@ or `git reset --hard` to give it up, when the tent has `reset`.
 `--continue`, `--abort` and `--skip` are refused, since git starts another git for them.
 `--quit` forgets the commit, and leaves the files as they are.
 
+A merge has no one parent to compare with, so `-m` is refused, and so is a `cherry-pick` or `revert` of a merge.
+The answer says to have it done outside the tent.
+
 **A merge that would need a commit is refused**, since git starts another git for it.
 The answer says to have it done outside the tent.
+The agent can still go on with a merge that was begun outside.
+The refusal of `--continue` says to use `git commit -m` once the files are staged.
+That of `--abort` names `git reset --hard` when the tent has `reset`, and says that it drops other changes too.
 
 `git rebase`, `git stash` and `git commit --amend` do not go through the door.
 
@@ -480,17 +532,22 @@ outside:
 
 `git init` works in the tent's `/tmp`, and in a new folder in the project, and the agent can commit there.
 Tests that make repositories therefore work.
-Tenter gives a tent that holds `git` an `/etc/gitconfig` with your name and address and nothing else,
-so that these commits have a name:
+Tenter gives a tent that holds `git` an `/etc/gitconfig` with your name and address, so that these commits have a name.
+The file also names a copy of your own ignore file, so that `git status` in the tent leaves out what it does outside.
+It holds nothing else, and these rules hold for both:
 
-- It holds those of `user.name`, `user.email`, `author.name`, `author.email`, `committer.name` and `committer.email`
-  that you have, as they count in the folder the program starts in.
+- The names and addresses are those of `user.name`, `user.email`, `author.name`, `author.email`,
+  `committer.name` and `committer.email` that you have, as they count in the folder the program starts in.
   An `includeIf` line with `gitdir` or `onbranch` is followed, and one with `hasconfig` is not.
   Where `.git` is a link, or a file that tenter does not follow, such as one from `git init --separate-git-dir`,
   these lines count as if the repository were not there.
+- Your ignore file is the one that `core.excludesFile` names, as it counts in that folder, or else `~/.config/git/ignore`.
+  The copy lies at `/run/tenter/ignore`, and is as your file was when the tent started.
+  Tenter takes no file that is reached through a link which an agent can change, and `tenter run` says so.
 - `tenter run` has git read them outside the tent, from `~/.gitconfig` and `~/.config/git/config`,
   or from the file that `GIT_CONFIG_GLOBAL` names. What the repository sets itself is not among them.
   A file of yours that may not be read is left out, and `tenter run` says so.
+  The tent then gets no copy of your ignore file.
 - An agent may have made the git folder that git then looks in.
   `tenter run` therefore first checks that the files git reads there are ordinary ones, and ends git after five seconds.
   When either stops it, the tent is started without `/etc/gitconfig`, and `tenter run` says why.

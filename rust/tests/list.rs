@@ -63,10 +63,10 @@ fn refuses_a_list_in_another_form() {
         (
             "another version with a field of its own",
             |l| {
-                l["version"] = json!(4);
+                l["version"] = json!(5);
                 l["new"] = json!(1);
             },
-            "version 4",
+            "version 5",
         ),
         (
             "another version of the finished list",

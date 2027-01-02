@@ -772,24 +772,45 @@ fn a_room_shows_another_checkout_only_when_git_may_need_it() {
     let around = &project.around;
     write(&around.join("beside/file"), "beside\n");
     write(&around.join("beside/other/file"), "other\n");
-    fs::create_dir(around.join("beside/other/.git")).unwrap();
+    write(&around.join("beside/other/.git/objects/lent"), "of other\n");
+    write(&around.join("beside/next/.git/objects/lent"), "of next\n");
+    write(&around.join("shut/objects/lent"), "of shut\n");
+    // The other repository borrows in its turn, once by a relative path and once from what no line opens.
+    let shut = around.join("shut/objects");
+    write(
+        &around.join("beside/other/.git/objects/info/alternates"),
+        &format!("# next\n../../../next/.git/objects\n{}\n", shut.display()),
+    );
     fs::create_dir(around.join("tools")).unwrap();
     let script = around.join("tools/git");
     // The room lets the script start no process, so it uses only what the shell does itself.
     install_script(
         &script,
-        "#!/bin/sh\nfor file in file other/file\n\
-         do line=none; read -r line < \"$GIT_WORK_TREE/../beside/$file\"; echo \"$line\"; done\n",
+        "#!/bin/sh\nfor file in beside/file beside/other/file beside/other/.git/objects/lent \
+         beside/next/.git/objects/lent shut/objects/lent\n\
+         do line=none; read -r line < \"$GIT_WORK_TREE/../$file\"; echo \"$line\"; done\n",
     );
     let places = [
         ("tools", "read"),
         ("beside", "write"),
         ("beside/other/.git", "locked"),
+        ("beside/next/.git", "locked"),
     ];
     let bwrap = Path::new("/usr/bin/bwrap");
-    for (settings, want) in [("", "beside\nnone\n"), ("include.path", "beside\nother\n")] {
-        if !settings.is_empty() {
-            git(&project.folder, &["config", settings, "../shared"]);
+    let cases = [
+        ("", "beside\nnone\nnone\nnone\nnone\n"),
+        ("lender", "beside\nnone\nof other\nof next\nnone\n"),
+        ("include.path", "beside\nother\nof other\nof next\nnone\n"),
+    ];
+    for (settings, want) in cases {
+        match settings {
+            "" => {}
+            // A quoted line, in which git reads the octal number as the letter o.
+            "lender" => write(
+                &project.folder.join(".git/objects/info/alternates"),
+                "\"../../../beside/\\157ther/.git/objects\"\n",
+            ),
+            name => git(&project.folder, &["config", name, "../shared"]),
         }
         let mut room = rooms(&project, &places, &script, bwrap, &Reports::default()).unwrap();
         room.open_questions(None).unwrap();
@@ -1151,14 +1172,17 @@ fn reads_your_settings_as_git_would() {
     );
     let included = format!(
         "[user]\n\tname = first\n[committer]\n\tname =\n[core]\n\tpager = less\n\
-         [includeIf \"gitdir:{}/work/\"]\n\tpath = work\n",
+         [filter \"yours\"]\n\tclean = cat\n[includeIf \"gitdir:{}/work/\"]\n\tpath = work\n",
         base.display()
     );
     write(&home.join(".gitconfig"), &included);
     write(
         &home.join("work"),
-        "[user]\n\temail = work@example.com\n[core]\n\texcludesFile = ~/at-work\n",
+        "[user]\n\temail = work@example.com\n[core]\n\texcludesFile = ~/at-work\n\
+         [filter \"at.work\"]\n\tsmudge = cat\n",
     );
+    let machine = base.join("machine");
+    write(&machine, "[filter \"machine\"]\n\tprocess = cat\n");
     write(
         &base.join("plain/other"),
         "[user]\n\tname = \"a \\\"b\\\" \\\\ c\"\n[core]\n\texcludesFile = ignored\n",
@@ -1167,6 +1191,7 @@ fn reads_your_settings_as_git_would() {
     git(base, &["init", "-q", "work/shop"]);
     let shop = base.join("work/shop");
     git(&shop, &["config", "user.name", "of the repository"]);
+    git(&shop, &["config", "filter.own.clean", "cat"]);
     git(&shop, &["commit", "-q", "--allow-empty", "-m", "first"]);
     git(&shop, &["worktree", "add", "-q", "../tree"]);
     fs::create_dir(shop.join("deep")).unwrap();
@@ -1230,6 +1255,18 @@ fn reads_your_settings_as_git_would() {
             "{name}"
         );
     }
+
+    let of_machine = variable("GIT_CONFIG_SYSTEM", machine.to_str().unwrap());
+    let filters = reader(&home, &of_machine)
+        .filters(&shop.join("deep"))
+        .unwrap();
+    let want = ["at.work", "machine", "yours"].map(|name| name.as_bytes().to_vec());
+    assert_eq!(filters, want.into());
+
+    // What such a line includes is not read, so no list of the filters is complete.
+    let by_config = "[includeIf \"hasconfig:remote.*.url:x/**\"]\n\tpath = work\n";
+    write(&home.join(".gitconfig"), &format!("{included}{by_config}"));
+    assert!(reader(&home, &of_machine).filters(&shop).is_err());
 
     let shut = home.join(".config/git/config");
     fs::set_permissions(&shut, Permissions::from_mode(0o0)).unwrap();
@@ -1357,9 +1394,11 @@ fn makes_no_attributes_behind_a_link() {
 fn covers_the_other_repositories_in_the_checkout() {
     let project = repository_beside_a_camp("doorman-covers");
     let folder = &project.folder;
-    for name in ["sub", "new/deep", "mixed"] {
+    for name in ["sub", "new/deep", "mixed", "unfetched/deep"] {
         fs::create_dir_all(folder.join(name)).unwrap();
     }
+    let unfetched = "160000,1234567890123456789012345678901234567890,unfetched";
+    git(folder, &["update-index", "--add", "--cacheinfo", unfetched]);
     git(&folder.join("sub"), &["init", "-q"]);
     git(
         &folder.join("sub"),
@@ -1372,9 +1411,11 @@ fn covers_the_other_repositories_in_the_checkout() {
 
     let (git_path, bwrap) = (Path::new("/usr/bin/git"), Path::new("/usr/bin/bwrap"));
     let cases = [
-        ("", Ok(vec!["sub", "mixed/.git", "new"])),
-        ("sub", Err("sub lies in")),
+        ("", Ok(vec!["sub", "unfetched", "mixed/.git", "new"])),
+        ("sub", Err("sub is another repository than")),
         ("new/deep", Err("new/deep lies in")),
+        ("unfetched", Err("git submodule update --init")),
+        ("unfetched/deep", Err("git submodule update --init")),
     ];
     for (asked, want) in cases {
         // Collecting the parts drops the slash that joining an empty name adds.

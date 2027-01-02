@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "kind": "tent",
   "finished": {
     "version": 12,
@@ -51,6 +51,7 @@
   "certificates": "YSBjZXJ0aWZpY2F0ZQo=",
   "git": "L3Vzci9iaW4vZ2l0",
   "git_settings": "W3VzZXJdCg==",
+  "git_ignored": "Ki5sb2cK",
   "program": {"name": "YS5zaA==", "path": "L3AvYS5zaA==", "arguments": ["LXg=", ""]},
   "socket_folder": "L3J1bi91c2VyLzEwMDAvdGVudGVyL3M=",
   "relays": [

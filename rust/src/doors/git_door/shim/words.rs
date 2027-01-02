@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
-use super::command::names_commit;
+use super::command::{names_commit, taken_words};
 use crate::doors::git_door::table::{Choice, Command, Operands, Purpose};
 use crate::escape;
 use crate::refusal::Refusal;
@@ -340,7 +340,7 @@ fn refuse(command: &Command, option: &[u8]) -> Unread {
         command.name,
         escape::text(option)
     );
-    if let Some(instead) = command.instead_of(option) {
+    if let Some(instead) = command.instead_of(option, &taken_words()) {
         return Refusal::because(&refused, instead).into();
     }
     if let Operands::CommitAndPaths { form, .. } = command.operands {

@@ -79,17 +79,31 @@ impl Room {
             }
         }
         let folder = self.folder.as_bytes();
-        if let Some(cover) = self.cover_around(folder) {
-            return Err([
-                folder,
-                b" lies in ",
-                cover.path.as_bytes(),
-                b", which is another repository than ",
-                &top,
-            ]
-            .concat());
+        match self.cover_around(folder) {
+            Some(cover) => Err(self.not_in_checkout(cover.path.as_bytes())),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Returns the refusal of the working folder, which is the covered folder or lies in it.
+    fn not_in_checkout(&self, covered: &[u8]) -> Vec<u8> {
+        let (folder, top) = (self.folder.as_bytes(), self.top());
+        let is_submodule = self.submodules.iter().any(|path| path == covered);
+        if is_submodule && fs::symlink_metadata(as_path(&join(covered, b".git"))).is_err() {
+            return [
+                covered,
+                b" is the place of a submodule that is not fetched: someone outside must fetch it \
+                    with git submodule update --init, and commands for the project itself are run from ",
+                top,
+            ]
+            .concat();
+        }
+        let start = if folder == covered {
+            [folder, b" is"].concat()
+        } else {
+            [folder, b" lies in ", covered, b", which is"].concat()
+        };
+        [&start, b" another repository than ".as_slice(), top].concat()
     }
 
     /// Covers the folder, which holds the `.git`, or that `.git` alone when files of the project lie in the folder too.

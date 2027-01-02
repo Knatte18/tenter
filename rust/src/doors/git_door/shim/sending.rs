@@ -25,15 +25,16 @@ const PATH_VARIABLES: [&str; 4] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// The variables that give a commit or a tag its name and time.
-const NAME_VARIABLES: [&str; 6] = [
+/// The variables that give a commit or a tag its name.
+const NAME_VARIABLES: [&str; 4] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
-    "GIT_AUTHOR_DATE",
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
-    "GIT_COMMITTER_DATE",
 ];
+
+/// The variables that give a commit or a tag its time.
+const TIME_VARIABLES: [&str; 2] = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"];
 
 /// Has the git doorman do the command, and returns the exit code.
 /// `forms` are those of the command that the tent has.
@@ -53,6 +54,7 @@ pub fn send_as_written(asked: &Asked) -> ExitCode {
         .chain(after);
     let mut set = set_among(&PATH_VARIABLES);
     set.extend(set_among(&NAME_VARIABLES));
+    set.extend(set_among(&TIME_VARIABLES));
     if !set.is_empty() {
         say(&format!(
             "warning: the program outside does not get {}",
@@ -93,16 +95,8 @@ fn request_of(forms: &[&'static Command], asked: &Asked) -> Result<Request, Refu
         Some(name) => paths::read_paths(name, read.has_zero_bytes)?,
         None => read.paths.iter().map(|path| path.to_vec()).collect(),
     };
-    let set = set_among(&NAME_VARIABLES);
-    if !set.is_empty() && read.command.has_author() {
-        let made = match read.command.work {
-            Work::Tag => "tag",
-            _ => "commit",
-        };
-        say(&format!(
-            "warning: the git door does not use {}: a {made} has the name in the git settings outside the tent",
-            set.join(", ")
-        ));
+    if read.command.has_author() {
+        warn_of_unused_variables(read.command);
     }
     Ok(Request {
         folder: folder.into_os_string().into_vec().into(),
@@ -113,6 +107,30 @@ fn request_of(forms: &[&'static Command], asked: &Asked) -> Result<Request, Refu
         new_name: read.new_name.map(|name| name.to_vec().into()),
         paths: paths.into_iter().map(Bytes::from).collect(),
     })
+}
+
+/// Says which variables for the name and the time of what the command makes are set and not used, and why.
+fn warn_of_unused_variables(command: &Command) {
+    let kinds = [
+        (
+            set_among(&NAME_VARIABLES),
+            "the name in the git settings outside the tent",
+        ),
+        (set_among(&TIME_VARIABLES), "the time when it is made"),
+    ];
+    let (set, has): (Vec<_>, Vec<_>) = kinds.into_iter().filter(|(set, _)| !set.is_empty()).unzip();
+    if set.is_empty() {
+        return;
+    }
+    let made = match command.work {
+        Work::Tag => "tag",
+        _ => "commit",
+    };
+    say(&format!(
+        "warning: the git door does not use {}: a {made} has {}",
+        set.concat().join(", "),
+        has.join(" and ")
+    ));
 }
 
 /// Does what git's own options before the command ask for, and refuses those that the door does not take.

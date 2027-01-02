@@ -17,7 +17,7 @@ use super::{Machine, user};
 use crate::decide::{ListQuestion, ReadList, Unread, read_list};
 use crate::doors::git_door::doorman::your_settings::Reader;
 use crate::finished::{List, Position};
-use crate::list::{ForTent, FullPath, GitOfTent, Text, User, hides_own_place};
+use crate::list::{ForTent, FullPath, GitOfTent, IGNORE_FILE, Text, User, hides_own_place};
 use crate::look_up::{find_program, full_folders, look_up};
 use crate::refusal::Refusal;
 
@@ -155,18 +155,21 @@ fn git_of(makers: &Makers, finished: &List, home: &Text) -> Result<Option<GitOfT
         let path = readable(path.as_os_str().as_bytes());
         Refusal::because(&path, error)
     })?;
-    let start_folder = finished.start_folder.as_path();
     let git = makers.git.as_deref();
+    let (settings, ignored) =
+        git.map_or_else(Default::default, |git| your_settings(git, home, finished));
     Ok(Some(GitOfTent {
         path: full_path(found.path)?,
-        settings: git.map_or_else(Vec::new, |git| your_name(git, home, start_folder)),
+        settings,
+        ignored,
     }))
 }
 
 /// Returns the content of a file of settings with the user's own name and address for commits,
-/// as they count in the folder. It is empty when there are none.
-/// When not all can be read, the user is told, and those that can be read are returned.
-fn your_name(git: &Path, home: &Text, folder: &Path) -> Vec<u8> {
+/// which also names the user's own ignore file, and the content of that ignore file.
+/// Both are as they count in the folder that the list starts in. The first is empty when there are none.
+/// When not all can be read, the user is told, and what can be read is returned.
+fn your_settings(git: &Path, home: &Text, finished: &List) -> (Vec<u8>, Option<Vec<u8>>) {
     let variables: Vec<(Vec<u8>, Vec<u8>)> = env::vars_os()
         .map(|(name, value)| (name.into_vec(), value.into_vec()))
         .collect();
@@ -176,15 +179,28 @@ fn your_name(git: &Path, home: &Text, folder: &Path) -> Vec<u8> {
         variables: &variables,
         limit: LONGEST_READING,
     };
-    let (content, unread) = match reader.read(folder) {
+    let folder = finished.start_folder.as_path();
+    let (mut content, unread) = match reader.read(folder) {
         Ok(yours) => (yours.as_file(), yours.unread),
         Err(reason) => (Vec::new(), Some(reason)),
     };
     if let Some(reason) = unread {
-        let start = b"the tent's /etc/gitconfig may lack your name and address: ";
+        let start =
+            b"the tent's /etc/gitconfig may lack your name and address, and lacks your ignore file: ";
         warn(&[start.as_slice(), &reason].concat());
+        return (content, None);
     }
-    content
+    let ignored = reader
+        .read_ignore_file(folder, finished)
+        .unwrap_or_else(|reason| {
+            let start = b"git in the tent does not use your ignore file: ";
+            warn(&[start.as_slice(), &reason].concat());
+            None
+        });
+    if ignored.is_some() {
+        content.extend(format!("[core]\n\texcludesFile = {IGNORE_FILE}\n").into_bytes());
+    }
+    (content, ignored)
 }
 
 /// Returns the bytes as a path from the top folder, and refuses others.

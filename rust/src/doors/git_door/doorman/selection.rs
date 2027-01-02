@@ -319,7 +319,7 @@ impl Room {
         Ok(skipped)
     }
 
-    /// Returns those of the files that need a filter, each with the name of the filter.
+    /// Returns those of the files that need a filter which some settings describe, each with the name of the filter.
     /// Each of the files is as seen from the top folder and ends with a zero byte.
     /// The attributes are those of the folder, or those that the option `from` of git names.
     pub(super) fn ask_filters(
@@ -332,17 +332,20 @@ impl Room {
             .into_iter()
             .chain(from)
             .chain(["-z", "--stdin", "filter"]);
-        let mut question = self.git(Purpose::QuestionAboutAttributes, words);
+        let mut question = self.git(Purpose::Question, words);
         question.folder = Some(as_path(self.top()).to_path_buf());
         question.input = files;
         let done = self.question(question, &[], ends)?;
         // Each file has three texts: its name, the name of the attribute and the value.
         let texts = split_zero(&done.output);
-        let filtered = texts
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|[_, _, value]| *value != b"unspecified" && *value != b"unset");
+        // Git takes a file as it is when no settings describe its filter.
+        let is_described = |filter: &[u8]| {
+            let outside = self.filters_outside.as_ref();
+            self.own.filters.contains(filter) || outside.is_none_or(|names| names.contains(filter))
+        };
+        let filtered = texts.as_chunks::<3>().0.iter().filter(|[_, _, value]| {
+            *value != b"unspecified" && *value != b"unset" && is_described(value)
+        });
         Ok(filtered
             .map(|[file, _, filter]| (file.to_vec(), filter.to_vec()))
             .collect())

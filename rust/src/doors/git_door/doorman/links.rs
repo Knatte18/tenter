@@ -35,16 +35,32 @@ impl StoredLink {
     /// Returns the link that an entry of the index or of a tree stands for, when it is one.
     /// The object of the entry is the word at `at`, counted from 0.
     pub fn of_entry(entry: &[u8], at: usize) -> Option<Self> {
-        let end = entry.iter().position(|&byte| byte == b'\t')?;
-        let mut words = entry[..end].split(|&byte| byte == b' ');
-        if words.clone().next() != Some(LINK_MODE) {
-            return None;
-        }
-        Some(Self {
-            file: entry[end + 1..].to_vec(),
-            id: words.nth(at)?.to_vec(),
+        let entry = read_entry(entry, at)?;
+        (entry.mode == LINK_MODE).then(|| Self {
+            file: entry.file.to_vec(),
+            id: entry.id.to_vec(),
         })
     }
+}
+
+/// A file as the index or a tree has it.
+pub(super) struct Entry<'a> {
+    pub mode: &'a [u8],
+    /// The name of the object that holds its content.
+    pub id: &'a [u8],
+    /// The file as seen from the top folder.
+    pub file: &'a [u8],
+}
+
+/// Returns what an entry of the index or of a tree says. The object of the entry is the word at `at`, counted from 0.
+pub(super) fn read_entry(entry: &[u8], at: usize) -> Option<Entry<'_>> {
+    let end = entry.iter().position(|&byte| byte == b'\t')?;
+    let mut words = entry[..end].split(|&byte| byte == b' ');
+    Some(Entry {
+        mode: words.clone().next()?,
+        id: words.nth(at)?,
+        file: &entry[end + 1..],
+    })
 }
 
 /// What a link counts as holding when the repository lacks the object that says it.
@@ -339,13 +355,23 @@ impl Room {
         tree: &str,
         ends: &Ends,
     ) -> Result<BTreeSet<StoredLink>, Unanswered> {
-        let words = ["ls-tree", "-r", "-z", "--full-tree", tree];
-        let question = self.git(Purpose::Question, words);
-        let done = self.question(question, &[], ends)?;
-        let entries = split_zero(&done.output).into_iter();
+        let printed = self.entries_in_tree(tree, ends)?;
+        let entries = split_zero(&printed).into_iter();
         Ok(entries
             .filter_map(|entry| StoredLink::of_entry(entry, 2))
             .collect())
+    }
+
+    /// Returns the entries of all files in the commit or tree, each of which ends with a zero byte.
+    /// The object is the word at 2 in each.
+    pub(super) fn entries_in_tree(
+        &mut self,
+        tree: &str,
+        ends: &Ends,
+    ) -> Result<Vec<u8>, Unanswered> {
+        let words = ["ls-tree", "-r", "-z", "--full-tree", tree];
+        let question = self.git(Purpose::Question, words);
+        Ok(self.question(question, &[], ends)?.output)
     }
 
     /// Returns the indexes in the git folder that are made for a commit of some paths alone.

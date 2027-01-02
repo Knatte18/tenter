@@ -444,8 +444,41 @@ const REFUSED_ON_HISTORY: &[(&str, &str)] = &[
     ("tag -s v1", "never signs"),
     ("cherry-pick --continue", "git commit -m"),
     ("cherry-pick a b", "only one commit"),
+    ("cherry-pick -m 1 HEAD", "only a commit with one parent"),
+    ("revert --mainline=1 HEAD", "only a commit with one parent"),
     ("clean -fd", "name the folder"),
     ("merge --no-ff topic", "more than --ff-only"),
+    ("merge --continue", "git commit -m"),
+    ("merge --abort", "git reset --hard"),
+];
+
+/// The command lines that the shim refuses in a tent that has only merge, each with a part of the reason.
+const REFUSED_WITH_MERGE_ALONE: &[(&str, &str)] = &[
+    ("merge --abort", "have it done outside the tent"),
+    ("merge --continue", "git commit -m"),
+];
+
+/// The variables that a command line is started with, and what the shim says of them. It ends the line that it writes.
+type Unused = (&'static str, &'static [&'static str], &'static str);
+
+/// The command lines with variables that the door does not use.
+const WITH_UNUSED_VARIABLES: &[Unused] = &[
+    (
+        "commit -m x",
+        &["GIT_AUTHOR_NAME"],
+        "GIT_AUTHOR_NAME: a commit has the name in the git settings outside the tent\n",
+    ),
+    (
+        "commit -m x",
+        &["GIT_AUTHOR_DATE"],
+        "GIT_AUTHOR_DATE: a commit has the time when it is made\n",
+    ),
+    (
+        "tag -am x v1",
+        &["GIT_COMMITTER_DATE", "GIT_COMMITTER_NAME"],
+        "GIT_COMMITTER_NAME, GIT_COMMITTER_DATE: a tag has the name in the git settings outside the tent \
+         and the time when it is made\n",
+    ),
 ];
 
 /// The command lines of the door that only list something, which the real git answers in the tent.
@@ -533,6 +566,9 @@ fn check_what_the_doorman_gets() {
         }
     };
     let words = fs::read_to_string("/run/tenter/git-commands").unwrap();
+    if words == "merge\n" {
+        return check_refused(REFUSED_WITH_MERGE_ALONE);
+    }
     if words.lines().any(|word| word == "switch") {
         for (line, command, options, source, new_name, message, paths) in SENT_ON_HISTORY {
             let (ended, got) = run(line);
@@ -549,6 +585,16 @@ fn check_what_the_doorman_gets() {
             assert_eq!(got, [want], "{line}: {ended:?}");
         }
         check_refused(REFUSED_ON_HISTORY);
+        for (line, variables, said) in WITH_UNUSED_VARIABLES {
+            let ended = Command::new("git")
+                .args(line.split(' '))
+                .envs(variables.iter().map(|variable| (variable, "x")))
+                .output()
+                .unwrap();
+            assert_eq!(requests.try_iter().count(), 1, "{line}");
+            let errors = String::from_utf8_lossy(&ended.stderr);
+            assert!(errors.contains(said), "{line}: {errors}");
+        }
         for line in LISTING {
             let (ended, got) = run(line);
             assert_eq!(got, [] as [Value; 0], "{line}");
@@ -600,13 +646,14 @@ fn the_commands_of_the_door_reach_the_doorman_as_requests() {
         "checkout",
         "switch",
         "branch",
+        "commit",
         "tag",
         "revert",
         "cherry-pick",
         "clean",
         "merge",
     ];
-    for words in [on_files, &on_history] {
+    for words in [on_files, &on_history, &["merge"]] {
         let mut list = list_with_git(&project, "");
         list["finished"]["git_commands"] = words.iter().map(raw).collect();
         run_test_in_tent(

@@ -19,6 +19,7 @@ mod locks;
 mod made;
 pub mod maker;
 mod notes;
+mod objects;
 pub mod pathspecs;
 mod questions;
 pub mod reach;
