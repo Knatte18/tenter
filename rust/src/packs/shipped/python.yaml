@@ -1,0 +1,6 @@
+# python.yaml
+commands: [python3, python, pip3, pip, uv]
+read:     [/usr/lib/python3*, /usr/share/python-wheels, /usr/lib/ssl, ~/.local/share/uv/python]
+cache:    [~/.cache/uv-tents, ~/.cache/pip]   # never ~/.cache/uv, whose files are also those of your own tools
+network:  [pypi.org, files.pythonhosted.org]
+env:      [UV_CACHE_DIR=~/.cache/uv-tents, UV_LINK_MODE=copy, UV_PYTHON_DOWNLOADS=never]

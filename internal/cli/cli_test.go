@@ -88,7 +88,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	const first = "# There are more keys, such as commands for programs and network for addresses. This page explains them all:\n" +
 		"# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md\n" +
 		"path:    ..\nwrite:   [.]\nexclude: [.env]\n" +
-		"# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, rust\npacks:   []\n" +
+		"# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust\npacks:   []\n" +
 		"# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:\n" +
 		"# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge\n" +
 		"# git: [add, commit]\n"
@@ -102,7 +102,7 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	mustRefuse(t, project, filepath.Join(project.Folder, "_tenter")+" is already there", "init")
 
 	project.Write(t, "_tenter/packs/own.yaml", "read: [/usr/share/dict]")
-	mustRefuse(t, project, "nothing was changed: there is no pack nope, only claude, dotnet, git, go, own and rust", "add", "git", "nope")
+	mustRefuse(t, project, "nothing was changed: there is no pack nope, only claude, dotnet, git, go, node, own, python and rust", "add", "git", "nope")
 	mustHold("a pack that is not there", first)
 	said, code := project.Tenter(t, "add", "git", "own")
 	for _, want := range []string{"+ packs: [git]\n+ packs: [own]\n+ git: [add, commit]\n", "read it before tenter up"} {

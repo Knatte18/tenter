@@ -105,7 +105,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
 6. **Commands that run outside**, which the policy lists under `outside`, through [the door process](doors.md#the-door-process).
    Done.
 
-The first packs for languages are Go and C#. A Python pack waits until a project needs it, and Node is left out.
+There are packs for Go, C#, Rust, Python, and JavaScript and TypeScript with Node.
 
 Left for later: `push` and `fetch` through the git door, a tent without a camp,
 and a command that lets you open a web page served in a tent.
@@ -148,6 +148,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 - `dotnet restore` without your own `NuGet.Config`, which can hold passwords.
 - `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
 - The pack `rust` with Rust from the system's packages, and on another system than Ubuntu.
+- The packs `python` and `node` on another system than Ubuntu, and `python` with the system's own `pip` and `ensurepip`.
 
 **Camp:**
 

@@ -42,7 +42,7 @@ and has three more: `path`, `packs` and `git`.
 - **In [`default`](#the-default-pack)**, which is in every tent:
   small, ordinary programs that suit any project and need no network, such as `patch` and `unzip`.
 - **In a pack of its own:** a tool that needs more than its program, such as folders, addresses or variables.
-  `go`, `dotnet`, `rust` and `git` are such packs.
+  `go`, `dotnet`, `rust`, `python`, `node` and `git` are such packs.
 - **In a pack for a purpose**, such as `claude`: what the purpose needs, the ordinary programs included.
 - **Under `commands` in the policy:** a single program that only some projects need, such as `make` or `jq`.
   Tenter ships no pack `dev` for these, since the name would not say what it opens.
@@ -78,7 +78,7 @@ and look at the whole with `tenter show` before you start an agent.
 path:    ..
 write:   [.]
 exclude: [.env]
-# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, rust
+# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust
 packs:   []
 # What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:
 # rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge
@@ -177,11 +177,63 @@ network:  [index.crates.io, static.crates.io]
   The pack has been tried only with Rust from `rustup`.
 
 ```yaml
+# python.yaml
+commands: [python3, python, pip3, pip, uv]
+read:     [/usr/lib/python3*, /usr/share/python-wheels, /usr/lib/ssl, ~/.local/share/uv/python]
+cache:    [~/.cache/uv-tents, ~/.cache/pip]   # never ~/.cache/uv, whose files are also those of your own tools
+network:  [pypi.org, files.pythonhosted.org]
+env:      [UV_CACHE_DIR=~/.cache/uv-tents, UV_LINK_MODE=copy, UV_PYTHON_DOWNLOADS=never]
+```
+
+- **The tents have a cache of uv for themselves**, which they all share.
+  uv links the files of its cache into the tools it installs, and `uvx` runs programs from there,
+  so an agent that could write in `~/.cache/uv` could change programs that you run.
+  A uv outside shares the tents' cache when you set `UV_CACHE_DIR` to it there, with the same risk.
+- Tools such as `ruff` and `pytest` come from the project, as with `uv add --dev ruff` and `uv run ruff check`.
+  Those you have installed for yourself are not in the tent.
+- Install Pythons outside, with `uv python install`, since their folder is read-only.
+  On Ubuntu, `python3 -m venv` with the system's Python needs the package `python3-venv`.
+- A `.venv` holds full paths, and works both in the tent and outside.
+  [limits.md](limits.md#what-runs-outside-later) says what an agent can do through one that uv made outside.
+- `pip.conf`, `uv.toml` and `.pypirc` in your home folder are not in the tent. What the project needs can stand in its `pyproject.toml`.
+- A package that is built from C needs a compiler too, such as `commands: [cc, as, ld]`, and the headers under `read`.
+
+```yaml
+# node.yaml
+commands: [node, npm, npx]
+read:
+  # npm as fnm and nvm install it. The file etc/npmrc beside lib can hold a login, and stays closed.
+  - ~/.local/share/fnm/node-versions/*/installation/lib
+  - ~/.nvm/versions/node/*/lib
+  # npm from the system's packages, and where the system's Node looks for certificates
+  - /usr/lib/node_modules
+  - /usr/share/nodejs
+  - /usr/lib/ssl
+cache:   [~/.npm/_cacache]   # never ~/.npm/_npx, which npx runs programs from
+network: [registry.npmjs.org]
+```
+
+- It serves TypeScript too: `tsc`, `vitest` and the like come from the project's `node_modules`, as with `npx tsc`.
+- The tent has the Node that your shell finds where `tenter run` is started.
+  Choose another version outside, as with `fnm use`. `npm install -g` is refused in the tent.
+- A version manager that keeps npm elsewhere needs a `read` line in the policy for that folder.
+- `.npmrc` in your home folder is not in the tent. What the project needs can stand in an `.npmrc` of its own, without a login.
+- A package that fetches more while it is installed, such as a browser for tests or the headers of Node from `nodejs.org`,
+  needs a `network` line in the policy.
+- **Other package managers are left out.** Each needs a pack of your own with its program, its folders and its addresses:
+  - `pnpm` links the files of its store, `~/.local/share/pnpm/store`, into every project.
+    Give the tents a store of their own, as the pack `python` does for uv. It uses the same address as npm.
+  - `yarn` keeps its cache in `~/.cache/yarn` or `~/.yarn/berry/cache`, and its older versions use `registry.yarnpkg.com`.
+  - `corepack` keeps the managers it has fetched in `~/.cache/node/corepack`. Open that folder only under `read`, since it holds programs.
+
+```yaml
 # news.yaml
 network: [nrk.no, bbc.com, reuters.com]
 ```
 
 The package folders are your real ones, so nothing is fetched twice, and a build outside finds what the agent fetched.
+The cache of uv is the exception:
+the tents have one of their own, so a package is fetched once for them and once outside.
 [limits.md](limits.md) names the cost.
 A shipped pack never opens a folder your shell finds programs in, such as `~/.dotnet/tools`, for writing.
 The agent could otherwise replace a program you run yourself.

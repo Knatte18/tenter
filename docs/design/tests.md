@@ -61,8 +61,8 @@ The tests start tents, so they run outside the tents.
 ### Tests that do not disturb each other
 
 - Each test has its own project, home folder, account folder and package folders. It never uses your real ones.
-  The test that runs the tools of the pack `rust` is an exception: it uses the toolchains that rustup has installed on the machine,
-  and its tent can only read them.
+  The test that runs the tools of the packs `rust`, `python` and `node` is an exception:
+  it uses the toolchains, Pythons and Nodes that lie in your home folder, and its tents can only read them.
   The tests with the real Claude use a file of yours, the login, and they never write in it.
 - Its servers get a free port from the system.
 - A test run leaves no tent, camp daemon or door process, also when it is killed or runs out of time.
@@ -137,6 +137,7 @@ The steps are those in [plan.md](plan.md#built-in-this-order). Step 1 is made by
 | Do the same with each protected name, with `_tenter`, and with a repository a worktree belongs to | Change `.vscode` when the policy lists it |
 | Do the same with the protected names in what the policy, or a pack under `write`, opens in [a cache](packs.md#caches), and in a cache that lies in the policy's own folder | Change a file in the cache itself, also in a `.git` |
 | With the pack `rust`, read cargo's login, or change its settings, its programs or the toolchain | Change a crate that was fetched, and cargo's lock files, also one that was missing |
+| With the packs `python` and `node`, read a settings file or login of pip, uv or npm, or change one, an installed tool, a Python, a Node, or what `uvx` and `npx` run outside | Change a package in the caches of pip and npm, and in the tents' cache of uv |
 | Rename or move a folder above a lock, and write through the new name | Rename a folder without a lock |
 | Read anything in `.tenter`, or a socket folder of another tent | Read `_tenter/policy.yaml` |
 | Change what `--write` leaves out | Change what it names |

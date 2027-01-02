@@ -121,7 +121,7 @@ network:  [example.com]
 | `path` | Where the project lies, seen from the folder `_tenter`. In the other keys, a path such as `.` starts in the project |
 | `write` | What the agent can read and change. Here it is the whole project |
 | `exclude` | What is closed, though it lies in an open folder. Here it is every file named `.env` |
-| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git`, `go` and `rust`, and `tenter add <pack>` puts one in |
+| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git`, `go`, `node`, `python` and `rust`, and `tenter add <pack>` puts one in |
 | `git` | What the agent may change with git, beside the pack `git`. Without it, git can only read. `git: [add, commit, restore, switch]` also lets the agent restore files and change branches. [Git](docs/design/git.md#the-commands-of-the-door) lists all the commands |
 | `commands` | More programs. Ordinary ones, such as `bash`, `ls` and `grep`, are always there |
 | `network` | The addresses that are open, with those below them, such as `www.example.com` |

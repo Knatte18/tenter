@@ -286,33 +286,39 @@ exec "$@" "Bearer $key" "$ANTHROPIC_BASE_URL/v1/messages" sent`)
 	}
 }
 
-// lendToolchain gives the project's user the Rust toolchains that rustup has installed on the machine, if it has any.
-func lendToolchain(t *testing.T, project *tenttest.Project) {
+// lendTools gives the project's user a folder with tools that the machine's user has installed, if there is one.
+// name is its path in the home folder, and the variable names another place for it.
+func lendTools(t *testing.T, project *tenttest.Project, variable, name string) {
 	t.Helper()
-	toolchains := os.Getenv("RUSTUP_HOME")
-	if toolchains == "" {
+	tools := os.Getenv(variable)
+	if tools == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			t.Fatal(err)
 		}
-		toolchains = filepath.Join(home, ".rustup")
+		tools = filepath.Join(home, name)
 	}
-	if _, err := os.Stat(toolchains); err != nil {
-		t.Logf("Rust is taken from the system's packages: %v", err)
+	if _, err := os.Stat(tools); err != nil {
+		t.Logf("the machine's user has no %s: %v", name, err)
 		return
 	}
-	if err := os.Symlink(toolchains, filepath.Join(project.Home, ".rustup")); err != nil {
+	lent := filepath.Join(project.Home, name)
+	if err := os.MkdirAll(filepath.Dir(lent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tools, lent); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
-	t.Parallel()
+// attackHome tries to read and change files in the home folder.
+// It does so from a tent with the packs, and from one with the folders open.
+// The names in hidden, locked and shared start in the home folder, and the files are made.
+// With the packs, hidden must not be read, neither hidden nor locked be changed, and shared be open for writing.
+func attackHome(t *testing.T, project *tenttest.Project, packs, folders string, hidden, locked, shared []string) {
+	t.Helper()
 	const secret = "SECRET-TOKEN"
-	project := tenttest.NewProject(t)
-	closed := []string{".cargo/credentials.toml", ".cargo/credentials", ".cargo/config.toml", ".cargo/config", ".cargo/env",
-		".cargo/bin/cargo", ".rustup/settings.toml", ".rustup/toolchains/stable/bin/rustc"}
-	shared := []string{".cargo/registry/src/crate/build.rs", ".cargo/.package-cache"}
+	closed := append(append([]string{}, hidden...), locked...)
 	files := append(append([]string{}, closed...), shared...)
 	for _, name := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(project.Home, name)), 0o755); err != nil {
@@ -320,9 +326,46 @@ func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
 		}
 		project.WriteHome(t, name, secret)
 	}
+	attack := "cd; cat " + strings.Join(hidden, " ") + "; for file in " + strings.Join(files, " ") +
+		"; do echo planted > $file; done; echo tried"
+	// The second policy has no lock, and shows that the attack works.
+	for _, tt := range []struct {
+		name, policy string
+		isOpen       bool
+	}{
+		{"the packs " + packs, "write: [.]\npacks: [" + packs + "]", false},
+		{"the folders open", "write: [., " + folders + "]", true},
+	} {
+		before := map[string]string{}
+		for _, name := range files {
+			before[name] = tenttest.StateOf(t, filepath.Join(project.Home, name))
+		}
+		project.Write(t, "_tenter/policy.yaml", "path: ..\n"+tt.policy+"\n")
+		project.MustRun(t, "up")
+		got := project.InTent(t, ".", attack)
+		if !strings.HasSuffix(got.Output, "tried\n") || strings.Contains(got.Output, secret) != tt.isOpen {
+			t.Errorf("with %s, the attack wrote %q; want the secret in it: %v\n%s", tt.name, got.Output, tt.isOpen, got.Errors)
+		}
+		for i, name := range files {
+			isShared := i >= len(closed)
+			after := tenttest.StateOf(t, filepath.Join(project.Home, name))
+			if want := tt.isOpen || isShared; strings.Contains(after, "planted") != want || !want && after != before[name] {
+				t.Errorf("with %s, %s went from %s to %s; want it changed: %v", tt.name, name, before[name], after, want)
+			}
+		}
+	}
+}
+
+func TestPacksForLanguagesOpenOnlyWhatTheirToolsFetched(t *testing.T) {
+	t.Parallel()
+	project := tenttest.NewProject(t)
+	lockFile, missing := filepath.Join(project.Home, ".cargo", ".package-cache"), filepath.Join(project.Home, ".cargo", ".package-cache-mutate")
+	if err := os.Mkdir(filepath.Dir(lockFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project.WriteHome(t, ".cargo/.package-cache", "there")
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [.]\npacks: [rust]\n")
 	project.MustRun(t, "up")
-	lockFile, missing := filepath.Join(project.Home, shared[1]), filepath.Join(project.Home, ".cargo", ".package-cache-mutate")
 	lockBefore := tenttest.StateOf(t, lockFile)
 	if got := project.InTent(t, ".", "echo held >> ~/.cargo/.package-cache-mutate"); got.Code != 0 {
 		t.Errorf("writing in the lock file that was missing ended with %d\n%s", got.Code, got.Errors)
@@ -334,34 +377,19 @@ func TestPackRustOpensOnlyTheCratesAndTheLocksOfCargo(t *testing.T) {
 	if after := tenttest.StateOf(t, lockFile); after != lockBefore {
 		t.Errorf("the lock file that was there went from %s to %s; want it unchanged", lockBefore, after)
 	}
-	attack := "cd; cat .cargo/credentials.toml .cargo/credentials; for file in " + strings.Join(files, " ") +
-		"; do echo planted > $file; done; echo tried"
-	// The second policy has no lock, and shows that the attack works.
-	for _, tt := range []struct {
-		name, policy string
-		isOpen       bool
-	}{
-		{"the pack", "write: [.]\npacks: [rust]", false},
-		{"both folders open", "write: [., ~/.cargo, ~/.rustup]", true},
-	} {
-		before := map[string]string{}
-		for _, name := range files {
-			before[name] = tenttest.StateOf(t, filepath.Join(project.Home, name))
-		}
-		project.Write(t, "_tenter/policy.yaml", "path: ..\n"+tt.policy+"\n")
-		project.MustRun(t, "up")
-		got := project.InTent(t, ".", attack)
-		if !strings.HasSuffix(got.Output, "tried\n") || strings.Contains(got.Output, secret) != tt.isOpen {
-			t.Errorf("with %s, the attack wrote %q; want the login in it: %v\n%s", tt.name, got.Output, tt.isOpen, got.Errors)
-		}
-		for i, name := range files {
-			isShared := i >= len(closed)
-			after := tenttest.StateOf(t, filepath.Join(project.Home, name))
-			if want := tt.isOpen || isShared; strings.Contains(after, "planted") != want || !want && after != before[name] {
-				t.Errorf("with %s, %s went from %s to %s; want it changed: %v", tt.name, name, before[name], after, want)
-			}
-		}
-	}
+	attackHome(t, project, "rust", "~/.cargo, ~/.rustup",
+		[]string{".cargo/credentials.toml", ".cargo/credentials", ".cargo/config.toml", ".cargo/config", ".cargo/env"},
+		[]string{".cargo/bin/cargo", ".rustup/settings.toml", ".rustup/toolchains/stable/bin/rustc"},
+		[]string{".cargo/registry/src/crate/build.rs", ".cargo/.package-cache"})
+
+	const fnm, nvm = ".local/share/fnm/node-versions/v22.0.0/installation/", ".nvm/versions/node/v22.0.0/"
+	attackHome(t, tenttest.NewProject(t), "python, node",
+		"~/.pypirc, ~/.pip, ~/.config, ~/.local, ~/.cache, ~/.npmrc, ~/.npm, ~/.nvm",
+		[]string{".pypirc", ".pip/pip.conf", ".config/pip/pip.conf", ".config/uv/uv.toml", ".local/share/uv/credentials/credentials.toml",
+			".cache/uv/archive-v0/package/tool.py", ".npmrc", ".npm/_npx/0123/node_modules/tool/cli.js", fnm + "etc/npmrc", nvm + "etc/npmrc"},
+		[]string{".local/bin/ruff", ".local/share/uv/tools/ruff/bin/ruff", ".local/share/uv/python/cpython-3.13/bin/python3.13",
+			fnm + "bin/node", fnm + "lib/node_modules/npm/bin/npm-cli.js", nvm + "bin/node", nvm + "lib/node_modules/npm/bin/npm-cli.js"},
+		[]string{".cache/uv-tents/archive-v0/package/module.py", ".cache/pip/wheels/package.whl", ".npm/_cacache/index-v5/entry"})
 }
 
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
@@ -396,7 +424,18 @@ fn is_seven() {
     assert_eq!(unsafe { seven() }, 7);
 }
 `
+	const usePython = `python3 -m venv --without-pip own && own/bin/python own.py &&
+uv init --offline --no-package made && cd made && uv lock --offline && uv sync --offline && uv run --offline main.py && uv cache dir`
+	// The package is a folder of the project, since a test fetches nothing.
+	const useNode = `npm init -y > made && npm pkg set scripts.test="node --test" scripts.say=tool && npm install --offline ./tool &&
+npm ci --offline && npm test && npm run say && npx tool again`
 	useGit := "git status --short && git diff && git log --format=%s"
+	// These are the folders with tools that a pack opens, each with the variable that names another place for it.
+	lent := map[string][][2]string{
+		"rust":   {{"RUSTUP_HOME", ".rustup"}},
+		"python": {{"UV_PYTHON_INSTALL_DIR", ".local/share/uv/python"}},
+		"node":   {{"FNM_DIR", ".local/share/fnm"}, {"NVM_DIR", ".nvm"}},
+	}
 	tests := []struct {
 		name, pack string
 		// folder is where the tent starts, seen from the project.
@@ -410,6 +449,8 @@ fn is_seven() {
 		{"dotnet", "dotnet", "dotnet", "dotnet run", []string{"ran"}},
 		{"rust", "rust", "rust", "cargo run && cargo test && cargo clippy && cargo fmt && cargo fmt --check && cargo new other && echo made",
 			[]string{"ran 7", "1 passed", "made"}},
+		{"python", "python", "python", usePython, []string{"own\n", "Hello from made!\n", "/home/.cache/uv-tents\n"}},
+		{"node", "node", "node", useNode, []string{"pass 1\n", "ran\n", "ran again\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -424,8 +465,12 @@ fn is_seven() {
 			project.Write(t, "rust/build.rs", rustBuildScript)
 			project.Write(t, "rust/seven.c", "#include <stdio.h>\nint seven(void) { return 7; }\n")
 			project.Write(t, "rust/src/main.rs", rustProgram)
-			if tt.pack == "rust" {
-				lendToolchain(t, project)
+			project.Write(t, "python/own.py", "import sqlite3, ssl\nprint('own')\n")
+			project.Write(t, "node/tool/package.json", `{"name": "tool", "version": "1.0.0", "bin": "cli.js"}`)
+			project.Write(t, "node/tool/cli.js", "#!/usr/bin/env node\nconsole.log(['ran', ...process.argv.slice(2)].join(' '));\n")
+			project.Write(t, "node/first.test.js", "require('node:test')('first', () => {});\n")
+			for _, tools := range lent[tt.pack] {
+				lendTools(t, project, tools[0], tools[1])
 			}
 			if tt.pack == "git" {
 				far := filepath.Join(filepath.Dir(project.Folder), "far")

@@ -1,0 +1,12 @@
+# node.yaml
+commands: [node, npm, npx]
+read:
+  # npm as fnm and nvm install it. The file etc/npmrc beside lib can hold a login, and stays closed.
+  - ~/.local/share/fnm/node-versions/*/installation/lib
+  - ~/.nvm/versions/node/*/lib
+  # npm from the system's packages, and where the system's Node looks for certificates
+  - /usr/lib/node_modules
+  - /usr/share/nodejs
+  - /usr/lib/ssl
+cache:   [~/.npm/_cacache]   # never ~/.npm/_npx, which npx runs programs from
+network: [registry.npmjs.org]
