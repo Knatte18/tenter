@@ -24,10 +24,10 @@ pub fn link(path: impl AsRef<[u8]>, target: impl AsRef<[u8]>) -> Value {
 /// Returns a list that breaks no rule and holds nothing but what a fixed tent needs. Its places are on no machine.
 pub fn right_list() -> Value {
     json!({
-        "version": 4,
+        "version": 5,
         "kind": "tent",
         "finished": {
-            "version": 13,
+            "version": 14,
             "places": [
                 link("/bin", "usr/bin"),
                 place("/p", "write"),
@@ -60,9 +60,11 @@ pub fn right_list() -> Value {
             "home": raw(""),
             "outside_path": raw(""),
             "widest": [],
+            "memory": null,
         },
         "moved": [],
         "bwrap": raw("/usr/bin/bwrap"),
+        "systemd_run": null,
         "user": {"name": raw("me"), "number": 1000, "group": 1001, "home": raw("/home/me")},
         "explanation": raw(""),
         "certificates": null,

@@ -4,13 +4,14 @@ Part of [the design](README.md).
 
 A **pack** is a file that opens what one tool, or one purpose, needs.
 The **policy** is written with the same lines but `cache` and `lock-files`, for what only this project needs,
-and has three more: `path`, `packs` and `git`.
+and has four more: `path`, `packs`, `git` and `memory`.
 
 | Line | What it opens | In a policy | In a pack |
 | --- | --- | --- | --- |
 | `path` | Nothing. Says where relative paths start | Yes | |
 | `packs` | What the packs named there open | Yes | |
 | `git` | [Commands of git](git.md#the-commands-of-the-door) that change a locked `.git` through the git door | Yes, with the pack `git` | |
+| `memory` | Nothing. [Limits how much memory each tent may use](#a-limit-on-memory) | Yes | |
 | `write`, `read`, `exclude` | [Files and folders](paths.md) | Yes | Yes, as full paths, and bare names under `exclude` |
 | `cache` | [Folders with what a tool fetched or built](#caches), for writing | | Yes, as full paths |
 | `lock-files` | [Lock files beside those folders](#lock-files), for writing. Makes those that are missing | | Yes, as full paths |
@@ -238,6 +239,37 @@ the tents have one of their own, so a package is fetched once for them and once 
 A shipped pack never opens a folder your shell finds programs in, such as `~/.dotnet/tools`, for writing.
 The agent could otherwise replace a program you run yourself.
 
+## A limit on memory
+
+```yaml
+memory: 8G
+```
+
+Each tent may then use 8 GiB of memory at most. Without the line there is no limit, and `tenter init` writes none.
+
+- **The value is a whole number above 0 and a unit**, `M` or `G`, such as `500M` or `8G`. `1G` is `1024M`.
+- **Each tent has the whole limit for itself.** It is not shared by the tents of the camp.
+- **All programs in the tent count**,
+  and so does what they write in `/tmp` and in the home folder outside the opened folders, since that lies in memory. The tent gets no swap, so that swap gives no way round the limit.
+- **At the limit, the kernel ends a program in the tent**, most often the one that uses the most, and the others go on.
+  A file in `/tmp` is not removed by that, so a full `/tmp` stays full until a program in the tent removes the file.
+- **`tenter run` says at the end** that the limit was met, how many programs were ended, and which line to change.
+  `tenter show` names the limit, or says that there is none.
+- **A tent never gets more memory than the program that started it.**
+  When `tenter run` is itself under a lower limit, such as that of a service, the tent gets that one.
+  The two are then counted apart, so the tent and what else the service runs can each use as much.
+  Only a hard limit of the starter counts, `memory.max`, and not one that slows it down, `memory.high`.
+- **The user's systemd sets the limit**, and no `sudo` is needed.
+  When it cannot, `tenter up` and `tenter run` refuse with the reason:
+  a tent never runs without the limit that the policy asks for.
+  Take the line out to start tents without a limit. In a container such as Docker, set the limit on the container.
+- **A tent with the line ends when the user's systemd does**, as at the last logout without `enable-linger`.
+- **The line adds a little to the time a start takes, and more when many tents start at once.**
+- No line may then open `/sys` or the groups in `/sys/fs/cgroup` for writing, since an agent could leave its group there.
+- A changed line holds from the next tent, like every change of the policy.
+
+[limits.md](limits.md#other) says what is not counted.
+
 ## Caches
 
 A `cache` line in a pack opens a folder for writing, by the same rules as `write`,
@@ -307,6 +339,7 @@ A program is in the tent when a `commands` line names it, or when it lies in a f
   No tent is made while one of these programs, or `tenter` or `tenter-proxy`, lies in such a folder,
   also when `--write` leaves the folder out.
   For `git`, this holds also when the policy does not list it.
+  For a policy with the line [`memory`](#a-limit-on-memory), it holds for `systemd-run` too.
   For a program of `renew`, the program that its first line names counts too,
   and so do the folders that other live tents have open for writing.
 

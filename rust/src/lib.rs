@@ -2,7 +2,7 @@
 //!
 //! The function `run` does all that the program is started for.
 //! A user starts it with a command line, and the program starts itself with a word of its own:
-//! to make a tent, to be the camp daemon, which guards git for the tents of a camp and has their logins renewed,
+//! to make a tent, to start one in the group that limits its memory, to be the camp daemon, which guards git for the tents of a camp and has their logins renewed,
 //! to be the door process, which runs commands outside for the tents of a camp,
 //! to renew a login, and to do what is left when a tent is gone.
 //! In a tent, the same file is the first program, stands where `git` is, asks for a change of the policy,
@@ -69,8 +69,9 @@ const NOT_STARTED: u8 = 125;
 const TENT_MARK: &str = "/etc/tenter";
 
 /// The words that this program starts itself with outside the tents. None is a command of the user.
-const OWN_WORDS: [&str; 5] = [
+const OWN_WORDS: [&str; 6] = [
     make::WORD,
+    tent::group::WORD,
     ending::WORD,
     daemon::WORD,
     doors::outside_door::process::WORD,
@@ -157,6 +158,9 @@ fn run_outside(
     }
     match asked {
         [word, list] if word == make::WORD => make::make(Path::new(list)),
+        [word, own_file, socket, program, arguments @ ..] if word == tent::group::WORD => {
+            tent::group::start(own_file, socket, program, arguments)
+        }
         [word, folder, lock, code] if word == ending::WORD => {
             end_tent(Path::new(folder), lock, code, &settings.machine)
         }

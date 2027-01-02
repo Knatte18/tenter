@@ -22,6 +22,8 @@ These hold with the limits listed under [Not promised](#not-promised).
   and for those in what the policy, or a pack under `write` or `read`, opens there.
 - It cannot see or stop what runs outside its tent.
 - It starts nothing outside but the commands that the policy and its packs list under `outside` and that you said yes to.
+- When the policy has [the line `memory`](packs.md#a-limit-on-memory),
+  the programs in a tent use no more memory together than the line says.
 
 ## Not promised
 
@@ -223,6 +225,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   The doorman then looks for what is left of the room, and writes a line in the file of faults only when it finds something,
   with the process ids, or when it cannot tell.
   A left `bwrap` waits for ever, does nothing, and holds up no later command. Only `KILL` ends it.
+  In a tent with [the line `memory`](packs.md#a-limit-on-memory), its group stays for as long as that `bwrap` does.
   `ps -ewwo pid,ppid,args` tells it from the `bwrap` of live tents and of other programs:
   its arguments hold `first-program-in-the-tent`, as only those of tenter do,
   and its parent runs neither `tenter` nor `bwrap`, as that of each live tent does.
@@ -308,6 +311,12 @@ These hold with the limits listed under [Not promised](#not-promised).
   Such a tent ends only with its own `tenter run`.
 - **The camp daemon and the door process end when systemd stops the scope or service that `tenter up` was run in**,
   and [are under its limits](camp.md#the-camp-daemon), such as on memory.
+- **Tenter limits neither processor time nor the number of processes.**
+  An agent can keep every processor busy, or start as many processes as your user may have.
+- **[A limit on memory](packs.md#a-limit-on-memory) counts only what runs in the tent.**
+  The git doorman, the proxy and the commands under `outside` work outside it, and what they use is not counted.
+  An agent that may use the socket of your systemd or session bus, by a line under `sockets`,
+  can start programs outside the tent, and so outside the limit.
 - **Two commands can renew one login at the same time**, and one can then lose what the other fetched.
   It happens when the small process that runs the first is killed:
   the command goes on, without a time limit and without a lock.

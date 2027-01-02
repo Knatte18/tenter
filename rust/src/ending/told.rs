@@ -12,7 +12,7 @@ use rustix::io::Errno;
 use rustix::process::Pid;
 use serde::{Deserialize, Serialize};
 
-use super::Outcome;
+use super::{MetLimit, Outcome};
 use crate::camp::process::start_time;
 use crate::escape;
 use crate::list::{Bytes, FullPath, Object, nullable};
@@ -37,6 +37,9 @@ struct OutcomeForm {
     text: Option<Bytes>,
     #[serde(deserialize_with = "nullable")]
     number: Option<i32>,
+    /// It is written only when there is one, so that an older tenter can read how every other tent went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    met_limit: Option<MetLimit>,
 }
 
 /// The tent's first process, as it is written. This form never changes.
@@ -72,6 +75,7 @@ pub fn read_outcome(file: &Path) -> io::Result<Result<Outcome, Refusal>> {
         path,
         text,
         number,
+        met_limit,
         ..
     } = form;
     let name = name.map(owned);
@@ -81,6 +85,7 @@ pub fn read_outcome(file: &Path) -> io::Result<Result<Outcome, Refusal>> {
         ("ended", Some(code), .., number) => Ok(Outcome::Ended {
             code,
             lost_output: number.map(io::Error::from_raw_os_error),
+            met_limit,
         }),
         ("made", ..) => Ok(Outcome::Made),
         ("not-found", _, Some(name), ..) => Err(Refusal::NotFound { name }),
@@ -123,10 +128,15 @@ pub fn write_first_process(file: Option<&FullPath>, process: Pid) -> Result<(), 
 /// Returns the form of how a tent went that was made.
 fn form_of_outcome(outcome: &Outcome) -> OutcomeForm {
     match outcome {
-        Outcome::Ended { code, lost_output } => OutcomeForm {
+        Outcome::Ended {
+            code,
+            lost_output,
+            met_limit,
+        } => OutcomeForm {
             kind: "ended".into(),
             exit_code: Some(*code),
             number: lost_output.as_ref().map(number_of),
+            met_limit: met_limit.clone(),
             ..OutcomeForm::default()
         },
         Outcome::Made => OutcomeForm {

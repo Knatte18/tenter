@@ -27,6 +27,8 @@ pub struct Question {
     pub without: Vec<Text>,
     /// The programs that tenter starts or is, as far as they were found.
     pub own_programs: Vec<FullPath>,
+    /// The program that tenter starts besides for a tent with a limit on its memory, when it was found.
+    pub systemd_run: Option<FullPath>,
     /// What stands for a key, when a tent is made.
     pub false_key: Option<Text>,
     /// Whether a shipped pack without a copy is read from the program itself.
@@ -115,6 +117,7 @@ fn made(
         variable,
         only_write: question.only_write.as_deref().unwrap_or_default(),
         own_programs: &question.own_programs,
+        systemd_run: question.systemd_run.as_ref(),
         looser: question.looser.as_ref(),
     };
     let mut read_files = Vec::new();

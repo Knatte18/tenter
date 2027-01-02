@@ -31,6 +31,8 @@ Without it, a misspelled path would look like a lock that holds.
 - An address that must not be reached is a server the test runs. It must have got nothing.
 
 **A test that cannot run fails.** When `bwrap` is missing or tents cannot be made, no test is skipped.
+The tests of [the limit on memory](packs.md#a-limit-on-memory) fail where the user's systemd cannot be reached.
+Their limits are small, and each group is gone when its tent is, also when the test was killed.
 
 ## Three groups
 
@@ -170,6 +172,8 @@ Names with spaces, `*`, line breaks and the byte `0xff` follow the same rules as
 | Start with an unknown key, such as `exlude` | Start with a program that is missing |
 | Start a program that is not listed, and get anything but 125 | Get the program's own exit code, also after a signal |
 | Have tenter start a `bwrap` from a folder open for writing | Start a listed program before a script of the same name |
+| Use more memory than [the line `memory`](packs.md#a-limit-on-memory) says, or than the starter may use: in a program, in `/tmp` and in the home folder | Use less, in two tents at once that together use more; go on in another program of the tent; and do the same as the attack without the line |
+| Start with the line where the user's systemd cannot be reached, gives no group or sets no limit, or where a line opens the groups for writing | Start without the line where it cannot be reached |
 | Run a command of tenter other than `tenter ask` and `tenter outside` in a tent, or start it there with [a word of its own](rust.md), such as the one that makes a tent | Run it outside, and print its `--help` in both places |
 | Change what follows the program's name in `tenter run`, such as `--help`, `--`, or bytes that are no text | Start a program whose own name is no text |
 

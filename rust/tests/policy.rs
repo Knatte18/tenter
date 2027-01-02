@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 use tenter::policy::{
-    AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Name, OutsideLine,
-    Path, PathForm, PathLine, Position, Request, Variable, add_packs, add_value, lines_with_packs,
-    read_pack, read_policy,
+    AddedHeader, Address, Entry, Environment, Key, LineError, Lines, Login, Memory, Name,
+    OutsideLine, Path, PathForm, PathLine, Position, Request, Variable, add_packs, add_value,
+    lines_with_packs, read_pack, read_policy,
 };
 
 /// The name of the file that is read, in every position.
@@ -94,7 +94,7 @@ fn refuses_a_wrong_line_with_file_and_line() {
     let cases = [
         ("misspelt key", Policy, "path: ..\nexlude: [.env]", 2, "unknown key exlude: did you mean exclude?"),
         ("key with a capital letter", Policy, "path: ..\nRead: [.]", 2, "did you mean read?"),
-        ("key like no other", Policy, "path: ..\ncolour: [.]", 2, "tenter knows path, packs, git, write, read, exclude, sockets, outside, commands, scripts, network, env and files"),
+        ("key like no other", Policy, "path: ..\ncolour: [.]", 2, "tenter knows path, packs, git, memory, write, read, exclude, sockets, outside, commands, scripts, network, env and files"),
         ("key like no other in a pack", Pack, "colour: [/a]", 1, "tenter knows write, read, exclude, cache, "),
         ("misspelt key in an address with rules", Pack, "network: [{adress: a.example.com}]", 1, "did you mean address?"),
         ("list as a key", Policy, "path: ..\n[a]: b", 2, "[a] is a list, which cannot be a key"),
@@ -223,6 +223,17 @@ fn refuses_a_wrong_line_with_file_and_line() {
         ("pack as a path", Policy, "path: ..\npacks: [../go]", 2, "pack"),
         ("variable tenter sets", Policy, "path: ..\nenv: [PATH=/a]", 2, "PATH"),
         ("file from elsewhere", Policy, "path: ..\nfiles:\n  /etc/a: ../a", 3, "../a"),
+
+        ("limit on memory without a unit", Policy, "path: ..\nmemory: 8", 2, "the unit M or G, as in memory: 8G, and not 8"),
+        ("limit on memory in another unit", Policy, "path: ..\nmemory: 512K", 2, "as in memory: 8G, and not 512K"),
+        ("limit on memory in a unit of two letters", Policy, "path: ..\nmemory: 8GB", 2, "and not 8GB"),
+        ("limit on memory in small letters", Policy, "path: ..\nmemory: 8g", 2, "and not 8g"),
+        ("limit on memory with a fraction", Policy, "path: ..\nmemory: 1.5G", 2, "and not 1.5G"),
+        ("limit on memory of nothing", Policy, "path: ..\nmemory: 0G", 2, "a whole number above 0"),
+        ("limit on memory with a sign", Policy, "path: ..\nmemory: +8G", 2, "and not +8G"),
+        ("limit on memory that no machine has", Policy, "path: ..\nmemory: 99999999999G", 2, "and not 99999999999G"),
+        ("limit on memory as a list", Policy, "path: ..\nmemory: [8G]", 2, "memory takes a text"),
+        ("limit on memory in a pack", Pack, "memory: 8G", 1, "only the policy can have a memory line, not a pack"),
 
         ("commands for outside as a list", Policy, "path: ..\noutside: [docker start testdb]", 2, "a command each"),
         ("command for outside with a wrong name", Policy, "path: ..\noutside:\n  a/b: c", 3, "cannot be the name"),
@@ -465,8 +476,20 @@ outside:
     assert_eq!(lines.files[0].source, "login/a.json");
     assert_eq!(lines.every_address, None);
 
+    assert_eq!(policy.memory, None);
+
     let open = read_policy(FILE, b"path: /a\nnetwork: all").unwrap();
     assert_eq!(open.lines.every_address, Some(at(2)));
+    for (written, mebibytes) in [("500M", 500), ("8G", 8192), ("'1G'", 1024)] {
+        let content = format!("path: /a\nmemory: {written}");
+        let limited = read_policy(FILE, content.as_bytes()).unwrap();
+        let position = at(2);
+        let want = Memory {
+            position,
+            mebibytes,
+        };
+        assert_eq!(limited.memory, Some(want), "{written}");
+    }
 }
 
 /// The name of a case, a policy, the packs put in it, what the policy becomes, and the lines that came.

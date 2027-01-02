@@ -36,6 +36,7 @@ pub fn run(sockets: &[OsString]) -> ExitCode {
 /// It gives an error once it has said why no program was started, or cannot say it.
 fn follow(sockets: &[OsString]) -> io::Result<u8> {
     kernel::keep_open_files()?;
+    let own_score = stay::OwnScore::open();
     // Nothing that the program starts may read the memory or the open files of this process.
     set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
     let socket = take_socket(sockets.first())?;
@@ -45,7 +46,7 @@ fn follow(sockets: &[OsString]) -> io::Result<u8> {
         // The tent starts all the same on a Linux that is too old, and has the locks that are left.
         Ok(SocketLock::Set | SocketLock::Missing) => match &start.role {
             Role::Becomes => Err(become_program(&start, &socket)),
-            Role::Stays => stay::run(&start, &socket),
+            Role::Stays => stay::run(&start, &socket, own_score),
             Role::Serves => take_socket(sockets.get(1))
                 .map_err(|error| Message::not_started(&error))
                 .and_then(|orders| rooms::run(start.open_files, &orders, &socket)),

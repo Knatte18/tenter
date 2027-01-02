@@ -429,7 +429,7 @@ func TestTentIsCutOffFromTheMachine(t *testing.T) {
 	if !slices.Contains(commands, "run") {
 		t.Errorf("in a tent, tenter --help names the commands %q; want run among them", commands)
 	}
-	own := []string{"make", "end-of-the-tent", daemonWord, doorWord, "renew-a-login", "unknown"}
+	own := []string{"make", "start-in-the-group", "end-of-the-tent", daemonWord, doorWord, "renew-a-login", "unknown"}
 	for _, word := range append(commands, own...) {
 		if word == "help" || word == "completion" {
 			continue

@@ -3,6 +3,7 @@
 mod bwrap;
 mod gone;
 mod told;
+mod too_low;
 
 use std::ffi::OsStr;
 use std::io;
@@ -10,6 +11,8 @@ use std::os::fd::RawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::process::{self, ExitCode};
+
+use serde::{Deserialize, Serialize};
 
 use crate::list::{Command, FullPath, List};
 use crate::messages::warn;
@@ -19,6 +22,7 @@ pub use bwrap::advice_for_machine;
 pub use gone::{OUTCOME_FILE, Searches, WORD, end};
 pub(crate) use told::read_outcome;
 pub use told::write_first_process;
+pub(crate) use too_low::{advice_on_low_limit, says_killed};
 
 /// How a tent went that was made.
 pub enum Outcome {
@@ -28,9 +32,21 @@ pub enum Outcome {
         /// Why a part of the program's output could not be written. A reader that is gone is no reason.
         /// It can also be why the program could not be waited for, and `SIGKILL` then ended it.
         lost_output: Option<io::Error>,
+        /// What the tent met of the limit on its memory, when a program may have been ended there.
+        met_limit: Option<MetLimit>,
     },
     /// There was no program to run.
     Made,
+}
+
+/// What a tent met of the limit on its memory.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetLimit {
+    /// How many processes the kernel ended at the limit. `None` when the tent was gone before that could be read.
+    pub ended: Option<u64>,
+    /// The limit in bytes that `tenter run` itself had, when it was lower than the one of the policy and held instead.
+    pub of_starter: Option<u64>,
 }
 
 /// What this process was started with, and what it hands on to the command that it becomes.

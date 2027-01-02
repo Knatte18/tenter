@@ -30,7 +30,7 @@ pub use unread::UnreadForm;
 use unread::why_unread;
 
 /// The version of the form that is written.
-pub(crate) const VERSION: u64 = 13;
+pub(crate) const VERSION: u64 = 14;
 
 /// The oldest version that is taken too, so that a live tent keeps its network over an update.
 /// Each field that it lacks has a value to count in its place.
@@ -122,6 +122,39 @@ pub struct List {
     /// What the lines open and close when `--write` narrows nothing.
     #[serde(deserialize_with = "objects")]
     pub widest: Vec<Place>,
+    /// The most memory that the tent may use. Without it, there is no limit.
+    #[serde(default, deserialize_with = "nullable_object")]
+    pub memory: Option<MemoryLimit>,
+}
+
+/// The most memory that a tent may use.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryLimit {
+    /// Is above zero.
+    pub mebibytes: u64,
+    /// The line that sets the limit.
+    #[serde(deserialize_with = "nullable_object")]
+    pub decider: Option<Position>,
+}
+
+impl MemoryLimit {
+    /// Returns the limit in bytes.
+    pub fn bytes(&self) -> u64 {
+        self.mebibytes.saturating_mul(1 << 20)
+    }
+}
+
+/// Returns the bytes in the largest unit that gives a whole number, as a policy writes a size when that is possible.
+pub(crate) fn size_text(bytes: u64) -> String {
+    let units = [(30, "G"), (20, "M"), (10, "K")];
+    let whole = units
+        .iter()
+        .find(|(power, _)| bytes.is_multiple_of(1 << power));
+    whole.map_or_else(
+        || format!("{bytes} bytes"),
+        |(power, unit)| format!("{}{unit}", bytes >> power),
+    )
 }
 
 /// A line of a policy or a pack.
@@ -375,6 +408,7 @@ impl List {
             home: empty(),
             outside_path: empty(),
             widest: Vec::new(),
+            memory: None,
         }
     }
 

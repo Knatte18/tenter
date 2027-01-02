@@ -276,7 +276,9 @@ pub(super) fn how_it_went(
     let error = match read_outcome(&outcome_file) {
         Ok(Ok(outcome)) => {
             return Ok(match outcome {
-                Outcome::Ended { code, lost_output } => Went {
+                Outcome::Ended {
+                    code, lost_output, ..
+                } => Went {
                     code,
                     is_output_lost: lost_output.is_some(),
                 },

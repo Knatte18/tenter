@@ -4,10 +4,12 @@
 mod beside;
 mod carry;
 mod relay;
+mod score;
 mod signals;
 mod stop;
 
 pub use beside::run;
+pub use score::OwnScore;
 pub use signals::Signals;
 
 use crate::list::{FullPath, Kind, List};

@@ -83,6 +83,8 @@ The agent has two ways out of the tent, and a third when the policy lists comman
   On 2026-12-26, a tent of `bwrap` alone started without `sudo` on Ubuntu 26.04, with Ubuntu's limit on such tents turned on.
   On 24.04 an administrator turns on Ubuntu's own profile for `bwrap`, once per machine.
   The package `apparmor-profiles` holds it, from its updated version on, and `tenter up` prints the commands.
+- Only for a policy with [the line `memory`](packs.md#a-limit-on-memory):
+  `systemd-run` of version 253 or newer, a systemd of your user that may limit memory, and cgroup v2.
 - `strace`, for [`tenter learn`](packs.md#making-a-pack-with-tenter-learn) alone.
 
 `tenter up` makes a small tent first, and says what is missing when that fails.

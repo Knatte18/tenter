@@ -15,7 +15,7 @@ use super::outside::outside_commands;
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
 use crate::doors::git_door::table;
-use crate::finished::{Kind, List, VERSION};
+use crate::finished::{self, Kind, List, MemoryLimit, VERSION};
 use crate::list::{Bytes, FullPath, Text, is_covered};
 use crate::policy::{LineError, Position};
 
@@ -48,6 +48,8 @@ pub struct Input<'a> {
     pub only_write: &'a [Text],
     /// The programs that tenter itself starts outside the tents.
     pub own_programs: &'a [FullPath],
+    /// The program that tenter starts besides for a tent with a limit on its memory, when it was found.
+    pub systemd_run: Option<&'a FullPath>,
     /// What the list opens beyond the lines, when it is to be a looser one.
     pub looser: Option<&'a Looser>,
 }
@@ -138,7 +140,20 @@ fn empty_list(input: &Input) -> List {
         home: as_text(input.home),
         outside_path: as_text(input.outside_path),
         widest: Vec::new(),
+        memory: memory_limit(input.sources),
     }
+}
+
+/// Returns the limit on the memory of the tent that the policy sets, when it sets one.
+fn memory_limit(sources: &Sources) -> Option<MemoryLimit> {
+    let memory = sources.policy.memory.as_ref()?;
+    Some(MemoryLimit {
+        mebibytes: memory.mebibytes,
+        decider: Some(finished::Position {
+            file: super::lines::text(&memory.position.file),
+            line: memory.position.line as u64,
+        }),
+    })
 }
 
 /// Returns the line at the position as `file:line`, or says that no line stands there.
@@ -167,6 +182,7 @@ impl Gathered<'_> {
         self.check_outside_names()?;
         let widest = self.decide()?;
         self.check_own_programs(&widest)?;
+        self.check_groups(&widest)?;
         self.check_links(&widest)?;
         self.check_second_names(&widest)?;
         let mut list = empty_list(self.input);

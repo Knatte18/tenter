@@ -63,10 +63,10 @@ fn refuses_a_list_in_another_form() {
         (
             "another version with a field of its own",
             |l| {
-                l["version"] = json!(5);
+                l["version"] = json!(6);
                 l["new"] = json!(1);
             },
-            "version 5",
+            "version 6",
         ),
         (
             "another version of the finished list",
@@ -349,6 +349,11 @@ fn refuses_a_list_that_breaks_a_rule_about_what_runs() {
                 l["program"] = json!(null);
             },
             "has a socket for orders",
+        ),
+        (
+            "a limit on memory that nothing sets",
+            |l| l["finished"]["memory"] = json!({"mebibytes": 100, "decider": null}),
+            "a limit on memory and the program that sets it, or neither",
         ),
     ]);
 }

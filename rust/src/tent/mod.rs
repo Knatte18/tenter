@@ -1,6 +1,7 @@
 //! A tent, seen from outside: `bwrap` makes it, and this process waits for it and ends it.
 
 mod ground;
+pub(crate) mod group;
 pub(crate) mod open;
 mod plan;
 
@@ -19,7 +20,7 @@ use serde::Deserialize;
 
 use crate::camp::process::kill_rest_of_session;
 use crate::doors::outside_door::caller::NAMES_FOLDER;
-use crate::ending::{Outcome, write_first_process};
+use crate::ending::{Outcome, says_killed, write_first_process};
 use crate::filter::Made;
 use crate::first::{self, Message, Role, Start};
 use crate::list::{FullPath, List};
@@ -30,6 +31,7 @@ use crate::stay::Signals;
 use crate::terminal::{self, Carriers, Outside};
 use crate::{escape, kernel, limit, rooms, stay};
 use ground::Ground;
+use group::{Group, Limit};
 use plan::Finished;
 pub use plan::Plan;
 
@@ -51,7 +53,14 @@ pub fn run(
     mut signals: Signals,
 ) -> Result<Outcome, Refusal> {
     let ground = Ground::of(&list)?;
-    let (tent, checks) = Tent::make(&list, &ground, orders.as_ref(), &mut signals)?;
+    let limit = Limit::of(&list)?;
+    let (tent, checks) = Tent::make(
+        &list,
+        &ground,
+        orders.as_ref(),
+        limit.as_ref(),
+        &mut signals,
+    )?;
     let first_process = read_first_process(&tent.info)?;
     let file = list.first_process_file.as_ref();
     let (tent, watched) = watch_and_check(tent, checks, first_process, file)?;
@@ -82,6 +91,7 @@ pub fn run(
         search_path: list.finished.search_path,
         start_folder: list.finished.start_folder,
         open_files,
+        raised_score: limit.as_ref().map(Limit::raised_score),
     };
     let refusal = match tent.start(&start, &mut signals) {
         Ok(carriers) => {
@@ -189,9 +199,12 @@ struct Tent {
     socket: UnixStream,
     /// Where `bwrap` writes the number of the tent's first process.
     info: PipeReader,
+    /// The group that limits the memory of the tent, once it is checked. A tent without a limit has none.
+    group: Option<Group>,
 }
 
-/// The `bwrap` that was started, which leads a session of its own. It is killed with the tent when this is dropped.
+/// The `bwrap` that was started, or what becomes it in the group of a limited tent.
+/// It leads a session of its own, and is killed with the tent when this is dropped.
 struct Bwrap {
     process: Child,
     /// That process opened, which can be read once it has ended.
@@ -261,10 +274,14 @@ impl Tent {
         list: &List,
         ground: &Ground,
         orders: Option<&Orders>,
+        limit: Option<&Limit>,
         signals: &mut Signals,
     ) -> Result<(Self, Checks), Refusal> {
         loop {
-            let (tent, checks) = Self::begin(list, ground, orders)?;
+            let (mut tent, checks) = Self::begin(list, ground, orders, limit)?;
+            if let Some(limit) = limit {
+                tent = tent.check_group(limit, signals)?;
+            }
             signals.wait_before_start(&[tent.socket.as_fd(), tent.bwrap.watched.as_fd()])?;
             // A first program can get ready although bwrap was killed, and nothing would then end the tent with this process.
             let said = if tent.bwrap.has_ended() {
@@ -290,11 +307,30 @@ impl Tent {
         }
     }
 
+    /// Waits until the tent's group is there, has `bwrap` started once it has the limit, and refuses when it has not.
+    fn check_group(mut self, limit: &Limit, signals: &mut Signals) -> Result<Self, Refusal> {
+        signals.wait_before_start(&[self.socket.as_fd(), self.bwrap.watched.as_fd()])?;
+        if !matches!(Message::read(&self.socket), Ok(Message::Grouped)) {
+            let said = self.last_words();
+            return Err(if says_killed(&said) {
+                Refusal::EndedEarly { said }
+            } else {
+                group::refuse(&escape::readable(&said))
+            });
+        }
+        self.group = Some(limit.check(Pid::from_child(&self.bwrap.process))?);
+        // When this fails, the process has ended, which the wait for the first program sees.
+        let _ = Message::GoOn.send(&self.socket);
+        Ok(self)
+    }
+
     /// Starts `bwrap`, and gives it what it needs to make the tent.
+    /// With a limit it is started in a group of its own, and only once that group is checked.
     fn begin(
         list: &List,
         ground: &Ground,
         orders: Option<&Orders>,
+        limit: Option<&Limit>,
     ) -> Result<(Self, Checks), Refusal> {
         let failed = |error| Refusal::because("the tent cannot be begun", error);
         let mut plan = Plan::of(list, ground)?;
@@ -304,6 +340,19 @@ impl Tent {
         let (info, their_info) = io::pipe().map_err(failed)?;
         let their_info = plan.pass(their_info.into())?;
         plan.add(&[b"--info-fd", their_info.as_bytes()]);
+        let bwrap = OsStr::from_bytes(list.bwrap.as_bytes());
+        let (mut command, started) = match limit {
+            Some(limit) => {
+                let own_file = plan.pass(open::own_file()?)?;
+                let command = limit.command(&own_file, &their_socket, bwrap);
+                (command, "systemd-run")
+            }
+            None => {
+                let mut command = Command::new(bwrap);
+                command.env_clear();
+                (command, "bwrap")
+            }
+        };
         let Finished {
             arguments,
             files,
@@ -311,12 +360,10 @@ impl Tent {
         } = plan.finish(list)?;
         let (streams, inside) = terminal::open().map_err(failed)?;
 
-        let mut command = Command::new(OsStr::from_bytes(list.bwrap.as_bytes()));
         command
             .args(["--args", &arguments, "--"])
             .args([plan::OWN_FILE, first::WORD, &their_socket])
             .args(their_orders)
-            .env_clear()
             .current_dir("/")
             .stdin(inside.input)
             .stdout(inside.output)
@@ -324,7 +371,7 @@ impl Tent {
         // The kernel would store a core dump, or have a program store it, outside the tent.
         // The limit is set before bwrap starts, since bwrap stays in the tent as its first process.
         let bwrap = kernel::start_with_files(command, &files, limit::allow_no_core_dumps)
-            .map_err(|error| Refusal::because("bwrap cannot be started", error))?;
+            .map_err(|error| Refusal::because(&format!("{started} cannot be started"), error))?;
         // The end of the tent is seen only when nobody outside holds its ends too.
         drop(files);
         let bwrap = Bwrap::watch(bwrap)
@@ -334,6 +381,7 @@ impl Tent {
             streams,
             socket,
             info,
+            group: None,
         };
         Ok((tent, checks))
     }
@@ -424,6 +472,12 @@ impl Tent {
                 signals.follow(&self.socket, &self.bwrap.watched, &mut terminal)
             }
         };
+        // The count is gone with the group, which ends with the last process in it.
+        let met_limit = self.group.as_ref().and_then(Group::met_limit);
+        if self.group.is_some() {
+            // When this fails, the first program has ended, and waits for nothing.
+            let _ = Message::GoOn.send(&self.socket);
+        }
         let ended = told.and_then(|told| {
             // With no exit code told, bwrap may have been killed before the first process asked to end with it,
             // and nothing else would then end that process.
@@ -442,6 +496,7 @@ impl Tent {
                 Outcome::Ended {
                     code,
                     lost_output: copying.wait().err(),
+                    met_limit,
                 }
             }
             Err(error) => {
@@ -451,6 +506,7 @@ impl Tent {
                 Outcome::Ended {
                     code: KILLED,
                     lost_output: Some(error),
+                    met_limit,
                 }
             }
         }

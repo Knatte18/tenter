@@ -15,7 +15,8 @@ use super::Machine;
 use super::output::readable;
 use super::starting::full_path;
 use crate::camp::TriedTent;
-use crate::ending::{OUTCOME_FILE, advice_for_machine, read_outcome};
+use crate::ending::{OUTCOME_FILE, advice_for_machine, advice_on_low_limit, read_outcome};
+use crate::finished::MemoryLimit;
 use crate::helper::{Helper, Undone};
 use crate::list::ForTent;
 use crate::refusal::Refusal;
@@ -30,6 +31,7 @@ pub const HANDED_LIST_FILE: &str = "handed-list";
 pub fn try_tent(maker: &Path, tent: ForTent, folder: &Path) -> Result<(), Refusal> {
     let outcome_file = folder.join(OUTCOME_FILE);
     let list_file = folder.join(HANDED_LIST_FILE);
+    let limit = tent.finished.memory.clone();
     let content = tent.written_to_try(&full_path(outcome_file.as_os_str().as_bytes().to_vec())?);
     write_new(&list_file, &content).map_err(|error| {
         let path = readable(list_file.as_os_str().as_bytes());
@@ -38,7 +40,7 @@ pub fn try_tent(maker: &Path, tent: ForTent, folder: &Path) -> Result<(), Refusa
     let ran = run_maker(maker, &list_file);
     match read_outcome(&outcome_file) {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(refusal)) => Err(with_advice(refusal)),
+        Ok(Err(refusal)) => Err(with_advice(refusal, limit.as_ref())),
         Err(error) if error.kind() == ErrorKind::NotFound => Err(Refusal::because(
             "this machine was not tried",
             why_nothing_told(ran),
@@ -131,12 +133,13 @@ fn why_nothing_told(ran: io::Result<(Vec<u8>, ExitStatus)>) -> String {
     ended.to_string()
 }
 
-/// Returns the refusal with what the user can do, when the machine is to blame.
-fn with_advice(refusal: Refusal) -> Refusal {
-    let advice = match &refusal {
-        Refusal::Bwrap { said } => advice_for_machine(said),
+/// Returns the refusal with what the user can do, when the limit on memory or the machine is to blame.
+fn with_advice(refusal: Refusal, limit: Option<&MemoryLimit>) -> Refusal {
+    let on_limit = limit.and_then(|limit| advice_on_low_limit(&refusal, limit));
+    let advice = on_limit.or_else(|| match &refusal {
+        Refusal::Bwrap { said } => advice_for_machine(said).map(str::to_owned),
         _ => None,
-    };
+    });
     match advice {
         Some(advice) => Refusal::because(&refusal.to_string(), advice),
         None => refusal,

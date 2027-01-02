@@ -309,7 +309,7 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 	project.MustRun(t, "up")
 	project.Variables = []string{"PATH=/usr/bin"}
 	project.Write(t, "_tenter/policy.yaml", "path: ..\nwrite: [., ./out]\nexclude: [.env]\npacks: [go, claude, git]\n"+
-		"network: [open.example.com, {address: other.example.com, via: OTHER_URL, allow: [GET /]}]\ngit: [restore, add]")
+		"network: [open.example.com, {address: other.example.com, via: OTHER_URL, allow: [GET /]}]\ngit: [restore, add]\nmemory: 8G")
 	policyFile := filepath.Join(project.Folder, "_tenter", "policy.yaml")
 	before := filesBelow(t, filepath.Dir(project.Folder))
 
@@ -324,6 +324,7 @@ func TestShowPrintsTheListAndChangesNothing(t *testing.T) {
 			"  " + project.Home + "/go/pkg/mod  (" + project.Folder + "/_tenter/packs/go.yaml:4)\n",
 			"protects:\n  " + project.Home + "/.cache/go-build\n  " + project.Home + "/go/pkg/mod\n",
 			"commands of the git door:\n  add\n  restore\n",
+			"memory:\n  at most 8G for each tent  (" + policyFile + ":7)\n",
 		}},
 		{[]string{"show", project.Home + "/go/pkg/mod/a"}, []string{"/go.yaml:4 decides", project.Home + "/go/pkg/mod is a cache"}},
 		{[]string{"show", "a/new"}, []string{"does not exist, and is open for writing: " + policyFile + ":2 decides"}},

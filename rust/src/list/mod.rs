@@ -27,10 +27,15 @@ pub use files::{
     OWN_GIT_DOORMAN_FILE,
 };
 pub(crate) use give::{ForProgram, ForRoom, ForTent, GitOfTent, RoomPlaces};
+
 pub use text::{Bytes, FullPath, Text, is_covered};
 
+/// The folder where the kernel shows the groups of processes that it limits together.
+/// A process that may write there can move itself out of its group.
+pub const GROUPS: &str = "/sys/fs/cgroup";
+
 /// The only version of the form that is taken.
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 
 /// The paths that are links in every tent when they are links outside, whatever the policy opens.
 pub const SYSTEM_LINKS: [&[u8]; 4] = [b"/bin", b"/sbin", b"/lib", b"/lib64"];
@@ -52,6 +57,9 @@ pub struct List {
     #[serde(deserialize_with = "objects")]
     moved: Vec<Moved>,
     pub bwrap: FullPath,
+    /// The program that gives the tent a group of its own, which a tent has exactly when its memory is limited.
+    #[serde(deserialize_with = "nullable")]
+    pub systemd_run: Option<FullPath>,
     #[serde(deserialize_with = "object")]
     pub user: User,
     /// What the agent can read about its tent.
@@ -108,6 +116,8 @@ pub struct Finished {
     /// The commands that run outside and that the tent has as programs, which leaves out a doorman for git.
     pub outside_names: Vec<Text>,
     pub start_folder: FullPath,
+    /// The most memory that the tent may use, in bytes. Without it, there is no limit.
+    pub memory: Option<u64>,
 }
 
 /// The user who owns the tent.
@@ -299,6 +309,7 @@ impl TryFrom<finished::List> for Finished {
             has_outside_commands,
             outside_names: by_name.map(|command| command.name).collect(),
             start_folder: list.start_folder,
+            memory: list.memory.map(|limit| limit.bytes()),
         };
         finished.add(places.into_iter());
         Ok(finished)

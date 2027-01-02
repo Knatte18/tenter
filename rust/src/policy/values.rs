@@ -1,6 +1,6 @@
-//! Reads the lines that name no path: network addresses and environment variables.
+//! Reads the lines that name no path: network addresses, environment variables and the limit on memory.
 
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use super::paths::{FOLDER_AS_NAME, VARIABLE_START};
 use super::yaml::{Content, Node};
@@ -46,7 +46,30 @@ pub struct Variable {
     pub value: Option<String>,
 }
 
+/// The most memory that each tent may use.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub position: Position,
+    /// Is above zero.
+    pub mebibytes: u64,
+}
+
 impl Reader {
+    /// Returns the limit that the node holds under `memory`.
+    pub(super) fn memory(&self, value: &Node) -> Result<Memory, LineError> {
+        let text = self.checked("memory", value)?;
+        let mebibytes = mebibytes_in(text).ok_or_else(|| {
+            let reason = format!(
+                "memory takes a whole number above 0 with the unit M or G, as in memory: 8G, and not {text}"
+            );
+            self.refuse(value, reason)
+        })?;
+        Ok(Memory {
+            position: self.at(value),
+            mebibytes,
+        })
+    }
+
     /// Adds the addresses under `network` to the lines, or the position of the word that opens all of them.
     pub(super) fn add_network(&self, lines: &mut Lines, value: &Node) -> Result<(), LineError> {
         if value.text() == "all" {
@@ -129,6 +152,19 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+/// Returns how many mebibytes the text stands for, and nothing unless it is a whole number above 0 with `M` or `G`.
+fn mebibytes_in(text: &str) -> Option<u64> {
+    let (number, in_unit) = match text.strip_suffix('M') {
+        Some(number) => (number, 1),
+        None => (text.strip_suffix('G')?, 1024),
+    };
+    if !is_number(number) {
+        return None;
+    }
+    let number: NonZeroU32 = number.parse().ok()?;
+    Some(u64::from(number.get()) * in_unit)
 }
 
 /// Returns the name in small letters and the port of an address in the form that a policy takes,

@@ -99,6 +99,7 @@ done`, "fetch")
 	list["version"] = version
 	delete(list, "links_out")
 	delete(list, "files_to_make")
+	delete(list, "memory")
 	if version == 9 {
 		delete(list, "outside")
 	}
@@ -175,7 +176,7 @@ network:
 	}
 
 	// The daemon of v1.3.0 takes the request, but not the list of the new tent.
-	const unread = "/list cannot be read: the finished list has version 13 and not 8 at line 1 column 13"
+	const unread = "/list cannot be read: the finished list has version 14 and not 8 at line 1 column 13"
 	daemon := answerInPlaceOfDaemon(t, socket, func(_ int, tent string) string {
 		return filepath.Join(filepath.Dir(socket), "tents", tent) + unread
 	})

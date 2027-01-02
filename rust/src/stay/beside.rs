@@ -7,27 +7,36 @@ use std::process::{Child, Command, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, setsid, waitpid};
 use signal_hook::consts::SIGHUP;
 use signal_hook::flag;
 
-use super::{relay, signals};
+use super::{OwnScore, relay, signals};
 use crate::first::{self, Message, Start};
 use crate::{kernel, limit, tent, terminal};
 
 /// Starts the program and the relays, tells the other side of the socket when the program stops, goes on and ends,
 /// and returns its exit code, or 128 and the number of the signal that ended it.
 /// Signals that come on the socket go to the program's process group.
+/// `own_score` is that of this process, and is used only when the start message asks for a higher one for the program.
 /// The message says why the program was not started.
-pub fn run(start: &Start, socket: &UnixStream) -> Result<u8, Message> {
+pub fn run(
+    start: &Start,
+    socket: &UnixStream,
+    own_score: io::Result<OwnScore>,
+) -> Result<u8, Message> {
     let mut command = first::command(start)?;
     // Making the thread can fail, and a program that has run must not be reported as never started.
-    let group = pass_signals(socket).map_err(|error| Message::not_started(&error))?;
-    let program = begin(start, || start_program(&mut command))
-        .map_err(|error| Message::not_started(&error))?;
+    let (group, passing) = pass_signals(socket).map_err(|error| Message::not_started(&error))?;
+    let program = begin(start, || match start.raised_score {
+        // When this process is ended, the whole tent ends with it, so everything else goes first.
+        Some(more) => own_score?.raise_while(more, || start_program(&mut command)),
+        None => start_program(&mut command),
+    })
+    .map_err(|error| Message::not_started(&error))?;
     let program = Pid::from_child(&program);
     group
         .send(program)
@@ -38,6 +47,10 @@ pub fn run(start: &Start, socket: &UnixStream) -> Result<u8, Message> {
     let code = follow(program, socket).map_err(|error| Message::not_started(&error.into()))?;
     // When this fails, the maker of the tent is gone, and the tent ends too.
     let _ = Message::Ended(code).send(socket);
+    if start.raised_score.is_some() {
+        // What the kernel counted is gone with the last process of the tent, so this one stays until that is read.
+        let _ = passing.join();
+    }
     Ok(code)
 }
 
@@ -68,25 +81,30 @@ fn start_program(command: &mut Command) -> io::Result<Child> {
     }
 }
 
-/// Starts a thread that sends each signal that comes on the socket to a process group, until the socket ends.
+/// Starts a thread that sends each signal that comes on the socket to a process group,
+/// until the socket ends or says to go on.
 /// The group is the one sent on the returned channel, and the thread ends when the channel closes without one.
-fn pass_signals(socket: &UnixStream) -> io::Result<Sender<Pid>> {
+fn pass_signals(socket: &UnixStream) -> io::Result<(Sender<Pid>, JoinHandle<()>)> {
     let socket = socket.try_clone()?;
     let (sender, receiver) = mpsc::channel();
-    thread::Builder::new().spawn(move || {
+    let passing = thread::Builder::new().spawn(move || {
         let Ok(group) = receiver.recv() else {
             return;
         };
         while let Ok(message) = Message::read(&socket) {
-            if let Message::Signal(number) = message
-                && let Some(signal) = Signal::from_named_raw(number)
-            {
-                // This fails only when the group is gone.
-                let _ = kill_process_group(group, signal);
+            match message {
+                Message::GoOn => return,
+                Message::Signal(number) => {
+                    if let Some(signal) = Signal::from_named_raw(number) {
+                        // This fails only when the group is gone.
+                        let _ = kill_process_group(group, signal);
+                    }
+                }
+                _ => {}
             }
         }
     })?;
-    Ok(sender)
+    Ok((sender, passing))
 }
 
 /// Waits until the program has ended, and returns its exit code. It tells each time that the program stops or goes on.

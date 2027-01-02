@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "places": [
     {"path":"L2H/CiAq","kind":"write","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null},
     {"path":"L2I=","kind":"link","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":"Yf8=","content":null},
@@ -63,5 +63,6 @@
   "outside_path": "L2Jpbv86",
   "widest": [
     {"path":"L3f/","kind":"write","decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3},"target":null,"content":null}
-  ]
+  ],
+  "memory": {"mebibytes":8192,"decider":{"file":"L3D/L3BvbGljeS55YW1s","line":3}}
 }

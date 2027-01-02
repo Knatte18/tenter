@@ -7,8 +7,8 @@ use crate::doors::git_door::table::joined;
 use crate::misspelling::is_near;
 
 /// The keys of a policy.
-pub(super) const POLICY_KEYS: [&str; 13] = [
-    "path", "packs", "git", "write", "read", "exclude", "sockets", "outside", "commands",
+pub(super) const POLICY_KEYS: [&str; 14] = [
+    "path", "packs", "git", "memory", "write", "read", "exclude", "sockets", "outside", "commands",
     "scripts", "network", "env", "files",
 ];
 

@@ -29,6 +29,11 @@ pub fn check(list: &List) -> Result<(), Refusal> {
         return Err(Refusal::new("the path of the home folder is not full"));
     }
     check_relays(&list.relays, list.socket_folder.is_some())?;
+    if list.finished.memory.is_some() != list.systemd_run.is_some() {
+        return Err(Refusal::new(
+            "a list has a limit on memory and the program that sets it, or neither",
+        ));
+    }
     check_what_runs(list)
 }
 

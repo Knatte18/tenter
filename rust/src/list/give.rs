@@ -33,6 +33,8 @@ pub(crate) struct ForRoom {
 pub(crate) struct ForTent {
     pub finished: finished::List,
     pub bwrap: FullPath,
+    /// The program that gives the tent a group of its own, when the finished list limits its memory and only then.
+    pub systemd_run: Option<FullPath>,
     pub user: User,
     /// What the agent can read about its tent.
     pub explanation: Vec<u8>,
@@ -73,6 +75,7 @@ struct Form<'a> {
     finished: finished::List,
     moved: Vec<Moved>,
     bwrap: &'a FullPath,
+    systemd_run: Option<&'a FullPath>,
     user: &'a User,
     explanation: Bytes,
     certificates: Option<Bytes>,
@@ -102,6 +105,7 @@ impl ForRoom {
             finished,
             moved: self.holds.moved,
             bwrap: &self.bwrap,
+            systemd_run: None,
             user: &self.user,
             explanation: Bytes::default(),
             certificates: None,
@@ -150,6 +154,7 @@ impl ForTent {
             finished: self.finished,
             moved: Vec::new(),
             bwrap: &self.bwrap,
+            systemd_run: self.systemd_run.as_ref(),
             user: &self.user,
             explanation: self.explanation.into(),
             certificates: certificates.map(Bytes::from),

@@ -8,7 +8,7 @@ You are in a tent: you see and reach only what a policy opens.
   403: refused, and the answer says why. 503: try again, or do what the answer says.
 - Logins here are false and work only here. 401 from the proxy: if the answer says so, someone must log in outside the tent.
 - /tmp, and the home folder outside the opened folders, are gone when the tent ends.
-
+{memory}
 The policy is {policy}. Read it to see what is open.
 Need more? Run tenter ask with one address for network, one program for commands, or one full path for read or write,
 and why you need it, in quotes:

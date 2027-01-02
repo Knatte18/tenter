@@ -12,9 +12,11 @@ use std::thread;
 use rustix::io::Errno;
 use signal_hook::low_level::signal_name;
 
-use super::{Outcome, advice_for_machine, read_outcome, warn_of_lost_output};
+use super::{
+    MetLimit, Outcome, advice_for_machine, advice_on_low_limit, read_outcome, warn_of_lost_output,
+};
 use crate::camp::{Camps, Failure, OwnTent};
-use crate::finished::List;
+use crate::finished::{List, MemoryLimit, size_text};
 use crate::messages::warn;
 use crate::refusal::Refusal;
 use crate::stay::Signals;
@@ -135,13 +137,65 @@ fn tell(own: &OwnTent, searches: &Searches) -> Option<Refusal> {
             return went.err();
         }
     };
-    let Err(refusal) = went else {
-        tell_made_names(list, signals, searches);
-        return None;
+    let refusal = match went {
+        Err(refusal) => refusal,
+        Ok(outcome) => {
+            if let Outcome::Ended {
+                met_limit: Some(met),
+                ..
+            } = outcome
+                && let Some(limit) = &list.memory
+            {
+                warn(&words_on_limit(limit, &met));
+            }
+            tell_made_names(list, signals, searches);
+            return None;
+        }
     };
     Some(match advice(&refusal, list, own, signals, searches) {
         Some(advice) => Refusal::new(format!("{refusal}: {advice}")),
         None => refusal,
+    })
+}
+
+/// Returns what the user must know about a tent that met the limit on its memory, and what to change.
+fn words_on_limit(limit: &MemoryLimit, met: &MetLimit) -> Vec<u8> {
+    let size = size_text(limit.bytes());
+    let line = limit_line(limit);
+    let ended = match met.ended {
+        None => {
+            let start = format!(
+                "the tent was gone before tenter could read whether it met its limit of {size} of memory ("
+            );
+            return [start.as_bytes(), &line, b")"].concat();
+        }
+        Some(1) => "1 program in it was ended".to_owned(),
+        Some(count) => format!("{count} programs in it were ended"),
+    };
+    match met.of_starter {
+        None => {
+            let start = format!(
+                "the tent met its limit of {size} of memory, and {ended}: to give it more, raise the line memory ("
+            );
+            [start.as_bytes(), &line, b")"].concat()
+        }
+        Some(lower) => {
+            let start = format!(
+                "the tent met the limit of {} of memory that tenter run itself was started with, and {ended}: \
+                 to give it more, start tenter run where it may use more, since the {size} of the line memory (",
+                size_text(lower)
+            );
+            [start.as_bytes(), &line, b") are not reached"].concat()
+        }
+    }
+}
+
+/// Returns the line that sets the limit, as `file:line`.
+pub(super) fn limit_line(limit: &MemoryLimit) -> Vec<u8> {
+    let position = limit.decider.as_ref();
+    position.map_or_else(Vec::new, |position| {
+        let line = format!(":{}", position.line);
+        [position.file.as_bytes(), line.as_bytes()].concat()
     })
 }
 
@@ -178,6 +232,11 @@ fn advice(
     signals: io::Result<Signals>,
     searches: &Searches,
 ) -> Option<String> {
+    if let Some(limit) = &list.memory
+        && let Some(advice) = advice_on_low_limit(refusal, limit)
+    {
+        return Some(advice);
+    }
     let known = match refusal {
         Refusal::NotFound { name } => {
             let (absence, name) = (searches.absence, name.clone());

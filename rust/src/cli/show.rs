@@ -12,7 +12,7 @@ use super::starting::{Outside, check_own_places, decider_text, list_for, list_qu
 use super::{Machine, current_camp, looked_up_folder, one_path, unread, unwritten};
 use crate::camp::{Camp, Camps};
 use crate::decide::{PackState, ReadList, Refused, Unread};
-use crate::finished::{Entry, Kind, List, OutsideCommand, Position, Repository};
+use crate::finished::{Entry, Kind, List, OutsideCommand, Position, Repository, size_text};
 use crate::list::{FullPath, Text};
 use crate::look_up::{clean, explain, parent};
 use crate::places::sockets_outside;
@@ -231,6 +231,14 @@ impl Printed {
             [&written, b": ".as_slice(), line.reason.as_bytes()].concat()
         });
         self.section("skipped", skipped);
+        let memory = list.memory.as_ref().map_or_else(
+            || b"no limit".to_vec(),
+            |limit| {
+                let most = format!("at most {} for each tent", size_text(limit.bytes()));
+                with_decider(most.as_bytes(), limit.decider.as_ref())
+            },
+        );
+        self.section("memory", [memory]);
         self.section(
             "repositories",
             list.repositories.iter().map(repository_line),

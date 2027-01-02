@@ -9,6 +9,7 @@ A user starts it with [a command](#the-commands). It also starts itself, with a 
 | Started as | What it does |
 | --- | --- |
 | `tenter make <list>` | Makes a tent or a git room from [a list](#the-list), sets its locks, and runs what lives in it |
+| `tenter start-in-the-group …` | [The step before `bwrap`](#the-group-of-a-tent-with-a-limit) in a tent with a limit on its memory |
 | `tenter end-of-the-tent …` | [What is left when a tent is gone](#the-end-of-a-tent) |
 | `tenter camp-daemon …` | [The camp daemon](#the-camp-daemon), with the git doorman in it |
 | `tenter door-process …` | [The door process](#the-door-process), which runs commands outside for the tents of a camp |
@@ -86,7 +87,9 @@ so the process that waits while the tent lives has read no policy and holds litt
 **`decide` checks, as it makes the finished list:**
 
 - every rule of the policy, second names, and links on the way to a place;
-- that no agent can write where a program lies that tenter is or starts: `tenter`, `tenter-proxy`, `bwrap` and `git`.
+- that no agent can write where a program lies that tenter is or starts: `tenter`, `tenter-proxy`, `bwrap` and `git`,
+  and `systemd-run` when the policy has the line `memory`;
+- that no agent can write in `/sys/fs/cgroup` when the policy has that line.
 
 It names the file and the line.
 No tent is ever made from a list that opens one of these for writing, or a link that leads to it,
@@ -106,7 +109,8 @@ Whoever has replaced `tenter` in another way decides what it checks, which no ch
 - which sockets must be covered now, and that each mount landed where it should before the program starts,
   also those of its own file, the socket folder, the shim and the real git;
 - that the file it runs from is still the one at the path that `bwrap` is given for the first program;
-- that `bwrap` can take the arguments and the open files.
+- that `bwrap` can take the arguments and the open files;
+- that the tent is in a group of its own with its limit on memory, when it has one, before `bwrap` is started.
 
 What can change between the two is checked by the one that builds, at the last moment.
 Some attacks can only be stopped with something from the policy.
@@ -139,11 +143,12 @@ The list is one object in JSON, in one exact version:
 
 | Field | What it is | May be `null` |
 | --- | --- | --- |
-| `version` | The number 4 | |
+| `version` | The number 5 | |
 | `kind` | [What is made](#kinds) | |
-| `finished` | The finished list, as the object itself. A tent is made from its `places`, `environment`, `search_path` and `start_folder` | |
+| `finished` | The finished list, as the object itself. A tent is made from its `places`, `environment`, `search_path`, `start_folder` and `memory` | |
 | `moved` | What lies at another path than its own: `source` outside, `path` inside, and `can_be_changed` | |
 | `bwrap` | The path of `bwrap` | |
+| `systemd_run` | The path of `systemd-run`, which sets the limit on memory. It is there exactly when `memory` in the finished list is | Yes |
 | `user` | `name`, `number`, `group` and `home` of the user who owns the tent. `home` is a full path that may lead through links | |
 | `explanation` | The text of `/etc/tenter` | |
 | `certificates` | The content of `/run/tenter/certificates.pem` | Yes: the tent has no such file |
@@ -271,11 +276,12 @@ Exactly one of the two is there, and the other is `null`.
 ### The outcome file
 
 It is one object with `version`, which is the number 1, `kind` and the fields below.
-A field that its kind does not have is `null`.
+A field that its kind does not have is `null`, but for `met_limit`, which is then left out.
+An older tenter can so read the file of every tent that did not meet its limit.
 
 | `kind` | What happened | Its fields |
 | --- | --- | --- |
-| `ended` | The program ran and ended | `exit_code`, and `number` when a part of its output could not be written, though it had a reader, or when the program could not be waited for and was killed |
+| `ended` | The program ran and ended | `exit_code`, and `number` when a part of its output could not be written, though it had a reader, or when the program could not be waited for and was killed. `met_limit` when the tent met [its limit on memory](#the-group-of-a-tent-with-a-limit) |
 | `made` | The tent was made and checked, and the list had no program | |
 | `not-found` | No folder of `PATH` has the program | `name` |
 | `not-started` | The kernel refused to start the program | `name` and `number` |
@@ -287,6 +293,9 @@ A field that its kind does not have is `null`.
 | `other` | Anything else that stopped the start | `text` |
 
 `number` is that of an error of the kernel, but for `signal`.
+`met_limit` has `ended`, how many processes the kernel ended at the limit,
+or `null` when the group was gone before that was read,
+and `of_starter`, the limit in bytes of `tenter run` itself when that was the lower one, and otherwise `null`.
 Names, paths and texts are the bytes themselves, which whoever prints them makes safe.
 
 With such a file Rust writes nothing about the tent to its errors, unless the file cannot be written.
@@ -355,7 +364,8 @@ when its tent is gone.
 `<lock>` is the number of the open file with the lock on the tent's record.
 It ends with the exit code that it was given.
 
-- **It tells what the user must know**: that output was lost, or why no program was started and what to do about that,
+- **It tells what the user must know**: that output was lost, that the limit on memory was met,
+  or why no program was started and what to do about that,
   and else the [protected names](paths.md#names-tenter-protects) that were made in the tent,
   and the [links that lead out](paths.md#links-that-lead-out) that the list does not hold with the same target.
   It reads this from [the outcome file](#the-outcome-file) and [the finished list](#the-finished-list-in-its-file).
@@ -477,7 +487,7 @@ Each tent's folder in the camp has a file `list`, with [the finished list](plan.
 The camp daemon, the renewing of logins, [the end of the tent](#the-end-of-a-tent) and `tenter up` read it.
 `rust/src/finished` writes and reads it, as the file itself and as a part of [the list that a tent is made from](#the-list).
 For the tent that `tenter up` tries, the finished list holds only what the tent is made from, and nothing in the other fields.
-The reader takes the versions 8 to 13 and refuses any other.
+The reader takes the versions 8 to 14 and refuses any other.
 It refuses a field that is unknown or there twice, and also a text with a zero byte.
 So a live tent from before an update keeps its network.
 The git shim of a tent with version 8, 9 or 10 asks the git doorman in an older form.
@@ -487,6 +497,7 @@ One without `outside`, as every one of version 8 or 9, has no commands that run 
 One without `links_out`, as every one before version 12, does not tell which links led out at the start,
 so the end of its tent names none.
 One without `files_to_make`, as every one before version 13, has none to make.
+One without `memory`, as every one before version 14, has no limit.
 Any other missing field is refused.
 Of its paths, it refuses one that is not full, but for those that it holds as texts, such as `home` and `project_folder`.
 It takes the fields in any order, and where `null` is written, it also takes an empty list, or an empty text that is no path.
@@ -496,7 +507,7 @@ The kinds are [the same words](#places).
 
 | Field | What it is |
 | --- | --- |
-| `version` | The number 13 |
+| `version` | The number 14 |
 | `places` | `path`, `kind`, `decider`, `target` and `content` of each place. A `put-in` has a content, which may be empty |
 | `skipped` | `position`, `in_policy`, `key`, `text` and `reason` of each line that opens and closes nothing |
 | `folders_to_make` | `path` and `decider` of each folder that is made before the tent. One with `null` as its `decider` holds [a missing protected folder](paths.md#protected-folders-that-are-missing), also when a line closes it, and is removed at the end |
@@ -519,6 +530,7 @@ The kinds are [the same words](#places).
 | `false_key` | What the tent has in place of every real key, or `null` |
 | `home`, `outside_path` | The home folder and the value of `PATH` outside |
 | `widest` | `places` as they would be without `--write` |
+| `memory` | `mebibytes` and `decider` of [the limit on memory](packs.md#a-limit-on-memory), or `null` without one |
 
 - A `decider` or a `position` is the `file` and the `line` of a policy or a pack, and `null` for a rule of tenter's own.
   The line is 0 when only the file is known.
@@ -652,6 +664,25 @@ This follows from the change of program:
 **A tent that `v1.0.0` made lives on after an update**, without network and commits, until its program ends.
 Its record names no program that made it.
 A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for its last process.
+
+### The group of a tent with a limit
+
+`rust/src/tent/group.rs` puts a tent with [a limit on its memory](packs.md#a-limit-on-memory) in a group of its own,
+a scope of the user's systemd. A tent without a limit, and every git room, is made without any of this.
+
+- **Only `bwrap` and what it starts are in the group.**
+  The tent maker stays where it was started, and the kernel kills `bwrap`, and the tent with it, when the maker ends.
+- **The maker starts `systemd-run --scope`**, which makes the group and becomes `tenter start-in-the-group`.
+  That says so on the socket of the first program, waits for leave, and becomes `bwrap`.
+  It is one process all the way, so the maker knows its number.
+- **The maker gives leave only once it has read the limit back**:
+  the process is in another group than the maker, `memory.max` is the lowest limit, and `memory.swap.max` is 0.
+  A systemd that may not limit memory says nothing of it, and starts the program all the same.
+- **The first program stays after the program's end until the maker has read `memory.events`**,
+  since the group and its counts are gone with the last process in it. The same message lets it go.
+- **The program and everything it starts get a higher `oom_score_adj`**,
+  so that the kernel ends one of them before `bwrap` or the first program, with either of which the tent would end.
+- **At the limit systemd does nothing**, by `OOMPolicy=continue`. By default it would end the whole group.
 
 ## How `tenter learn` watches a program
 
@@ -1047,7 +1078,7 @@ These do the commands:
 
 | Piece | What it does |
 | --- | --- |
-| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap` and git lie. `explaining.rs` writes the text in `/etc/tenter` |
+| `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap`, git and `systemd-run` lie. `explaining.rs` writes the text in `/etc/tenter` |
 | `learn` | Reads what `strace` writes about a program, and makes [a pack](packs.md#making-a-pack-with-tenter-learn) of what an ordinary tent does not open. `login_places.rs` has the one list of places where logins often lie, and `gathering.rs` knows the folders that many programs share |
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |

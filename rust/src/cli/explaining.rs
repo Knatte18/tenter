@@ -6,11 +6,12 @@ use std::path::Path;
 
 use super::output::readable;
 use crate::doors::git_door::table;
-use crate::finished::{List, OutsideCommand};
+use crate::finished::{List, OutsideCommand, size_text};
 
-/// The text for every tent. It names where the lines about git, those about commands outside
-/// and the path of the policy go.
+/// The text for every tent. It names where the lines about git, those about commands outside,
+/// those about memory and the path of the policy go.
 const EXPLANATION: &str = include_str!("explanation.txt");
+const MEMORY_PLACE: &str = "{memory}";
 const GIT_PLACE: &str = "{git}";
 const OUTSIDE_PLACE: &str = "{outside}";
 const POLICY_PLACE: &str = "{policy}";
@@ -43,13 +44,27 @@ pub fn explanation(list: &List, policy: &Path) -> Vec<u8> {
         .expect("the text built into the program has room for the path of the policy");
     let before = before
         .replace(GIT_PLACE, &about)
-        .replace(OUTSIDE_PLACE, &about_outside(list));
+        .replace(OUTSIDE_PLACE, &about_outside(list))
+        .replace(MEMORY_PLACE, &about_memory(list));
     [
         before.as_bytes(),
         policy.as_os_str().as_bytes(),
         after.as_bytes(),
     ]
     .concat()
+}
+
+/// Returns the lines about the limit on the memory of the tent, which are none when there is no limit.
+fn about_memory(list: &List) -> String {
+    let Some(limit) = &list.memory else {
+        return String::new();
+    };
+    format!(
+        "- All programs here share {} of memory at most, and what is written in /tmp and the home folder counts.\n\
+         \x20 At the limit a program is killed, with exit code 137 in a shell.\n\
+         \x20 Use less, such as fewer jobs at once, and remove large files there.\n",
+        size_text(limit.bytes())
+    )
 }
 
 /// Returns the lines about the commands of the list that run outside, which are none when there are no such commands.

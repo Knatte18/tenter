@@ -236,7 +236,8 @@ impl Start<'_> {
         })
     }
 
-    /// Makes a tent with nothing opened in it and ends it again, to see that this machine can make tents.
+    /// Makes a tent with nothing opened in it and ends it again, to see that this machine can make tents
+    /// with the limit on memory that the lines set.
     /// When the lines that were read give no tent, it tells the user and starts no program.
     fn try_tent(
         &self,
@@ -258,7 +259,9 @@ impl Start<'_> {
         if let Err(words) = check_own_places(list) {
             warn(&words);
         }
-        let nothing = List::that_opens_nothing(full_path(found.path.clone())?);
+        let mut nothing = List::that_opens_nothing(full_path(found.path.clone())?);
+        // A machine that cannot set the limit refuses every start, so it is found out here.
+        nothing.memory.clone_from(&list.memory);
         let policy = self.tenter_folder.join(OsStr::from_bytes(POLICY_NAME));
         let tent = tent_from(self.machine, makers, nothing, &policy)?;
         self.in_tried_folder(found, |tried| {

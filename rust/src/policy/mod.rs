@@ -24,7 +24,7 @@ use keys::{PACK_KEYS, POLICY_KEYS};
 pub use outside::OutsideLine;
 pub(crate) use paths::is_protected;
 pub use paths::{Environment, FOLDER_AS_NAME, Key, Path, PathForm, PathLine, PutInFile};
-pub use values::{Address, Variable};
+pub use values::{Address, Memory, Variable};
 use yaml::Node;
 
 use crate::doors::git_door::table;
@@ -66,6 +66,8 @@ pub struct Policy {
     pub packs: Vec<Name>,
     /// The commands that the git door takes, when the policy lists them.
     pub git: Option<Vec<Name>>,
+    /// The most memory that each tent may use, when the policy limits it.
+    pub memory: Option<Memory>,
     pub lines: Lines,
 }
 
@@ -113,12 +115,14 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
     let mut path = None;
     let mut packs = Vec::new();
     let mut git = None;
+    let mut memory = None;
     let mut lines = Lines::default();
     for (key, value) in &reader.pairs(content)? {
         match key.text() {
             "path" => path = Some(reader.path_line(Key::Path, value)?),
             "packs" => packs = reader.pack_names(value)?,
             "git" => git = Some((reader.at(key), reader.git_commands(value)?)),
+            "memory" => memory = Some(reader.memory(value)?),
             "cache" => {
                 let reason = "only a pack can have a cache line: a policy opens a folder for writing under write";
                 return Err(reader.refuse(key, reason));
@@ -146,6 +150,7 @@ pub fn read_policy(file: &[u8], content: &[u8]) -> Result<Policy, LineError> {
         path,
         packs,
         git: git.map(|(_, commands)| commands),
+        memory,
         lines,
     })
 }
@@ -156,7 +161,7 @@ pub fn read_pack(file: &[u8], content: &[u8]) -> Result<Lines, LineError> {
     let reader = Reader::new(file, true);
     let mut lines = Lines::default();
     for (key, value) in &reader.pairs(content)? {
-        if let word @ ("path" | "packs" | "git") = key.text() {
+        if let word @ ("path" | "packs" | "git" | "memory") = key.text() {
             let reason = format!("only the policy can have a {word} line, not a pack");
             return Err(reader.refuse(key, reason));
         }

@@ -16,10 +16,11 @@ use super::output::{readable, warn};
 use super::{Machine, user};
 use crate::decide::{ListQuestion, ReadList, Unread, read_list};
 use crate::doors::git_door::doorman::your_settings::Reader;
-use crate::finished::{List, Position};
+use crate::finished::{List, MemoryLimit, Position};
 use crate::list::{ForTent, FullPath, GitOfTent, IGNORE_FILE, Text, User, hides_own_place};
 use crate::look_up::{find_program, full_folders, look_up};
 use crate::refusal::Refusal;
+use crate::tent::group::WAY_ROUND_LIMIT;
 
 /// The name that git is listed and found by.
 const GIT_NAME: &str = "git";
@@ -31,13 +32,17 @@ const LONGEST_READING: Duration = Duration::from_secs(5);
 pub struct Outside {
     bwrap: Option<PathBuf>,
     git: Option<PathBuf>,
+    /// It counts only for a policy that limits the memory of its tents.
+    systemd_run: Option<PathBuf>,
 }
 
-/// The programs that make a tent, all of which were found.
+/// The programs that make a tent, with each that every tent needs.
 pub struct Makers {
     pub bwrap: FullPath,
     /// The real git, which a machine can lack.
     pub git: Option<PathBuf>,
+    /// What sets a limit on the memory of a tent, which a machine can lack.
+    pub systemd_run: Option<FullPath>,
 }
 
 impl Outside {
@@ -48,11 +53,20 @@ impl Outside {
         Self {
             bwrap: find("bwrap"),
             git: find(GIT_NAME),
+            systemd_run: find("systemd-run"),
         }
+    }
+
+    /// Returns the path of what sets a limit on the memory of a tent, when it was found.
+    fn systemd_run(&self) -> Result<Option<FullPath>, Refusal> {
+        let path = self.systemd_run.as_ref();
+        path.map(|path| full_path(path.as_os_str().as_bytes().to_vec()))
+            .transpose()
     }
 
     /// Returns what makes a tent, and refuses when `bwrap` or the program that carries the network traffic is missing.
     pub fn check(self, machine: &Machine) -> Result<Makers, Refusal> {
+        let systemd_run = self.systemd_run()?;
         let bwrap = self.bwrap.ok_or_else(|| {
             Refusal::new(
                 "tenter makes tents with bwrap, and no folder in PATH has it: install the package bubblewrap",
@@ -62,6 +76,7 @@ impl Outside {
         Ok(Makers {
             bwrap: full_path(bwrap.into_os_string().into_vec())?,
             git: self.git,
+            systemd_run,
         })
     }
 }
@@ -105,6 +120,7 @@ pub fn list_question(
         own_programs: own_programs
             .map(|path| full_path(path.as_os_str().as_bytes().to_vec()))
             .collect::<Result<_, _>>()?,
+        systemd_run: outside.systemd_run()?,
         false_key: None,
         with_uncopied: true,
         looser: None,
@@ -130,9 +146,15 @@ pub fn tent_from(
     let home = Text::new(home)
         .filter(|home| home.as_bytes().starts_with(b"/"))
         .ok_or_else(|| Refusal::new("HOME must hold a full path"))?;
+    let systemd_run = finished
+        .memory
+        .as_ref()
+        .map(|limit| limiter_for(makers, limit))
+        .transpose()?;
     let git = git_of(makers, &finished, &home)?;
     Ok(ForTent {
         bwrap: makers.bwrap.clone(),
+        systemd_run,
         user: User {
             name: user::name_of(machine.user_number)?,
             number: machine.user_number,
@@ -142,6 +164,16 @@ pub fn tent_from(
         explanation: explanation(&finished, policy),
         git,
         finished,
+    })
+}
+
+/// Returns what sets the limit on the memory of a tent, and refuses when the machine lacks it.
+fn limiter_for(makers: &Makers, limit: &MemoryLimit) -> Result<FullPath, Refusal> {
+    makers.systemd_run.clone().ok_or_else(|| {
+        let reason = format!(
+            "tenter limits the memory of a tent with systemd-run, and no folder in PATH has it: {WAY_ROUND_LIMIT}"
+        );
+        refuse_at(limit.decider.as_ref(), reason.as_bytes())
     })
 }
 

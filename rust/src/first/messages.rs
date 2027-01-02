@@ -29,8 +29,12 @@ pub enum Message {
     Continued,
     /// The program has ended with this exit code, or with 128 and the number of the signal that ended it.
     Ended(u8),
-    /// The only message to the first program: the program's process group is to get the signal with this number.
+    /// To the first program: the program's process group is to get the signal with this number.
     Signal(i32),
+    /// The process that becomes the one that makes the tent is in the group that limits its memory, and waits.
+    Grouped,
+    /// To a process that waits, before the tent is made or after the program has ended: it need wait no longer.
+    GoOn,
 }
 
 impl Message {
@@ -55,6 +59,8 @@ impl Message {
             Self::Continued => (7, 0),
             Self::Ended(code) => (8, i32::from(*code)),
             Self::Signal(number) => (9, *number),
+            Self::Grouped => (10, 0),
+            Self::GoOn => (11, 0),
         };
         let mut written = [kind; SIZE];
         written[1..].copy_from_slice(&number.to_le_bytes());
@@ -84,6 +90,8 @@ impl Message {
                 .map(Self::Ended)
                 .map_err(|_| ErrorKind::InvalidData.into()),
             9 => Ok(Self::Signal(number)),
+            10 => Ok(Self::Grouped),
+            11 => Ok(Self::GoOn),
             _ => Err(ErrorKind::InvalidData.into()),
         }
     }
@@ -142,6 +150,11 @@ pub struct Start {
     pub socket_folders: Vec<FullPath>,
     /// They count only for a first program that stays.
     pub relays: Vec<Relay>,
+    /// How much sooner than the first program the kernel must end the others when memory runs out,
+    /// in thousandths of what the tent may use.
+    /// Only a tent with a limit on its memory has it, and its first program then waits after the end
+    /// until it is told to go on.
+    pub raised_score: Option<u16>,
 }
 
 impl Start {

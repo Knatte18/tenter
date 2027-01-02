@@ -11,7 +11,7 @@ use super::look_up::{Found, as_path, explain, find_program, look_up, name_of, pa
 use super::making::{Refused, position_text, refuse_at};
 use super::refused::refused_reason;
 use crate::finished::{Kind, List, Program};
-use crate::list::{CERTIFICATES_FILE, Text, Variable, is_covered};
+use crate::list::{CERTIFICATES_FILE, GROUPS, Text, Variable, is_covered};
 use crate::policy::{self, FOLDER_AS_NAME};
 
 /// The port of the tent's own address that leads to the proxy.
@@ -33,7 +33,10 @@ impl Gathered<'_> {
     /// Refuses a program of tenter's own that lies where `decided` lets an agent write,
     /// or that is found through a link there.
     pub fn check_own_programs(&self, decided: &Decisions) -> Result<(), Refused> {
-        for program in self.input.own_programs {
+        let input = self.input;
+        let is_limited = input.sources.policy.memory.is_some();
+        let limiting = input.systemd_run.filter(|_| is_limited);
+        for program in input.own_programs.iter().chain(limiting) {
             let found = look_up(program.as_path()).map_err(|error| {
                 let start = b"a program that tenter itself starts cannot be looked up: ";
                 let reason = explain(&error, program.as_bytes());
@@ -55,6 +58,25 @@ impl Gathered<'_> {
                 ];
                 return Err(refuse_at(&around.from, reason.concat()));
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses a line by which an agent could leave the group that limits its memory, when the policy has a limit.
+    pub fn check_groups(&self, decided: &Decisions) -> Result<(), Refused> {
+        if self.input.sources.policy.memory.is_none() {
+            return Ok(());
+        }
+        let groups = GROUPS.as_bytes();
+        let near = |path: &&Vec<u8>| is_covered(path, groups) || is_covered(groups, path);
+        for path in self.rules.keys().filter(near) {
+            let Some(around) = decided.nearest(path).filter(|a| a.kind == Kind::Write) else {
+                continue;
+            };
+            let end =
+                b" for writing, and an agent could then leave the group that limits its memory";
+            let reason = [b"the line opens ", around.path.as_slice(), end].concat();
+            return Err(refuse_at(&around.from, reason));
         }
         Ok(())
     }

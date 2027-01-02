@@ -67,10 +67,12 @@ fn takes_the_finished_list_in_its_one_form() {
     older.as_object_mut().unwrap().remove("outside");
     older.as_object_mut().unwrap().remove("links_out");
     older.as_object_mut().unwrap().remove("files_to_make");
+    older.as_object_mut().unwrap().remove("memory");
     let older: List = serde_json::from_value(older).unwrap();
     assert!(older.outside.is_empty() && older.files_to_make.is_empty());
     assert!(older.links_out.is_empty() && !older.knows_links_out());
     assert!(older.git_commands.is_empty());
+    assert!(older.memory.is_none());
 
     let mut missing = right.clone();
     missing.as_object_mut().unwrap().remove("false_key");
@@ -78,7 +80,7 @@ fn takes_the_finished_list_in_its_one_form() {
         ("missing field", missing),
         ("unknown field", with("new", json!(1))),
         ("older version", with("version", json!(7))),
-        ("newer version", with("version", json!(14))),
+        ("newer version", with("version", json!(15))),
         ("unknown kind", with("places", json!([place("/p", "new")]))),
         ("relative path", with("places", json!([place("p", "read")]))),
         (

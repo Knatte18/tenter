@@ -34,6 +34,7 @@ pub fn bounds_of(project: &Project, lines: &str) -> Bounds {
         only_write: None,
         without: Vec::new(),
         own_programs: Vec::new(),
+        systemd_run: None,
         false_key: None,
         with_uncopied: false,
         looser: None,

@@ -234,6 +234,7 @@ impl Machine {
             only_write: asked.only_write.map(|folder| vec![taken(self.raw(folder))]),
             without: Vec::new(),
             own_programs: asked.own.iter().map(|own| taken(self.raw(own))).collect(),
+            systemd_run: asked.systemd_run.map(|program| taken(self.raw(program))),
             false_key: asked.false_key.map(|key| taken(raw(key))),
             with_uncopied: asked.with_uncopied,
             looser: None,
@@ -307,6 +308,8 @@ struct Asked<'a> {
     only_write: Option<&'a str>,
     /// A program in the machine that tenter itself starts.
     own: Option<&'a str>,
+    /// A program in the machine that stands in for `systemd-run`.
+    systemd_run: Option<&'a str>,
     /// Each file that is written in the camp's `_tenter`, with what it holds.
     files: &'a [(&'a str, &'a str)],
     /// The variables that the program has beside `HOME`, `PATH` and `EDITOR`.
@@ -327,6 +330,7 @@ const ASKED: Asked = Asked {
     packs: "pack",
     only_write: None,
     own: None,
+    systemd_run: None,
     files: &[],
     variables: &[],
     false_key: None,
@@ -1215,6 +1219,12 @@ fn refuses_lines_with_file_and_line() {
     let cases: &[Row] = &[
         ("file under sockets", &[], asked("sockets: [~/open/file]"), "policy", 2, "sockets takes the folder"),
         ("own program", &[], owned("write: [., BASE/bin1]", "bin1/bwrap"), "policy", 2, "bwrap"),
+        ("own program for the limit on memory", &[],
+            Asked { systemd_run: Some("bin1/bwrap"), ..asked("write: [., BASE/bin1]\nmemory: 8G") }, "policy", 2, "bwrap"),
+        ("way out of the limit on memory", &[], asked("write: [., /sys/fs/cgroup]\nmemory: 8G"), "policy", 2,
+            "could then leave the group"),
+        ("way out of the limit on memory in the folder around", &[], asked("write: [., /sys]\nmemory: 8G"), "policy", 2,
+            "could then leave the group"),
         ("own program left out by --write", &[],
             Asked { own: Some("bin1/bwrap"), ..narrowed("write: [., BASE/bin1]", "project") }, "policy", 2, "bwrap"),
         ("own program behind a link", &[], owned("write: [., BASE/bin2]", "bin2/bwrap"), "policy", 2, "bwrap"),
@@ -1886,6 +1896,7 @@ fn gives_the_agreed_list_once_every_pack_in_use_is_copied() {
         only_write: None,
         without: Vec::new(),
         own_programs: Vec::new(),
+        systemd_run: None,
         false_key: Some(taken(raw("false-key"))),
         with_uncopied: false,
         looser: None,

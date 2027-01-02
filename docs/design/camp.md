@@ -140,6 +140,8 @@ which `tenter up` and `tenter down` start and stop in the same way.
   - `tenter up` starts the daemon again when it has ended.
   - Tenter starts nothing through systemd, so that it needs no session bus
     and behaves the same on a machine without one.
+    The one exception is a tent whose policy has [the line `memory`](packs.md#a-limit-on-memory).
+    Without the line, tenter touches neither systemd nor the bus.
 - **It has the tents served through sockets.**
   `tenter run` asks it, through a socket in the camp's folder that no tent holds, to serve the new tent.
   The git doorman and the proxy then listen in a folder of that tent's own,
@@ -372,6 +374,8 @@ stops it, until you have run `tenter up`.
 - **The program is started by `tenter run`, and belongs to it.**
   The terminal, `Ctrl-C` and the exit code work as without tenter,
   and whoever started the run can see it, stop it and limit its memory like any other process.
+  With [the line `memory`](packs.md#a-limit-on-memory), the programs in the tent are in a group of their own,
+  which has the lower of the two limits. They end with `tenter run` all the same, also when its whole group is killed.
 - **Signals reach the program.** `tenter run` passes on `INT`, `TERM`, `HUP`, `QUIT`, `USR1`, `USR2` and `TSTP`,
   and lives until the program ends.
   `Ctrl-Z` stops the program and `tenter run` with it, and `fg` continues both.
@@ -509,6 +513,7 @@ No policy can turn these off:
   It names the commands that the tent can have run outside, when there are any,
   and the program of the tent that such a name hides.
   It says that such a name needs `tenter outside` in a shell that has the name itself, such as `test`.
+  It names the limit on memory, when the policy has one.
   It says what git can do here, where the policy lies, and how to ask for a change with `tenter ask`,
   which is in the `PATH` of every tent.
   It also says that a `403` from the proxy means a refusal, and that the answer says why.
@@ -539,6 +544,8 @@ Tenter makes no tent, and says which file and line is wrong, when a line breaks 
   since a file in it can have a second name, or a name that must be locked or closed;
   one deeper in a closed folder counts only when tenter [must look there](paths.md#what-a-closed-folder-costs);
   give yourself the right with `chmod u+rx`, or move the folder out of what the policy opens and closes;
+- the policy has [the line `memory`](packs.md#a-limit-on-memory), and the limit cannot be set,
+  or a line opens the folder where the agent could leave its group;
 - the list has more places than `bwrap` can take; tenter names the folder that holds the most.
   The limit is just under 3000 places that are open or locked, 1800 closed files or 1500 closed folders,
   since a closed place takes more of the arguments that `bwrap` has room for.

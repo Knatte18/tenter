@@ -39,6 +39,8 @@ var attacks = map[string]func(arguments []string) error{
 	"end-starter":  endStarter,
 	"wait-at-pipe": waitAtPipe,
 	"search":       search,
+	"use-memory":   useMemory,
+	"fill":         fillFile,
 }
 
 // Attacker returns the path of the attacking program, which a policy must open for reading.
