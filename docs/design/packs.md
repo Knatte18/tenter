@@ -80,7 +80,10 @@ and look at the whole with `tenter show` before you start an agent.
 # There are more keys, such as commands for programs and network for addresses. This page explains them all:
 # https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md
 path:    ..
-write:   [.]
+# An agent can change the git worktree that its tent is started in, or outside git the folder it is started in:
+write:   ["${worktree}"]
+# It can read the rest of the project:
+read:    [.]
 exclude: [.env]
 # tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust
 packs:   []
@@ -89,7 +92,12 @@ packs:   []
 # git: [add, commit]
 ```
 
-It asks nothing, and guesses nothing about the project, since you know which tools it needs.
+In a project that is one repository, an agent can change all of it.
+In one that holds several worktrees, it can change [its own](paths.md#the-tents-own-worktree) and read the others.
+A tent started outside git, such as at the top of a folder that holds the worktrees,
+can change all of the folder it is started in.
+
+The command asks nothing, and guesses nothing about the project, since you know which tools it needs.
 It never changes a file that is there. Read the policy, change it, and run `tenter up`.
 
 ### Adding a pack
@@ -630,6 +638,8 @@ An address that has [rules](network.md#logins-the-agent-never-sees) is refused t
 Such a line, and every other kind, is written straight into the policy from outside.
 
 `tenter approve` checks all of this again, by the policy as it is then, and trusts nothing that lies in `.tenter`.
+It judges each proposal as for a tent that is started where the asking one was, wherever you run the command,
+since [`${worktree}`](paths.md#the-tents-own-worktree) opens another folder in each worktree.
 A proposal that breaks a rule is not asked about: tenter names its file, says to remove it, and goes on with the next.
 The camp judges by the list of the tent that asks, which does not name a closed folder that lies in nothing open,
 nor what a pack left out with `--without` closes, its login or its addresses with rules.

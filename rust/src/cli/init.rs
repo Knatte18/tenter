@@ -13,7 +13,8 @@ use crate::doors::git_door::table::{FIRST_WORDS, words_beside};
 use crate::look_up;
 use crate::refusal::Refusal;
 
-/// Returns a policy that opens the project but for `.env`.
+/// Returns a policy that opens the worktree of each tent for writing, and the rest of the project for reading,
+/// but for `.env`.
 /// It lists no pack and no command of git, since only the user knows what the project needs, and says how to add them.
 fn first_policy() -> String {
     format!(
@@ -21,7 +22,10 @@ fn first_policy() -> String {
 # There are more keys, such as commands for programs and network for addresses. This page explains them all:
 # https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md
 path:    ..
-write:   [.]
+# An agent can change the git worktree that its tent is started in, or outside git the folder it is started in:
+write:   [\"${{worktree}}\"]
+# It can read the rest of the project:
+read:    [.]
 exclude: [.env]
 # tenter add <pack> puts a pack in this list: {}
 packs:   []

@@ -67,12 +67,17 @@ tenter init
 This makes `_tenter/policy.yaml`. Replace all it holds with this:
 
 ```yaml
-path:    ..              # the project, seen from the folder _tenter
-write:   [.]             # what the agent can read and change: here the whole project
-exclude: [.env]          # closed, though it lies in an open folder: every file named .env
-packs:   [claude, git]   # a pack is a file that opens what one tool needs
-git:     [add, commit]   # what the agent may change with git
+path:    ..                # the project, seen from the folder _tenter
+write:   ["${worktree}"]   # what the agent can read and change: the git worktree that you start it in
+read:    [.]               # what it can read but not change: the rest of the project
+exclude: [.env]            # closed, though it lies in an open folder: every file named .env
+packs:   [claude, git]     # a pack is a file that opens what one tool needs
+git:     [add, commit]     # what the agent may change with git
 ```
+
+In a project that is one repository, the worktree is the whole project.
+Outside git, the agent can change all of the folder that you start it in,
+such as every worktree when you start it at the top of a folder that holds them.
 
 **2. Start the camp, and then Claude:**
 
@@ -111,7 +116,8 @@ echo 'PASSWORD=secret' > .env
 
 ```yaml
 path:     ..
-write:    [.]
+write:    ["${worktree}"]
+read:     [.]
 exclude:  [.env]
 packs:    [git]
 git:      [add, commit]
@@ -119,7 +125,7 @@ commands: [curl]           # more programs; ordinary ones, such as ls and grep, 
 network:  [example.com]    # open addresses, with those below them, such as www.example.com
 ```
 
-The key `read` opens folders that the agent can read but not change, as in `read: [~/Code/shared-lib]`.
+The key `read` can also open folders outside the project, as in `read: [., ~/Code/shared-lib]`.
 [Policy and packs](docs/design/packs.md) explains every key.
 
 **3. Start the camp, and a shell in a tent:**

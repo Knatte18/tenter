@@ -87,7 +87,9 @@ func TestCampGoesFromInitToDown(t *testing.T) {
 	}
 	const first = "# There are more keys, such as commands for programs and network for addresses. This page explains them all:\n" +
 		"# https://github.com/Knatte18/tenter/blob/main/docs/design/packs.md\n" +
-		"path:    ..\nwrite:   [.]\nexclude: [.env]\n" +
+		"path:    ..\n" +
+		"# An agent can change the git worktree that its tent is started in, or outside git the folder it is started in:\n" +
+		"write:   [\"${worktree}\"]\n# It can read the rest of the project:\nread:    [.]\nexclude: [.env]\n" +
 		"# tenter add <pack> puts a pack in this list: claude, dotnet, git, go, node, python, rust\npacks:   []\n" +
 		"# What an agent may change with git, which needs the pack git. tenter add git writes both. The line can also list:\n" +
 		"# rm, mv, restore, reset, checkout, switch, branch, tag, revert, cherry-pick, clean, merge, push, push-main\n" +
