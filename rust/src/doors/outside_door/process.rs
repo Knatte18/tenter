@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use signal_hook::consts::SIGTERM;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 use super::caller::SOCKET_NAME;
@@ -188,7 +188,11 @@ impl Running {
     ) -> Result<Self, Vec<u8>> {
         let failed =
             |what: &'static str| move |error: io::Error| format!("{what}: {error}").into_bytes();
-        let mut signals = Signals::new([SIGTERM]).map_err(failed("listen for signals"))?;
+        let mut signals =
+            Signals::new([SIGTERM, SIGINT, SIGHUP]).map_err(failed("listen for signals"))?;
+        faults
+            .tell_lack_of_memory()
+            .map_err(failed("listen for an abort"))?;
         let environment =
             read_variables(variables).map_err(failed("read the variables for the commands"))?;
         kernel::keep_exit_statuses().map_err(failed("keep how programs end"))?;

@@ -13,13 +13,15 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::io::{Errno, FdFlags, dup2, fcntl_dupfd_cloexec, fcntl_getfd, fcntl_setfd};
 use rustix::process::{
     Pid, Signal, getpgrp, getpid, getppid, set_parent_process_death_signal, setsid,
 };
 use rustix::termios::tcsetpgrp;
-use signal_hook::low_level::raise;
+use signal_hook::consts::SIGABRT;
+use signal_hook::low_level::{emulate_default_handler, raise, register};
 
 /// The number of input.
 const INPUT: RawFd = 0;
@@ -121,6 +123,25 @@ pub fn set_action(signal: Signal, action: &Action) -> io::Result<Action> {
         return Err(io::Error::last_os_error());
     }
     Ok(before)
+}
+
+/// Has `last` called once when this process gets `SIGABRT`, as when it aborts itself for lack of memory, right before
+/// it ends. The signal ends the process also when it came from outside.
+/// `last` must make only system calls, and take no lock and no memory.
+pub fn call_before_abort(last: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+    let has_begun = AtomicBool::new(false);
+    let once = move || {
+        // What goes wrong in `last` aborts the process again.
+        if !has_begun.swap(true, Ordering::Relaxed) {
+            last();
+        }
+        // This action stands in place of the default one, so a signal from outside would else end nothing.
+        // It fails only for a signal that is not known.
+        let _ = emulate_default_handler(SIGABRT);
+    };
+    // SAFETY: the action can come at any moment, and the caller promises that `last` makes only system calls,
+    // and takes no lock and no memory. The call that ends the process is safe in a signal handler too.
+    unsafe { register(SIGABRT, once) }.map(drop)
 }
 
 /// Sets what `SIGCHLD` does to the default, so that the kernel keeps the exit status of each child until it is

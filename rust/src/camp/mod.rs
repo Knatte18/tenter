@@ -33,7 +33,7 @@ use crate::sha256;
 pub use added::NotAdded;
 pub use basis::Basis;
 pub use held::CampProcess;
-pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_process};
+pub(crate) use held::{HeldCamp, HeldTent, is_unread_tent, read_process, started_at};
 pub(crate) use kept::KeptAgreement;
 pub use last::{Files, read_last, replace_last};
 pub use listed::{Camp, CampTent, ListedCamp, State};

@@ -11,7 +11,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,13 @@ const CHUNK: usize = 8 << 10;
 
 /// The longest wait of one write, so that a call off ends a write that is not taken.
 const LONGEST_WRITE_WAIT: Duration = Duration::from_secs(1);
+
+/// What a program in Go writes to its errors, in small letters, when it ends because it gets no more memory.
+const LACKS_MEMORY: [&str; 3] = [
+    "out of memory",
+    "cannot allocate memory",
+    "failed to reserve page summary memory",
+];
 
 /// How long a helper is waited for.
 #[derive(Clone, Copy)]
@@ -391,6 +398,25 @@ fn write_by(
     Ok(())
 }
 
+/// Returns the words that say how a helper ended, with the first line of `said`, which it wrote to its errors.
+/// They name the likely cause when that tells of a lack of memory.
+fn how_it_ended(status: ExitStatus, said: &[u8]) -> Vec<u8> {
+    let mut words = format!("it ended with {status}").into_bytes();
+    let mut lines = said.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii);
+    if let Some(first) = lines.find(|line| !line.is_empty()) {
+        words.extend_from_slice(b": ");
+        words.extend_from_slice(first);
+    }
+    let said = String::from_utf8_lossy(said).to_lowercase();
+    if LACKS_MEMORY.iter().any(|sign| said.contains(sign)) {
+        words.extend_from_slice(
+            b": the likely cause is the limits on memory of the shell that tenter up runs in, \
+              which ulimit -a shows",
+        );
+    }
+    words
+}
+
 impl Voice {
     /// Acts on what the helper says until its process has ended, and has the helper count as failed then.
     /// `hear` does what the helper asks of the daemon, without waiting for the helper.
@@ -404,10 +430,7 @@ impl Voice {
             Err(error) => Err(error),
         };
         let reason = match how {
-            Ok(status) => {
-                let start = format!("it ended with {status}: ");
-                [start.as_bytes(), &self.errors.kept].concat()
-            }
+            Ok(status) => how_it_ended(status, &self.errors.kept),
             Err(error) => format!("it can be heard no longer: {error}").into_bytes(),
         };
         // This kills a process that is still there.

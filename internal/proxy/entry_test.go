@@ -95,6 +95,7 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 	const own = "Authorization: Bearer " + falseKey
 	const notListed, noFalseKey, wrongHeader = "under allow", "needs the login that this tent was given", "may stand only in"
 	const tooLarge = "can take at most 4096 to an address with a login"
+	const whenUnread = "so try again, and when that does not help, someone must log in outside the tent"
 	// With own, the request to / then takes 4096 bytes:
 	// 16 for each of the first two lines, 38 for own, and 9 around the padding.
 	largest := "X-Pad: " + strings.Repeat("a", 4017)
@@ -171,8 +172,8 @@ func TestRequestsToAnAddressWithRulesAreJudged(t *testing.T) {
 		{"expired key", expired, "", "GET /", []string{own}, 401, "has expired", "", nil},
 		{"expired key that is being renewed", &stillRenewed, "", "GET /", []string{own}, 503, "is being renewed", "", nil},
 		{"expired key that could not be renewed", &renewed, "", "GET /", []string{own}, 401, "has expired", "", nil},
-		{"broken file that is being renewed", &stillBroken, "", "GET /", []string{own}, 503, "cannot be used now", "", nil},
-		{"broken file that could not be renewed", &broken, "", "GET /", []string{own}, 401, "someone must log in outside", "", nil},
+		{"broken file that is being renewed", &stillBroken, "", "GET /", []string{own}, 503, whenUnread, "", nil},
+		{"broken file that could not be renewed", &broken, "", "GET /", []string{own}, 401, "has not helped, so someone must log in outside the tent\n", "", nil},
 		{"file that only the daemon can read", &unreadHere, "", "GET /", []string{own}, 503, "cannot be used now", "", nil},
 		{"address that leads to this machine", ordinary, "here.example.com", "GET /", []string{own}, 403, "leads to this machine", "", nil},
 		{"server that nobody vouches for", ordinary, unvouchedHost, "GET /", []string{own}, 502, "signed by unknown authority", "", nil},

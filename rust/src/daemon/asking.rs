@@ -32,6 +32,9 @@ const LONGEST_REQUEST: u64 = 4096;
 /// How long a request may take to come, and its answer to come and to be taken.
 const LONGEST_SENDING: Duration = Duration::from_secs(30);
 
+/// How long an answer may take before it counts as late, which is still waited for.
+pub(crate) const LATE_AFTER: Duration = Duration::from_secs(5);
+
 /// The version of a request, whose rest can have any form when it is another one than this program's.
 #[derive(Deserialize)]
 struct Version {
@@ -73,7 +76,13 @@ impl From<io::Error> for NotAsked {
 
 /// Asks at the socket with the name, in the folder of a camp, to have the tent served, and returns when it is.
 /// A tent that is served already stays so. `SIGPIPE` must do nothing to this process.
-pub(crate) fn ask_to_serve(camp_folder: &Path, socket: &str, tent: &OsStr) -> Result<(), NotAsked> {
+/// `tell_late` is called when the daemon has not answered for `LATE_AFTER`, and the wait then goes on.
+pub(crate) fn ask_to_serve(
+    camp_folder: &Path,
+    socket: &str,
+    tent: &OsStr,
+    tell_late: &dyn Fn(),
+) -> Result<(), NotAsked> {
     let file = socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
@@ -81,21 +90,23 @@ pub(crate) fn ask_to_serve(camp_folder: &Path, socket: &str, tent: &OsStr) -> Re
         None,
     )
     .map_err(io::Error::from)?;
-    let mut connection = UnixStream::from(file);
-    // This bounds the wait for the connection too.
-    connection.set_write_timeout(Some(LONGEST_SENDING))?;
-    connection.set_read_timeout(Some(LONGEST_SENDING))?;
+    let connection = UnixStream::from(file);
     let address = SocketAddrUnix::new(camp_folder.join(socket)).map_err(io::Error::from)?;
-    connect(&connection, &address).map_err(io::Error::from)?;
+    wait_in_two_parts(&connection, tell_late, || {
+        Ok(connect(&connection, &address)?)
+    })?;
     let request = Request {
         version: VERSION,
         tent: tent.to_string_lossy().into_owned(),
     };
     let mut line = serde_json::to_vec(&request).map_err(io::Error::from)?;
     line.push(b'\n');
-    connection.write_all(&line)?;
+    (&connection).write_all(&line)?;
     line.clear();
-    BufReader::new(connection).read_until(b'\n', &mut line)?;
+    let mut answers = BufReader::new(&connection);
+    wait_in_two_parts(&connection, tell_late, || {
+        answers.read_until(b'\n', &mut line)
+    })?;
     if line.is_empty() {
         let reason = "it closed the connection";
         return Err(io::Error::new(ErrorKind::UnexpectedEof, reason).into());
@@ -107,11 +118,34 @@ pub(crate) fn ask_to_serve(camp_folder: &Path, socket: &str, tent: &OsStr) -> Re
     Ok(())
 }
 
+/// Does the step on the connection, which may take up to `LONGEST_SENDING`, and returns what the step gives.
+/// When `LATE_AFTER` of that has passed, `tell_late` is called and the step is begun again for the rest of the time.
+fn wait_in_two_parts<Done>(
+    connection: &UnixStream,
+    tell_late: &dyn Fn(),
+    mut step: impl FnMut() -> io::Result<Done>,
+) -> io::Result<Done> {
+    let wait_at_most = |time| {
+        // The first of these bounds the wait for the connection too.
+        connection.set_write_timeout(Some(time))?;
+        connection.set_read_timeout(Some(time))
+    };
+    wait_at_most(LATE_AFTER)?;
+    match step() {
+        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+            tell_late();
+            wait_at_most(LONGEST_SENDING - LATE_AFTER)?;
+            step()
+        }
+        done => done,
+    }
+}
+
 /// Reports whether the process that serves the camp of the folder answers at its socket, and serves no tent for it.
 /// `SIGPIPE` must do nothing to this process.
 pub(crate) fn is_answering(camp_folder: &Path) -> bool {
     // A request that names no tent is refused before anything is done for it.
-    let asked = ask_to_serve(camp_folder, SOCKET, OsStr::new(""));
+    let asked = ask_to_serve(camp_folder, SOCKET, OsStr::new(""), &|| {});
     matches!(asked, Err(NotAsked::Refused(_)))
 }
 

@@ -160,7 +160,14 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if err := os.Mkdir(inTheWay, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mustRefuse(t, project, "the camp has crashed, since its new daemon did not start: ", "up")
+	const untold = "/.tenter/faults tells why the camp daemon ended"
+	said, code := project.Tenter(t, "up")
+	if code != 125 || !strings.Contains(said, "tenter: error: the camp has crashed, since its new daemon did not start: ") {
+		t.Errorf("tenter up with no way to start a daemon ended with %d and said %q; want 125, and why", code, said)
+	}
+	if !strings.Contains(said, "tenter: warning: nothing in ") || !strings.Contains(said, untold) {
+		t.Errorf("tenter up after the daemon was killed said %q; want that nothing tells why it ended", said)
+	}
 	if err := os.Remove(inTheWay); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +188,9 @@ func TestCampNeedsItsDaemon(t *testing.T) {
 	if err != nil || !strings.Contains(string(faults), ended) {
 		t.Errorf("the file of faults holds %q, %v; want %q in it", faults, err, ended)
 	}
-	project.MustRun(t, "up")
+	if said := project.MustRun(t, "up"); strings.Contains(said, untold) {
+		t.Errorf("tenter up said %q; want it to leave that out when the file of faults tells it", said)
+	}
 	project.MustRun(t, "run", "true")
 	if err := errors.Join(endInput(), tent.Wait()); err != nil {
 		t.Errorf("the tent from before ended with %v; want it to have lived on", err)

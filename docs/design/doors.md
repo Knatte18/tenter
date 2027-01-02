@@ -156,6 +156,7 @@ nor, without an entry named `git`, its commits.
   With one, the git commands that go to it go through this process, and are refused meanwhile.
   The tents that run reach the new one without being started anew.
   `tenter camps --json` [says whether it lives](camp.md#every-camp-at-once).
+- `TERM`, `INT` and `HUP` ask it to end, and it then stops the commands that run.
 - When it was killed, the next `tenter up` or `tenter down` stops the commands that it left.
 - It has the usual limit on open files, since the commands inherit it.
   Many full tents at once can use that up, and a call is then refused.

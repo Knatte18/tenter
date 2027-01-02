@@ -756,7 +756,7 @@ When a folder, a link or a pipe has its name, the daemon refuses each proposal,
 and says that someone outside must remove what lies there.
 The daemon writes both without the lock on `.tenter`, and each gets its name only when it is whole.
 
-**It ends** when `TERM` asks it to, when the camp's folder is gone, and when the proxy fails.
+**It ends** when `TERM`, `INT` or `HUP` asks it to, when the camp's folder is gone, and when the proxy fails.
 It then takes no more requests or proposals, stops the commands of git and closes its socket to the proxy, all at once.
 Its exit code is 1 when it ended by itself, and else 0.
 
@@ -970,7 +970,7 @@ These are the camp daemon, and renew a login:
 | `doors/git_door/doorman` | Also [answers the calls for git](#the-camp-daemon), which `doorway` hands it |
 | `ask` | Holds the rules for [what an agent can ask for](packs.md#when-an-agent-needs-more). It says in plain words what a line would open, and whether that is open already. It takes the proposals of the tents, keeps them in `.tenter`, and changes the policy by one that was approved. `tenter ask` and `tenter approve` use it too |
 | `helper` | Starts the proxy, exchanges the messages with it, and ends it |
-| `faults` | Writes the file of faults in `.tenter`, puts what failed with a path in words, and catches panics |
+| `faults` | Writes the file of faults in `.tenter`, also a line when the process aborts for lack of memory, tells `tenter up` whether the file says why a process ended, puts what failed with a path in words, and catches panics |
 | `records_folder.rs` | Makes `.tenter`, and opens and writes files in it through no link, for the faults, the proposals and the kept logins |
 | `listening.rs` | Listens on a socket in the place of an earlier one, and reads and answers with a limit on the time, for the daemon, `doorway` and `ask` |
 | `login` | Says when a login file is renewed, without a clock of its own. In a process of its own it reads the file, chooses the tent whose login counts, runs its command and says how it went |
@@ -982,7 +982,7 @@ These carry the calls out of the tents, and run commands outside for them:
 | --- | --- |
 | `doors/door/calling` | Holds the form of a call, and makes one from a tent, for `tenter outside` and the git shim |
 | `doors/door/doorway` | Takes the calls of one tent, has each judged by a doorman, runs the program or the code that the doorman names, and stops it when the caller is gone |
-| `doors/door/waiting.rs` | Moves what the pipes of a program hold, and waits for its end or for what ends the wait. The camp daemon, the proxy's helper, `listening.rs` and `ask` use it too |
+| `doors/door/waiting.rs` | Moves what the pipes of a program hold, waits for its end or for what ends the wait, and finds what a killed program has left running. The camp daemon, the proxy's helper, `listening.rs` and `ask` use it too |
 | `doors/door/turns.rs` | Gives turns for each key in the order they were asked for, for the git doorman |
 | `doors/door/beside.rs` | Runs a program with the signals passed on to it, for the git shim |
 | `doors/outside_door` | [The door process](#the-door-process) of a camp: decides which tents are served, and judges each call by the list of its tent. It also has the caller in the tent |

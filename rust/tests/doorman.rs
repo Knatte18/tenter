@@ -764,29 +764,43 @@ fn answers_questions_in_one_room_and_writes_in_another() {
 
 #[test]
 fn a_room_that_is_cut_off_while_it_is_made_holds_nothing_up() {
-    // Each has how the stand-in starts a process that outlives it, and whether that one can be found.
+    // Each has the script that stands in for bwrap, in which NOTE writes the number of its process and waits,
+    // and what is told of that process when it is left. Nothing is told when it is not.
+    // The parent of the script is the program that makes the room, which cannot obey once it is stopped.
+    const BESIDE: &str = "/usr/bin/sh -c 'NOTE' &\nwait";
     let cases = [
-        ("a question", Changes::Nothing, "", true),
-        ("a command", Changes::GitFolder, "", true),
+        ("a question", Changes::Nothing, BESIDE.to_owned(), None),
+        ("a command", Changes::GitFolder, BESIDE.to_owned(), None),
         (
             "a process that hides",
             Changes::Nothing,
-            "/usr/bin/setsid",
-            false,
+            format!("/usr/bin/setsid {BESIDE}"),
+            Some("has not ended after 5s"),
+        ),
+        (
+            "a killed maker that leaves a process",
+            Changes::GitFolder,
+            format!("kill -STOP $PPID\n{BESIDE}"),
+            Some("was killed before it was made"),
+        ),
+        (
+            "a killed maker that leaves nothing",
+            Changes::GitFolder,
+            "kill -STOP $PPID\nNOTE".to_owned(),
+            None,
         ),
     ];
-    for (number, (name, changes, starter, is_found)) in cases.into_iter().enumerate() {
+    for (number, (name, changes, script, left_words)) in cases.into_iter().enumerate() {
         let project = Arc::new(repository_beside_a_camp(&format!(
             "doorman-cut-off-{number}"
         )));
         let left = project.around.join("left");
         // The first process of a room lives on in the same way when bwrap is killed before it has set it up.
-        let script = format!(
-            "{starter} /usr/bin/sh -c 'echo $$ > \"{0}.new\"; /usr/bin/mv \"{0}.new\" \"{0}\"; exec /usr/bin/sleep 100' &\n\
-             wait",
+        let note = format!(
+            "echo $$ > \"{0}.new\"; /usr/bin/mv \"{0}.new\" \"{0}\"; exec /usr/bin/sleep 100",
             left.display()
         );
-        project.stand_in_for_bwrap("bwrap", &script);
+        project.stand_in_for_bwrap("bwrap", &script.replace("NOTE", &note));
         let reports = Reports::default();
         let (tent, tent_lives) = io::pipe().unwrap();
         let (tell, told) = mpsc::channel();
@@ -822,7 +836,7 @@ fn a_room_that_is_cut_off_while_it_is_made_holds_nothing_up() {
 
         let process_folder = PathBuf::from(format!("/proc/{process}"));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while is_found && process_folder.exists() && Instant::now() < deadline {
+        while left_words.is_none() && process_folder.exists() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
         let lives = process_folder.exists();
@@ -830,12 +844,16 @@ fn a_room_that_is_cut_off_while_it_is_made_holds_nothing_up() {
             kill_process(Pid::from_raw(process).unwrap(), Signal::KILL).unwrap();
         }
         assert_eq!(is_refused, Ok(true), "{name}: the doorman does not go on");
-        assert_eq!(lives, !is_found, "{name}");
+        assert_eq!(lives, left_words.is_some(), "{name}");
         let reports = reports.lock().unwrap();
-        let is_told = reports
-            .iter()
-            .any(|words| words.contains("has not ended after 5s"));
-        assert_eq!(is_told, !is_found, "{name}: {reports:?}");
+        if let Some(words) = left_words {
+            let advice = format!(" and process {process} of it is left: ");
+            let is_told = |told: &String| told.contains(words) && told.contains(&advice);
+            assert!(reports.iter().any(is_told), "{name}: {reports:?}");
+        } else {
+            let is_told = |told: &String| told.contains("left") || told.contains("has not ended");
+            assert!(!reports.iter().any(is_told), "{name}: {reports:?}");
+        }
         for folder in ["commands", "rooms"] {
             assert_eq!(left_in_camp(&project, folder), Vec::<PathBuf>::new());
         }
@@ -2269,7 +2287,7 @@ fn serves_the_live_tents_of_the_daemon_and_no_other() {
     let count = git_output(&project.folder, &["rev-list", "--count", "HEAD"]);
     assert_eq!(String::from_utf8_lossy(&count), "7\n");
 
-    daemon.ask_to_end();
+    daemon.ask_to_end(Signal::TERM);
     daemon.close_proxy();
     assert!(daemon.wait().success());
 }
@@ -2326,7 +2344,7 @@ fn stops_git_and_clears_up_when_the_daemon_is_asked_to_end() {
     let proxy: u32 = proxy.lines().next().unwrap().parse().unwrap();
     assert_eq!(holders(&lock_file), [proxy]);
 
-    daemon.ask_to_end();
+    daemon.ask_to_end(Signal::TERM);
     daemon.close_proxy();
     let asked = Instant::now();
     assert!(daemon.wait().success());

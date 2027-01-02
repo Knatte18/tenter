@@ -5,11 +5,13 @@ use std::io::{self, ErrorKind, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{Errno, ioctl_fionbio};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+
+use crate::camp::process::Started;
 
 /// The most bytes that are kept of what a program of tenter's own writes to its errors.
 pub(crate) const MOST_SAID: usize = 64 << 10;
@@ -248,13 +250,26 @@ pub(crate) struct Running {
     child: Child,
     /// Can be read once the child has ended.
     held: OwnedFd,
+    /// Is there only for a child that is to be followed.
+    started: Option<Followed>,
+}
+
+/// What a child has started, which is noted each time before the child is asked to end or killed.
+struct Followed {
+    started: Started,
+    /// Whether the child lived when that was last noted.
+    is_known: bool,
 }
 
 impl Running {
     /// Takes the child, which must not have been waited for.
     pub fn new(mut child: Child) -> io::Result<Self> {
         match pidfd_open(Pid::from_child(&child), PidfdFlags::empty()) {
-            Ok(held) => Ok(Self { child, held }),
+            Ok(held) => Ok(Self {
+                child,
+                held,
+                started: None,
+            }),
             Err(error) => {
                 // Neither fails for a child that was not waited for.
                 let _ = child.kill();
@@ -269,14 +284,45 @@ impl Running {
         self.held.as_fd()
     }
 
+    /// Has what the child starts followed, so that what is left of it can be found once the child is gone.
+    pub fn follow_started(mut self) -> Self {
+        self.started = Some(Followed {
+            started: Started::by(Pid::from_child(&self.child)),
+            is_known: false,
+        });
+        self
+    }
+
+    /// Returns what is left of all that the child had started when it was asked to end or killed by this.
+    /// It returns nothing when that is not known, as when the child had ended before.
+    /// The child must be gone, and its own processes get `longest` to end too.
+    pub fn left_of_started(&self, longest: Duration) -> Option<Vec<Pid>> {
+        let followed = self.started.as_ref().filter(|followed| followed.is_known)?;
+        followed.started.left(Instant::now() + longest).ok()
+    }
+
+    /// Notes what the child has started by now, when that is followed and the child lives.
+    fn note_started(&mut self) {
+        let Some(followed) = &mut self.started else {
+            return;
+        };
+        // What a child that has ended had started has another parent by now.
+        let is_noted = followed.started.note().is_ok();
+        let now = Timespec::default();
+        let lives = poll(&mut [PollFd::new(&self.held, PollFlags::IN)], Some(&now)) == Ok(0);
+        followed.is_known |= is_noted && lives;
+    }
+
     /// Asks the child to end. It does not wait for that.
-    pub fn ask_to_end(&self) {
+    pub fn ask_to_end(&mut self) {
+        self.note_started();
         // This fails only when the child has ended.
         let _ = pidfd_send_signal(&self.held, Signal::TERM);
     }
 
     /// Kills the child at once, unless it has been waited for.
     pub fn kill(&mut self) {
+        self.note_started();
         // This fails only for a child that is gone.
         let _ = self.child.kill();
     }
@@ -307,7 +353,8 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.kill();
+        // This fails only for a child that is gone.
+        let _ = self.child.kill();
         // Nothing is left to tell how it ended.
         let _ = self.wait();
     }

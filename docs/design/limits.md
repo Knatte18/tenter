@@ -185,9 +185,15 @@ These hold with the limits listed under [Not promised](#not-promised).
   It also holds when you delete the folder of a camp whose record cannot be read, as tenter advises,
   and its camp daemon was killed during a git command.
 - **A `bwrap` can be left behind when the camp daemon or `tenter run` is killed with `KILL`** while it makes a room or a tent.
+  The daemon leaves one in the same way when it ends with any other signal than `TERM`, `INT` and `HUP`, such as `QUIT`.
   The same holds when the git doorman must kill the program that makes a room,
-  since it has not ended two seconds after it was asked to; the doorman then writes a line in the file of faults.
+  since it has not ended two seconds after it was asked to.
+  The doorman then looks for what is left of the room, and writes a line in the file of faults only when it finds something,
+  with the process ids, or when it cannot tell.
   A left `bwrap` waits for ever, does nothing, and holds up no later command. Only `KILL` ends it.
+  `ps -ewwo pid,ppid,args` tells it from the `bwrap` of live tents and of other programs:
+  its arguments hold `first-program-in-the-tent`, as only those of tenter do,
+  and its parent runs neither `tenter` nor `bwrap`, as that of each live tent does.
 - **A killed program that makes a git room can hold its worktree up**, when it cannot end, as on a network disk that is gone.
   The next git command of the worktree waits until it does.
 - **Your own commit can be taken for the agent's**, when you make it with the same message while the agent's commit fails.

@@ -265,9 +265,13 @@ can have changed some of the files, and the index, before `HEAD` or the branch h
 
 A command can also be stopped while one of its rooms is being made.
 The program that makes the room then ends all that it has started of it, and is killed when it has not ended after two seconds.
-A [`bwrap` can then be left](limits.md), and the doorman writes a line in the file of faults.
+A [`bwrap` can then be left](limits.md).
+The doorman notes what the program has started before it asks it to end or kills it,
+and looks afterwards whether any of that is left.
+Only then it writes a line in the file of faults, which names the process ids.
+When it cannot tell, as when something else killed the program, the line says how to know a left `bwrap` from those of live tents.
 When something still holds the room for questions five seconds after the stop, the doorman gives it up,
-lets the next command of the worktree go on, and writes a line in the file of faults.
+lets the next command of the worktree go on, and writes such a line too.
 The doorman still waits for the program that makes the room,
 so a killed one that cannot end, as on a network disk that is gone, holds the worktree up until it does.
 

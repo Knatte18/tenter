@@ -211,8 +211,8 @@ impl<'a> Daemon<'a> {
         Pid::from_child(&self.process)
     }
 
-    pub fn ask_to_end(&self) {
-        kill_process(self.number(), Signal::TERM).unwrap();
+    pub fn ask_to_end(&self, signal: Signal) {
+        kill_process(self.number(), signal).unwrap();
     }
 
     /// Waits for the end of the daemon.

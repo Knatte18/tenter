@@ -521,7 +521,7 @@ impl Room {
         let outputs = [&mut output, &mut errors];
         let status = follow(&mut program, &mut input, outputs, ends, may_go_on)
             .map_err(|error| Broken::AfterStart(failed(error)))?;
-        if let Some(words) = folder.words_if_maker_was_killed(status) {
+        if let Some(words) = folder.words_if_maker_was_killed(&program, status) {
             (self.noting.report)(&words);
         }
         let went = how_it_went(folder, &errors.kept, Some(status))?;

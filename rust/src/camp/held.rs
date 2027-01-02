@@ -9,6 +9,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use rustix::fs::OFlags;
 use rustix::process::getpid;
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,13 @@ fn write_record(file: &Path) -> io::Result<()> {
         process_start: start_time(own)?,
     };
     replace_file(file, &record)
+}
+
+/// Returns when the last such process of the camp with the folder given was started, and nothing when that is not known.
+pub(crate) fn started_at(camp_folder: &Path, process: CampProcess) -> Option<Timestamp> {
+    // The process writes the file as it starts, and nobody changes it later.
+    let written = fs::metadata(camp_folder.join(process.record_file())).ok()?;
+    written.modified().ok()?.try_into().ok()
 }
 
 /// Returns which one was the last such process of the camp with the folder given, and nothing when it has had none.

@@ -68,7 +68,7 @@ The tests start tents, so they run outside the tents.
   which it knows by the path of the list, and the camp daemon, the proxy and the door process,
   which it knows by the camp's folder.
   In the tests in Rust, the kernel kills each `tenter` when the test that started it ends.
-- Nothing waits for time to pass, with fifteen exceptions:
+- Nothing waits for time to pass, with seventeen exceptions:
   the wait before a program that was asked to end is killed, in `tenter down` and `tenter up`,
   the wait of `tenter down` for each `tenter run` after that,
   the time that a `renew` which hangs gets before it is ended and then killed,
@@ -79,18 +79,21 @@ The tests start tents, so they run outside the tents.
   the ten seconds after which the proxy closes a request whose headers are cut off,
   the five seconds that the program that makes a git room has to end after it was killed,
   the second that a login file which is being written gets to become whole, in the tests in Rust,
-  the two seconds that a git which ignores `TERM` has before the git doorman kills it, in the tests in Rust,
+  the two seconds that a git which ignores `TERM`, or a stopped program that makes a room, has before the git doorman kills it,
+  in the tests in Rust,
   the time that a test holds the lock of a camp daemon that is gone, while something waits for that daemon to end,
   the second that a command outside which ignores `TERM` has before the door process kills it,
   the five seconds after which the git doorman gives up a room that something still holds, in the tests in Rust,
+  the five seconds after which `tenter run` says that the camp daemon or the door process has not answered,
+  the second that what a killed maker of a git room had started gets to end, in the tests in Rust,
   and the short pauses in the terminal tests:
   those of programs, such as the one in which a tent that dies of a hangup would take its program along,
   and one of at most two milliseconds between `Ctrl-Z` and the kill of the shells,
   which picks the moment a shell ends at.
-  All fifteen are real, since they wait for real processes, files, folders and connections.
+  All seventeen are real, since they wait for real processes, files, folders and connections.
   The tests shorten the first six and that of the command outside,
-  and leave the seventh, the eighth, the ninth, the tenth, the eleventh and the fourteenth as they are,
-  since those times are constants.
+  and leave the seventh, the eighth, the ninth, the tenth, the eleventh, the fourteenth, the fifteenth
+  and the sixteenth as they are, since those times are constants.
   When a login is renewed, and how long a request waits for that, is decided by code without a clock,
   and its test hands it the times.
   The process that renews a login reads the real clock,
@@ -321,8 +324,10 @@ From step 3:
   and otherwise replaces it while the tents live on.
   It names a proxy that was built from another commit.
   A `tenter run` started meanwhile waits.
+- While the camp daemon or the door process is stopped with `STOP`, `tenter run` says so, and waits until it goes on.
 - The camp daemon ends when the camp's folder is removed or replaced, and writes why in `.tenter`,
   but never through a link or in a pipe.
+- The camp daemon writes a line there when it ends for lack of memory. After a kill, `tenter up` says that nothing there tells why.
 - No proxy and no git room is left after `tenter down`, or when the daemon was killed,
   also when the proxy was stopped with `STOP` before that.
 - When the proxy is killed, the camp has crashed, and `tenter up` brings the network back to the same tents.

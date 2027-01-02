@@ -10,11 +10,13 @@ use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::process::{Resource, Rlimit, Signal, prlimit};
 use serde_json::{Value, json};
 use tenter::camp::process::start_time;
 
@@ -136,7 +138,7 @@ fn serves_a_live_tent_in_the_agreed_forms_until_it_ends() {
         daemon.proxy().hear(),
         Some(example["daemon"]["forget"].clone())
     );
-    daemon.ask_to_end();
+    daemon.ask_to_end(Signal::INT);
     assert_eq!(daemon.proxy().hear(), None);
     let last = json!({"message": "report", "text": raw("ending")});
     daemon.proxy().say(last);
@@ -244,7 +246,7 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
     let _waiting = make("waiting");
     let asked = ask_to_serve(&project, 6, "waiting");
     daemon.proxy().hear_of("serve");
-    daemon.ask_to_end();
+    daemon.ask_to_end(Signal::HUP);
     assert_eq!(answer_on(asked), None);
     assert_eq!(daemon.proxy().hear(), None);
     daemon.close_proxy();
@@ -252,14 +254,34 @@ fn serves_a_tent_only_while_it_lives_and_when_the_proxy_does() {
 }
 
 #[test]
-fn ends_and_says_why_when_the_proxy_fails() {
+fn ends_and_says_why_when_the_proxy_fails_or_memory_runs_out() {
     const READY: &str = r#"{"version":2,"commit":null,"refusal":null}"#;
     let unready = messages()["helper"]["not_ready"].to_string();
-    let ends = "#!/bin/sh\necho no such word >&2\nexit 1\n";
     // The proxy, its answer to the first message, what it says once a tent is served, and what is told of it.
-    // A proxy that is never ready says nothing later.
+    // A proxy that is never ready says nothing later. A line break at the end means that nothing more is told.
     let cases = [
-        ("ends by itself", ends, None, None, "no such word"),
+        (
+            "ends by itself",
+            "#!/bin/sh\nprintf 'no such word\\nand more\\n' >&2\nexit 1\n",
+            None,
+            None,
+            "it ended with exit status: 1: no such word\n",
+        ),
+        (
+            "ends without a word",
+            "#!/bin/sh\nkill -KILL $$\n",
+            None,
+            None,
+            "it ended with signal: 9 (SIGKILL)\n",
+        ),
+        (
+            "gets no memory",
+            "#!/bin/sh\nprintf 'fatal error: failed to reserve page summary memory\\n\\ngoroutine 1\\n' >&2\nexit 2\n",
+            None,
+            None,
+            "exit status: 2: fatal error: failed to reserve page summary memory: the likely cause is \
+             the limits on memory of the shell that tenter up runs in, which ulimit -a shows\n",
+        ),
         (
             "is not ready",
             RELAY,
@@ -319,7 +341,7 @@ fn ends_and_says_why_when_the_proxy_fails() {
         if later.is_none() {
             let answer = daemon.answer();
             assert_eq!(answer["serves"], false, "{name}");
-            let reason = answer["reason"].as_str().unwrap();
+            let reason = format!("{}\n", answer["reason"].as_str().unwrap());
             assert!(reason.contains(want), "{name}: {reason}");
         }
         assert_eq!(daemon.wait().code(), Some(1), "{name}");
@@ -327,6 +349,39 @@ fn ends_and_says_why_when_the_proxy_fails() {
         assert!(told.contains(want), "{name}: {told}");
         drop(tent);
     }
+
+    // This proxy is fine, and says more than the daemon then has memory for.
+    let project = Project::new("daemon-lacks-memory");
+    let says_much = format!(
+        "#!/bin/sh\nread -r first <&3\necho '{READY}' >&3\nread -r go <\"$1/answers\"\n\
+         /usr/bin/head -c 1000000 /dev/zero | /usr/bin/tr '\\0' a >&3\n"
+    );
+    let mut daemon = Daemon::begin(&project, &json!({"environment": []}), &says_much);
+    assert_eq!(daemon.answer()["serves"], true);
+    let little = Rlimit {
+        current: Some(1 << 20),
+        maximum: Some(1 << 20),
+    };
+    prlimit(Some(daemon.number()), Resource::As, little).unwrap();
+    daemon.proxy().say("go");
+    assert_eq!(daemon.wait().signal(), Some(Signal::ABORT.as_raw()));
+    let told = faults(&project);
+    let want = " the camp daemon ended, most likely for lack of memory: ";
+    assert!(
+        told.contains(want) && told.lines().count() == 1 && told.ends_with('\n'),
+        "{told}"
+    );
+
+    // A signal from outside to abort ends the daemon too.
+    let project = Project::new("daemon-aborted");
+    let mut daemon = Daemon::begin(&project, &json!({"environment": []}), RELAY);
+    daemon.proxy().say(READY);
+    daemon.proxy().hear();
+    assert_eq!(daemon.answer()["serves"], true);
+    daemon.ask_to_end(Signal::ABORT);
+    // A daemon that lives on ends for what it cannot read, so the wait below cannot hang.
+    daemon.proxy().say("{}");
+    assert_eq!(daemon.wait().signal(), Some(Signal::ABORT.as_raw()));
 }
 
 #[test]

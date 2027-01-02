@@ -9,9 +9,10 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
-use rustix::process::Signal;
+use rustix::process::{Pid, Signal};
 
 use super::notes::Broken;
 use super::{ROOMS_FOLDER, read_list};
@@ -22,7 +23,10 @@ use crate::finished::List;
 use crate::list::{ForRoom, FullPath};
 use crate::look_up::{as_path, look_up};
 use crate::refusal::Refusal;
-use crate::{escape, kernel, make};
+use crate::{escape, first, kernel, make};
+
+/// How long what the kernel kills with the program that makes a room gets to end, before it counts as left.
+const LONGEST_ENDING_WITH_MAKER: Duration = Duration::from_secs(1);
 
 /// The exit code of a program that `KILL` ended.
 const EXIT_KILLED: u8 = 128 + 9;
@@ -162,6 +166,7 @@ impl Maker {
             .stderr(errors);
         kernel::start_with_files(command, &files, || Ok(()))
             .and_then(Running::new)
+            .map(Running::follow_started)
             .map_err(|error| could_not_run(&self.not_started(error)))
     }
 
@@ -194,12 +199,23 @@ impl Folder {
     }
 
     /// Returns the words for the user when `ended` shows that the program that makes the room was killed
-    /// before the room was made. The words are safe to print.
-    pub fn words_if_maker_was_killed(&self, ended: ExitStatus) -> Option<Vec<u8>> {
+    /// before the room was made, and a process of it is left or may be. The words are safe to print.
+    /// `program` is that program, which must be gone.
+    pub fn words_if_maker_was_killed(
+        &self,
+        program: &Running,
+        ended: ExitStatus,
+    ) -> Option<Vec<u8>> {
         let was_killed = ended.signal() == Some(Signal::KILL.as_raw());
-        (was_killed && !self.may_have_room()).then(|| {
-            words_for_left_bwrap("the program that made a git room was killed before it was made")
-        })
+        if !was_killed || self.may_have_room() {
+            return None;
+        }
+        let left = program.left_of_started(LONGEST_ENDING_WITH_MAKER);
+        if left.as_ref().is_some_and(Vec::is_empty) {
+            return None;
+        }
+        let what = "the program that made a git room was killed before it was made";
+        Some(words_for_left_bwrap(what, &left.unwrap_or_default()))
     }
 
     /// Removes the folder with all that is in it. One that is gone already is no error.
@@ -228,9 +244,24 @@ impl Drop for Folder {
     }
 }
 
-/// Returns the words for the user when a `bwrap` may be left of a room, since `what` happened.
-pub(super) fn words_for_left_bwrap(what: &str) -> Vec<u8> {
-    format!("{what}: look for a bwrap that was left, and kill it").into_bytes()
+/// Returns the words for the user when the processes in `left` are left of a room, since `what` happened.
+/// Without any, they tell how to know a `bwrap` that may be left from those of the live tents.
+pub(super) fn words_for_left_bwrap(what: &str, left: &[Pid]) -> Vec<u8> {
+    let numbers: Vec<String> = left.iter().map(Pid::to_string).collect();
+    let advice = match numbers.as_slice() {
+        [] => format!(
+            "a bwrap of it may be left: look at ps -ewwo pid,ppid,args for a bwrap whose arguments hold {}, \
+             as only those of tenter do, and whose parent runs neither tenter nor bwrap, as that of each live tent \
+             does, and end it with kill -KILL",
+            first::WORD
+        ),
+        [number] => format!("process {number} of it is left: end it with kill -KILL {number}"),
+        numbers => {
+            let (listed, all) = (numbers.join(", "), numbers.join(" "));
+            format!("processes {listed} of it are left: end them with kill -KILL {all}")
+        }
+    };
+    format!("{what}, and {advice}").into_bytes()
 }
 
 /// Returns how the room of the folder went, once the program that made it has ended.

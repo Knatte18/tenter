@@ -30,7 +30,7 @@ use crate::camp::{
     is_unread_tent, read_agreement, read_process,
 };
 use crate::camp_path::POLICY_NAME;
-use crate::daemon::{self, NotAsked, ask_to_serve};
+use crate::daemon::{self, LATE_AFTER, NotAsked, ask_to_serve};
 use crate::decide::renewal::{Unfit, Writer, check_program};
 use crate::decide::{PROXY_PORT, describe_links_out, is_unmatched_exclude};
 use crate::doors::outside_door;
@@ -134,6 +134,16 @@ fn refuse_crashed(camp: &Camp) -> Refusal {
     Refusal::new(format!(
         "the camp of {tenter_folder} has crashed: run tenter up to start it again"
     ))
+}
+
+/// Tells the user that the process of the camp has not answered yet, and what helps when that lasts.
+fn warn_of_late(process: CampProcess) {
+    let (name, seconds) = (process.name(), LATE_AFTER.as_secs());
+    let words = format!(
+        "{name} has not answered for {seconds} seconds, and tenter run goes on waiting: \
+         when it still does not answer, run tenter up in another terminal to replace it"
+    );
+    warn(words.as_bytes());
 }
 
 /// Where a tent is started, and for what.
@@ -311,7 +321,10 @@ impl Start<'_> {
         // The daemon that the camp had before the last request, and none before the first.
         let mut asked = None;
         loop {
-            let error = match ask_to_serve(own.camp_folder(), daemon::SOCKET, own.name()) {
+            let asking = ask_to_serve(own.camp_folder(), daemon::SOCKET, own.name(), &|| {
+                warn_of_late(CampProcess::Daemon);
+            });
+            let error = match asking {
                 Ok(()) => return Ok(()),
                 Err(NotAsked::Refused(reason)) => {
                     let advice = if is_unread_tent(&reason, own.name()) {
@@ -352,11 +365,13 @@ impl Start<'_> {
                 own.camp_folder(),
                 outside_door::process::CAMP_SOCKET,
                 own.name(),
+                &|| warn_of_late(CampProcess::Door),
             )
         };
         let mut asked = ask();
-        if matches!(asked, Err(NotAsked::NoAnswer(_))) {
-            // Another process may be taking the place of the one that did not answer, and this waits for it.
+        if matches!(&asked, Err(NotAsked::NoAnswer(error)) if error.kind() != ErrorKind::WouldBlock)
+        {
+            // Another process may be taking the place of one that closed the connection, and this waits for it.
             settled_camp(self.camps)?;
             asked = ask();
         }

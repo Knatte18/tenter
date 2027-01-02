@@ -184,6 +184,7 @@ network:
   It must be an ordinary file of at most 1 MiB.
   One that is not whole JSON is read again for up to a second, and then the code is `503`,
   or `401` once [tries to renew it](#renewing-a-login) have not helped.
+  The text of that `503` says to try again, and that someone must log in outside the tent when that does not help.
   When the file is missing, `tenter run` says so, and requests get the code `401` until it is there.
 - **`adds`** fills more headers with texts from the login file, so that they stay out of the tent.
   What the agent sent under such a name is dropped. When the file has no such text, the code is `503`.

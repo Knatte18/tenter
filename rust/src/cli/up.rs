@@ -24,13 +24,14 @@ use super::starting::{
 use super::{COMMIT, Machine, kept_agreement, refuse_stopping, settling, trial, unread, user};
 use crate::camp::{
     Basis, CampProcess, Camps, Failure, Lock, NotStarted, Replacement, State, TriedTent,
-    lock_records, read_agreement, records_folder,
+    lock_records, read_agreement, records_folder, started_at,
 };
 use crate::camp_path::{self, POLICY_NAME, words_at};
 use crate::decide::renewal::Writer;
 use crate::decide::{ReadList, Unread};
 use crate::doors::outside_door;
 use crate::doors::outside_door::process::stop_left_commands;
+use crate::faults::{self, Faults};
 use crate::finished::{Agreement, List};
 use crate::kernel::{self, Action};
 use crate::list::Text;
@@ -329,9 +330,14 @@ impl Start<'_> {
             .lacks_only_door(&ready.basis)
             .map_err(|failure| unread(&failure))?
             && daemon::is_answering(&replacement.folder);
+        // The new process writes its own start over that of the one that ended.
         if lacks_only_door {
+            self.warn_of_untold_end(&replacement, CampProcess::Door);
             self.replace_door(&replacement, &ready.agreement)?;
         } else {
+            if replacement.before == Some(State::Crashed) {
+                self.warn_of_untold_end(&replacement, CampProcess::Daemon);
+            }
             self.replace_daemon(&replacement, &ready.agreement, ready.basis)?;
         }
         let (say, state): (fn(&[u8]), &[u8]) = match replacement.before {
@@ -358,6 +364,27 @@ impl Start<'_> {
         self.note_linger();
         note_open_files();
         Ok(())
+    }
+
+    /// Tells the user when the file of faults does not say why the process of the camp ended, which must be gone.
+    fn warn_of_untold_end(&self, replacement: &Replacement, process: CampProcess) {
+        let records = records_folder(&self.tenter_folder);
+        let file = records.join(faults::FILE);
+        let Some(start) = started_at(&replacement.folder, process) else {
+            return;
+        };
+        if Faults::new(records, process.name()).tell_end_since(start) {
+            return;
+        }
+        let words: [&[u8]; 5] = [
+            b"nothing in ",
+            bytes_of(&file),
+            b" tells why ",
+            process.name().as_bytes(),
+            b" ended: something outside tenter may have ended it, as the kernel does when memory runs out, \
+              or an earlier tenter up ended it and did not finish",
+        ];
+        warn(&words.concat());
     }
 
     /// Stops the old processes of a camp, keeps and settles the agreement, and starts a new daemon,

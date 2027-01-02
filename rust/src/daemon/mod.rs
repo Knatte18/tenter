@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use signal_hook::consts::SIGTERM;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 use crate::ask::serve::Desk;
@@ -35,7 +35,9 @@ use crate::list::{Object, Text};
 use crate::listening::listen;
 use crate::refusal::Refusal;
 use crate::{kernel, limit};
-pub(crate) use asking::{NotAsked, SOCKET, answer, answer_requests, ask_to_serve, is_answering};
+pub(crate) use asking::{
+    LATE_AFTER, NotAsked, SOCKET, answer, answer_requests, ask_to_serve, is_answering,
+};
 use renewals::Renewals;
 pub(crate) use serving::NotServed;
 use serving::Serving;
@@ -171,7 +173,11 @@ impl Start<'_> {
     fn begin(&self, variables: File) -> Result<Running, Vec<u8>> {
         let failed =
             |what: &'static str| move |error: io::Error| format!("{what}: {error}").into_bytes();
-        let signals = Signals::new([SIGTERM]).map_err(failed("listen for signals"))?;
+        let signals =
+            Signals::new([SIGTERM, SIGINT, SIGHUP]).map_err(failed("listen for signals"))?;
+        self.faults
+            .tell_lack_of_memory()
+            .map_err(failed("listen for an abort"))?;
         let variables =
             read_variables(variables).map_err(failed("read the variables for the daemon"))?;
         limit::turn_off_core_dumps().map_err(failed("turn off core dumps"))?;

@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustix::event::PollFlags;
 
@@ -168,7 +168,7 @@ impl Questions {
                 ends = Ends::default();
                 give_up_at = Some(now + LONGEST_ENDING);
                 kill_at = Some(now);
-                if let (Some(program), Some(folder)) = (&self.program, &self.folder)
+                if let (Some(program), Some(folder)) = (&mut self.program, &self.folder)
                     && !folder.may_have_room()
                 {
                     // Only the program that makes the room can find all that it has started of it.
@@ -186,7 +186,10 @@ impl Questions {
                 let what = format!(
                     "the git doorman ended a git room, and a process of it has not ended after {LONGEST_ENDING:?}"
                 );
-                (self.report)(&words_for_left_bwrap(&what));
+                // Something holds the room, also when it is none of the processes that are known.
+                let program = self.program.as_ref();
+                let left = program.and_then(|program| program.left_of_started(Duration::ZERO));
+                (self.report)(&words_for_left_bwrap(&what, &left.unwrap_or_default()));
                 self.is_reported = true;
                 return Err(during(io::ErrorKind::TimedOut.into()));
             }
@@ -219,7 +222,7 @@ impl Questions {
             let ended = program.end_by(&mut self.said, Instant::now() + GRACE_AFTER_ASKING);
             let words = ended
                 .ok()
-                .and_then(|status| folder.words_if_maker_was_killed(status));
+                .and_then(|status| folder.words_if_maker_was_killed(&program, status));
             if let Some(words) = words.filter(|_| !self.is_reported) {
                 (self.report)(&words);
             }

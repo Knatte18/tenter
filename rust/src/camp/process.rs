@@ -176,6 +176,15 @@ fn has_ended_within(held: &OwnedFd, longest: Option<Duration>) -> io::Result<boo
 /// Sends the signals, in their order, to every process that descends from this one.
 /// An error about one of them does not keep the signals from the others.
 pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
+    let mut done = Ok(());
+    for (process, started) in descendants_of(getpid())? {
+        done = done.and(signal_started(process, started, signals));
+    }
+    done
+}
+
+/// Returns every process that descends from the one given, with its start time, and each before its own children.
+fn descendants_of(process: Pid) -> io::Result<Vec<(Pid, u64)>> {
     let mut children: HashMap<i32, Vec<(Pid, u64)>> = HashMap::new();
     look_at_all(|process, stat| {
         let of_parent = children.entry(stat.parent).or_default();
@@ -185,13 +194,71 @@ pub fn signal_descendants(signals: &[Signal]) -> io::Result<()> {
         let own = children.remove(&process.as_raw_nonzero().get());
         own.unwrap_or_default()
     };
-    let mut left = take_children(getpid());
-    let mut done = Ok(());
+    let mut left = take_children(process);
+    let mut found = Vec::new();
     while let Some((process, started)) = left.pop() {
         left.extend(take_children(process));
-        done = done.and(signal_started(process, started, signals));
+        found.push((process, started));
     }
-    done
+    Ok(found)
+}
+
+/// What a process has started, as far as it was noted while that process lived.
+/// It finds what is left of that once the process is gone, when nothing else tells where those processes came from.
+pub(crate) struct Started {
+    by: Pid,
+    /// Each with its start time.
+    noted: HashMap<Pid, u64>,
+}
+
+impl Started {
+    /// Returns what the process has started, without anything noted yet.
+    pub fn by(process: Pid) -> Self {
+        Self {
+            by: process,
+            noted: HashMap::new(),
+        }
+    }
+
+    /// Notes what the process has started by now, which must live.
+    pub fn note(&mut self) -> io::Result<()> {
+        self.noted.extend(descendants_of(self.by)?);
+        Ok(())
+    }
+
+    /// Returns the numbers of the noted processes that have not ended, and of every other process in their sessions,
+    /// in ascending order. The process that started them must be gone.
+    /// What is ending gets until `deadline` for that.
+    pub fn left(&self, deadline: Instant) -> io::Result<Vec<Pid>> {
+        for (process, started) in self.find_left()? {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            if let Some(held) = hold_started(process, started)? {
+                has_ended_within(&held, Some(wait))?;
+            }
+        }
+        let mut left: Vec<Pid> = self
+            .find_left()?
+            .into_iter()
+            .map(|(process, _)| process)
+            .collect();
+        left.sort_by_key(|process| process.as_raw_nonzero());
+        Ok(left)
+    }
+
+    /// Returns those that have not ended by now, each with its start time.
+    fn find_left(&self) -> io::Result<Vec<(Pid, u64)>> {
+        let mut left = Vec::new();
+        look_at_all(|process, stat| {
+            let leader = Pid::from_raw(stat.session);
+            let is_in_session =
+                leader.is_some_and(|leader| leader == self.by || self.noted.contains_key(&leader));
+            let is_noted = self.noted.get(&process) == Some(&stat.started);
+            if (is_in_session || is_noted) && !stat.has_ended {
+                left.push((process, stat.started));
+            }
+        })?;
+        Ok(left)
+    }
 }
 
 /// Kills every other process of the session that the process with the number leads.

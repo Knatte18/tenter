@@ -73,7 +73,11 @@ func (handler *entryHandler) ServeHTTP(to http.ResponseWriter, request *http.Req
 	var refused *notPassedOn
 	if errors.As(err, &refused) {
 		record(refused.outcome)
-		http.Error(to, "tenter's proxy does not pass this request on: "+refused.reason, refused.code)
+		reason := refused.reason
+		if refused.isUnread {
+			reason += ", so try again, and when that does not help, someone must log in outside the tent"
+		}
+		http.Error(to, "tenter's proxy does not pass this request on: "+reason, refused.code)
 		return
 	}
 	if entry.Login == nil {

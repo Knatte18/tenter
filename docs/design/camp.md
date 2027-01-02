@@ -146,7 +146,7 @@ which `tenter up` and `tenter down` start and stop in the same way.
 - **It holds a lock** in the camp's folder for as long as it lives, and its process id lies beside the lock.
   A camp that is started and whose lock is free has crashed.
 - **The [git doorman](git.md#the-git-door) is a part of it.**
-  When the daemon is asked to end, git gets the time to end too.
+  When the daemon is asked to end, with `TERM`, `INT` or `HUP`, git gets the time to end too.
 - **It has one helper, the [proxy](network.md)**, which is a process of its own, `tenter-proxy`.
   - It speaks with the proxy [over a socket](rust.md#the-proxy-as-a-helper) that nobody else holds.
   - The proxy ends with it. When it is asked to end, the proxy gets eight seconds, and is then killed.
@@ -154,12 +154,14 @@ which `tenter up` and `tenter down` start and stop in the same way.
   - `tenter up` starts the proxy once by itself first, and ends it again when it has said that it is ready.
     A `tenter-proxy` that cannot start, or that speaks another version of the messages, stops `tenter up` there.
     So the old daemon lives on, and the refusal says why.
+    Of what a proxy that ended wrote to its errors, it holds only the first line.
+    When the proxy got no more memory, it names the limits on memory of the shell as the likely cause.
     For another version, it also says to install all of tenter's files from the same version.
     When the proxy was built from another commit than `tenter`, `tenter up` starts the camp and warns.
     It says nothing when one of the two does not [know its commit](rust.md#the-version-of-a-build).
   - The proxy holds the daemon's lock too, so the lock is free only when both are gone.
   - When the proxy ends by itself, or does not answer within 20 seconds, the daemon ends as well,
-    and writes why in `faults`. The camp has then crashed.
+    and writes why in `faults`, in the same words. The camp has then crashed.
     Only that camp waits meanwhile, and commands for your other camps go on.
 - **It takes what the agents [ask for](packs.md#when-an-agent-needs-more)**, checks it, and keeps it in `.tenter`.
   It never changes the policy.
@@ -171,10 +173,15 @@ which `tenter up` and `tenter down` start and stop in the same way.
   The C library would otherwise keep most of what many tents at once had needed.
 - **It ends by itself when the camp's folder is gone**, as after a logout, or when another folder has taken its place.
 - **It writes its own faults**, and why it ended by itself, in the file `faults` in `.tenter`.
-  That file never holds a key, a header or what a program wrote.
+  That file never holds a key, a header or what a program wrote,
+  but for the first line that a `tenter-proxy` which ended wrote to its errors.
   A control character in it is written as `\x` and two digits.
   Each fault begins with its time, and its further lines are indented, so that no path can look like a fault of its own.
   When a link, a pipe or anything else than an ordinary file has the name, the daemon goes on, and writes nothing there.
+  - The daemon and the door process write a line there also when they get no more memory and end because of that.
+  - One that is killed with `KILL` can write nothing, as when the kernel ends it because the memory of the machine runs out.
+    When nothing in the file tells why the daemon ended, the next `tenter up` says so,
+    and it says the same of the door process when it keeps the daemon and starts only a new door process.
 
 **When the camp daemon crashes**, every tent is without network and commits until you run `tenter up`.
 The commands of a tent with [its own git doorman](doors.md#a-doorman-for-git) still go out.
@@ -184,6 +191,18 @@ Such a crash is a fault in tenter, to be fixed there, unless something outside e
 Nothing starts the daemon again by itself.
 A git command that was under way is cut off,
 and the next `tenter up` or `tenter down` [clears up after it](git.md#a-command-that-is-stopped).
+
+**While the camp daemon is there but does not answer**, as when something has stopped it with `STOP`, the camp has not crashed:
+
+- `tenter run` says so after five seconds, names `tenter up`, and goes on waiting.
+  Without an answer after 30 seconds it refuses the start.
+  When it is the door process that does not answer, it says so in the same way,
+  and then starts the program with a warning that the tent can run no command outside.
+- `tenter list` and `tenter camps` show the camp as one that runs, since they look only at the lock.
+- A git command in a live tent waits without a word. So does a command that runs outside while the door process does not answer.
+  `tenter ask` gives up after two minutes.
+  The requests to the network go on, except that no login is renewed.
+- `tenter up` replaces the daemon, also one that is stopped, and `tenter down` ends it.
 
 **`tenter up` for a camp that has crashed or still runs** starts its daemon again, and the tents live on.
 It makes every check and asks about logins and commands first.
@@ -223,6 +242,7 @@ and the daemon and its proxy keep those that they were started with.
 Another `tenter up`, once the door process lives, gives them the new ones.
 
 **Run `tenter up` for every camp after an update of tenter too.**
+Git is refused in the live tents from the install until then, so run it right after the install.
 Until then `tenter run` can be refused, and says to run `tenter up`.
 A camp daemon of the older version may not be able to read the record of a new tent in another camp,
 and then renews no login while that tent lives.

@@ -26,6 +26,8 @@ func TestRunFromATerminal(t *testing.T) {
 	project.Write(t, "editor.sh", `#!/bin/sh
 		trap 'echo interrupted $((1+1)); exit 0' INT
 		trap 'echo continued $((1+1))' CONT
+		# Git ignores INT only after it has started the editor, and a Ctrl-C before that ends git.
+		until grep -q '^SigIgn:.*[2367abef]$' /proc/$PPID/status; do sleep 0.01; done
 		echo ready $((1+1))
 		while :; do sleep 0.01; done`)
 	if err := os.Chmod(filepath.Join(project.Folder, "editor.sh"), 0o755); err != nil {

@@ -376,6 +376,50 @@ func TestLiveTentsReachADoorThatIsStartedAgain(t *testing.T) {
 	}
 	mustGreet("at first")
 
+	stopped := []struct {
+		name   string
+		number int
+	}{{"the camp daemon", project.ProgramID(t)}, {"the door process", project.DoorID(t)}}
+	for _, process := range stopped {
+		if err := syscall.Kill(process.number, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := project.Command("run", "true")
+	lateSaid := filepath.Join(project.Machine, "late-said")
+	lateErrors, err := os.Create(lateSaid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lateErrors.Close() })
+	late.Stderr = lateErrors
+	if err := late.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, process := range stopped {
+		said := waitForText(t, lateSaid, process.name+" has not answered for 5 seconds")
+		if !strings.Contains(said, "run tenter up") {
+			t.Errorf("while %s is stopped, tenter run said %q; want it to name tenter up", process.name, said)
+		}
+		if err := syscall.Kill(process.number, syscall.SIGCONT); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := late.Wait(); err != nil {
+		t.Errorf("tenter run ended with %v once both processes went on; want it to have waited", err)
+	}
+
+	startWork("work", "interrupted")
+	interrupted := project.DoorID(t)
+	if err := syscall.Kill(interrupted, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	mustBeCutOff("interrupted")
+	endLeft("interrupted")
+	waitUntilEnded(t, interrupted)
+	project.MustRun(t, "up")
+	mustGreet("after an interrupted door process")
+
 	startWork("work", "asked")
 	first := project.DoorID(t)
 	project.MustRun(t, "up")
