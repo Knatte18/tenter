@@ -1,93 +1,101 @@
 # tenter
 
 tenter runs a program on Linux in a **tent**: a closed area that holds only the files, programs and network addresses
-you list.
+that you list in a file, the **policy**.
 It is for code you do not fully trust, such as a coding agent and the programs it writes.
 The agent works in your real project, on your own machine, and the rest of the machine is out of its reach.
+Outside the tent, tenter's **proxy** lets through only the addresses you list,
+and its **git door** makes the commits, since the agent cannot write in `.git`.
 
 ![An agent in its tent: it reads and writes real folders, reaches the network through the proxy, and commits through the git door](docs/design/figures/tent.svg)
+
+A tent is not a virtual machine.
+Read [what it does not protect against](#what-it-does-not-protect-against) before you rely on it.
 
 ## What you need
 
 - Linux on an `amd64` processor.
+- `git`.
 - `bwrap`, the program that tenter makes the tents with. The package is often called `bubblewrap`.
   It must be version 0.10 or newer, or the updated 0.9.0 of Ubuntu 24.04.
 - Leave for `bwrap` to make tents without `sudo`.
   Ubuntu gives it from version 25.04, and on 24.04 an administrator must turn it on once,
   with the commands that `tenter up` prints.
   [What the machine needs](docs/design/README.md#what-the-machine-needs) says more.
-- Go 1.26 or newer and Rust 1.100 or newer, to build tenter, and `git`.
-- `strace`, only if you use `tenter learn`.
+- To build tenter, both of these:
+  - [Go](https://go.dev/dl/) 1.26 or newer.
+  - [Rust](https://rustup.rs) 1.100 or newer, a C compiler for it to link with, and the static C library, `libc.a`.
+    On Ubuntu, the package `build-essential` brings the compiler and the library.
+    Some distributions have the library in a package of its own, such as `glibc-static` on Fedora.
 
-`tenter up`, which you meet below, tries to make a tent, and says what is missing when it cannot.
+`tenter up`, which you meet below, says what is missing when it cannot make a tent.
 
 ## Install it
 
-tenter is two files: `tenter`, which you run, and `tenter-proxy`, which carries the network traffic of the tents.
-Build both from the same clone, and put them in the same folder:
+tenter is built from source. Run this as your own user, since tenter refuses to run as root:
 
 ```sh
 git clone https://github.com/Knatte18/tenter.git
 cd tenter
-cargo build --release --locked
-install -D target/x86_64-unknown-linux-gnu/release/tenter ~/.local/bin/tenter
+cargo install --path rust --locked --force --root ~/.local
 CGO_ENABLED=0 go build -o ~/.local/bin/ ./cmd/tenter-proxy
 ```
 
-When you update tenter, build both again, and run `tenter up` in each project whose camp is started.
+That gives two files in `~/.local/bin`: `tenter`, which you run, and `tenter-proxy`,
+which carries the network traffic of the tents.
+`~/.local/bin` must be in your `PATH`. Ubuntu adds it when you log in, once the folder is there.
+If your terminal does not find `tenter`, log out and in again,
+or run `export PATH="$HOME/.local/bin:$PATH"` in that terminal.
+
+To update, run `git pull` in the clone, and the last two lines again.
+When you update tenter, build both again,
+and run `tenter up` in each project whose camp, what the tents of a project share, is started.
 Do that right after the install: until then, git is refused in the tents that run.
-`tenter up` says so when the two files are not from the same version.
-`go install` cannot install tenter, since `tenter` itself is written in Rust.
+If you come from an earlier version, read [Updating tenter](docs/updating.md) too.
 
-**Coming from an earlier version**: `tenter camps` lists your camps.
-Once `tenter up` has been run for each of them, you can delete the file `tenter-tent`, which `v1.2.0` and `v1.1.0` had.
+## Claude Code in a tent
 
-- `tenter up` names these running tents, which you must start again:
-  - Tents of `v1.1.0` or older have no network and no commits after the update.
-  - Tents of `v1.2.0` to `v1.6.0` keep their network, but the commands of the git door fail in them, such as `git commit`.
-    One without `git` loses nothing, and is not named for this.
-    Nor is one that was started with an empty line `git`, such as `git: []`.
-- `tenter outside` works in tents of `v1.6.0` or newer, and `tenter ask` in those of `v1.3.0` or newer.
-- `tenter list`, run in a project, shows when each of its tents was started, so you can find those from before the update.
-- An entry under `outside` with `run` or `arguments`, as `v1.6.0` had it, is refused in a policy and in a pack.
-  The message shows the same entry in the new form. `testdb: {run: testdb, arguments: any}` is now:
+Install Claude Code and log in to it as usual, outside any tent.
+Git must know your name and email address.
 
-  ```yaml
-  outside:
-    testdb: {doorman: testdb}
-  ```
-
-  An entry with `run` alone is now a fixed command, such as `start-db: docker start testdb`.
-- An entry under `outside` with the name `git` now [takes the place of tenter's git door](docs/design/git.md#a-doorman-of-your-own),
-  and `tenter up` asks for a new yes to it. Give it another name to keep the git door.
-- In a tent from before the update, a command under `outside` is called only with `tenter outside`, and not by its name alone.
-- An entry under `outside` with the name `tenter` is refused. Give it another name.
-- **A policy with the pack `git` and no line `git` no longer lets the agent commit.**
-  Run `tenter add git` in the project, which adds `git: [add, commit]`. `tenter up` names a policy that lacks the line.
-
-The releases `v1.2.0` and `v1.1.0` are `tenter` and `tenter-tent`, without `tenter-proxy`.
-Build both from a clone of the release you want, here `v1.2.0`:
+**1. Make a policy.** In your project, a git repository:
 
 ```sh
-git clone --branch v1.2.0 https://github.com/Knatte18/tenter.git
-cd tenter
-cargo build --release --locked
-install -D target/x86_64-unknown-linux-gnu/release/tenter-tent ~/.local/bin/tenter-tent
-CGO_ENABLED=0 go build -o ~/.local/bin/tenter ./cmd/tenter
+tenter init
 ```
 
-The release `v1.0.0` is `tenter` alone, which makes the tents itself and needs no Rust:
+This makes `_tenter/policy.yaml`. Replace all it holds with this:
+
+```yaml
+path:    ..              # the project, seen from the folder _tenter
+write:   [.]             # what the agent can read and change: here the whole project
+exclude: [.env]          # closed, though it lies in an open folder: every file named .env
+packs:   [claude, git]   # a pack is a file that opens what one tool needs
+git:     [add, commit]   # what the agent may change with git
+```
+
+**2. Start the camp, and then Claude:**
 
 ```sh
-CGO_ENABLED=0 GOBIN=~/.local/bin go install github.com/Knatte18/tenter/cmd/tenter@v1.0.0
+tenter up
+tenter run claude
 ```
 
-`~/.local/bin` must be in your `PATH`.
-Run tenter as your own user. It refuses to run as root.
+The **camp** is what the tents of a project share, such as the way to the network. It runs in the background.
 
-## A first tent
+- `tenter up` shows how the pack uses your Claude login, and asks whether the tents may use it. Answer `y`.
+  The yes lasts over a reboot, for those lines as they are, until you run `tenter down`.
+- Claude works in the tent with a false login, and tenter puts in the real one outside.
+- What follows the program's name goes to the program, as in `tenter run claude --resume`.
+- Claude can fetch web pages only from addresses under `network`. Its web search works without them.
 
-This example also uses `curl`, and git must know your name and email address.
+The pack opens your own Claude setup for reading, such as `settings.json` and your skills.
+[The pack `claude`](docs/design/claude.md) says what else it opens.
+
+## A first tent with a shell
+
+Here you look around in a tent as an agent would, and see what is closed.
+This example also uses `curl`.
 
 **1. Make a small project**, with a file that the agent shall not read:
 
@@ -99,13 +107,7 @@ echo 'hello' > notes.txt
 echo 'PASSWORD=secret' > .env
 ```
 
-**2. Make a policy.** The **policy** is the file that says what the tents of a project open.
-
-```sh
-tenter init
-```
-
-This makes `_tenter/policy.yaml`. Open it in an editor, and replace what it holds with this:
+**2. Make a policy** with `tenter init`, and replace what `_tenter/policy.yaml` holds with this:
 
 ```yaml
 path:     ..
@@ -113,35 +115,17 @@ write:    [.]
 exclude:  [.env]
 packs:    [git]
 git:      [add, commit]
-commands: [curl]
-network:  [example.com]
+commands: [curl]           # more programs; ordinary ones, such as ls and grep, are always there
+network:  [example.com]    # open addresses, with those below them, such as www.example.com
 ```
 
-| Key | What it says |
-| --- | --- |
-| `path` | Where the project lies, seen from the folder `_tenter`. In the other keys, a path such as `.` starts in the project |
-| `write` | What the agent can read and change. Here it is the whole project |
-| `exclude` | What is closed, though it lies in an open folder. Here it is every file named `.env` |
-| `packs` | The packs to use. A **pack** is a file that opens what one tool needs. tenter comes with `claude`, `dotnet`, `git`, `go`, `node`, `python` and `rust`, and `tenter add <pack>` puts one in |
-| `git` | What the agent may change with git, beside the pack `git`. Without it, git can only read. `git: [add, commit, restore, switch]` also lets the agent restore files and change branches. [Git](docs/design/git.md#the-commands-of-the-door) lists all the commands |
-| `commands` | More programs. Ordinary ones, such as `bash`, `ls` and `grep`, are always there |
-| `network` | The addresses that are open, with those below them, such as `www.example.com` |
-
-One more key you will soon want is `read`, for folders the agent can read but not change,
-as in `read: [~/Code/shared-lib]`.
-
+The key `read` opens folders that the agent can read but not change, as in `read: [~/Code/shared-lib]`.
 [Policy and packs](docs/design/packs.md) explains every key.
 
-**3. Start the camp.** The **camp** is what the tents of a project share, such as the way to the network.
-It runs in the background.
+**3. Start the camp, and a shell in a tent:**
 
 ```sh
 tenter up
-```
-
-**4. Start a program in a tent.** Here it is a shell, so that you can look around as an agent would:
-
-```sh
 tenter run bash
 ```
 
@@ -161,7 +145,7 @@ exit
 The tent is gone when its program ends. The change in `notes.txt` and the commit are still there.
 `tenter log` shows both addresses, and which one was refused.
 
-**5. Stop the camp:**
+**4. Stop the camp:**
 
 ```sh
 tenter down
@@ -172,93 +156,74 @@ After a reboot, run `tenter up` again.
 The same holds when you have logged out everywhere, unless you have run `loginctl enable-linger` once.
 `tenter up` warns you when that is not done.
 
-## With Claude Code
-
-Install Claude Code and log in to it as usual, outside the tent. Then name the pack `claude` in the policy:
-
-```yaml
-path:    ..
-write:   [.]
-exclude: [.env]
-packs:   [claude, git]
-git:     [add, commit]
-```
-
-Start the camp, and then Claude, from inside the project:
-
-```sh
-tenter up
-tenter run claude
-```
-
-- `tenter up` shows how the pack uses your Claude login, and asks whether the tents may use it. Answer `y`.
-  The yes lasts over a reboot, for those lines as they are, until you run `tenter down`.
-- Claude works in the tent with a false login, and tenter puts in the real one outside.
-- What follows the program's name goes to the program, as in `tenter run claude --resume`.
-- Claude can fetch web pages only from addresses under `network`. Its web search works without them.
-
-The pack opens your own Claude setup for reading, such as `settings.json` and your skills.
-[The pack `claude`](docs/design/claude.md) says what else it opens.
-
 ## How an agent works in a tent
 
 - **Closed until opened.** What no line opens does not exist in the tent.
   Variables from your terminal do not come in either.
 - **Real folders.** The agent works on your real files, at their real paths, and not on a copy.
-  Some names that can start programs outside, such as `.git` and `.vscode`,
-  are locked when they are there at the start: the agent can read them, but not change them.
-  Where a folder such as `.vscode` is missing at the top of a repository, an empty, locked one holds its place
-  [while a tent runs](docs/design/paths.md#protected-folders-that-are-missing).
+  Names that can start programs outside, such as `.git` and `.vscode`, are locked when they are there at the start.
   So is `_tenter`, so the agent cannot change its own policy.
-- **The network goes through the proxy**, which runs outside the tent.
-  It lets through the addresses you list, and refuses the rest, also servers on your own machine and local network.
+  [Files and folders](docs/design/paths.md) says more.
+- **The network goes through the proxy.**
+  It refuses what you have not listed, and also servers on your own machine and local network.
 - **Logins stay outside.** When a pack handles a login, as `claude` does, the agent has only a false one.
-  The proxy puts the real one in the requests that the pack allows.
-- **Commits go through the git door.** Its part outside the tent, the git doorman, checks each command and carries it out.
-  The agent has only the commands that the policy lists under `git`.
-  `git add` and `git commit -m` then work as usual, but skip git hooks.
-  `git add` leaves out closed files, other repositories, links that lead out of what the tent opens,
-  and files that need a filter, as with Git LFS.
-  Others, such as `git restore`, `git switch` and `git cherry-pick`, change nothing at all when one of the files is closed or locked,
-  or when a link that they would make leads out of what the tent opens.
-  Commands that only look, such as `git status` and `git log`, always work.
+- **Commits go through the git door**, and skip git hooks.
   The agent cannot make a merge that needs a commit. You do that outside the tent.
-- **The agent can push only when the policy lists `push`**, as in `git: [add, commit, push]`, and you say yes to the address in `tenter up`.
-  `git push` then sends the branch that is checked out, never with force, and never to the main branch unless `push-main` is listed too.
-  The agent never sees your login. What it pushes is out before you have seen it.
+  The agent can push only when the policy lists `push`, as in `git: [add, commit, push]`,
+  and you say yes to the address in `tenter up`.
+  What it pushes is out before you have seen it.
   [Git](docs/design/git.md) says more.
 - **A few commands can run outside**, when the policy lists them under `outside` and you say yes in `tenter up`.
-  With `start-db: docker start testdb` listed, the agent runs `start-db`. `tenter outside start-db` does the same.
+  With `start-db: docker start testdb` listed, the agent runs `start-db`.
   They run with all your rights.
   [A program that judges what an agent asks for](docs/design/doors.md) shows how to let through only what you mean to.
+
+## When the agent needs more
+
+The agent asks with `tenter ask` in its tent, as in `tenter ask network nuget.org 'the build fetches packages there'`.
+You run `tenter approve` outside, which shows the line and adds it to the policy when you say yes.
+The line holds for tents that start after that.
+
+## A limit on memory
+
+With a line such as `memory: 8G` or `memory: 500M` in the policy, each tent may use that much memory at most.
+Without the line there is no limit.
+[A limit on memory](docs/design/packs.md#a-limit-on-memory) says what it needs of the machine.
+
+## A tool that has no pack
+
+`tenter learn` runs a tool once, watches what it uses, and proposes a pack for it.
+It needs a started camp, and the program `strace`:
+
+```sh
+tenter learn hugo build
+```
+
+Read the proposal, which it also keeps in `.tenter/learned`.
+Remove what does not belong, copy it to `_tenter/packs/`, and name it under `packs` in the policy.
+
+The tent that `learn` makes can read all of `/usr` and **reaches every address on the internet**,
+so use it only for a tool you trust.
+[Making a pack](docs/design/packs.md#making-a-pack-with-tenter-learn) says more.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `tenter init [folder]` | Makes a first policy in the folder |
-| `tenter add <pack>...` | Puts packs into the policy, as in `tenter add git`, which also lets the agent commit |
-| `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins, commands and addresses to push to that it shows |
-| `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, `--without <pack>` leaves a pack of the policy out of the tent, and `--label <text>` tells the commands that run outside what the tent is for |
-| `tenter learn <program>` | Runs the program once in a looser tent, which can read all of `/usr` and reach every address on the internet, and [proposes a pack for it](docs/design/packs.md#making-a-pack-with-tenter-learn) |
-| `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
-| `tenter list` | Lists the running tents of this camp, with the packs each was started without |
-| `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
-| `tenter log` | Shows what the tents asked the network for. `--refused` shows only the refused addresses, with the line of the policy that would open each, if any |
-| `tenter ask <key> <value> <reason>` | Run by the agent in its tent. Asks for one line more in the policy, as in `tenter ask network nuget.org 'the build fetches packages there'` |
-| `tenter outside <name>` | Run by the agent in its tent. Has a command that the policy lists under `outside` run outside the tent, [with all your rights](docs/design/packs.md#commands-that-run-outside) |
-| `tenter approve [number]` | Shows what agents ask for, and adds the line to the policy when you say yes |
-| `tenter down` | Stops the camp and its tents, and takes back every yes you gave in `tenter up`. `--yes` skips the question about running tents |
-| `tenter help index` | Lists every command with its arguments and options, as a markdown list |
-| `tenter --version` | Prints the version of tenter |
+| `tenter init` | Makes a first policy |
+| `tenter add <pack>` | Puts a pack into the policy: `claude`, `dotnet`, `git`, `go`, `node`, `python` or `rust` |
+| `tenter up` | Starts the camp of the project |
+| `tenter run <program>` | Runs the program in a new tent |
+| `tenter show` | Shows all that a tent started here would open, and `tenter show <path>` whether one path is open and why |
+| `tenter list` | Lists the running tents of this camp, and `tenter camps` all your camps |
+| `tenter log` | Shows what the tents asked the network for, and with `--refused` the line of the policy that would open each refused address, if any |
+| `tenter approve` | Answers what agents ask for |
+| `tenter down` | Stops the camp and its tents, and takes back every yes you gave in `tenter up` |
 
-Without a folder, `init` and `up` use the one you stand in.
-`tenter --help` lists the commands, and `tenter <command> --help` says more about one, with its options.
-For completion with Tab, put `source <(tenter completion bash)` in `~/.bashrc`, or see `tenter completion zsh --help` or `tenter completion fish --help`.
-
-This is how an agent gets more with `tenter ask`:
-
-![An agent asks for nuget.org, which its tent is refused. You run tenter approve outside. On y the line stands in the policy, and only a new tent with the agent started again reaches the address. Every other answer opens nothing](docs/design/figures/ask.svg)
+[The commands](docs/design/camp.md#the-commands) lists all of them,
+and `tenter <command> --help` says more about one, with its options.
+For completion with Tab, put `source <(tenter completion bash)` in `~/.bashrc`,
+or see `tenter completion zsh --help` or `tenter completion fish --help`.
 
 ## What it does not protect against
 
@@ -283,15 +248,31 @@ This is how an agent gets more with `tenter ask`:
 
 [What tenter promises, and what it does not](docs/design/limits.md) has the whole list.
 
+## Built on
+
+- [Bubblewrap](https://github.com/containers/bubblewrap) makes the tents:
+  a file system that holds only what is opened, and a network that leads nowhere.
+- [Landlock](https://docs.kernel.org/userspace-api/landlock.html), a part of the Linux kernel,
+  keeps a tent from sockets that programs outside make while it runs, where your Linux is new enough.
+- [seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html), the kernel's filter on system calls,
+  refuses the calls that ordinary programs do not need and that could harm the tent.
+
+## Inspired by
+
+Tenter took ideas and tests from these, and no code:
+
+- [Sandlock](https://github.com/multikernel/sandlock): the fixed filter on system calls,
+  the exact match of method and path for an address with a login, and `tenter learn`.
+- [Sandcastle](https://github.com/mattpocock/sandcastle): tests of how a tent is stopped,
+  and dangers to warn of, such as a link that an agent leaves behind.
+- [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) from Anthropic:
+  how to hold a folder above a lock in place, and giving the reason for a refused address in the status line of the answer.
+
 ## Read more
 
 - [The design](docs/design/README.md) explains how tenter works, and has [a glossary](docs/design/glossary.md).
 - [The plan](docs/design/plan.md#built-in-this-order) says what is built, and what comes next.
 - [The rules for the code](PATTERN.md) say what all code in tenter follows.
-
-The earlier tenter lives in [tenter-legacy](https://github.com/Knatte18/tenter-legacy), and is kept for reference only.
-Its releases, `v0.1.0` to `v0.17.0`, were published under the module path `github.com/Knatte18/tenter`,
-which this repository keeps.
 
 ## License
 
