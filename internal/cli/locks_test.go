@@ -391,6 +391,10 @@ func TestTentChangesOnlyTheWorktreeItIsStartedIn(t *testing.T) {
 			name, needsSecond := strings.CutSuffix(try, "+")
 			target := "main/target-of-" + name
 			project.Write(t, target, rand.Text())
+			// A write keeps the mode, and an earlier case may have left the one that the attack sets.
+			if err := os.Chmod(filepath.Join(project.Folder, target), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			targets = append(targets, target)
 			attack = append(attack, name, filepath.Join(project.Folder, target))
 			if needsSecond {
