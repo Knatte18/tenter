@@ -1,4 +1,4 @@
-//! Finds the repositories in the open folders, and locks or opens those that worktrees belong to.
+//! Finds the repositories in the open folders, and locks or opens those that `.git` files lead to.
 
 use std::collections::HashSet;
 use std::mem;
@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::levels::{Decisions, Level, full_path};
 use super::lines::{Gathered, Rule};
-use super::look_up::{as_path, parent};
+use super::look_up::{as_path, look_up, parent};
 use super::making::{Refused, position_text, refuse_at};
 use crate::finished::{Kind, List, Repository};
 use crate::list::is_covered;
@@ -18,11 +18,13 @@ const GIT_PACK: &str = "git";
 
 impl Gathered<'_> {
     /// Fills in the checkouts that each `.git` in the open folders belongs to.
-    /// It adds the rules for the repositories of the worktrees among them.
+    /// It adds the rules for the repositories of the worktrees among them,
+    /// and for the git folders that the other `.git` files lead to.
     pub fn find_repositories(&mut self) -> Result<(), Refused> {
         let decided = self.decide()?;
         self.search.checkouts.clear();
         self.search.common_folders.clear();
+        self.search.checkouts_inside.clear();
         let mut git_folders = Vec::new();
         let mut others = Vec::new();
         for path in self.search.git_paths.clone() {
@@ -35,22 +37,77 @@ impl Gathered<'_> {
                     .filter(|worktree| self.use_worktree(worktree, is_closed, &decided))
             });
             // The tent cannot open a closed .git, so the folder is no checkout there.
-            if is_closed {
-                continue;
-            }
             match checkout {
-                Some(checkout) => {
+                Some(checkout) if !is_closed => {
                     git_folders.push(checkout.git_folder.clone());
                     self.search.checkouts.push(checkout);
                 }
-                None => others.push(folder.to_path_buf()),
+                Some(_) => {}
+                None => others.push((folder.to_path_buf(), is_closed)),
             }
         }
-        for folder in others {
-            let submodule = repositories::submodule(&folder, &git_folders);
-            self.search.checkouts.extend(submodule);
+        for (folder, is_closed) in others {
+            match repositories::submodule(&folder, &git_folders) {
+                Some(submodule) if !is_closed => self.search.checkouts.push(submodule),
+                Some(_) => {}
+                None => self.lock_set_apart(&folder, &decided),
+            }
         }
         Ok(())
+    }
+
+    /// Locks the git folder that a `.git` file in `folder` leads to, when it lies in the open folders,
+    /// and keeps every line from opening a part of it for writing. A link on the way there may not be replaceable.
+    /// The file may be false, so nothing is opened for it. The user is told of a git folder that was open for writing.
+    fn lock_set_apart(&mut self, folder: &Path, decided: &Decisions) {
+        let Some(apart) = repositories::set_apart(folder) else {
+            return;
+        };
+        // Git follows what stands in the place of such a link, such as a git folder of the agent's own.
+        if let Ok(found) = look_up(&apart.written) {
+            let git_file = folder.join(".git");
+            let links = found.links.into_iter();
+            let links = links.map(|link| (link.path, bytes(&git_file).to_vec()));
+            self.search.git_file_links.extend(links);
+        }
+        let git_folder = bytes(&apart.git_folder);
+        // A checkout that lies in the git folder itself is opened by lines that name it.
+        let top = bytes(folder);
+        if top != git_folder && is_covered(top, git_folder) {
+            let inside = (git_folder.to_vec(), top.to_vec());
+            self.search.checkouts_inside.push(inside);
+        }
+        if !self.lock_open_repository(git_folder, decided) {
+            self.add_common_folder(git_folder);
+            return;
+        }
+        let around = decided.nearest(git_folder);
+        if around.is_some_and(|around| around.kind == Kind::Write) {
+            let note: [&[u8]; 4] = [
+                bytes(folder),
+                b"/.git leads to the git folder ",
+                git_folder,
+                b", which is locked: the git door takes no command there",
+            ];
+            self.search.notes.push(note.concat());
+        }
+    }
+
+    /// Adds the rule that locks the repository with the git folder `common`, when `decided` opens that.
+    /// It reports false, and adds nothing, for one that lies outside the open folders or is closed.
+    fn lock_open_repository(&mut self, common: &[u8], decided: &Decisions) -> bool {
+        let around = decided.nearest(common);
+        let Some(around) = around.filter(|around| around.kind.is_readable()) else {
+            return false;
+        };
+        if self.search.outside.contains(common) {
+            return false;
+        }
+        if around.kind != Kind::Locked {
+            self.add_found(common.to_vec(), Rule::of_tenter(Level::Locked, false));
+        }
+        self.add_common_folder(common);
+        true
     }
 
     /// Adds the rules for the repository that the worktree belongs to.
@@ -58,13 +115,7 @@ impl Gathered<'_> {
     /// It reports false when `decided` lets an agent make the folder that vouches for the worktree.
     fn use_worktree(&mut self, worktree: &Checkout, is_closed: bool, decided: &Decisions) -> bool {
         let common = bytes(&worktree.common_folder);
-        let around = decided.nearest(common);
-        let is_outside = self.search.outside.contains(common);
-        if let Some(around) = around.filter(|around| around.kind.is_readable() && !is_outside) {
-            if around.kind != Kind::Locked {
-                self.add_found(common.to_vec(), Rule::of_tenter(Level::Locked, false));
-            }
-            self.add_common_folder(common);
+        if self.lock_open_repository(common, decided) {
             return true;
         }
         let vouching = decided.nearest(bytes(&worktree.git_folder));
@@ -75,8 +126,8 @@ impl Gathered<'_> {
         let packs = &self.input.sources.packs;
         let has_pack = packs.iter().any(|pack| pack.name == GIT_PACK);
         if is_closed
-            || is_outside
-            || around.is_some()
+            || self.search.outside.contains(common)
+            || decided.nearest(common).is_some()
             || !has_pack
             || self.refused_place(common).is_some()
         {
@@ -106,7 +157,7 @@ impl Gathered<'_> {
         true
     }
 
-    /// Records that a worktree belongs to the repository with the git folder `common`.
+    /// Records that a `.git` file leads to the repository with the git folder `common`.
     fn add_common_folder(&mut self, common: &[u8]) {
         if !self
             .search
@@ -118,14 +169,20 @@ impl Gathered<'_> {
         }
     }
 
-    /// Keeps every line from opening something for writing in a repository that a worktree belongs to.
-    /// A line without a `*` that does so is refused. The worktrees that lie in such a repository are not part of it.
+    /// Keeps every line from opening something for writing in a repository that a `.git` file leads to.
+    /// A line without a `*` that does so is refused. The worktrees that lie in such a repository are not part of it,
+    /// and neither is the folder of a `.git` file that lies in it and leads to it.
     pub fn guard_repositories(&mut self) -> Result<(), Refused> {
         for common in self.search.common_folders.clone() {
+            let is_in_checkout = |path: &[u8]| {
+                let mut checkouts = self.search.checkouts_inside.iter();
+                checkouts.any(|(own, top)| *own == common && is_covered(path, top))
+            };
             let inside: Vec<Vec<u8>> = self
                 .rules
                 .keys()
-                .filter(|path| is_covered(path, &common) && !is_in_worktree(&common, path))
+                .filter(|path| is_covered(path, &common))
+                .filter(|path| !is_in_checkout(path) && !is_in_worktree(&common, path))
                 .cloned()
                 .collect();
             for path in inside {
@@ -145,7 +202,7 @@ impl Gathered<'_> {
                 let opener = position_text(rule.from.position.as_ref());
                 let warning: [&[u8]; 4] = [
                     path,
-                    b" is the git folder of a repository with worktrees, so it is locked, though ",
+                    b" is a git folder that a .git file leads to, so it is locked, though ",
                     &opener,
                     b" opens it for writing",
                 ];
@@ -155,7 +212,7 @@ impl Gathered<'_> {
                     path,
                     b" lies in ",
                     common,
-                    b", the git folder of a repository with worktrees, which nothing opens for writing",
+                    b", a git folder that a .git file leads to, which nothing opens for writing",
                 ];
                 return Err(refuse_at(&rule.from, reason.concat()));
             } else {

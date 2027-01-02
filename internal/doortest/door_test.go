@@ -290,7 +290,7 @@ func TestTheDoorRefusesWhatTheTentDoesNotOpen(t *testing.T) {
 		{name: "only for reading", folder: "shown", script: commit, want: "_tenter/policy.yaml:"},
 		{name: "outside --write", folder: "open", script: commit, options: []string{"--write", "../other"}, want: "--write"},
 		{name: "a .git file of the agent's", folder: "open",
-			script: `mkdir fake && echo "gitdir: $PWD/.git" > fake/.git && cd fake && ` + commit, want: "open/fake/.git was not known"},
+			script: `mkdir fake && echo "gitdir: $PWD/.git" > fake/.git && cd fake && ` + commit, want: "open/fake/.git leads to the git folder"},
 		{name: "a variable about paths", folder: "open", script: "GIT_GLOB_PATHSPECS=1 git add file", want: "env -u GIT_GLOB_PATHSPECS"},
 		{name: "no message", folder: "open", script: "git commit --allow-empty", want: "give it with -m"},
 		{name: "a setting", folder: "open", script: "git -c core.editor=x commit -m x", want: "core.editor=x"},

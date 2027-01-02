@@ -6,9 +6,9 @@
 mod files;
 mod lenders;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 /// The name of the git folder of a repository, and of the file that leads to the one of a worktree or submodule.
@@ -92,6 +92,56 @@ pub fn submodule(folder: &Path, git_folders: &[PathBuf]) -> Option<Checkout> {
     })
 }
 
+/// Where a `.git` file that is not a real worktree's leads.
+#[derive(Debug)]
+pub struct SetApart {
+    /// The git folder with the history, looked up.
+    pub git_folder: PathBuf,
+    /// The full path that the file writes, with the links it goes through.
+    pub written: PathBuf,
+}
+
+/// Returns the full path that the `.git` file in `folder` writes, with its links and each `..` as written.
+/// It returns nothing when there is no such file, and looks up nothing that the path names.
+pub fn path_in_git_file(folder: &Path) -> Option<PathBuf> {
+    written_path(&folder.join(GIT_NAME), LINK_PREFIX)
+}
+
+/// Returns the full path of the `.git` file that the worktree's record in `record` writes,
+/// with its links and each `..` as written.
+/// It returns nothing when there is no such record, and looks up nothing that the path names.
+pub fn path_in_record(record: &Path) -> Option<PathBuf> {
+    written_path(&record.join("gitdir"), b"")
+}
+
+/// Returns where the `.git` file in `folder` leads, when that is a history and `folder` is no real worktree.
+/// The git folder need not point back, so the file may be false. A submodule has such a file too.
+/// The path of `folder` must be looked up.
+pub fn set_apart(folder: &Path) -> Option<SetApart> {
+    let written = path_in_git_file(folder)?;
+    if worktree(folder).is_some() {
+        return None;
+    }
+    let named = fs::canonicalize(&written).ok()?;
+    // A worktree that was moved by hand still uses the repository of its old record.
+    let git_folder = read_path(&named.join("commondir"), b"").unwrap_or(named);
+    has_history(&git_folder).then_some(SetApart {
+        git_folder,
+        written,
+    })
+}
+
+/// Reports whether `path` is a git folder with a history of its own,
+/// also when `objects` or `refs` there is a link to a folder.
+fn has_history(path: &Path) -> bool {
+    let leads_to_folder =
+        |name: &str| fs::metadata(path.join(name)).is_ok_and(|found| found.is_dir());
+    files::is_file(&path.join("HEAD"))
+        && leads_to_folder("objects")
+        && leads_to_folder("refs")
+        && !files::exists(&path.join("commondir"))
+}
+
 /// Returns the top folders of the worktrees that the repository with `git_folder` keeps a record of.
 /// Those that are gone are left out.
 pub fn checkouts(git_folder: &Path) -> Vec<PathBuf> {
@@ -151,16 +201,26 @@ fn configured_folder(git_folder: &Path) -> Option<PathBuf> {
 
 /// Returns the looked-up path that `file` holds after `prefix`, when it leads to something.
 fn read_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
+    fs::canonicalize(written_path(file, prefix)?).ok()
+}
+
+/// Returns the full path that `file` holds after `prefix`, with its links as they are written.
+fn written_path(file: &Path, prefix: &[u8]) -> Option<PathBuf> {
     let content = files::read_small_file(file)?;
     let mut path = content.strip_prefix(prefix)?;
     while let [rest @ .., b'\r' | b'\n'] = path {
         path = rest;
     }
-    look_up_from(folder_of(file), path)
+    full_path_from(folder_of(file), path)
 }
 
 /// Looks up `path`, which starts in `folder` when it is relative, and returns nothing when it leads to nothing.
 fn look_up_from(folder: &Path, path: &[u8]) -> Option<PathBuf> {
+    fs::canonicalize(full_path_from(folder, path)?).ok()
+}
+
+/// Returns `path` as a full path, which starts in `folder` when it is relative, and nothing for an empty one.
+fn full_path_from(folder: &Path, path: &[u8]) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
     }
@@ -170,5 +230,5 @@ fn look_up_from(folder: &Path, path: &[u8]) -> Option<PathBuf> {
         full.push(b'/');
     }
     full.extend_from_slice(path);
-    fs::canonicalize(OsStr::from_bytes(&full)).ok()
+    Some(PathBuf::from(OsString::from_vec(full)))
 }

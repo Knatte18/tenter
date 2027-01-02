@@ -68,6 +68,8 @@ pub struct Search<'a> {
     pub git_paths: Vec<Vec<u8>>,
     /// Each link that has the place of a protected name.
     pub linked_names: Vec<Vec<u8>>,
+    /// Each link on the way that a `.git` file writes to its git folder, with that file.
+    pub git_file_links: Vec<(Vec<u8>, Vec<u8>)>,
     /// Every link in the folders that the search went through.
     pub links: Vec<LinksIn>,
     /// Each link that a bare name under `exclude` covers and that leads to what counts as missing,
@@ -75,8 +77,11 @@ pub struct Search<'a> {
     pub missing_targets: Vec<(Source, ExcludedLink<'a>)>,
     pub protected_names: Vec<Vec<u8>>,
     pub checkouts: Vec<Checkout>,
-    /// The git folder of each repository that a worktree among `checkouts` belongs to.
+    /// The git folder of each repository that a worktree among `checkouts` belongs to,
+    /// and each git folder that another `.git` file leads to.
     pub common_folders: Vec<Vec<u8>>,
+    /// The git folder and the top folder of each checkout that lies in the git folder its `.git` file leads to.
+    pub checkouts_inside: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// What is left to look at.
@@ -165,6 +170,7 @@ impl Gathered<'_> {
         search.searched.clear();
         search.git_paths.clear();
         search.linked_names.clear();
+        search.git_file_links.clear();
         search.links.clear();
         search.missing_targets.clear();
         search.protected_names.clear();

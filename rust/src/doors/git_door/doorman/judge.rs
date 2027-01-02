@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::finished::{Kind, List, Place, Repository};
 use crate::list::{FullPath, is_covered};
 use crate::look_up::{as_path, clean, join, look_up, parent};
-use crate::repositories::{Checkout, around};
+use crate::repositories::{Checkout, around, path_in_git_file, path_in_record};
 
 /// What ends a refusal about something that has changed since the tent was started.
 pub(super) const NEW_TENT_ADVICE: &str = "someone outside must look at it and start a new tent";
@@ -44,6 +44,7 @@ pub(crate) fn find_in(list: &List, folder: &[u8]) -> Result<Checkout, Vec<u8>> {
     {
         return Err(unknown());
     }
+    refuse_set_apart(list, folder)?;
     let listed = list
         .repositories
         .iter()
@@ -61,6 +62,80 @@ pub(crate) fn find_in(list: &List, folder: &[u8]) -> Result<Checkout, Vec<u8>> {
     };
     check_folder(&checkout, top.as_bytes(), folder)?;
     Ok(checkout)
+}
+
+/// Refuses a folder below a `.git` file that writes a path into a git folder of the list,
+/// unless the list has the folder around that file as a checkout,
+/// or the path is that of a submodule or of a worktree's record that names the file.
+/// What it answers depends only on what the tent can see.
+fn refuse_set_apart(list: &List, folder: &[u8]) -> Result<(), Vec<u8>> {
+    let is_readable = |path: &[u8]| {
+        let place = list.decide(path);
+        place.is_some_and(|place| place.kind.is_readable())
+    };
+    let holder = as_path(folder)
+        .ancestors()
+        .find(|around| fs::symlink_metadata(around.join(".git")).is_ok())
+        .filter(|holder| {
+            let holder = holder.as_os_str().as_bytes();
+            is_readable(holder) && is_readable(&join(holder, b".git"))
+        });
+    let Some(holder) = holder else {
+        return Ok(());
+    };
+    let is_listed = list.repositories.iter().any(|one| {
+        let top = one.folder.as_ref();
+        top.is_some_and(|top| top.as_path() == holder)
+    });
+    if is_listed {
+        return Ok(());
+    }
+    let Some(written) = path_in_git_file(holder) else {
+        return Ok(());
+    };
+    // The path is read as text, since looking it up would tell what is there outside the tent.
+    let named = clean(written.as_os_str().as_bytes());
+    let git_folder = list
+        .repositories
+        .iter()
+        .map(|one| one.git_folder.as_bytes())
+        .filter(|own| is_covered(named.as_os_str().as_bytes(), own) && is_readable(own))
+        .max_by_key(|own| own.len());
+    let Some(git_folder) = git_folder else {
+        return Ok(());
+    };
+    // One made since the tent started gets the advice to start a new tent.
+    if is_submodule_or_worktree(list, &named, as_path(git_folder), holder) {
+        return Ok(());
+    }
+    Err(words(&[
+        &join(holder.as_os_str().as_bytes(), b".git"),
+        b" leads to the git folder ",
+        git_folder,
+        b", and the git doorman follows no such file, since an agent can make one: \
+          have the command run outside the tent",
+    ]))
+}
+
+/// Reports whether `named`, which lies in `git_folder`, is the git folder of a submodule,
+/// or the record of a worktree whose `.git` file lies in `holder`.
+/// A record behind a link, or one that the list does not let the agent read, counts as none.
+fn is_submodule_or_worktree(list: &List, named: &Path, git_folder: &Path, holder: &Path) -> bool {
+    let below = named.strip_prefix(git_folder).ok();
+    let is_submodule = below.is_some_and(|below| {
+        let mut above = below.components().rev().skip(1);
+        above.any(|part| part.as_os_str() == "modules")
+    });
+    let bytes = named.as_os_str().as_bytes();
+    // The record is read outside the tent, so a link on the way to it could lead anywhere.
+    let is_record = named.parent() == Some(git_folder.join("worktrees").as_path())
+        && look_up(named).is_ok_and(|found| found.exists && found.path == bytes)
+        && list
+            .decide(&join(bytes, b"gitdir"))
+            .is_some_and(|place| place.kind.is_readable())
+        && path_in_record(named)
+            .is_some_and(|written| clean(written.as_os_str().as_bytes()) == holder.join(".git"));
+    is_submodule || is_record
 }
 
 /// Refuses a checkout whose files the agent may not change, or whose git folder is not locked.

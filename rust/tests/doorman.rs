@@ -288,6 +288,7 @@ fn git(folder: &Path, arguments: &[&str]) {
 
 /// Returns a finished list in its JSON form, with these places and repositories in the folder.
 /// A place that was decided names line 3 of `policy`, and a later place of a path takes the place of an earlier one.
+/// A repository with an empty folder has no files checked out.
 fn finished(base: &Path, places: &[(&str, &str)], repositories: &[(&str, &str, &str)]) -> Value {
     let path = |name: &str| raw(base.join(name).as_os_str().as_bytes());
     let mut list = right_list()["finished"].take();
@@ -314,7 +315,7 @@ fn finished(base: &Path, places: &[(&str, &str)], repositories: &[(&str, &str, &
         .iter()
         .map(|&(folder, git_folder, common_folder)| {
             json!({
-                "folder": path(folder),
+                "folder": (!folder.is_empty()).then(|| path(folder)),
                 "git_folder": path(git_folder),
                 "common_folder": path(common_folder),
                 "narrowed_by_write": folder == "narrowed",
@@ -353,16 +354,54 @@ fn finds_the_checkout_that_the_tent_may_change() {
     }
     fs::remove_file(base.join("replaced/.git")).unwrap();
     git(&base.join("replaced"), &["init", "-q"]);
-    for name in ["main/deep", "main/inner/deep", "main/made/sub"] {
+    for name in [
+        "main/deep",
+        "main/inner/deep",
+        "main/made/sub",
+        "main/apart/deep",
+    ] {
         fs::create_dir_all(base.join(name)).unwrap();
     }
+    git(
+        &base.join("main/apart"),
+        &["init", "-q", "--separate-git-dir", "../../store"],
+    );
     fs::write(base.join("main/made/.git"), "").unwrap();
+    // The path goes through a folder that is not there, which the answer must not tell.
+    fs::create_dir(base.join("main/false")).unwrap();
+    let written = format!("gitdir: {}/absent/../store\n", base.to_str().unwrap());
+    fs::write(base.join("main/false/.git"), written).unwrap();
     symlink(base.join("main"), base.join("link")).unwrap();
+    // A submodule and a worktree that were made since the tent started, as git writes them with relative paths.
+    for (name, written) in [
+        ("main/fresh", "modules/fresh"),
+        ("main/late", "worktrees/late"),
+    ] {
+        fs::create_dir(base.join(name)).unwrap();
+        fs::write(
+            base.join(name).join(".git"),
+            format!("gitdir: ../.git/{written}\n"),
+        )
+        .unwrap();
+    }
+    fs::create_dir_all(base.join("main/.git/worktrees/late")).unwrap();
+    let record = "../../../late/.git\n";
+    fs::write(base.join("main/.git/worktrees/late/gitdir"), record).unwrap();
+    // A record behind a link, which leads to a folder that no line of the list opens.
+    fs::create_dir(base.join("hidden")).unwrap();
+    fs::write(base.join("hidden/gitdir"), "../../../linked/.git\n").unwrap();
+    symlink(base.join("hidden"), base.join("main/.git/worktrees/linked")).unwrap();
+    fs::create_dir(base.join("main/linked")).unwrap();
+    let written = "gitdir: ../.git/worktrees/linked\n";
+    fs::write(base.join("main/linked/.git"), written).unwrap();
 
     let places = [
         ("main", "write"),
         ("main/.git", "locked"),
         ("main/inner/.git", "locked"),
+        ("main/apart/.git", "locked"),
+        ("main/false/.git", "locked"),
+        ("store", "locked"),
         ("tree", "write"),
         ("tree/.git", "locked"),
         ("replaced", "write"),
@@ -382,6 +421,7 @@ fn finds_the_checkout_that_the_tent_may_change() {
         own("read-only", "read-only/.git"),
         own("narrowed", "narrowed/.git"),
         own("unlocked", "unlocked/.git"),
+        own("", "store"),
     ];
 
     const UNKNOWN: &str = " lies in no repository that was there when this tent started";
@@ -439,6 +479,37 @@ fn finds_the_checkout_that_the_tent_may_change() {
             None,
             "main/made/sub",
             Err(format!("@/main/made/.git was not known as a repository {CHANGED}")),
+        ),
+        (
+            None,
+            "main/apart/deep",
+            Err("@/main/apart/.git leads to the git folder @/store, and the git doorman follows no such file, \
+                 since an agent can make one: have the command run outside the tent"
+                .into()),
+        ),
+        (
+            None,
+            "main/false",
+            Err("@/main/false/.git leads to the git folder @/store, and the git doorman follows no such file, \
+                 since an agent can make one: have the command run outside the tent"
+                .into()),
+        ),
+        (
+            None,
+            "main/fresh",
+            Err(format!("@/main/fresh/.git was not known as a repository {CHANGED}")),
+        ),
+        (
+            None,
+            "main/late",
+            Err(format!("@/main/late/.git was not known as a repository {CHANGED}")),
+        ),
+        (
+            None,
+            "main/linked",
+            Err("@/main/linked/.git leads to the git folder @/main/.git, and the git doorman follows no such file, \
+                 since an agent can make one: have the command run outside the tent"
+                .into()),
         ),
         (None, "main/.git/refs", Err("@/main/.git/refs lies in a git folder".into())),
         (None, "main/deep/..", unknown("main/deep/..")),

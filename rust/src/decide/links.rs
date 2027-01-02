@@ -14,7 +14,8 @@ use crate::policy::PathLine;
 
 impl<'a> Gathered<'a> {
     /// Refuses the links that `decided` lets an agent replace.
-    /// They are those that a line opens something through, and those that have the place of a protected name.
+    /// They are those that a line opens something through, those that have the place of a protected name,
+    /// and those on the way that a `.git` file writes.
     pub fn check_links(&self, decided: &Decisions) -> Result<(), Refused> {
         let replaceable = |path: &[u8]| {
             let around = decided.nearest(parent(path));
@@ -40,8 +41,22 @@ impl<'a> Gathered<'a> {
             let Some(around) = replaceable(path) else {
                 continue;
             };
-            let end = b" is a link, and tenter cannot lock or close a name that an agent can replace: remove the link";
+            let end =
+                b" is a link, and tenter cannot lock or close a name that an agent can replace: \
+                        put what it leads to in its place";
             return Err(refuse_at(&around.from, [path, &end[..]].concat()));
+        }
+        for (link, git_file) in &self.search.git_file_links {
+            let Some(around) = replaceable(link) else {
+                continue;
+            };
+            let reason: [&[u8]; 4] = [
+                git_file,
+                b" leads through the link ",
+                link,
+                b", which an agent can replace: name what the link leads to in that file",
+            ];
+            return Err(refuse_at(&around.from, reason.concat()));
         }
         Ok(())
     }

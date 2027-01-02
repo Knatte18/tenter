@@ -592,6 +592,17 @@ Tenter therefore follows a `.git` file only when both of these hold, with links 
 An agent cannot put a folder there, since that repository is locked or not in its tent.
 Every other `.git` file is locked, but not followed.
 
+**The git folder that such a file leads to is locked too when it lies in an opened folder**,
+as after `git init --separate-git-dir`, or when a worktree was moved by hand.
+This opens nothing, so an agent gains nothing by a false `.git` file.
+No tent starts when a link on the way that the file writes lies in a folder open for writing,
+since an agent could put a git folder of its own in its place.
+When the git folder was open for writing, tenter names it in one line at the start.
+The git door takes no command in such a checkout:
+nothing shows that the two belong together, and an agent could otherwise commit in a repository of its choice.
+When the file writes the way to that git folder without a link,
+the refusal says to have the command run outside the tent.
+
 An agent can make a whole false repository, with its worktree, in a folder it can write in.
 What counts as a repository therefore only locks a folder, and never leaves a name in it open that a line closes.
 

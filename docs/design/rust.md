@@ -942,7 +942,7 @@ These pieces decide what a tent holds, and what git may do:
 | `camp_path.rs` | Settles the camp's path for `tenter up` |
 | `policy` | Holds the rules of a policy and a pack, and adds one value to the text of a policy |
 | `packs` | Copies and replaces the shipped packs |
-| `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them, and which repositories lend objects to one |
+| `repositories` | Knows a repository, a worktree and a submodule by the files that git keeps for them, the git folder that any other `.git` file leads to, and which repositories lend objects to one |
 | `sha256.rs` | Works out the checksums. It guards no secret, so it is no library |
 | `finished` | Holds the finished list and the look-ups in it, and reads what is settled |
 | `decide` | Makes the finished list from the policy and its packs, finds the protected names that were made in a tent, the links that lead out of it, and why a program was not found. It also checks the program and the `PATH` of a `renew` |

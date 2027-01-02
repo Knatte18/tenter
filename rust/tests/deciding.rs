@@ -1172,7 +1172,7 @@ fn refuses_lines_with_file_and_line() {
         ("--write outside the policy", &[], narrowed("write: [.]", "home"), "", 0, "--write"),
         ("--write in a locked folder", &[], narrowed("write: [.]", "project/.git"), "", 0, "--write"),
         ("protected name is a link", &["project/.vscode -> real"], asked("write: [.]"), "policy", 2,
-            ".vscode is a link"),
+            ".vscode is a link, and tenter cannot lock or close a name that an agent can replace: put what it leads to in its place"),
         ("_tenter is a link", &["cache/_tenter -> x"], packed("", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2,
             "_tenter is a link"),
         (".tenter is a link", &["cache/.tenter -> x"], packed("", "env: [A=2]\nwrite: [BASE/cache]"), "pack", 2,
@@ -1391,7 +1391,7 @@ fn refuses_lines_with_file_and_line() {
 fn locks_or_opens_the_repositories_of_worktrees() {
     let tree = [
         "project/main/", "project/false/", "project/made/", "far/main/", "project/fake/HEAD", "project/fake/objects/",
-        "project/fake/refs/", "project/fake/.env", "project/fake/worktrees/w/",
+        "project/fake/refs/", "project/fake/.env", "project/fake/worktrees/w/", "project/apart/",
     ];
     let machine = Machine::new("worktrees", &tree);
     let at = |path: &str| machine.base.join(path);
@@ -1409,6 +1409,14 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     git(&at("far"), &["clone", "-q", "--bare", "main", "bare"]);
     git(&at("far/bare"), &["worktree", "add", "-q", &full("project/near"), "-b", "near"]);
     git(&at("far/bare"), &["worktree", "add", "-q", &full("far/bare/other"), "-b", "other"]);
+    git(&at("project/apart"), &["init", "-q", "--separate-git-dir", &full("project/store")]);
+    // Git also uses a git folder whose objects lie behind a link.
+    fs::rename(at("project/store/objects"), at("project/objects-of-store")).unwrap();
+    symlink("../objects-of-store", at("project/store/objects")).unwrap();
+    // A worktree that was moved by hand still uses its repository, but the record there names the old place.
+    git(&at("project"), &["clone", "-q", "--bare", "main", "old.git"]);
+    git(&at("project/old.git"), &["worktree", "add", "-q", &full("project/was")]);
+    fs::rename(at("project/was"), at("project/moved")).unwrap();
     let written = [
         ("project/false/.git", "gitdir: BASE/far/main/.git/worktrees/far\n"),
         ("project/made/.git", "gitdir: ../fake/worktrees/w\n"),
@@ -1439,16 +1447,24 @@ fn locks_or_opens_the_repositories_of_worktrees() {
     let without_pack = list_of(started("pack"));
     let places = machine.describe(&without_pack);
     assert!(!places.iter().any(|place| place.contains(" far/")), "{places:?}");
-    assert_eq!(without_pack["notes"], json!([]));
+    let notes_of = |list: &Value| -> Vec<String> {
+        list["notes"].as_array().unwrap().iter().map(|note| machine.short(note)).collect()
+    };
+    let notes = notes_of(&without_pack);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].starts_with("project/apart/.git leads to the git folder project/store,"), "{notes:?}");
+    assert!(notes[1].starts_with("project/moved/.git leads to the git folder project/old.git,"), "{notes:?}");
 
     let list = list_of(started("git"));
     let want = [
         "locked camp/_tenter", "read far/bare", "closed-folder far/bare/other", "read far/main/.git",
-        "put-in home/start.json policy:4", "write project policy:2", "locked project/fake",
+        "put-in home/start.json policy:4", "write project policy:2", "locked project/apart/.git", "locked project/fake",
         "closed-file project/fake/.env policy:3", "locked project/false/.git", "locked project/far/.git",
         "locked project/made/.git", "locked project/main/.git", "locked project/main/lib/.git",
-        "locked project/near/.git", "locked project/shop.git", "write project/shop.git/inner policy:2",
-        "locked project/shop.git/inner/.git", "closed-file project/shop.git/x.pem policy:3", "locked project/tree/.git",
+        "locked project/moved/.git", "locked project/near/.git", "locked project/old.git",
+        "locked project/shop.git", "write project/shop.git/inner policy:2",
+        "locked project/shop.git/inner/.git", "closed-file project/shop.git/x.pem policy:3", "locked project/store",
+        "locked project/tree/.git",
     ];
     assert_eq!(machine.describe(&list), want);
     let repositories: Vec<String> = list["repositories"].as_array().unwrap().iter()
@@ -1459,7 +1475,9 @@ fn locks_or_opens_the_repositories_of_worktrees() {
         .collect();
     let want = [
         " project/fake project/fake",
+        " project/old.git project/old.git",
         " project/shop.git project/shop.git",
+        " project/store project/store",
         "project/far far/main/.git/worktrees/far far/main/.git",
         "project/made project/fake/worktrees/w project/fake",
         "project/main project/main/.git project/main/.git",
@@ -1469,8 +1487,8 @@ fn locks_or_opens_the_repositories_of_worktrees() {
         "project/tree project/main/.git/worktrees/tree project/main/.git",
     ];
     assert_eq!(repositories, want);
-    let notes: Vec<String> = list["notes"].as_array().unwrap().iter().map(|note| machine.short(note)).collect();
-    assert_eq!(notes.len(), 2, "{notes:?}");
+    let notes = notes_of(&list);
+    assert_eq!(notes.len(), 4, "{notes:?}");
     assert!(notes[0].contains("far/main/.git for reading"), "{notes:?}");
     assert!(notes[1].contains("far/bare for reading"), "{notes:?}");
     let put_in = list["places"].as_array().unwrap().iter()
@@ -1478,18 +1496,41 @@ fn locks_or_opens_the_repositories_of_worktrees() {
         .map(|place| read(&place["content"]));
     assert_eq!(put_in, Some(machine.filled(r#"{"BASE/project/main": 1}"#)));
 
-    // A line that opens the hooks of a locked repository is refused.
-    let said = refusal_of(asked("write: [., ./shop.git/hooks]", "pack"));
-    assert!(said.starts_with("policy:2: "), "{said}");
+    // A line that opens the hooks of a locked repository is refused, also of one that is not open itself.
+    fs::create_dir(at("project/outlying")).unwrap();
+    git(&at("project/outlying"), &["init", "-q", "--separate-git-dir", &full("far/store")]);
+    for policy in ["write: [., ./shop.git/hooks]", "write: [., ./store/hooks]", "write: [., BASE/far/store/hooks]"] {
+        let said = refusal_of(asked(policy, "pack"));
+        assert!(said.starts_with("policy:2: "), "{said}");
+    }
     // The .git of the worktree in the bare folder is not open, and the line opens only a part of that worktree.
     list_of(asked("write: [., BASE/far/bare/other/src]", "pack"));
     let closed_git = list_of(asked("write: [.]\nexclude: [.git]", "pack"));
-    assert!(machine.describe(&closed_git).contains(&"locked project/shop.git".to_owned()));
+    for locked in ["locked project/shop.git", "locked project/store"] {
+        assert!(machine.describe(&closed_git).contains(&locked.to_owned()), "{locked}");
+    }
     // An agent could have made a folder in worktrees/ that a line opens for writing, so it vouches for nothing.
     let open_folder = list_of(asked("write: [., BASE/far/bare/worktrees/near]", "git"));
     let places = machine.describe(&open_folder);
     assert!(places.contains(&"locked project/near/.git".to_owned()), "{places:?}");
     assert!(!places.contains(&"read far/bare".to_owned()), "{places:?}");
+
+    // A worktree that was moved by hand inside its own repository can still be opened.
+    git(&at("far"), &["clone", "-q", "--bare", "main", "own"]);
+    git(&at("far/own"), &["worktree", "add", "-q", &full("far/own/was")]);
+    fs::rename(at("far/own/was"), at("far/own/moved")).unwrap();
+    list_of(asked("write: [., BASE/far/own/moved]", "pack"));
+    let said = refusal_of(asked("write: [., BASE/far/own/moved, BASE/far/own/hooks]", "pack"));
+    assert!(said.starts_with("policy:2: "), "{said}");
+
+    // A link on the way to a git folder must be one that the agent cannot replace.
+    fs::create_dir(at("project/through")).unwrap();
+    symlink("store", at("project/way-to-store")).unwrap();
+    fs::write(at("project/through/.git"), "gitdir: ../way-to-store\n").unwrap();
+    let said = refusal_of(asked("write: [.]", "pack"));
+    assert!(said.contains("project/through/.git leads through the link "), "{said}");
+    assert!(said.contains("project/way-to-store"), "{said}");
+    fs::remove_file(at("project/through/.git")).unwrap();
 
     git(&at("project"), &["clone", "-q", "--shared", &full("far/main"), "borrower"]);
     std::os::unix::fs::symlink("main", at("far/alias")).unwrap();
