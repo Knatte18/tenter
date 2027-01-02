@@ -153,9 +153,10 @@ func TestPushSendsOnlyTheCheckedOutBranchToItsOwnName(t *testing.T) {
 		{"tree", commit + "git push", "of-tree", "of-tree is pushed"},
 		{"main", "git switch -qc same main && git push", "same", "same is pushed"},
 	}
+	shell := project.OpenShell(t)
 	for _, tt := range sent {
 		before := branchesOf(t, farMain)
-		got := project.InTent(t, tt.folder, tt.script)
+		got := shell.Run(t, tt.folder, tt.script)
 		mustHideLogin(t, got)
 		if got.Code != 0 || !strings.Contains(got.Errors, tt.said) {
 			t.Errorf("%s: it ended with %d and said %q; want %q", tt.script, got.Code, got.Errors, tt.said)
@@ -204,12 +205,13 @@ func TestPushSendsOnlyTheCheckedOutBranchToItsOwnName(t *testing.T) {
 	}
 	before := all()
 	for _, tt := range refused {
-		got := project.InTent(t, tt.folder, tt.script)
+		got := shell.Run(t, tt.folder, tt.script)
 		mustHideLogin(t, got)
 		if got.Code == 0 || !strings.Contains(got.Errors, tt.said) {
 			t.Errorf("%s: it ended with %d and said %q; want %q", tt.script, got.Code, got.Errors, tt.said)
 		}
 	}
+	mustHideLogin(t, shell.End(t))
 	if after := all(); after != before {
 		t.Errorf("after the refusals, the branches there are\n%s; want\n%s", after, before)
 	}

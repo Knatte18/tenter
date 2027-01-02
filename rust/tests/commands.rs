@@ -161,5 +161,19 @@ fn a_build_gets_the_release_tag_or_what_else_tells_it_apart() {
     git(&["commit", "--quiet", "--all", "--message=second"]);
     let commit = git(&["rev-parse", "--short", "HEAD"]);
     assert_eq!(version_of(&source), format!("v1.3.0-1-g{commit}"));
+
+    // Cargo runs the script again only for what it names, so a given commit must leave git's files out.
+    let given = "0123456789abcdef0123456789abcdef01234567";
+    let told = printed_by(
+        shielded(&script)
+            .env("CARGO_MANIFEST_DIR", source.join("rust"))
+            .env("TENTER_GIVEN_COMMIT", given),
+    );
+    let want = [
+        "cargo::rerun-if-env-changed=TENTER_GIVEN_COMMIT",
+        &format!("cargo::rustc-env=TENTER_VERSION=of the given commit {given}"),
+        &format!("cargo::rustc-env=TENTER_COMMIT={given}"),
+    ];
+    assert_eq!(told.lines().collect::<Vec<_>>(), want);
     fs::remove_dir_all(&folder).unwrap();
 }

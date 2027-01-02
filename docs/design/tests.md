@@ -51,6 +51,9 @@ The tests in Rust also run the build script on a throwaway repository, and check
 The commands are otherwise tested in Go, on real camps.
 The tests in Go that make a project build `tenter` with `cargo build --release --locked --workspace`,
 so they fail on a machine without Cargo.
+They do so in `target/go-tests`, with [a given commit](rust.md#the-version-of-a-build) that is always the same,
+so Cargo builds again only after a change in what `tenter` is built from.
+The first test of each package waits for that build, which counts in the time of the package.
 That also builds [the second small program](rust.md#tests), which does the commands in those tests,
 with times that a test can shorten and a renewal that a test can play.
 Every tent and git room there is made by the released `tenter`.
@@ -102,6 +105,8 @@ The tests start tents, so they run outside the tents.
   and its test hands it the times.
   The process that renews a login reads the real clock,
   so its test of the three minutes before the end of a key gives the key an end a minute to each side.
+  The attack that swaps files while git works rests a millisecond after each swap,
+  which sets its pace and leaves the processor to git. No test waits for that.
   The git doorman's limit on a command, and on a push, is long in every test but those that wait for it.
   The camp daemon gets its limits from [the second small program](rust.md#tests).
 - Nothing needs the internet, but for the tests with the real Claude.

@@ -113,9 +113,10 @@ func TestCommandsOnBranchesAndCommitsDoWhatGitDoes(t *testing.T) {
 		{"tree", "git switch -c new-4 && git reset --hard topic", "new-4", "on topic", "", ""},
 		{"tree", "git cherry-pick topic && git revert --no-edit HEAD", "of-tree", `Revert "on topic"`, "", ""},
 	}
+	shell := project.OpenShell(t)
 	for _, tt := range tests {
 		folder := filepath.Join(project.Folder, tt.folder)
-		got := project.InTent(t, tt.folder, tt.script)
+		got := shell.Run(t, tt.folder, tt.script)
 		branch := strings.TrimSpace(tenttest.GitOutside(t, folder, "branch", "--show-current"))
 		subject := strings.TrimSpace(tenttest.GitOutside(t, folder, "log", "-1", "--format=%s"))
 		status := tenttest.GitOutside(t, folder, "status", "--porcelain")
@@ -133,6 +134,9 @@ func TestCommandsOnBranchesAndCommitsDoWhatGitDoes(t *testing.T) {
 		tenttest.Git(t, folder, "checkout", "--quiet", "--force", own)
 		tenttest.Git(t, folder, "reset", "--quiet", "--hard", "start")
 		tenttest.Git(t, folder, "clean", "--quiet", "-fd")
+	}
+	if said := shell.End(t).Errors; strings.Contains(said, "/run/tenter/") {
+		t.Errorf("the tent as a whole told a path that only the room has:\n%s", said)
 	}
 	if now := settingsOf(t, main); now != settings {
 		t.Errorf("the settings and hooks are\n%s; want\n%s", now, settings)
@@ -447,17 +451,12 @@ func TestNothingPlantedStartsOrLeadsOutWhenBranchesChange(t *testing.T) {
 
 	// The policy opens the whole project, so only the room keeps a swapped folder from leading to beside or the hooks.
 	outside := snapshotOf(t, beside) + snapshotOf(t, beyond)
-	swapped := project.InTent(t, "main", `
-		(while [ ! -e /tmp/stop ]; do
-			for target in ../../beyond ../beside .git/hooks .git; do
-				rm -rf deep; ln -s $target deep; rm -f deep; mkdir -p deep; echo text > deep/file
-			done
-		done) & swapping=$!
+	swapped := project.InTent(t, "main", tenttest.WhileSwapping(t, `
 		for i in 1 2 3 4 5 6 7 8; do
 			git switch -f topic; git checkout -f -; git reset --hard topic; git reset --hard HEAD~1; git clean -f deep
-		done > /dev/null 2>&1
-		: > /tmp/stop; wait $swapping
-		rm -rf deep; git reset -q --hard`)
+		done > /dev/null 2>&1`,
+		"deep", "link:../../beyond", "folder", "link:../beside", "folder", "link:.git/hooks", "folder", "link:.git", "folder")+
+		"rm -rf deep; git reset -q --hard")
 	if swapped.Code != 0 {
 		t.Errorf("after a folder was swapped while git worked, the next command ended with %d: %s", swapped.Code, swapped.Errors)
 	}

@@ -30,6 +30,15 @@ const (
 // The number of the user and the folder of the machine follow it.
 const machineWord = "on-machine"
 
+const (
+	// builtCommit is the commit that the programs in Rust name as their own in a test.
+	// It is the same after each commit, which would otherwise have Cargo build them anew.
+	builtCommit = "0000000000000000000000000000000000000000"
+	// buildFolder is where they are built, seen from the repository.
+	// A build there and one that names the real commit do not undo each other.
+	buildFolder = "target/go-tests"
+)
+
 // rustPrograms holds the full paths of the programs in Rust, as they are in this repository.
 type rustPrograms struct {
 	// maker is the released program, and tester the one that is only for tests.
@@ -119,8 +128,9 @@ var builtRustPrograms = sync.OnceValues(func() (rustPrograms, error) {
 	if err := lookAtRustFiles(root); err != nil {
 		return rustPrograms{}, err
 	}
-	build := exec.Command("cargo", "build", "--release", "--locked", "--workspace", "--message-format=json")
+	build := exec.Command("cargo", "build", "--release", "--locked", "--workspace", "--message-format=json", "--target-dir", buildFolder)
 	build.Dir = root
+	build.Env = append(os.Environ(), "TENTER_GIVEN_COMMIT="+builtCommit)
 	var said bytes.Buffer
 	build.Stderr = &said
 	told, err := build.Output()

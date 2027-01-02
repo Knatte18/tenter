@@ -64,6 +64,11 @@ So after a change elsewhere, such as in a doc, or after its undoing,
 `-dirty` can be wrong until the next such change;
 a build in a fresh clone is always right.
 
+When the variable `TENTER_GIVEN_COMMIT` holds the full name of a commit during the build, `tenter` takes that for its own,
+and prints `tenter of the given commit` with that name.
+Git is then not asked, so another commit causes no new build.
+[The tests in Go](#tests) build with it. A build for a release must not set it.
+
 `rust/build.rs` also hands `tenter` the full name of the commit.
 `tenter-proxy` finds its own in what the Go compiler notes about a build in a clone,
 or in `internal/program/archived-commit`, which `git archive` fills in.

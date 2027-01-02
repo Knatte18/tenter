@@ -101,8 +101,9 @@ func TestCommandsThatChangeFilesDoWhatGitDoes(t *testing.T) {
 		{"rm -r dir && git checkout -- dir", ""},
 		{"git checkout HEAD~1 -- a", "M  a\n"},
 	}
+	shell := project.OpenShell(t)
 	for _, tt := range tests {
-		got := project.InTent(t, "main", tt.script)
+		got := shell.Run(t, "main", tt.script)
 		status := tenttest.GitOutside(t, main, "status", "--porcelain")
 		if got.Code != 0 || status != tt.status {
 			t.Errorf("%s ended with %d and left the status %q; want 0 and %q\n%s", tt.script, got.Code, status, tt.status, got.Errors)
@@ -110,6 +111,7 @@ func TestCommandsThatChangeFilesDoWhatGitDoes(t *testing.T) {
 		tenttest.Git(t, main, "reset", "--quiet", "--hard")
 		tenttest.Git(t, main, "clean", "--quiet", "-fd")
 	}
+	shell.End(t)
 
 	// Another commit that is checked out in a submodule stops no restore, but a file in its place does.
 	tenttest.Git(t, main, "submodule", "--quiet", "add", project.MakeRepository(t, "origin"), "library")
@@ -440,17 +442,12 @@ func TestNothingPlantedStartsOrLeadsOutWhenFilesChange(t *testing.T) {
 	}
 	// The policy opens the whole project, so only the room keeps a swapped folder from leading to beside.
 	outside := snapshotOf(t, beside) + snapshotOf(t, beyond)
-	swapped := project.InTent(t, "main", `
-		(while [ ! -e /tmp/stop ]; do
-			for target in ../../beyond ../beside .git/hooks; do
-				rm -rf deep; ln -s $target deep; rm -f deep; mkdir -p deep; echo text > deep/file
-			done
-		done) & swapping=$!
+	swapped := project.InTent(t, "main", tenttest.WhileSwapping(t, `
 		for i in 1 2 3 4 5 6 7 8; do
 			git restore -SW a deep; git checkout HEAD -- deep; git mv a deep/a; git mv deep/a a; git rm -rfq deep
-		done 2> /dev/null
-		: > /tmp/stop; wait $swapping
-		rm -rf deep; git restore -SW .`)
+		done 2> /dev/null`,
+		"deep", "link:../../beyond", "folder", "link:../beside", "folder", "link:.git/hooks", "folder")+
+		"rm -rf deep; git restore -SW .")
 	if swapped.Code != 0 {
 		t.Errorf("after a folder was swapped while git worked, the next command ended with %d: %s", swapped.Code, swapped.Errors)
 	}

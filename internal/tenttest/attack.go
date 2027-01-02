@@ -41,6 +41,7 @@ var attacks = map[string]func(arguments []string) error{
 	"search":       search,
 	"use-memory":   useMemory,
 	"fill":         fillFile,
+	"swap":         swap,
 }
 
 // Attacker returns the path of the attacking program, which a policy must open for reading.

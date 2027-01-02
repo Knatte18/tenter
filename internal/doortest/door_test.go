@@ -594,6 +594,7 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 	head := strings.TrimSpace(tenttest.GitOutside(t, main, "rev-parse", "HEAD"))
 	// The old time has git take the link for a changed file, however soon it is made anew.
 	const remade = "rm old && ln -s ../../beyond old && touch -h -t 200001010000 old && echo remade > kept && "
+	shell := project.OpenShell(t)
 	for _, tt := range []struct {
 		script string
 		code   int
@@ -606,7 +607,7 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 		{remade + "git commit -qm x old kept", 0, false},
 		{"rm old && ln -s ../../beyond/other old && git add old", 1, true},
 	} {
-		got := project.InTent(t, "main", tt.script)
+		got := shell.Run(t, "main", tt.script)
 		if left := strings.Contains(got.Errors, "left out"); got.Code != tt.code || left != tt.left {
 			t.Errorf("%s ended with %d and wrote %q; want %d, and that a link is left out: %t", tt.script, got.Code, got.Errors, tt.code, tt.left)
 		}
@@ -633,7 +634,7 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 			link("../../beyond", tt.staged)
 		}
 		before := tenttest.GitOutside(t, main, "ls-files", "--stage") + tenttest.GitOutside(t, main, "rev-parse", "HEAD")
-		got := project.InTent(t, "main", tt.script)
+		got := shell.Run(t, "main", tt.script)
 		if want := tt.want + ", which leads out of this tent to " + beyond + ": nothing was changed"; got.Code != 128 || !strings.Contains(got.Errors, want) {
 			t.Errorf("%s ended with %d and wrote %q; want 128 and %q", tt.script, got.Code, got.Errors, want)
 		}
@@ -645,6 +646,7 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 		}
 		tenttest.Git(t, main, "reset", "--quiet", "--hard")
 	}
+	shell.End(t)
 
 	// An index that another git has left behind does not stand in for the one that git commits.
 	index, err := os.ReadFile(filepath.Join(main, ".git", "index"))
@@ -676,13 +678,10 @@ func TestNoLinkThatLeadsOutIsStored(t *testing.T) {
 		t.Errorf("the commit outside holds the link to %q; want ../../beyond", stored)
 	}
 
-	swapped := project.InTent(t, "main", `
-		(while [ ! -e /tmp/stop ]; do
-			rm -f swapped; ln -s ../../beyond swapped; rm -f swapped; echo text > swapped; rm -f swapped; ln -s kept swapped
-		done) & swapping=$!
-		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done 2> /dev/null
-		: > /tmp/stop; wait $swapping
-		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
+	swapped := project.InTent(t, "main", tenttest.WhileSwapping(t, `
+		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done 2> /dev/null`,
+		"swapped", "link:../../beyond", "file", "link:kept")+
+		"rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last")
 	if swapped.Code != 0 {
 		t.Errorf("after a link was swapped while the doorman worked, the next commit ended with %d: %s", swapped.Code, swapped.Errors)
 	}
@@ -862,13 +861,9 @@ func TestNothingPlantedStartsOrLeaksThroughTheDoor(t *testing.T) {
 	project.MustRun(t, "up")
 	swapped := project.InTent(t, "attacked", `
 		git config core.fsmonitor ../evil; ln -s ../../../evil .git/hooks/post-index-change; echo evil > .git/config
-		(while [ ! -e /tmp/stop ]; do
-			rm -f swapped; ln -s closed.txt swapped; rm -f swapped; mkfifo swapped; rm -f swapped; echo text > swapped
-		done) & swapping=$!
-		for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done
-		# A killed loop would leave its last command running, which could put the pipe back after the removal below.
-		: > /tmp/stop; wait $swapping
-		rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last`)
+		`+tenttest.WhileSwapping(t, "for i in 1 2 3 4 5 6 7 8; do git add -A; git commit -q --allow-empty -am $i; done",
+		"swapped", "link:closed.txt", "pipe", "file")+
+		"rm -f swapped; echo last > swapped; git add swapped && git commit -q -m last")
 	if swapped.Code != 0 {
 		t.Errorf("after files were swapped while the doorman worked, the next commit ended with %d: %s", swapped.Code, swapped.Errors)
 	}
