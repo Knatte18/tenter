@@ -33,16 +33,39 @@ func requestFrom(t *testing.T, project *tenttest.Project, request tenttest.Doorm
 	return project.Command(append([]string{"run"}, tenttest.Attack(t, "doorman", string(content), "0")...)...)
 }
 
-// openPipe returns the pipe at path, open for writing, once a program has opened it for reading.
-func openPipe(t *testing.T, path string) *os.File {
+// openPipe returns the pipe at path, open for writing, once the git that answers asked has opened it for reading.
+// The tent asked must be started.
+// Its output and its errors must each go to a strings.Builder; one builder may serve both.
+// No other program may have the pipe open for reading or still come to open it.
+func openPipe(t *testing.T, path string, asked *exec.Cmd) *os.File {
 	t.Helper()
-	var pipe *os.File
-	waitUntil(t, "a program opens the pipe "+path, func() bool {
-		var err error
-		pipe, err = os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-		return err == nil
-	})
-	return pipe
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		pipe, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			return pipe
+		}
+		if time.Now().After(deadline) {
+			// A tent that still runs is then shown as killed.
+			_ = asked.Process.Kill()
+			_ = asked.Wait()
+			t.Fatalf("waited in vain until a program opens the pipe %s: %v: the tent ended with %v, and wrote %q and the errors %q",
+				path, err, asked.ProcessState, asked.Stdout, asked.Stderr)
+		}
+	}
+}
+
+// hasReader reports whether a program has the pipe at path open for reading.
+func hasReader(t *testing.T, path string) bool {
+	t.Helper()
+	pipe, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ENXIO) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe.Close()
+	return true
 }
 
 // processesBelow returns the numbers of all processes that the process given has started, and those that they have.
@@ -139,7 +162,7 @@ func TestGitThatAnswersTheDoormanCanOnlyReadWhatTheTentCan(t *testing.T) {
 	if err := asked.Start(); err != nil {
 		t.Fatal(err)
 	}
-	held := openPipe(t, pipe)
+	held := openPipe(t, pipe, asked)
 	listeningLate := tenttest.ListenAt(t, late)
 	held.Close()
 	if err := asked.Wait(); err != nil {
@@ -282,16 +305,21 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		project.AttackAsGit(t, tt.question, tt.attack)
 		asked := requestFrom(t, project, request)
 		var output strings.Builder
-		asked.Stdout = &output
+		asked.Stdout, asked.Stderr = &output, &strings.Builder{}
 		if err := asked.Start(); err != nil {
 			t.Fatal(err)
 		}
 		if tt.endsTent {
-			held := openPipe(t, pipe)
+			held := openPipe(t, pipe, asked)
 			if err := asked.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			waitUntil(t, "no room is left after "+tt.name, func() bool { return len(roomProcesses(daemon, proxy)) == 0 })
+			// The kernel gives a process another parent when its own ends.
+			// So a git that is still ending may no longer be found below the daemon,
+			// and its open pipe would be taken for that of the next git.
+			waitUntil(t, "no room is left after "+tt.name, func() bool {
+				return len(roomProcesses(daemon, proxy)) == 0 && !hasReader(t, pipe)
+			})
 			held.Close()
 		}
 		_ = asked.Wait()
@@ -311,18 +339,18 @@ func TestQuestionWithoutAnAnswerRefusesTheCommand(t *testing.T) {
 		t.Helper()
 		project.AttackAsGit(t, "check-attr", []string{"wait-at-pipe", path})
 		asked, output := requestFrom(t, project, request), &strings.Builder{}
-		asked.Stdout = output
+		asked.Stdout, asked.Stderr = output, &strings.Builder{}
 		if err := asked.Start(); err != nil {
 			t.Fatal(err)
 		}
 		return asked, output
 	}
 	first, firstOutput := startWaiting(pipe)
-	held := openPipe(t, pipe)
+	held := openPipe(t, pipe, first)
 	next, nextOutput := startWaiting(laterPipe)
 	nextLimit := time.Now().Add(limit)
 	_ = first.Wait()
-	heldLater := openPipe(t, laterPipe)
+	heldLater := openPipe(t, laterPipe, next)
 	held.Close()
 	const stopped = "128 tenter: error: git had not ended after 20s and was stopped"
 	if said := firstOutput.String(); !strings.HasPrefix(said, stopped) {
