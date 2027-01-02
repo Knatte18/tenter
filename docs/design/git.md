@@ -140,6 +140,13 @@ There is no network.
 **A room does not have the other checkouts that the tent opens**, only the one that the command works in and its git folders.
 Each of the others would take time to mount, and could be removed meanwhile.
 Where a folder around one of them is open, a closed folder lies over it.
+One closed folder lies over a whole folder that holds nothing but two or more such checkouts,
+and the command's own checkout is then opened inside it when it lies there too.
+A folder that holds anything else keeps one closed folder for each checkout.
+So does one without the command's own checkout when the repository records a worktree by a relative path,
+since git could then not name that worktree in its answers.
+And when the command names a full path that does not lie in its own checkout,
+each folder keeps one closed folder for each checkout, so that git says the same about that path.
 When the repository borrows objects, through `objects/info/alternates`,
 the room keeps the lender's folder of objects and nothing else of the lender.
 So it does for a repository that lends to the lender. Each stays only where the asking tent can read it.

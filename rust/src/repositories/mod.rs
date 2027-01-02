@@ -28,6 +28,17 @@ pub struct Checkout {
     pub common_folder: PathBuf,
 }
 
+impl Checkout {
+    /// Reports whether the repository keeps a record of a worktree by a relative path.
+    pub fn has_relative_worktrees(&self) -> bool {
+        let records = files::folders_in(&self.common_folder.join("worktrees"));
+        records.iter().any(|record| {
+            let path = files::read_small_file(&record.join("gitdir"));
+            path.is_some_and(|path| !path.starts_with(b"/"))
+        })
+    }
+}
+
 /// Reports whether `path` is a folder that holds a history of its own, whatever it is called.
 pub fn is_git_folder(path: &Path) -> bool {
     files::is_file(&path.join("HEAD"))

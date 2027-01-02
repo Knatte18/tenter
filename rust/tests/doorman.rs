@@ -35,7 +35,7 @@ use tenter::doors::git_door::doorman::request::read_request;
 use tenter::doors::git_door::doorman::rooms::{Asking, Changes, Noting, Room, Run, Stores};
 use tenter::doors::git_door::doorman::settings::Purpose;
 use tenter::doors::git_door::doorman::your_settings::Reader;
-use tenter::repositories::repository;
+use tenter::repositories::{repository, worktree};
 
 use daemons::{Daemon, LiveTent, answer_on, ask_to_serve, connect, install_script};
 use lists::{place, raw, right_list};
@@ -608,13 +608,14 @@ fn rooms(
     bwrap: &Path,
     reports: &Reports,
 ) -> Result<Room, String> {
-    rooms_in(project, &project.folder, places, git, bwrap, reports)
+    rooms_in(project, &project.folder, &[], places, git, bwrap, reports)
 }
 
-/// Does what `rooms` does, for a command that is asked for in the folder.
+/// Does what `rooms` does, for a command that is asked for in the folder and names these paths.
 fn rooms_in(
     project: &Project,
     folder: &Path,
+    paths: &[&[u8]],
     places: &[(&str, &str)],
     git: &Path,
     bwrap: &Path,
@@ -643,6 +644,7 @@ fn rooms_in(
         git,
         bwrap,
         folder,
+        paths,
     };
     let reports = Arc::clone(reports);
     let noting = Noting {
@@ -652,7 +654,10 @@ fn rooms_in(
             reports.lock().unwrap().push(words);
         }),
     };
-    let checkout = repository(&project.folder).unwrap();
+    // A worktree is the checkout of its own commands; every other folder here is asked about as the project's.
+    let checkout = worktree(folder)
+        .or_else(|| repository(&project.folder))
+        .unwrap();
     Room::new(maker, &asking, checkout, noting).map_err(text)
 }
 
@@ -843,8 +848,8 @@ fn a_room_shows_another_checkout_only_when_git_may_need_it() {
     let around = &project.around;
     write(&around.join("beside/file"), "beside\n");
     write(&around.join("beside/other/file"), "other\n");
-    write(&around.join("beside/other/.git/objects/lent"), "of other\n");
-    write(&around.join("beside/next/.git/objects/lent"), "of next\n");
+    write(&around.join("beside/other/.git/objects/lent"), "of-other\n");
+    write(&around.join("beside/next/.git/objects/lent"), "of-next\n");
     write(&around.join("shut/objects/lent"), "of shut\n");
     // The other repository borrows in its turn, once by a relative path and once from what no line opens.
     let shut = around.join("shut/objects");
@@ -852,30 +857,104 @@ fn a_room_shows_another_checkout_only_when_git_may_need_it() {
         &around.join("beside/other/.git/objects/info/alternates"),
         &format!("# next\n../../../next/.git/objects\n{}\n", shut.display()),
     );
+    // These two folders hold nothing but checkouts, one of which is a worktree of the project.
+    for name in ["trees/one", "trees/two", "group/three", "group/four"] {
+        write(&around.join(name).join("file"), &format!("{name}\n"));
+        write(&around.join(name).join(".git/HEAD"), "");
+    }
+    git(
+        &project.folder,
+        &["worktree", "add", "-q", "../group/worktree"],
+    );
     fs::create_dir(around.join("tools")).unwrap();
     let script = around.join("tools/git");
     // The room lets the script start no process, so it uses only what the shell does itself.
-    install_script(
-        &script,
-        "#!/bin/sh\nfor file in beside/file beside/other/file beside/other/.git/objects/lent \
-         beside/next/.git/objects/lent shut/objects/lent\n\
-         do line=none; read -r line < \"$GIT_WORK_TREE/../$file\"; echo \"$line\"; done\n",
+    let content = format!(
+        "#!/bin/sh\ncd '{}'\n\
+         for file in beside/file beside/other/file beside/other/.git/objects/lent \
+         beside/next/.git/objects/lent shut/objects/lent trees/one/file group/three/file group/worktree/kept\n\
+         do line=none; read -r line < \"$file\"; echo \"$line\"; done\n\
+         for folder in beside trees group; do count=0\n\
+         while read -r _ _ _ _ point _; do case \"$point/\" in \"$PWD/$folder/\"*) count=$((count + 1));; esac\n\
+         done < /proc/self/mountinfo; echo \"$folder $count\"; done\n",
+        around.display()
     );
+    install_script(&script, &content);
     let places = [
         ("tools", "read"),
         ("beside", "write"),
         ("beside/other/.git", "locked"),
         ("beside/next/.git", "locked"),
+        ("trees", "write"),
+        ("trees/one/.git", "locked"),
+        ("trees/two/.git", "locked"),
+        ("group", "write"),
+        ("group/three/.git", "locked"),
+        ("group/four/.git", "locked"),
+        ("group/worktree/.git", "locked"),
     ];
     let bwrap = Path::new("/usr/bin/bwrap");
+    // What is changed first, the folder of the command, a path that it names, in which `@` stands for the folder
+    // around all, the first line of each file, and the mounts in each folder.
     let cases = [
-        ("", "beside\nnone\nnone\nnone\nnone\n"),
-        ("lender", "beside\nnone\nof other\nof next\nnone\n"),
-        ("include.path", "beside\nother\nof other\nof next\nnone\n"),
+        (
+            "",
+            "project",
+            "",
+            "beside none none none none none none none",
+            "beside 3 trees 1 group 1",
+        ),
+        (
+            "",
+            "project",
+            ":(exclude)@/trees/*",
+            "beside none none none none none none none",
+            "beside 3 trees 3 group 4",
+        ),
+        (
+            "",
+            "group/worktree",
+            "@/group/worktree/kept",
+            "beside none none none none none none kept",
+            "beside 3 trees 1 group 3",
+        ),
+        (
+            "a relative worktree",
+            "project",
+            "",
+            "beside none none none none none none none",
+            "beside 3 trees 3 group 4",
+        ),
+        // The relative record stays from here on.
+        (
+            "",
+            "group/worktree",
+            "",
+            "beside none none none none none none kept",
+            "beside 3 trees 3 group 3",
+        ),
+        (
+            "lender",
+            "project",
+            "",
+            "beside none of-other of-next none none none none",
+            "beside 5 trees 3 group 4",
+        ),
+        (
+            "include.path",
+            "project",
+            "",
+            "beside other of-other of-next none trees/one group/three kept",
+            "beside 3 trees 3 group 4",
+        ),
     ];
-    for (settings, want) in cases {
+    for (settings, folder, path, files, mounts) in cases {
         match settings {
             "" => {}
+            "a relative worktree" => write(
+                &project.folder.join(".git/worktrees/worktree/gitdir"),
+                "../../../../group/worktree/.git\n",
+            ),
             // A quoted line, in which git reads the octal number as the letter o.
             "lender" => write(
                 &project.folder.join(".git/objects/info/alternates"),
@@ -883,7 +962,14 @@ fn a_room_shows_another_checkout_only_when_git_may_need_it() {
             ),
             name => git(&project.folder, &["config", name, "../shared"]),
         }
-        let mut room = rooms(&project, &places, &script, bwrap, &Reports::default()).unwrap();
+        let reports = Reports::default();
+        let asked_in = around.join(folder);
+        let path = path.replace('@', around.to_str().unwrap());
+        let named = [path.as_bytes()];
+        let mut room = rooms_in(
+            &project, &asked_in, &named, &places, &script, bwrap, &reports,
+        )
+        .unwrap();
         room.open_questions(None).unwrap();
         for changes in [Changes::Nothing, Changes::GitFolder] {
             let run = Run {
@@ -892,7 +978,10 @@ fn a_room_shows_another_checkout_only_when_git_may_need_it() {
             };
             let done = room.run(&run, &Ends::default()).unwrap();
             let output = String::from_utf8_lossy(&done.output);
-            assert_eq!(output, want, "{changes:?} with the setting {settings:?}");
+            let words: Vec<&str> = output.split_whitespace().collect();
+            let want = format!("{files} {mounts}");
+            let case = format!("{changes:?} in {folder} with {path:?} and {settings:?}");
+            assert_eq!(words.join(" "), want, "{case}");
         }
     }
 }
@@ -1502,7 +1591,7 @@ fn covers_the_other_repositories_in_the_checkout() {
         // Collecting the parts drops the slash that joining an empty name adds.
         let asked_in: PathBuf = folder.join(asked).components().collect();
         let reports = Reports::default();
-        let mut room = rooms_in(&project, &asked_in, &[], git_path, bwrap, &reports).unwrap();
+        let mut room = rooms_in(&project, &asked_in, &[], &[], git_path, bwrap, &reports).unwrap();
         room.open_questions(None).unwrap();
         let got = room.take_covers(&Ends::default());
         match want {

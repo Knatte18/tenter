@@ -4,7 +4,8 @@
 //! When it can write in the files, no path that an agent can know leads to a git folder that it can write in.
 //! It also runs git in the room for the command, and notes it meanwhile.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -24,6 +25,7 @@ use super::judge::NEW_TENT_ADVICE;
 use super::links::StoredLink;
 use super::maker::{Folder, Maker, could_not_run, how_it_went, random_name};
 use super::notes::{Broken, Noted};
+use super::pathspecs::read_pathspec;
 use super::questions::Questions;
 use super::read_list;
 use super::settings::Own;
@@ -34,7 +36,7 @@ use crate::finished::{Kind, List, Place};
 use crate::list::{
     ForRoom, FullPath, Moved, Program, RoomPlaces, Text, User, Variable, is_covered,
 };
-use crate::look_up::{Found, as_path, join, look_up, name_of, parent};
+use crate::look_up::{Found, as_path, clean, join, look_up, name_of, parent};
 use crate::repositories::{Checkout, checkouts};
 use crate::rooms::Order;
 use crate::tent::open::without_links;
@@ -78,6 +80,8 @@ pub struct Asking<'a> {
     pub bwrap: &'a Path,
     /// The looked-up path of the working folder.
     pub folder: &'a Path,
+    /// The paths that the command names, each as the agent wrote it.
+    pub paths: &'a [&'a [u8]],
 }
 
 /// How a command that may write is noted.
@@ -243,7 +247,7 @@ impl Room {
             .as_deref()
             .expect("a command works in a checkout that has files");
         let kept = without_programs(&list, &git.path, top.as_os_str().as_bytes());
-        let kept = without_other_checkouts(kept, &list, &checkout, &git.path);
+        let kept = without_other_checkouts(kept, &list, &checkout, &git.path, asking.paths);
         let places = only_for_reading(kept)?;
         let attributes = take_attributes(&checkout.common_folder)?;
         let name = random_name().map_err(|error| could_not_run(error.to_string().as_bytes()))?;
@@ -810,7 +814,9 @@ fn without_programs(list: &List, git: &[u8], top: &[u8]) -> Vec<Place> {
 }
 
 /// Returns the places with every other checkout that has any of its own closed as one folder, or left out
-/// where nothing around it is open. What lies in `checkout` and in its git folders stays as it is.
+/// where nothing around it is open. A folder that holds nothing but such checkouts can be closed as a whole,
+/// unless one of `paths`, those that the command names, is a full one that does not lie in `checkout`.
+/// What lies in `checkout` and in its git folders stays as it is.
 /// So do the objects that another repository lends to it, where the tent can read them.
 /// So does a checkout that holds the looked-up path `git`, and each one when the settings may name a file elsewhere.
 fn without_other_checkouts(
@@ -818,6 +824,7 @@ fn without_other_checkouts(
     list: &List,
     checkout: &Checkout,
     git: &[u8],
+    paths: &[&[u8]],
 ) -> Vec<Place> {
     if checkout.names_files_elsewhere() {
         return places;
@@ -832,6 +839,7 @@ fn without_other_checkouts(
         .collect();
     let is_own = |path: &[u8]| own.iter().any(|folder| is_covered(path, folder));
     let is_lent = |path: &[u8]| lenders.iter().any(|lender| is_covered(path, &lender.path));
+    let mut closed = HashSet::new();
     let others = list.repositories.iter();
     for other in others.filter_map(|one| one.folder.as_ref()) {
         let other = other.as_bytes();
@@ -845,7 +853,12 @@ fn without_other_checkouts(
         places.retain(|place| !is_left_out(place));
         if nearest(&places, other).is_some_and(|around| around.kind.is_readable()) {
             places.push(plain(other, Kind::ClosedFolder));
+            closed.insert(other);
         }
+    }
+    // Git looks up each step of a full path outside the checkout, and says something else where it cannot.
+    if !top.is_some_and(|top| names_full_path_outside(paths, top)) {
+        close_folders_of_checkouts(&mut places, &closed, checkout);
     }
     // The checkout can lie in one that is closed now. Its git folders get places of their own in every room.
     if let Some(top) = top.map(|top| top.as_os_str().as_bytes())
@@ -855,6 +868,48 @@ fn without_other_checkouts(
     }
     open_lenders(&mut places, &lenders);
     places
+}
+
+/// Reports whether one of the paths, as git takes them on its command line, is a full one that does not lie
+/// in the folder `top`.
+fn names_full_path_outside(paths: &[&[u8]], top: &Path) -> bool {
+    let mut specs = paths.iter().map(|path| read_pathspec(path));
+    specs.any(|spec| spec.text.starts_with(b"/") && !clean(&spec.text).starts_with(top))
+}
+
+/// Puts one closed folder over each folder that holds two or more of the `closed` checkouts, and nothing else
+/// but the top folder of `checkout`, in place of one over each of them.
+/// Where git would then name another worktree of the repository in other words, all stays as it is.
+fn close_folders_of_checkouts(
+    places: &mut Vec<Place>,
+    closed: &HashSet<&[u8]>,
+    checkout: &Checkout,
+) {
+    let top = checkout.folder.as_deref();
+    let mut counts: BTreeMap<&[u8], usize> = BTreeMap::new();
+    for place in places.iter() {
+        if let Some(checkout) = closed.get(place.path.as_bytes()) {
+            *counts.entry(parent(checkout)).or_default() += 1;
+        }
+    }
+    counts.retain(|_, count| *count > 1);
+    for folder in counts.into_keys() {
+        let is_expected =
+            |path: &Path| top == Some(path) || closed.contains(path.as_os_str().as_bytes());
+        let holds_nothing_else = fs::read_dir(as_path(folder)).is_ok_and(|mut entries| {
+            entries.all(|entry| entry.is_ok_and(|entry| is_expected(&entry.path())))
+        });
+        // Git follows a relative path to a worktree step by step, and names no worktree when it may not pass a folder.
+        // A closed folder can be passed only when something in it is open.
+        let can_be_passed = top.and_then(Path::parent) == Some(as_path(folder));
+        if holds_nothing_else && (can_be_passed || !checkout.has_relative_worktrees()) {
+            places.retain(|place| {
+                let path = place.path.as_bytes();
+                path != folder && !(closed.contains(path) && parent(path) == folder)
+            });
+            places.push(plain(folder, Kind::ClosedFolder));
+        }
+    }
 }
 
 /// Opens the folders of the lenders for reading where the places do not, with the links that lead to them.

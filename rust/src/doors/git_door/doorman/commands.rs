@@ -77,11 +77,14 @@ pub fn carry_out(tent: &Tent, taken: &Taken, ends: &Ends) -> Result<Done, Vec<u8
     let list = read_list(tent.list)?;
     check_let_in(&list, taken.command())?;
     let maker = Maker::of(tent.maker, &list, tent.camp_folder)?;
+    let paths = &taken.request().paths;
+    let paths: Vec<&[u8]> = paths.iter().map(|path| path.as_bytes()).collect();
     let asking = Asking {
         list: tent.list,
         git: tent.git,
         bwrap: tent.bwrap,
         folder: Path::new(OsStr::from_bytes(folder)),
+        paths: &paths,
     };
     let noting = Noting {
         longest: tent.command_limit + GRACE_AFTER_ASKING,
