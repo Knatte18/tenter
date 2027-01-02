@@ -144,11 +144,10 @@ These hold with the limits listed under [Not promised](#not-promised).
   - `~/.cache/uv-tents` holds unpacked packages, and uv installs a changed one without noticing.
     Only tents use this folder, unless you set `UV_CACHE_DIR` to it outside.
     An ordinary uv outside therefore shares nothing with the tents, and a package is fetched once for each.
-  - pip and npm outside share `~/.cache/pip` and `~/.npm/_cacache` with the tents.
-    Both compare a package with its checksum, but that can come from the same cache, where the agent can change it too.
-    One in `package-lock.json`, or in a requirements file with hashes, holds as long as the agent cannot change that file.
-    pip also keeps packages there that it has built itself, and checks none of those.
-  - Remove any of these three folders when you doubt it, and its packages are fetched anew.
+  - An npm outside shares `~/.npm/_cacache` with the tents.
+    It compares a package with its checksum, but that can come from the same cache, where the agent can change it too.
+    One in `package-lock.json` holds as long as the agent cannot change that file.
+  - Remove either folder when you doubt it, and its packages are fetched anew.
 - **`.venv` and `node_modules` in the project hold programs that the agent can change**,
   and you start them outside with `uv run`, `npm test` or `npx`, or when an editor does it for you.
   Remove both folders and install anew outside before you trust them, after a look at what the agent has changed in the project.
@@ -157,7 +156,7 @@ These hold with the limits listed under [Not promised](#not-promised).
   so a change of `.venv/bin/ruff` in the project also changes the `ruff` you have installed for yourself.
   This needs no pack, only that the policy opens the project for writing.
   Set `UV_LINK_MODE=copy` outside, and make each `.venv` from before that anew. One made in a tent has files of its own.
-- **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as `~/.cargo/registry` or `~/.cache/pip`, is open to the agent.**
+- **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as `~/.cargo/registry` or `~/.npm/_cacache`, is open to the agent.**
   It can change one that lies there, and tenter does not name one that it makes.
   Nobody should work in such a folder,
   and an agent that can write in it can already leave false packages and build files there.

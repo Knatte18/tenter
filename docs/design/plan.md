@@ -148,7 +148,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 - `dotnet restore` without your own `NuGet.Config`, which can hold passwords.
 - `dotnet restore` of the same new package in many tents at once, with the shared `NUGET_SCRATCH`.
 - The pack `rust` with Rust from the system's packages, and on another system than Ubuntu.
-- The packs `python` and `node` on another system than Ubuntu, and `python` with the system's own `pip` and `ensurepip`.
+- The packs `python` and `node` on another system than Ubuntu.
 
 **Camp:**
 

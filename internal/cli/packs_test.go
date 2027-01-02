@@ -386,10 +386,10 @@ func TestPacksForLanguagesOpenOnlyWhatTheirToolsFetched(t *testing.T) {
 	attackHome(t, tenttest.NewProject(t), "python, node",
 		"~/.pypirc, ~/.pip, ~/.config, ~/.local, ~/.cache, ~/.npmrc, ~/.npm, ~/.nvm",
 		[]string{".pypirc", ".pip/pip.conf", ".config/pip/pip.conf", ".config/uv/uv.toml", ".local/share/uv/credentials/credentials.toml",
-			".cache/uv/archive-v0/package/tool.py", ".npmrc", ".npm/_npx/0123/node_modules/tool/cli.js", fnm + "etc/npmrc", nvm + "etc/npmrc"},
+			".cache/uv/archive-v0/package/tool.py", ".cache/pip/wheels/package.whl", ".npmrc", ".npm/_npx/0123/node_modules/tool/cli.js", fnm + "etc/npmrc", nvm + "etc/npmrc"},
 		[]string{".local/bin/ruff", ".local/share/uv/tools/ruff/bin/ruff", ".local/share/uv/python/cpython-3.13/bin/python3.13",
 			fnm + "bin/node", fnm + "lib/node_modules/npm/bin/npm-cli.js", nvm + "bin/node", nvm + "lib/node_modules/npm/bin/npm-cli.js"},
-		[]string{".cache/uv-tents/archive-v0/package/module.py", ".cache/pip/wheels/package.whl", ".npm/_cacache/index-v5/entry"})
+		[]string{".cache/uv-tents/archive-v0/package/module.py", ".npm/_cacache/index-v5/entry"})
 }
 
 func TestToolsOfTheShippedPacksWork(t *testing.T) {
@@ -424,7 +424,8 @@ fn is_seven() {
     assert_eq!(unsafe { seven() }, 7);
 }
 `
-	const usePython = `python3 -m venv --without-pip own && own/bin/python own.py &&
+	// The first environment has the system's Python, and the project gets the one that uv prefers.
+	const usePython = `uv venv --offline --no-managed-python own && uv run --offline --no-project --python own own.py &&
 uv init --offline --no-package made && cd made && uv lock --offline && uv sync --offline && uv run --offline main.py && uv cache dir`
 	// The package is a folder of the project, since a test fetches nothing.
 	const useNode = `npm init -y > made && npm pkg set scripts.test="node --test" scripts.say=tool && npm install --offline ./tool &&

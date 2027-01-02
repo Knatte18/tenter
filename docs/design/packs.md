@@ -178,13 +178,14 @@ network:  [index.crates.io, static.crates.io]
 
 ```yaml
 # python.yaml
-commands: [python3, python, pip3, pip, uv]
-read:     [/usr/lib/python3*, /usr/share/python-wheels, /usr/lib/ssl, ~/.local/share/uv/python]
-cache:    [~/.cache/uv-tents, ~/.cache/pip]   # never ~/.cache/uv, whose files are also those of your own tools
+commands: [python3, python, uv]
+read:     [/usr/lib/python3*, /usr/lib/ssl, ~/.local/share/uv/python]
+cache:    [~/.cache/uv-tents]   # never ~/.cache/uv, whose files are also those of your own tools
 network:  [pypi.org, files.pythonhosted.org]
 env:      [UV_CACHE_DIR=~/.cache/uv-tents, UV_LINK_MODE=copy, UV_PYTHON_DOWNLOADS=never]
 ```
 
+- The pack is for `uv`. Whoever wants `pip` adds it to the policy or to a pack of their own.
 - **The tents have a cache of uv for themselves**, which they all share.
   uv links the files of its cache into the tools it installs, and `uvx` runs programs from there,
   so an agent that could write in `~/.cache/uv` could change programs that you run.
@@ -192,10 +193,9 @@ env:      [UV_CACHE_DIR=~/.cache/uv-tents, UV_LINK_MODE=copy, UV_PYTHON_DOWNLOAD
 - Tools such as `ruff` and `pytest` come from the project, as with `uv add --dev ruff` and `uv run ruff check`.
   Those you have installed for yourself are not in the tent.
 - Install Pythons outside, with `uv python install`, since their folder is read-only.
-  On Ubuntu, `python3 -m venv` with the system's Python needs the package `python3-venv`.
 - A `.venv` holds full paths, and works both in the tent and outside.
   [limits.md](limits.md#what-runs-outside-later) says what an agent can do through one that uv made outside.
-- `pip.conf`, `uv.toml` and `.pypirc` in your home folder are not in the tent. What the project needs can stand in its `pyproject.toml`.
+- `uv.toml` and `.pypirc` in your home folder are not in the tent. What the project needs can stand in its `pyproject.toml`.
 - A package that is built from C needs a compiler too, such as `commands: [cc, as, ld]`, and the headers under `read`.
 
 ```yaml
