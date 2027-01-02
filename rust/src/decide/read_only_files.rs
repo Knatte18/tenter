@@ -1,5 +1,6 @@
 //! Finds the files that an agent must not change, but could change by another name, a so-called hard link,
 //! and tells those that someone wants kept from those that a tool or git has shared between folders.
+//! It also finds the files that an agent can change and that have a name outside what the tent opens.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, DirEntry, Metadata};
@@ -67,8 +68,10 @@ impl Gathered<'_> {
     }
 
     /// Refuses a file that `decided` opens only for reading when it can be changed by another name.
-    /// Files that a tool or git shares between folders are let through, and the user is warned of them in one line,
+    /// Files that a tool or git shares between folders are let through,
     /// but never one with a path in `named_for_reading`.
+    /// The user is warned in one line of those let through,
+    /// and of each file that can be changed and has a name that `decided` does not open.
     pub fn check_read_only_files(
         &mut self,
         decided: &Decisions,
@@ -105,11 +108,21 @@ impl Gathered<'_> {
                 .expect("a path that the tent can change lies in something decided");
             return Err(refuse_at(&around.from, reason.concat()));
         }
-        let first = by_name.first_key_value();
-        let warning =
-            first.map(|(kept, (_, writable))| shared_files(by_name.len(), kept, writable));
-        if let Some(warning) = warning {
-            self.warn(warning);
+        let lacking_name = files.values().filter(|file| file.lacks_name());
+        let named_elsewhere: BTreeSet<&Vec<u8>> = lacking_name
+            .filter_map(|file| file.writable.first())
+            .collect();
+        let shared = [
+            by_name
+                .first_key_value()
+                .map(|(kept, (_, writable))| read_only_files(by_name.len(), kept, writable)),
+            named_elsewhere
+                .first()
+                .map(|path| files_named_elsewhere(named_elsewhere.len(), path)),
+        ];
+        let shared: Vec<Vec<u8>> = shared.into_iter().flatten().collect();
+        if !shared.is_empty() {
+            self.warn(shared_files(&shared));
         }
         Ok(())
     }
@@ -213,16 +226,31 @@ fn entries_of(folder: &[u8]) -> io::Result<Vec<DirEntry>> {
     }
 }
 
-/// Returns the warning about `count` files that are let through, of which one has the two names given.
-fn shared_files(count: usize, kept: &[u8], writable: &[u8]) -> Vec<u8> {
+/// Returns the words for `count` files that are open only for reading, of which one has the two names given.
+fn read_only_files(count: usize, kept: &[u8], writable: &[u8]) -> Vec<u8> {
     let files = if count == 1 { "file" } else { "files" };
-    let start = format!("an agent can change {count} {files} open only for reading, such as ");
-    let parts: [&[u8]; 5] = [
-        start.as_bytes(),
-        kept,
-        b" by its second name ",
-        writable,
-        b": a tool or git seems to share files this way, and a file with a copy in its place is safe",
+    let start = format!("{count} {files} open only for reading, such as ");
+    [start.as_bytes(), kept, b" by its second name ", writable].concat()
+}
+
+/// Returns the words for `count` files that have a name the tent does not open, of which one lies at the path.
+fn files_named_elsewhere(count: usize, path: &[u8]) -> Vec<u8> {
+    let files = if count == 1 {
+        "file that also has a name"
+    } else {
+        "files that also have a name"
+    };
+    let start = format!("{count} {files} outside what this tent opens, such as ");
+    [start.as_bytes(), path].concat()
+}
+
+/// Returns the warning about the files that the words in `shared` tell of.
+fn shared_files(shared: &[Vec<u8>]) -> Vec<u8> {
+    let parts: [&[u8]; 3] = [
+        b"an agent can change ",
+        &shared.join(b", and ".as_slice()),
+        b": a tool or git seems to share files this way, so a change can reach other projects and installed tools, \
+          and a file with a copy in its place is safe",
     ];
     parts.concat()
 }

@@ -356,6 +356,10 @@ They hold the lock on `.tenter` meanwhile, so no other `tenter` changes the poli
   A folder of another user's that only packs open, as the pack `default` opens folders of the system,
   is not gone through at all, and neither is what lies in it without a line of its own.
   The number of each file comes with its name there, so no file but those looked for is looked at itself.
+  A file that can be changed and still has a name that was not seen after that
+  is counted as one with [a name outside what the tent opens](camp.md#files-that-tools-share),
+  also when the name lies in one of those folders of another user's that are not gone through,
+  and no further search is made for it.
 
 ## The end of a tent
 

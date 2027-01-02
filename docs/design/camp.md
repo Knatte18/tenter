@@ -587,6 +587,15 @@ So to keep one file, name it there, or put a copy in its place: `cp file copy &&
 
 What [`--write`](#fewer-folders-for-one-run) leaves only for reading is checked in the same way.
 
+**A file open for writing can also have a name outside what the tent opens**,
+as `.venv/bin/ruff` has when `uv` linked it from its store, where the `ruff` installed for you is the same file.
+A change in the tent then reaches that one too.
+The start is never refused for this.
+`tenter run` warns of it, with how many such files there are and the name of one of them in the tent,
+in the same line as the files above when there are both.
+It cannot say where the other name is, since Linux tells only how many names a file has.
+A copy in place of the file ends it, and [limits.md](limits.md#what-runs-outside-later) says how to have `uv` make copies.
+
 ## Where things lie
 
 | Folder | What it holds | In git |

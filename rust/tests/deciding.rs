@@ -482,7 +482,14 @@ fn takes_the_most_precise_and_then_the_strictest_line() {
             "write: [.]\nread: [BASE/kept]", "cache: [~/.cache/uv]",
             &["write home/.cache/uv pack:1", "read kept policy:3", "write project policy:2"],
             &["can change 3 files open only for reading, \
-               such as kept/.venv/lib/one.py by its second name project/.venv/lib/one.py: "]),
+               such as kept/.venv/lib/one.py by its second name project/.venv/lib/one.py, \
+               and 1 file that also has a name outside what this tent opens, such as project/.venv/bin/six: "]),
+        ("files that are installed tools too",
+            &["tools/ruff", "project/.venv/bin/ruff = tools/ruff", "tools/six", "project/.venv/lib/six.py = tools/six",
+                "project/build/a", "project/build/deps/b = project/build/a"],
+            "write: [.]", "",
+            &["write project policy:2"],
+            &["can change 2 files that also have a name outside what this tent opens, such as project/.venv/bin/ruff: "]),
         ("files put in", &["home/.example -> dots", "home/dots/", "project/login.json", "project/shut/login.json",
                 "camp/_tenter/files/a", "camp/_tenter/packs/pack/b"],
             "write: [.]\nexclude: [./shut, login.json]\nfiles: {./login.json: a, ~/.example/new: a}",

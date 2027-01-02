@@ -165,7 +165,14 @@ These hold with the limits listed under [Not promised](#not-promised).
 - **Through a `.venv` that uv made outside, the agent can change your other projects and your installed tools.**
   uv gives a file in its cache, in every `.venv` and in `uv tool install` several names, as hard links,
   so a change of `.venv/bin/ruff` in the project also changes the `ruff` you have installed for yourself.
+  `pnpm` links the files of its store into `node_modules` in the same way.
   This needs no pack, only that the policy opens the project for writing.
+  Tenter [warns of it at the start](camp.md#files-that-tools-share) and stops nothing.
+  It does not see a link that a program outside makes while the tent runs, and does not say where the other name is.
+  When a mount shows a single file at a second path that the tent opens,
+  that path can count as the file's other name, and then no warning comes.
+  A name in or below a folder of another user's, such as `/usr/share`, that a pack opens and the policy does not,
+  is not looked for, and counts as outside.
   Set `UV_LINK_MODE=copy` outside, and make each `.venv` from before that anew. One made in a tent has files of its own.
 - **A `.git`, `_tenter` or `.tenter` in [a cache of a pack](packs.md#caches), such as `~/.cargo/registry` or `~/.npm/_cacache`, is open to the agent.**
   It can change one that lies there, and tenter does not name one that it makes.
