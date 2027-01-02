@@ -32,7 +32,7 @@ use crate::camp::{
 use crate::camp_path::POLICY_NAME;
 use crate::daemon::{self, LATE_AFTER, NotAsked, ask_to_serve};
 use crate::decide::renewal::{Unfit, Writer, check_program};
-use crate::decide::{PROXY_PORT, describe_links_out, is_unmatched_exclude};
+use crate::decide::{ListQuestion, PROXY_PORT, ReadList, describe_links_out, is_unmatched_exclude};
 use crate::doors::outside_door;
 use crate::ending;
 use crate::finished::{Folder, List, OutsideCommand};
@@ -70,22 +70,23 @@ pub struct Asked<'a> {
 pub fn run(camps: &Camps, machine: &Machine, asked: &Asked) -> Result<Infallible, Refusal> {
     check_label(asked.label)?;
     prepare_process()?;
-    let (folder, camp) = settled_camp(camps)?;
-    let start = Start {
-        camps,
-        machine,
-        asked,
-        folder,
-        camp,
-    };
+    Signals::catch()
+        .and_then(Signals::refuse_start_meanwhile)
+        .map_err(|error| Refusal::because("the signals cannot be caught", error))?;
+    let start = Start::new(camps, machine, asked)?;
     let ready = start.prepare_list()?;
     let own = start.add_tent(&ready)?;
     let Err(refusal) = start.make_tent(ready, &own);
+    remove_record(own, camps);
+    Err(refusal)
+}
+
+/// Removes the record of a tent that is gone or was never made, and tells the user when that fails.
+pub fn remove_record(own: OwnTent, camps: &Camps) {
     if let Err(failure) = own.remove(camps) {
         let reason = b"the record of the tent cannot be removed: ";
         warn(&[reason.as_slice(), &failure.text()].concat());
     }
-    Err(refusal)
 }
 
 /// Refuses a label that is empty, or that does not stay on one line where it is shown.
@@ -99,19 +100,16 @@ fn check_label(label: Option<&OsStr>) -> Result<(), Refusal> {
     })
 }
 
-/// Keeps the open files of this process from the programs it starts, and has a signal that would end the program
-/// refuse the start of it.
-fn prepare_process() -> Result<(), Refusal> {
+/// Keeps the open files of this process from the programs it starts, and has the kernel keep how those end.
+/// This process must have only one thread.
+pub fn prepare_process() -> Result<(), Refusal> {
     // Later, other threads could open a file meanwhile.
     kernel::keep_open_files()
         .map_err(|error| Refusal::because("the open files cannot be marked", error))?;
     // A daemon that ends early must be told about, and not end this process.
     kernel::set_action(Signal::PIPE, &Action::IGNORE)
         .and_then(|_| kernel::keep_exit_statuses())
-        .map_err(|error| Refusal::because("a signal cannot be set", error))?;
-    Signals::catch()
-        .and_then(Signals::refuse_start_meanwhile)
-        .map_err(|error| Refusal::because("the signals cannot be caught", error))
+        .map_err(|error| Refusal::because("a signal cannot be set", error))
 }
 
 /// Returns the looked-up path of the current folder, and the camp that covers it.
@@ -140,45 +138,74 @@ fn refuse_crashed(camp: &Camp) -> Refusal {
 fn warn_of_late(process: CampProcess) {
     let (name, seconds) = (process.name(), LATE_AFTER.as_secs());
     let words = format!(
-        "{name} has not answered for {seconds} seconds, and tenter run goes on waiting: \
+        "{name} has not answered for {seconds} seconds, and this command goes on waiting: \
          when it still does not answer, run tenter up in another terminal to replace it"
     );
     warn(words.as_bytes());
 }
 
 /// Where a tent is started, and for what.
-struct Start<'a> {
+pub struct Start<'a> {
     camps: &'a Camps,
     machine: &'a Machine,
     asked: &'a Asked<'a>,
     /// The looked-up path of the folder that the program starts in.
-    folder: PathBuf,
-    camp: Camp,
+    pub folder: PathBuf,
+    pub camp: Camp,
 }
 
 /// A finished list that a tent can be made from, with what it was made from.
-struct Ready {
-    list: List,
+pub struct Ready {
+    pub list: List,
     /// The programs that the list was checked with.
-    makers: Makers,
+    pub makers: Makers,
     /// The content of the policy, the packs and the ready-made files.
     files: Files,
     /// The looked-up paths of the folders given with `--write`.
     only_write: Vec<Text>,
 }
 
-impl Start<'_> {
+impl<'a> Start<'a> {
+    /// Returns the start of a tent in the current folder, in the camp that covers it.
+    /// It waits while that camp is getting a new daemon or a new door process.
+    pub fn new(
+        camps: &'a Camps,
+        machine: &'a Machine,
+        asked: &'a Asked<'a>,
+    ) -> Result<Self, Refusal> {
+        let (folder, camp) = settled_camp(camps)?;
+        Ok(Self {
+            camps,
+            machine,
+            asked,
+            folder,
+            camp,
+        })
+    }
+
     /// Copies the packs that are missing, and returns the finished list.
     /// It tells the user what the list leaves out, and refuses a list that does not open the start folder.
     fn prepare_list(&self) -> Result<Ready, Refusal> {
         let outside = Outside::find();
-        let start_folder = self.folder.as_os_str().as_bytes();
+        let question = self.question(&outside)?;
+        let (_lock, read) = open_sources(&self.camp, &question)?;
+        let ready = self.ready(&question, read, outside)?;
+        if ready.list.every_address {
+            warn(
+                b"every address on the internet is open to this tent, since the policy says network: all",
+            );
+        }
+        Ok(ready)
+    }
+
+    /// Returns the question for the finished list of the tent, which has a false key and reads only packs with a copy.
+    pub fn question(&self, outside: &Outside) -> Result<ListQuestion, Refusal> {
         let mut question = list_question(
             self.machine,
-            &outside,
+            outside,
             &self.camp.tenter_folder,
             &self.camp.path,
-            start_folder,
+            self.folder.as_os_str().as_bytes(),
         )?;
         question.only_write = self.only_write()?;
         question.without.clone_from(&self.asked.without);
@@ -187,7 +214,18 @@ impl Start<'_> {
             .map_err(|error| Refusal::because("no key can be made up for the tent", error))?;
         question.false_key = Text::new(false_key.into_bytes());
         question.with_uncopied = false;
-        let (_lock, read) = open_sources(&self.camp, &question)?;
+        Ok(question)
+    }
+
+    /// Checks what was read for the question, and returns the list with what makes a tent of it.
+    /// It tells the user what the list leaves out, and refuses a list that does not open the start folder.
+    pub fn ready(
+        &self,
+        question: &ListQuestion,
+        read: ReadList,
+        outside: Outside,
+    ) -> Result<Ready, Refusal> {
+        let start_folder = self.folder.as_os_str().as_bytes();
         // A program that is missing is told after what the policy and the packs refuse.
         let makers = outside.check(self.machine)?;
         let mut list = read
@@ -240,7 +278,7 @@ impl Start<'_> {
     }
 
     /// Records the tent in its camp.
-    fn add_tent(&self, ready: &Ready) -> Result<OwnTent, Refusal> {
+    pub fn add_tent(&self, ready: &Ready) -> Result<OwnTent, Refusal> {
         let git = ready.makers.git.as_deref().unwrap_or(Path::new(""));
         let tent = NewTent {
             program: self.asked.program.as_bytes(),
@@ -292,13 +330,38 @@ impl Start<'_> {
     /// Has the tent served, tells what has changed since the last one, makes the folders and files that are missing,
     /// and turns this process into the program that makes the tent.
     fn make_tent(&self, ready: Ready, own: &OwnTent) -> Result<Infallible, Refusal> {
+        let Ready {
+            list,
+            makers,
+            files,
+            ..
+        } = ready;
         self.have_served(own)?;
-        if !ready.list.outside.is_empty() {
+        if !list.outside.is_empty() {
             self.have_calls_taken(own)?;
         }
         let tenter_folder = as_path(&self.camp.tenter_folder);
-        note_changes(tenter_folder, ready.files, &self.asked.without)?;
-        let list = ready.list;
+        note_changes(tenter_folder, files, &self.asked.without)?;
+        let name = self.asked.program.as_bytes();
+        let arguments = self.asked.arguments.iter().cloned();
+        let program = Program {
+            name: text(name.to_vec()),
+            path: path_of(name, &list),
+            arguments: arguments.map(|one| text(one.into_vec())).collect(),
+        };
+        let list_file = self.hand_over(list, &makers, own, program)?;
+        self.become_maker(&list_file, own)
+    }
+
+    /// Makes the folders that are missing, and returns the file with the list that the tent is made from,
+    /// in which the program runs.
+    pub fn hand_over(
+        &self,
+        list: List,
+        makers: &Makers,
+        own: &OwnTent,
+        program: Program,
+    ) -> Result<PathBuf, Refusal> {
         for missing in &list.folders_to_make {
             make_missing_folder(missing)?;
         }
@@ -309,21 +372,22 @@ impl Start<'_> {
             })?;
         }
         check_own_places(&list).map_err(|words| Refusal::new(readable(&words)))?;
-        let program = self.for_program(&list, own)?;
+        let program = self.for_program(&list, own, program)?;
+        let tenter_folder = as_path(&self.camp.tenter_folder);
         let policy = tenter_folder.join(OsStr::from_bytes(POLICY_NAME));
-        let tent = tent_from(self.machine, &ready.makers, list, &policy)?;
+        let tent = tent_from(self.machine, makers, list, &policy)?;
         let outcome_file = path_in(own, ending::OUTCOME_FILE)?;
         let list_file = own.folder().join(HANDED_LIST_FILE);
         write_new(&list_file, &tent.written(&outcome_file, program)).map_err(|error| {
             let path = readable(list_file.as_os_str().as_bytes());
             Refusal::because(&path, error)
         })?;
-        self.become_maker(&list_file, own)
+        Ok(list_file)
     }
 
     /// Has the camp daemon serve the tent, and returns when it does.
     /// It asks again when the camp may have got another daemon meanwhile.
-    fn have_served(&self, own: &OwnTent) -> Result<(), Refusal> {
+    pub fn have_served(&self, own: &OwnTent) -> Result<(), Refusal> {
         // The daemon that the camp had before the last request, and none before the first.
         let mut asked = None;
         loop {
@@ -395,10 +459,13 @@ impl Start<'_> {
         Ok(())
     }
 
-    /// Returns what the tent of the list has for its program, and what this process becomes at the end.
-    fn for_program(&self, list: &List, own: &OwnTent) -> Result<ForProgram, Refusal> {
-        let name = self.asked.program.as_bytes();
-        let arguments = self.asked.arguments.iter().cloned();
+    /// Returns what the tent of the list has for the program, and what the maker becomes at the end.
+    fn for_program(
+        &self,
+        list: &List,
+        own: &OwnTent,
+        program: Program,
+    ) -> Result<ForProgram, Refusal> {
         let tenter = self.machine.programs.tenter.as_os_str().as_bytes();
         let end = [
             OsString::from(ending::WORD),
@@ -407,11 +474,7 @@ impl Start<'_> {
         ];
         let at_end = self.machine.own_arguments.iter().cloned().chain(end);
         Ok(ForProgram {
-            program: Program {
-                name: text(name.to_vec()),
-                path: path_of(name, list),
-                arguments: arguments.map(|one| text(one.into_vec())).collect(),
-            },
+            program,
             certificates: certificates_for(list, own.camp_folder())?,
             socket_folder: full_path(own.socket_folder().into_os_string().into_vec())?,
             relays: relays_for(list),
@@ -426,18 +489,27 @@ impl Start<'_> {
     /// Turns this process into the program that makes the tent of the list in the file, which then holds the record.
     /// It returns only when that fails.
     fn become_maker(&self, list_file: &Path, own: &OwnTent) -> Result<Infallible, Refusal> {
-        let maker = &self.machine.programs.maker;
-        let failed = |error: io::Error| {
-            let maker = readable(maker.as_os_str().as_bytes());
-            let what = format!("{maker}, which makes the tents, cannot be started");
-            Refusal::because(&what, error)
-        };
         // From here on, no other program may be started, since it would hold the lock too.
-        kernel::pass_on_files(&[own.lock().as_raw_fd()]).map_err(failed)?;
-        Err(failed(
-            Command::new(maker).arg(make::WORD).arg(list_file).exec(),
-        ))
+        kernel::pass_on_files(&[own.lock().as_raw_fd()])
+            .map_err(|error| refuse_maker(self.machine, error))?;
+        let error = maker_of(self.machine, list_file).exec();
+        Err(refuse_maker(self.machine, error))
     }
+}
+
+/// Returns the command that starts the program that makes the tent of the list in the file.
+/// The program must also get the open lock of the tent.
+pub fn maker_of(machine: &Machine, list_file: &Path) -> Command {
+    let mut maker = Command::new(&machine.programs.maker);
+    maker.arg(make::WORD).arg(list_file);
+    maker
+}
+
+/// Returns the refusal for a program that makes the tents and cannot be started.
+pub fn refuse_maker(machine: &Machine, error: io::Error) -> Refusal {
+    let maker = readable(machine.programs.maker.as_os_str().as_bytes());
+    let what = format!("{maker}, which makes the tents, cannot be started");
+    Refusal::because(&what, error)
 }
 
 /// Makes the folder of a line that is missing, or the one that holds the place of a protected folder.
@@ -499,7 +571,7 @@ fn check_started_programs(camps: &Camps, list: &List) -> Result<(), Refusal> {
 
 /// Tells the user what the list says about itself, which links lead out of what it opens,
 /// and which lines of the policy open and close nothing.
-/// It leaves out a bare name under `exclude`, and also says so when every address is open.
+/// It leaves out a bare name under `exclude`.
 fn note_list(list: &List) {
     for note in &list.notes {
         tell(note.as_bytes());
@@ -525,11 +597,6 @@ fn note_list(list: &List) {
             skipped.reason.as_bytes(),
         ];
         warn(&words.concat());
-    }
-    if list.every_address {
-        warn(
-            b"every address on the internet is open to this tent, since the policy says network: all",
-        );
     }
 }
 
@@ -587,6 +654,6 @@ fn path_in(own: &OwnTent, name: &str) -> Result<list::FullPath, Refusal> {
 }
 
 /// Returns the bytes as a text. They must come from an argument or a path, which holds no zero byte.
-fn text(bytes: Vec<u8>) -> Text {
+pub fn text(bytes: Vec<u8>) -> Text {
     Text::new(bytes).expect("no argument and no path holds a zero byte")
 }

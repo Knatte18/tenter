@@ -3,7 +3,7 @@
 use std::ffi::c_int;
 use std::fs::{self, File};
 use std::io;
-use std::process::{Command, ExitStatus};
+use std::process::{Child, ExitStatus};
 use std::thread;
 
 use rustix::io::retry_on_intr;
@@ -12,8 +12,8 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGKILL, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
 
-/// Runs the program that the command starts, and returns how it ended.
-pub(crate) fn run_beside(mut command: Command) -> io::Result<ExitStatus> {
+/// Runs the program that `start` starts in the process group of this process, and returns how it ended.
+pub(crate) fn run_beside(start: impl FnOnce() -> io::Result<Child>) -> io::Result<ExitStatus> {
     let ignored = ignored_signals()?;
     // What this process was started to ignore, the program shall ignore too.
     let caught = [SIGINT, SIGQUIT, SIGTERM, SIGHUP]
@@ -22,7 +22,7 @@ pub(crate) fn run_beside(mut command: Command) -> io::Result<ExitStatus> {
     let mut signals = Signals::new(caught)?;
     let watching = signals.handle();
     // The program stays in the process group of this process, so Ctrl-Z stops both and fg continues both.
-    let mut program = command.spawn()?;
+    let mut program = start()?;
     let process = Pid::from_child(&program);
     thread::scope(|scope| {
         scope.spawn(|| pass_signals(&mut signals, process));

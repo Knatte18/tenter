@@ -154,6 +154,29 @@ It is 125 when tenter could not start the program.",
         program: Vec<OsString>,
     },
     #[command(
+        about = "run the program once in a looser tent, and propose a pack for it",
+        long_about = "Runs the program once in a looser tent, and proposes a pack for it.
+In that one tent, the program can read all of /usr and reach every address on the internet.
+All else is as in tenter run, but the tent has no login, no command under outside and no git door.
+The pack holds what the program used and the tents of the camp do not open.
+It is printed and kept in .tenter/learned, and no policy and no pack is changed.
+Read it before you use it: the program decides what it uses.
+This needs strace, which watches the program.",
+        after_help = "Examples:
+  tenter learn cargo build
+  tenter learn npm install",
+        override_usage = "tenter learn <program> [argument]..."
+    )]
+    Learn {
+        #[arg(
+            value_name = "program",
+            value_hint = ValueHint::CommandWithArguments,
+            trailing_var_arg = true,
+            help = "the program, and then everything that goes to it"
+        )]
+        program: Vec<OsString>,
+    },
+    #[command(
         about = "show all that a tent started here would open, or whether one path is open and why",
         long_about = "Shows all that a tent started here would open, or whether one path is open and why.
 It makes no tent and changes nothing.",
@@ -177,7 +200,7 @@ It makes no tent and changes nothing.",
         about = "list the running tents of this camp",
         long_about = "Lists the running tents of this camp.
 The camp is the one that covers the folder you stand in.
-Each line has the program, its folder, when it started, the process number of its tenter run,
+Each line has the program, its folder, when it started, the process number of its tenter run or tenter learn,
 and the packs of the policy that the tent was started without.",
         after_help = "Examples:
   tenter list"

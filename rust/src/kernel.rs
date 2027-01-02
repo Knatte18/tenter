@@ -254,6 +254,20 @@ pub fn start_with_files(
     command.spawn()
 }
 
+/// Starts the command in the process group of this process, with the open files that have the numbers.
+/// The kernel kills it when the thread that calls this has ended. The files must stay open until this returns.
+pub fn start_in_this_group(mut command: Command, files: &[RawFd]) -> io::Result<Child> {
+    let parent = getpid();
+    let files = files.to_vec();
+    let prepare = move || {
+        die_with(parent)?;
+        pass_on_files(&files)
+    };
+    // SAFETY: between fork and exec, `prepare` makes only system calls. It takes no lock and no memory.
+    unsafe { command.pre_exec(prepare) };
+    command.spawn()
+}
+
 /// Starts the command in a session of its own, with `files` open there under the numbers from 3 on, in their order.
 /// The kernel kills it when the thread that calls this has ended.
 pub fn start_with_numbered_files(command: Command, files: &[BorrowedFd]) -> io::Result<Child> {
@@ -321,6 +335,11 @@ pub fn start_to_live_on(mut command: Command) -> io::Result<Child> {
 /// `parent` is the process of that thread.
 fn end_with(parent: Pid) -> io::Result<()> {
     setsid()?;
+    die_with(parent)
+}
+
+/// Has the kernel kill this process when the thread that started it has ended. `parent` is the process of that thread.
+fn die_with(parent: Pid) -> io::Result<()> {
     set_parent_process_death_signal(Some(Signal::KILL))?;
     // A parent that ended before the call above sends no signal.
     if getppid() != Some(parent) {

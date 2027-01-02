@@ -56,6 +56,8 @@ type Line struct {
 	// Folder is where the program of the tent was started.
 	// It is empty for a count over all tents, and for the note that the file is full.
 	Folder string `json:"folder,omitempty"`
+	// Tent is the name that the camp has given the tent. It is empty where Folder is.
+	Tent string `json:"tent,omitempty"`
 	Request
 	// Count is how many more requests there were like the Request in the same minute.
 	// It is 0 for the line of the first.

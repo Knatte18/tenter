@@ -236,6 +236,7 @@ impl Machine {
             own_programs: asked.own.iter().map(|own| taken(self.raw(own))).collect(),
             false_key: asked.false_key.map(|key| taken(raw(key))),
             with_uncopied: asked.with_uncopied,
+            looser: None,
         };
         let folders = [
             "guard/first",
@@ -1887,6 +1888,7 @@ fn gives_the_agreed_list_once_every_pack_in_use_is_copied() {
         own_programs: Vec::new(),
         false_key: Some(taken(raw("false-key"))),
         with_uncopied: false,
+        looser: None,
     };
     let variable = |name: &str| {
         let folder = match name {

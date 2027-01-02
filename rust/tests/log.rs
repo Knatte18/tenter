@@ -52,6 +52,7 @@ fn line_at(time: &str) -> Line {
     Line {
         time: time.parse().unwrap(),
         folder: String::new(),
+        tent: String::new(),
         address: String::new(),
         method: String::new(),
         path: String::new(),
@@ -68,16 +69,22 @@ fn the_log_is_read_in_the_agreed_form() {
     let written = texts(&example, "lines").join("\n") + "\n";
     let of_nrk = |time| Line {
         folder: "app".into(),
+        tent: "1".into(),
         address: "nrk.no".into(),
         outcome: "let through".into(),
         ..line_at(time)
     };
-    let counts = [("let through", 1), ("refused, not listed", 1)];
+    let counts = [
+        ("let through", 1),
+        ("not reached", 1),
+        ("refused, not listed", 1),
+    ];
     let counts: BTreeMap<String, u64> = counts.map(|(name, count)| (name.into(), count)).into();
     let want = [
         of_nrk("2000-01-01T00:00:00Z"),
         Line {
             folder: "app".into(),
+            tent: "1".into(),
             address: "api.example.com:8443".into(),
             method: "GET".into(),
             path: "/a".into(),
@@ -86,6 +93,7 @@ fn the_log_is_read_in_the_agreed_form() {
         },
         Line {
             folder: "/home/me/docs".into(),
+            tent: "2".into(),
             outcome: "refused, in a form that no line opens".into(),
             ..line_at("2000-01-01T00:00:01.5Z")
         },

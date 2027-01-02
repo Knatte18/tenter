@@ -12,7 +12,7 @@ use super::making::{Refused, position_text, refuse_at};
 use super::refused::refused_reason;
 use crate::finished::{Kind, List, Program};
 use crate::list::{CERTIFICATES_FILE, Text, Variable, is_covered};
-use crate::policy::{self, FOLDER_AS_NAME, Name};
+use crate::policy::{self, FOLDER_AS_NAME};
 
 /// The port of the tent's own address that leads to the proxy.
 pub const PROXY_PORT: u16 = 28128;
@@ -64,13 +64,18 @@ impl Gathered<'_> {
     pub fn add_commands(&mut self) -> Result<(), Refused> {
         self.sort_outside_path();
         let input = self.input;
-        for name in &input.sources.policy.lines.commands {
-            self.add_command(name, true)?;
-        }
-        for pack in &input.sources.packs {
-            for name in &pack.lines.commands {
-                self.add_command(name, false)?;
-            }
+        let of_policy = input.sources.policy.lines.commands.iter();
+        let of_packs = input.sources.packs.iter();
+        let of_packs = of_packs.flat_map(|pack| &pack.lines.commands);
+        let names = of_policy
+            .map(|name| (name, true))
+            .chain(of_packs.map(|name| (name, false)));
+        for (name, in_policy) in names {
+            let from = Source {
+                position: Some(name.position.clone()),
+                in_policy,
+            };
+            self.add_command(&name.text, from)?;
         }
         Ok(())
     }
@@ -116,28 +121,24 @@ impl Gathered<'_> {
         })
     }
 
-    /// Adds the rule for a listed program, and the links that lead to it.
-    fn add_command(&mut self, name: &Name, in_policy: bool) -> Result<(), Refused> {
-        let from = Source {
-            position: Some(name.position.clone()),
-            in_policy,
-        };
-        if self.programs.contains_key(&name.text) {
+    /// Adds the rule for the program with the name, which `from` lists, and the links that lead to it.
+    pub fn add_command(&mut self, name: &str, from: Source) -> Result<(), Refused> {
+        if self.programs.contains_key(name) {
             return Ok(());
         }
-        let Some(path) = find_program(&self.outside_path, OsStr::new(&name.text)) else {
+        let Some(path) = find_program(&self.outside_path, OsStr::new(name)) else {
             let reason = "no folder in PATH has this program";
-            self.skip(&from, COMMANDS_KEY, name.text.as_bytes(), reason);
+            self.skip(&from, COMMANDS_KEY, name.as_bytes(), reason);
             return Ok(());
         };
         let found = look_up(&path).map_err(|error| {
-            let start = format!("{} cannot be looked up: ", name.text).into_bytes();
+            let start = format!("{name} cannot be looked up: ").into_bytes();
             let reason = explain(&error, path.as_os_str().as_bytes());
-            name.position.refuse([start, reason].concat())
+            refuse_at(&from, [start, reason].concat())
         })?;
         if let Some(refused) = self.refused_place(&found.path) {
             let reason = refused_reason(&found.path, &refused);
-            return Err(name.position.refuse(reason).into());
+            return Err(refuse_at(&from, reason));
         }
         // A program counts as opened by a pack, since a bare name reaches only what lies in the policy's folders.
         let as_pack = Source {
@@ -147,11 +148,11 @@ impl Gathered<'_> {
         let mut rule = Rule::new(Level::ReadUnlessOpen, as_pack);
         let file = found.path.clone();
         self.guard_own_names(&Hit::of(&file), &mut rule)
-            .map_err(|reason| name.position.refuse(reason))?;
+            .map_err(|reason| refuse_at(&from, reason))?;
         self.add_rule(file.clone(), rule);
         self.add_links(&found.links, &from);
         let program = FoundProgram { from, path, file };
-        self.programs.insert(name.text.clone(), program);
+        self.programs.insert(name.to_owned(), program);
         Ok(())
     }
 
@@ -184,7 +185,10 @@ impl Gathered<'_> {
                 continue;
             } else if folders.contains(folder) {
                 with_programs.push(bytes);
-            } else if is_in_tent(list, &found) {
+            } else if self.input.looser.is_some() && !self.is_excluded(&found)
+                || is_in_tent(list, &found)
+            {
+                // A look in a folder that the tent lacks is how a program there is seen. The name opens nothing.
                 others.push(bytes);
             }
         }
@@ -221,7 +225,9 @@ impl Gathered<'_> {
             variables.push(variable(b"TERM", &terminal));
         }
         self.add_line_variables(&mut variables)?;
-        for entry in &self.entries {
+        // A looser list has no address with rules.
+        let is_looser = self.input.looser.is_some();
+        for entry in self.entries.iter().filter(|_| !is_looser) {
             let added = match (&entry.rules.trust, &entry.rules.variable) {
                 (Some(trust), _) => variable(trust.as_bytes(), CERTIFICATES_FILE.as_bytes()),
                 (None, name) => {

@@ -613,9 +613,10 @@ When the last line was cut off, the proxy begins a new one after it, so only the
 | --- | --- |
 | `time` | When it was, in RFC 3339 and in UTC |
 | `folder` | Where the program of the tent was started, seen from the folder that the camp covers, or as a full path when it lies outside |
+| `tent` | The name that the camp has given the tent, so that the requests of one tent can be told from those of another. A line of an earlier version has none |
 | `address` | The address that was asked for, with its port when that is not 443, cut at 200 signs |
 | `method`, `path` | Those of the request, for an address with rules |
-| `outcome` | What happened to the request. It is a refusal when it begins with `refused`, which `IsRefused` in Go and `is_refused` in Rust both go by. `refused, not listed` is the one for an address that a line under `network` would open, which is `RefusedNotListed` in Go and `is_opened_by_line` in Rust |
+| `outcome` | What happened to the request. It is a refusal when it begins with `refused`, which `IsRefused` in Go and `is_refused` in Rust both go by. `refused, not listed` is the one for an address that a line under `network` would open, which is `RefusedNotListed` in Go and `is_opened_by_line` in Rust. `let through` and `not reached` are the outcomes of a request that was open, which are `LetThrough` and `NotReached` in Go, and which `is_sent_on` in Rust goes by |
 | `count` | How many more requests like this one came in the same minute |
 | `counts` | How many requests have no line of their own, by outcome. Such a line has only this and `time` |
 | `full` | `true` in the line that says that the rest of the day is only counted |
@@ -651,6 +652,25 @@ This follows from the change of program:
 **A tent that `v1.0.0` made lives on after an update**, without network and commits, until its program ends.
 Its record names no program that made it.
 A `tenter down` of `v1.0.0` ends a tent of this program, but does not wait for its last process.
+
+## How `tenter learn` watches a program
+
+- **It makes two finished lists.** The one of an ordinary tent says what is open already.
+  The other is made by the same rules with what is looser added, and only the one tent gets it.
+  A line that closes something wins over what is added.
+- **It stays beside the tent**, and starts `tenter make <list>` as a process of its own in the same process group.
+  Signals are passed on to that, and the kernel kills it when `tenter learn` ends.
+- **`strace` runs in the tent**, as the program that the tent is made for, and starts the tool.
+  So nothing outside reads the memory of a process in the tent, the system call filter is the ordinary one,
+  and `strace` ends with the tent.
+  With `-DDD` it stands apart from the tool, which keeps its parent, its signals and its exit code.
+- **The lines come out through a named pipe** in the tent's own socket folder, which the tent can only read.
+  `tenter learn` reads them while the tool runs, and keeps only the paths, up to a fixed number.
+  The tool could write in the pipe too. It gains nothing by it, since it can use any path that it wants proposed.
+- **No name can pass for a line.** `strace` writes every text in hexadecimal digits,
+  and a line that is not in the one known form counts as nothing.
+  A value that a policy could not have on one line is never written in the pack.
+- **The addresses come from [the network log](#the-network-log-in-its-files)**, by the name of the tent in each line.
 
 ## The git rooms
 
@@ -962,6 +982,7 @@ for when it takes a tent, for the lock on `.tenter`, for the copy of the last po
 and for who may remove a tent's record,
 `doors/git_door/doorman`, for the rules of the git doorman and the clearing up after it,
 `ask`, for what can be asked for, the numbers of the proposals and the change of the policy,
+`learn`, for what is read from the lines of `strace` and the pack that is made of it,
 `calling` and `doorway` in `doors/door`, for a call that is made and answered without a tent,
 `waiting` there, for what can end a command that a test has the git doorman carry out,
 `cli`, for the table of commands, and `log`, for how a line of the network log is read.
@@ -1001,7 +1022,7 @@ These carry the calls out of the tents, and run commands outside for them:
 | `doors/door/doorway` | Takes the calls of one tent, has each judged by a doorman, runs the program or the code that the doorman names, and stops it when the caller is gone |
 | `doors/door/waiting.rs` | Moves what the pipes of a program hold, waits for its end or for what ends the wait, and finds what a killed program has left running. The camp daemon, the proxy's helper, `listening.rs` and `ask` use it too |
 | `doors/door/turns.rs` | Gives turns for each key in the order they were asked for, for the git doorman |
-| `doors/door/beside.rs` | Runs a program with the signals passed on to it, for the git shim |
+| `doors/door/beside.rs` | Runs a program with the signals passed on to it, for the git shim and `tenter learn` |
 | `doors/outside_door` | [The door process](#the-door-process) of a camp: decides which tents are served, and judges each call by the list of its tent. It also has the caller in the tent |
 
 ### What may reach what in the doors
@@ -1027,6 +1048,7 @@ These do the commands:
 | Piece | What it does |
 | --- | --- |
 | `cli` | Holds the table of commands, reads the command line, prints the help, the version and the completion scripts, and does each command. `starting.rs` works out what a tent is started with: the user, the git settings, and where `bwrap` and git lie. `explaining.rs` writes the text in `/etc/tenter` |
+| `learn` | Reads what `strace` writes about a program, and makes [a pack](packs.md#making-a-pack-with-tenter-learn) of what an ordinary tent does not open. `login_places.rs` has the one list of places where logins often lie, and `gathering.rs` knows the folders that many programs share |
 | `log` | Reads the files of the network log |
 | `random.rs` | Makes up the false key and the name of a tent's folder |
 
@@ -1129,6 +1151,7 @@ It follows [the rules for all tests](tests.md): each attack is run in the tent a
 These tests run the program that Cargo builds for them, and make real tents with `bwrap`.
 
 - `rust/tests/lists` writes lists by hand. `rust/tests/tents` makes throwaway folders, and tents of them.
+  `rust/tests/bounds` works out what the policy of such a folder opens.
   `rust/tests/daemons` starts camp daemons, and a shell script there lets the test itself be their proxy.
 - Each `tenter` that could outlive the test run is started by `setpriv --pdeathsig`,
   so the kernel ends it, and its tent, when the test run is killed.

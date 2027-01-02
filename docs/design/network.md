@@ -64,6 +64,10 @@ network: all
 
 The agent can then send what it has read anywhere, and the log shows it only afterwards.
 
+[`tenter learn`](packs.md#making-a-pack-with-tenter-learn) opens every address in its one tent too, whatever the policy says.
+That tent has no login, and an address with rules is an ordinary one there.
+The tents beside it reach no more than before.
+
 ### Reading is also sending
 
 No setting lets the agent read a site without being able to send to it.

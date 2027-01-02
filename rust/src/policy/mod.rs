@@ -16,6 +16,7 @@ mod yaml;
 
 use std::sync::Arc;
 
+pub(crate) use adding::written;
 pub use adding::{add_value, line_with, lists_value};
 pub use adding_packs::{AddedPacks, add_packs, lines_with_packs};
 pub use entries::{AddedHeader, Entry, Login, Request};

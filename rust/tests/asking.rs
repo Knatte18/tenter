@@ -1,66 +1,24 @@
 //! Tests what an agent can ask for, how proposals wait in `.tenter`, and how an approved line gets into the policy.
 
+mod bounds;
 #[expect(dead_code, reason = "this file uses only a part of it")]
 mod lists;
 mod tents;
 
 use std::fs::{self, Permissions};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use bounds::{bounds_of, taken};
 use lists::raw;
-use tenter::ask::{Bounds, Change, Line, NotChanged, Proposal, Proposals};
-use tenter::decide::{ListQuestion, Unread, read_list};
+use tenter::ask::{Change, Line, NotChanged, Proposal, Proposals};
 use tents::Project;
-
-/// Returns the value that a list holds in this form.
-fn taken<T: DeserializeOwned>(value: Value) -> T {
-    serde_json::from_value(value).unwrap()
-}
 
 /// Returns a proposal of the address from a tent that was started in `/p`.
 fn proposal_of(address: &str) -> Proposal {
     let line = Line::new("network", address).unwrap();
     Proposal::new(line, "it is needed", taken(raw("/p"))).unwrap()
-}
-
-/// Returns what the policy with these lines says about what can be asked for.
-/// In them and in `PATH`, `BASE` is the folder around the project.
-fn bounds_of(project: &Project, lines: &str) -> Bounds {
-    let base = project.around.to_str().unwrap();
-    let tenter_folder = project.folder.join("_tenter");
-    let policy = format!("path: ..\n{}\n", lines.replace("BASE", base));
-    fs::write(tenter_folder.join("policy.yaml"), policy).unwrap();
-    let full = |path: &str| raw(project.around.join(path).as_os_str().as_bytes());
-    let question = ListQuestion {
-        tenter_folder: taken(full("project/_tenter")),
-        project_folder: taken(full("project")),
-        start_folder: taken(full("project")),
-        runtime_folder: taken(full("runtime")),
-        user: taken(raw("me")),
-        only_write: None,
-        without: Vec::new(),
-        own_programs: Vec::new(),
-        false_key: None,
-        with_uncopied: false,
-    };
-    let variable = |name: &str| match name {
-        "HOME" => Some(format!("{base}/home").into_bytes()),
-        "PATH" => Some(format!("{base}/programs/bin").into_bytes()),
-        _ => None,
-    };
-    let read = match read_list(&question, &variable) {
-        Ok(read) => read,
-        Err(Unread::Refused(reason)) => panic!("{}", String::from_utf8_lossy(&reason.words())),
-        Err(Unread::Unready { missing, .. }) => panic!("no copy of {missing:?}"),
-    };
-    if let Err(refused) = &read.list {
-        panic!("{}", String::from_utf8_lossy(&refused.words()));
-    }
-    Bounds::of_policy(read).unwrap()
 }
 
 #[test]

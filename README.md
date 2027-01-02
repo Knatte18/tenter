@@ -17,6 +17,7 @@ The agent works in your real project, on your own machine, and the rest of the m
   with the commands that `tenter up` prints.
   [What the machine needs](docs/design/README.md#what-the-machine-needs) says more.
 - Go 1.26 or newer and Rust 1.100 or newer, to build tenter, and `git`.
+- `strace`, only if you use `tenter learn`.
 
 `tenter up`, which you meet below, tries to make a tent, and says what is missing when it cannot.
 
@@ -236,6 +237,7 @@ The pack opens your own Claude setup for reading, such as `settings.json` and yo
 | `tenter add <pack>...` | Puts packs into the policy, as in `tenter add git`, which also lets the agent commit |
 | `tenter up [folder]` | Starts the camp of the project in the folder. `--yes` agrees to the logins and commands it shows |
 | `tenter run <program>` | Runs the program in a new tent. `--write <folder>`, before the program, lets it change only that folder of the project, `--without <pack>` leaves a pack of the policy out of the tent, and `--label <text>` tells the commands that run outside what the tent is for |
+| `tenter learn <program>` | Runs the program once in a looser tent, which can read all of `/usr` and reach every address on the internet, and [proposes a pack for it](docs/design/packs.md#making-a-pack-with-tenter-learn) |
 | `tenter show [path]` | Shows all that a tent started here would open, or whether one path is open and why. Takes `--without <pack>` too |
 | `tenter list` | Lists the running tents of this camp, with the packs each was started without |
 | `tenter camps` | Lists all your camps. `--json` prints them for a program to read |
@@ -281,7 +283,6 @@ This is how an agent gets more with `tenter ask`:
 ## Read more
 
 - [The design](docs/design/README.md) explains how tenter works, and has [a glossary](docs/design/glossary.md).
-  It also describes commands that are not built yet.
 - [The plan](docs/design/plan.md#built-in-this-order) says what is built, and what comes next.
 - [The rules for the code](PATTERN.md) say what all code in tenter follows.
 

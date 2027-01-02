@@ -10,6 +10,7 @@ use super::lines::{Gathered, Rule, Source};
 use super::links_out::links_out;
 use super::logins::written_logins;
 use super::look_up::{as_path, explain, look_up, parent};
+use super::looser::Looser;
 use super::outside::outside_commands;
 use super::sources::Sources;
 use crate::camp_path::{WrittenPosition, words_at};
@@ -47,6 +48,8 @@ pub struct Input<'a> {
     pub only_write: &'a [Text],
     /// The programs that tenter itself starts outside the tents.
     pub own_programs: &'a [FullPath],
+    /// What the list opens beyond the lines, when it is to be a looser one.
+    pub looser: Option<&'a Looser>,
 }
 
 /// Why the lines give no finished list.
@@ -197,10 +200,11 @@ impl Gathered<'_> {
         self.list_repositories(&mut list, &narrowed, &widest);
         self.add_link_warnings(&narrowed);
         self.settle_programs(&mut list);
-        if list.holds_git() {
+        if list.holds_git() && self.input.looser.is_none() {
             list.git_commands = self.git_commands();
         }
         list.environment = self.environment()?;
+        self.take_logins_away(&mut list);
         let warnings = mem::take(&mut self.warnings);
         list.warnings = warnings
             .iter()

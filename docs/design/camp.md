@@ -10,7 +10,7 @@ Part of [the design](README.md).
 | `tenter add <pack>...` | Puts [packs into the policy](packs.md#adding-a-pack) that is there, and for `git` the line that lets the agent commit |
 | `tenter up <folder>` | Starts the camp from the `_tenter` folder given, and [updates its packs](packs.md#packs-shipped-with-tenter). Asks first when [a login](network.md#settling-a-login) or [a command that runs outside](packs.md#commands-that-run-outside) is new or changed, unless it gets `--yes` |
 | `tenter run <program>` | Makes a tent in the camp, and starts the program, or [a script of your own](packs.md#scripts), in it |
-| `tenter list` | Shows the tents: the program, the folder, when it started, the process id of its `tenter run`, and the packs it was [started without](#fewer-packs-for-one-run) |
+| `tenter list` | Shows the tents: the program, the folder, when it started, the process id of its `tenter run` or `tenter learn`, and the packs it was [started without](#fewer-packs-for-one-run) |
 | `tenter camps` | Shows [every camp](#every-camp-at-once) of yours, from any folder, and with `--json` in a form for programs |
 | `tenter down` | Stops every tent, and the camp. Asks first when there are live tents, unless it gets `--yes`. Takes back [every yes](network.md#settling-a-login) to a login or a command of the camp |
 | `tenter show` | Prints what a tent started here would open, with each path looked up, and the file each line comes from, and the sockets it would cover |
@@ -31,7 +31,7 @@ Everything after the program's name belongs to the program, as in `tenter run do
 Both work everywhere, also as root and in a tent, since they change nothing and start nothing.
 So do `tenter help`, `tenter --version` and `tenter completion`.
 `tenter ask` and `tenter outside` work only in a tent, and every other command only outside.
-For `tenter run`, only a `--help` before the program's name is tenter's own.
+For `tenter run` and `tenter learn`, only a `--help` before the program's name is tenter's own.
 
 All commands stand in [one table](rust.md#the-commands) in `tenter`, which does every one of them.
 The camp daemon, and what runs in a tent, such as the git shim, are the same file.
@@ -55,8 +55,9 @@ A command that is refused, or that fails, ends with the exit code 125, and any o
 or [a command that runs outside](packs.md#commands-that-run-outside) needs a yes and there is no terminal to ask in.
 Every check before that question has then passed, and nothing is settled or started.
 A no in the terminal ends with 125.
-`tenter run` ends with the program's own code, or with 128 and the signal's number when a signal ended the program.
-Its 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
+`tenter run` and `tenter learn` end with the program's own code,
+or with 128 and the signal's number when a signal ended the program.
+Their 125 means that the program never started, but [a program can end with 125 too](limits.md#other).
 `tenter outside` ends with the code of the command, and with 125 when tenter [refused it or cut it off](doors.md#when-it-ends).
 
 When the reader of what a command prints ends first, as in `tenter completion bash | true`,
@@ -584,7 +585,7 @@ What [`--write`](#fewer-folders-for-one-run) leaves only for reading is checked 
 | Folder | What it holds | In git |
 | --- | --- | --- |
 | `_tenter` | The policy, the packs. You write here, and tenter when it updates a pack, when you approve a change, or when you run `tenter add` | Yes |
-| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, and [the logins and commands you said yes to](network.md#settling-a-login). Always closed to the agents | No |
+| `.tenter`, beside it | What tenter writes for itself: the log, the faults of the camp daemon, what agents ask for, its own version of a pack you have changed, a copy of the last policy and its packs, the packs that [`tenter learn` proposed](packs.md#making-a-pack-with-tenter-learn), and [the logins and commands you said yes to](network.md#settling-a-login). Always closed to the agents | No |
 | `~/.tenter` | A checksum of what you said yes to for each camp. Made at the first yes, and closed to the agents like every `.tenter` | No |
 | `/run/user/<your number>/tenter` | Which camps are started or stopping, the lock and process id of each camp daemon and door process, a checksum of what the daemon was started from, their sockets, what is settled, the camp's own certificate and, in another file, its private key, what each tent was started with, a note of each git command that runs, a mark for each command that runs outside, a folder for [each git room](rust.md#the-git-rooms), and a lock for each login file that is renewed | No |
 

@@ -255,6 +255,19 @@ A command that waits while another one is stopped by the time limit still gets a
 | Say yes to a path through a link the agent made | Say yes to one through a link of the user's own, with the question naming where it leads |
 | Change a proposal after it is made | Ask again, and get a new number |
 
+### Making a pack, step 5
+
+These tests need `strace` on the machine.
+
+| Must fail | Must work |
+| --- | --- |
+| Under `tenter learn`: read what `exclude` closes or the file of a login, change a protected name, make a filtered system call, or reach this machine or the local network | Read all of `/usr`, and reach an address that is not listed |
+| Under `tenter learn`: use a login, a command under `outside` or the git door | Use them under `tenter run` in the same camp |
+| Reach more in a tent beside that of `tenter learn`, or in the next one | Run the same program once the proposed pack is in the policy |
+| Get a line into the pack by the name of a file, or have a login place, a folder that many programs share or the user's name proposed | Get a folder, a program, an address, a written folder and a cache proposed |
+| Leave a process or a record behind, after `Ctrl-C` and when `tenter learn` is killed | Get the proposal after `Ctrl-C` too |
+| Run `tenter learn` without `strace` | Run `tenter up` and `tenter run` without it |
+
 ### Commands that run outside
 
 | Must fail | Must work |

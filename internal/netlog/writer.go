@@ -57,8 +57,8 @@ type Writer struct {
 
 // Tent writes what one tent asks for. It is safe for use by several goroutines at once.
 type Tent struct {
-	log    *Writer
-	folder string
+	log          *Writer
+	name, folder string
 	// asked is nil when the tent has asked for nothing in the minute.
 	asked *askedInMinute
 }
@@ -84,8 +84,9 @@ func NewWriter(folder Folder, report func(text string), longestFile int64) *Writ
 }
 
 // Tent returns what writes the requests of a tent whose program was started in folder.
-func (w *Writer) Tent(folder string) *Tent {
-	return &Tent{log: w, folder: OrdinaryText(folder, longestText)}
+// name is the one that the camp has given the tent.
+func (w *Writer) Tent(name, folder string) *Tent {
+	return &Tent{log: w, name: name, folder: OrdinaryText(folder, longestText)}
 }
 
 // Stop writes the counts that are left. It must be called once.
@@ -115,7 +116,7 @@ func (tent *Tent) Add(request Request) {
 		w.active = append(w.active, tent)
 	}
 	if tent.asked.takes(request) {
-		w.write(Line{Time: now, Folder: tent.folder, Request: request})
+		w.write(Line{Time: now, Folder: tent.folder, Tent: tent.name, Request: request})
 	}
 }
 
@@ -177,7 +178,7 @@ func (w *Writer) writeCountsOfMinute(at time.Time) {
 		var repeated []Line
 		for request, count := range tent.asked.repeated {
 			if count > 0 {
-				repeated = append(repeated, Line{Time: at, Folder: tent.folder, Request: request, Count: count})
+				repeated = append(repeated, Line{Time: at, Folder: tent.folder, Tent: tent.name, Request: request, Count: count})
 			}
 		}
 		slices.SortFunc(repeated, func(a, b Line) int {
@@ -188,7 +189,7 @@ func (w *Writer) writeCountsOfMinute(at time.Time) {
 			w.write(line)
 		}
 		if len(tent.asked.beyond) > 0 {
-			w.write(Line{Time: at, Folder: tent.folder, Counts: tent.asked.beyond})
+			w.write(Line{Time: at, Folder: tent.folder, Tent: tent.name, Counts: tent.asked.beyond})
 		}
 		tent.asked = nil
 	}

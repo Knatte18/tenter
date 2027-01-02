@@ -29,6 +29,9 @@ pub struct Line {
     /// Where the program of the tent was started, seen from the folder that the camp covers, or a full path.
     #[serde(default)]
     pub folder: String,
+    /// The name that the camp has given the tent. A line that an earlier version wrote has none.
+    #[serde(default)]
+    pub tent: String,
     /// The address of the request, with its port when that is not 443.
     #[serde(default)]
     pub address: String,
@@ -66,6 +69,11 @@ impl Fault {
 /// Reports whether the outcome of a request is a refusal.
 pub fn is_refused(outcome: &str) -> bool {
     outcome.starts_with("refused")
+}
+
+/// Reports whether the outcome is that of a request that was open, whether its address answered or not.
+pub fn is_sent_on(outcome: &str) -> bool {
+    matches!(outcome, "let through" | "not reached")
 }
 
 /// Reports whether the outcome is the refusal of an address that a line under `network` would open.

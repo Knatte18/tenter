@@ -58,6 +58,12 @@ impl Bounds {
         })
     }
 
+    /// Returns the part of the finished list that says what is open and closed.
+    /// It names neither the lines that decided nor the addresses with rules.
+    pub(crate) fn opened(&self) -> &List {
+        &self.open
+    }
+
     /// Refuses a line that an agent cannot ask for. The reason can hold the value of the line as it is,
     /// and names nothing else that lies outside the tent.
     pub fn check(&self, line: &Line) -> Result<(), String> {

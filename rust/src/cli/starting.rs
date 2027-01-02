@@ -107,6 +107,7 @@ pub fn list_question(
             .collect::<Result<_, _>>()?,
         false_key: None,
         with_uncopied: true,
+        looser: None,
     })
 }
 

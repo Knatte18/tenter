@@ -61,7 +61,7 @@ type campProxy struct {
 // It returns when each request of the tent is over.
 // The first of listeners is for ordinary requests, and each of the others for an entry that has a port in the tent.
 func (proxy *campProxy) serveTent(ended context.Context, name string, list place.List, listeners []net.Listener) {
-	log := proxy.log.Tent(seenFrom(list.ProjectFolder, list.StartFolder))
+	log := proxy.log.Tent(name, seenFrom(list.ProjectFolder, list.StartFolder))
 	limit := newConnectionLimit(func() { log.Add(netlog.Request{Outcome: netlog.RefusedTooMany}) })
 	tent := &tentHandler{proxy: proxy, ended: ended, list: list, log: log, trusted: map[string]*handedListener{}}
 	var serving sync.WaitGroup

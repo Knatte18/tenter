@@ -62,7 +62,14 @@ These hold with the limits listed under [Not promised](#not-promised).
   This happens only when two paths differ in nothing but such signs.
 - **The policy holds no secrets**, since the agent can read it.
 - **`tenter learn` opens every address and all of `/usr`** while it runs.
-  A test an agent wrote can then send what the policy opens to any address.
+  A test an agent wrote can then send what the policy opens to any address, and the variables under `env` too.
+- **What `tenter learn` proposes is what the program chose to use.**
+  One that an agent wrote can use a path or an address only to have it proposed, or hide one.
+  Read the pack before you use it.
+  A program that is a debugger itself cannot be watched, and what it uses can then be missing.
+- **`tenter learn` takes the addresses from [the network log](network.md#the-log) when the program ends.**
+  An address whose line or count is written only after that is not proposed,
+  such as one that had not yet failed to answer.
 - **A company network several steps away can be reached** when it uses public numbers and its address is open.
   Your machine has no address of its own in such a network, so the proxy takes it for the internet.
   The same holds for your router by its public number,

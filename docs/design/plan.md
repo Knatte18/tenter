@@ -101,7 +101,7 @@ In `v1.0.0` all of it is one program in Go, and [it moved to Rust part by part](
 4. **The git door**: the git shim in the tent and the git doorman outside, with `/etc/gitconfig`.
    Done.
 5. **`tenter ask` and `tenter approve`**, then **`tenter learn`**.
-   The first two are done.
+   Done.
 6. **Commands that run outside**, which the policy lists under `outside`, through [the door process](doors.md#the-door-process).
    Done.
 
@@ -156,7 +156,7 @@ Each is shown to fail, has nothing to aim at, or stands in [limits.md](limits.md
 
 **Other:**
 
-- `strace` in the tent of `tenter learn`.
+- `tenter learn` with an older `strace` than 6.19, and with tools other than cargo.
 - Ubuntu 24.04 with Ubuntu's profile for `bwrap`, turned on with the commands that `tenter up` prints.
 
 ## Not settled

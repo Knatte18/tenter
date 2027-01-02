@@ -301,6 +301,7 @@ impl<'a> Gathered<'a> {
         }
         self.settle_held_lines();
         self.add_commands()?;
+        self.open_more()?;
         self.check_logins()?;
         self.check_protected_writes()?;
         // The search adds rules for repositories, so the logins are checked twice.

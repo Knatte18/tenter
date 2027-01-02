@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::closing::Closing;
 use super::logins::written_logins;
+use super::looser::Looser;
 use super::making::{self, Input, Refused};
 use super::outside::outside_commands;
 use super::sources::{self, Sources, State, Unread};
@@ -30,6 +31,8 @@ pub struct Question {
     pub false_key: Option<Text>,
     /// Whether a shipped pack without a copy is read from the program itself.
     pub with_uncopied: bool,
+    /// What the list opens beyond the lines, when it is to be a looser one.
+    pub looser: Option<Looser>,
 }
 
 /// What was read, and what came of it.
@@ -112,6 +115,7 @@ fn made(
         variable,
         only_write: question.only_write.as_deref().unwrap_or_default(),
         own_programs: &question.own_programs,
+        looser: question.looser.as_ref(),
     };
     let mut read_files = Vec::new();
     let list = making::make(&input, &mut read_files);

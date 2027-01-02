@@ -88,7 +88,7 @@ fn run(arguments: &[OsString]) -> io::Result<ExitCode> {
             sending::send(&for_doorman, &asked)
         });
     }
-    let status = run_beside(real_git(arguments))?;
+    let status = run_beside(|| real_git(arguments).spawn())?;
     if let Some(signal) = status.signal() {
         end_by_signal(signal);
     } else if asked.has_failed(status) && asked.is_locked() {

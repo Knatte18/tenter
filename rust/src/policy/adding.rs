@@ -66,7 +66,8 @@ pub fn add_value(content: &[u8], key: &str, value: &str) -> Option<Vec<u8>> {
 }
 
 /// Returns the value as it is written in a list, in quotes when a sign in it could mean something there.
-pub(super) fn written(value: &str) -> String {
+/// The value must hold no control character.
+pub(crate) fn written(value: &str) -> String {
     let starts_plain = value.starts_with(|first: char| first.is_ascii_alphanumeric())
         || ["/", "~/", "."]
             .iter()

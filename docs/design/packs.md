@@ -577,15 +577,39 @@ Such lines are therefore refused only here.
 tenter learn dotnet test
 ```
 
-- It needs a camp, as `tenter run` does.
+- It needs a camp, as `tenter run` does, and passes on the tool's input, output and exit code in the same way.
+- It needs `strace`, an ordinary Linux program that shows what another program asks the kernel for.
+  No other command of tenter does.
 - The tool runs in a tent that is looser than usual: it can read all of `/usr`, and reach every address on the internet.
+  Tenter says so before the tool starts.
+- Its `PATH` also has the folders of yours that the tent lacks, but for those that `exclude` closes,
+  so that tenter sees the tool look for a program there.
+- All else holds as in any tent. What `exclude` closes stays closed, the protected names are locked,
+  and the proxy refuses this machine and the local network.
+- That tent has no login, no command under `outside` and no git door, whatever the policy and its packs say.
+  An address with rules is an ordinary one there.
 - Your home folder is closed, but for what the policy opens.
-  When the tool looks for `~/.nuget/packages`, it does not find it, and tenter notes the path and proposes it.
-  A tool may stop at the first thing that is missing, so `learn` may have to be run more than once.
-- The proposal lists each program, folder and address by itself, never all of `/usr`.
-  A path that often holds logins, such as `~/.ssh`, is never proposed, but named in a line of its own.
-- Tenter prints the proposal when the tool ends, and keeps it in `.tenter`.
-- You read it, remove what does not belong, and put it in `packs/` yourself.
+  When the tool looks for `~/.nuget/packages`, it does not find it, and tenter notes the path
+  and proposes it when it exists outside.
+  A tool may stop at the first thing that is missing.
+  Tenter then says so: open what it proposes, and run `learn` again.
 
-`learn` uses `strace`, an ordinary Linux program that shows what another program asks the kernel for.
-The tests that run may be written by an agent, and can send what the tent opens to any address.
+**What the proposal holds:**
+
+- Each program stands under `commands`, each folder or file under `read`, `write` or `cache`,
+  and each address under `network`, with its port when that is not 443.
+- What every tent has, and what the policy and its packs open, is left out.
+- Three or more things in use in one folder become that folder.
+  It is never your home folder, a folder right below `/`, or one that many programs share, such as `/usr/share` or `~/.config`.
+- A path in your home folder is written with `~`, and a path or an address with your user name in it is not proposed.
+- A path that often holds logins, such as `~/.ssh`, is never proposed, but named in a line of its own.
+  So is what was used and no line of a pack can open, with the reason.
+- A tool that starts git needs the pack `git`, and tenter says so.
+
+**What you do with it:** tenter prints the pack when the tool ends, to standard error, so that the tool's own output stays as it is.
+It keeps it in `.tenter/learned`, in a file named after the tool, where the next proposal for that tool replaces it.
+It changes neither the policy nor `packs/`.
+You read it, remove what does not belong, copy it to `packs/` and name it under `packs` in the policy.
+
+The tool decides what it uses, so the proposal is no better than the tool.
+[limits.md](limits.md#secrets) says what it can send meanwhile.

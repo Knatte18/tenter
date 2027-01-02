@@ -14,6 +14,7 @@ mod down;
 mod explaining;
 mod help;
 mod init;
+mod learn;
 mod list;
 mod missing_places;
 mod mistake;
@@ -237,6 +238,15 @@ pub fn run(line: &[OsString], machine: &Machine) -> Result<ExitCode, Refusal> {
                 }
             };
             match run::run(&camps, machine, &asked)? {}
+        }
+        Command::Learn { program } => {
+            checked?;
+            return match program.as_slice() {
+                [program, arguments @ ..] if !program.is_empty() => {
+                    learn::learn(&camps, machine, program, arguments)
+                }
+                _ => Err(Refusal::new("name a program, as in tenter learn cargo")),
+            };
         }
         Command::List => {
             checked?;

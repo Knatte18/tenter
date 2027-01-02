@@ -65,7 +65,7 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), ".tenter")
 	synctest.Test(t, func(t *testing.T) {
 		log := netlog.NewWriter(program.RecordsFolder{Path: folder}, func(text string) { t.Error(text) }, netlog.LongestFile)
-		first, second := log.Tent("app"), log.Tent("b\nc")
+		first, second := log.Tent("1", "app"), log.Tent("2", "b\nc")
 		open := netlog.Request{Address: "nrk.no", Outcome: netlog.LetThrough}
 		ruled := netlog.Request{Address: "api.example.com:8443", Method: "GET", Path: "/a", Outcome: netlog.RefusedNotAllowed}
 		for range 3 {
@@ -75,10 +75,10 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 		first.Add(ruled)
 		first.Add(netlog.Request{Address: "\x1bå" + strings.Repeat("x", 300), Outcome: netlog.RefusedForm})
 		want := []netlog.Line{
-			{Time: begun, Folder: "app", Request: open},
-			{Time: begun, Folder: "b?c", Request: open},
-			{Time: begun, Folder: "app", Request: ruled},
-			{Time: begun, Folder: "app", Request: netlog.Request{Address: "??" + strings.Repeat("x", 198), Outcome: netlog.RefusedForm}},
+			{Time: begun, Folder: "app", Tent: "1", Request: open},
+			{Time: begun, Folder: "b?c", Tent: "2", Request: open},
+			{Time: begun, Folder: "app", Tent: "1", Request: ruled},
+			{Time: begun, Folder: "app", Tent: "1", Request: netlog.Request{Address: "??" + strings.Repeat("x", 198), Outcome: netlog.RefusedForm}},
 		}
 		if got := allLines(t, folder); !reflect.DeepEqual(got, want) {
 			t.Errorf("at once the log is\n%+v; want\n%+v", got, want)
@@ -86,7 +86,7 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		want = append(want, netlog.Line{Time: begun.Add(time.Minute), Folder: "app", Request: open, Count: 2})
+		want = append(want, netlog.Line{Time: begun.Add(time.Minute), Folder: "app", Tent: "1", Request: open, Count: 2})
 		if got := allLines(t, folder); !reflect.DeepEqual(got, want) {
 			t.Errorf("after the minute the log is\n%+v; want\n%+v", got, want)
 		}
@@ -106,7 +106,7 @@ func TestRequestsAreWrittenOnceThenCounted(t *testing.T) {
 		if len(got) != len(want)+linesOfMinute+1 {
 			t.Fatalf("the log has %d lines; want %d", len(got), len(want)+linesOfMinute+1)
 		}
-		last := netlog.Line{Time: begun.Add(time.Minute), Folder: "app",
+		last := netlog.Line{Time: begun.Add(time.Minute), Folder: "app", Tent: "1",
 			Counts: map[netlog.Outcome]int{netlog.RefusedNotListed: 50, netlog.LetThrough: 100}}
 		if !reflect.DeepEqual(got[len(got)-1], last) {
 			t.Errorf("the last line is %+v; want %+v", got[len(got)-1], last)
@@ -142,7 +142,7 @@ func TestLogIsWrittenInTheAgreedForm(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		longestFile := len(strings.Join(example.Lines[:linesUntilFull], "\n") + "\n")
 		log := netlog.NewWriter(program.RecordsFolder{Path: folder}, func(text string) { t.Error(text) }, int64(longestFile))
-		app, other := log.Tent("app"), log.Tent("/home/me/docs")
+		app, other := log.Tent("1", "app"), log.Tent("2", "/home/me/docs")
 		open := netlog.Request{Address: "nrk.no", Outcome: netlog.LetThrough}
 		for range 3 {
 			app.Add(open)
@@ -153,6 +153,7 @@ func TestLogIsWrittenInTheAgreedForm(t *testing.T) {
 		time.Sleep(time.Minute)
 		app.Add(open)
 		app.Add(netlog.Request{Address: "other.no", Outcome: netlog.RefusedNotListed})
+		app.Add(netlog.Request{Address: "gone.no", Outcome: netlog.NotReached})
 		log.Stop()
 	})
 
@@ -196,7 +197,7 @@ func TestLogLosesNoCountAndKeepsNoOldFile(t *testing.T) {
 		if isThere("network-1999-12-01.log") || !isThere("network-1999-12-02.log") {
 			t.Error("at the start the log does not keep the files of just the last 30 days")
 		}
-		tent := log.Tent(".")
+		tent := log.Tent("1", ".")
 		for i := range requests {
 			tent.Add(netlog.Request{Address: fmt.Sprintf("a%d.no", i), Outcome: netlog.LetThrough})
 		}
